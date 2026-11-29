@@ -1,0 +1,751 @@
+//! stdio JSON-RPC 服务端。
+//!
+//! 行协议（方案 §7.2）：
+//! ```text
+//! → {"id":1,"method":"hello","params":{}}
+//! ← {"id":1,"ok":true,"result":{...}}
+//! ← {"type":"call","id":"d1","method":"decision.evaluate","params":{...}}   # 仅 provider=host
+//! → {"type":"reply","id":"d1","ok":true,"result":[{"candidate_id":1,"p":0.72}]}
+//! ```
+//! stdout 只走协议；日志走 stderr，由 Node 加 `[sagd]` 前缀。
+
+use sag_core::sag2::{run, SagConfig, Strategy};
+use sag_core::{Decision, DecisionError, DecisionModel, DecisionRequest, Scope};
+use sag_decision::{HeuristicModel, ProviderKind};
+use sag_index::{
+    cache_key, fts5_available, open, query_hash, rebuild_from, sha256_hex, IndexStore, RunRecord,
+};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::io::{self, BufRead, BufReader, StdoutLock, Write};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const PROTOCOL: &str = "sagd/1";
+const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+const HOST_CALL_TIMEOUT_MS: u64 = 2000;
+
+type StdinReader = BufReader<io::StdinLock<'static>>;
+
+struct RpcError {
+    code: &'static str,
+    message: String,
+}
+
+impl RpcError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+struct State {
+    db_path: Option<PathBuf>,
+    store: Option<IndexStore>,
+    /// 决策缓存单独一条连接：检索连接在循环里被可变借用，缓存只读/写自己的表
+    cache_store: Option<IndexStore>,
+    config: SagConfig,
+    provider: ProviderKind,
+    allow_remote: bool,
+    cache_ttl_secs: i64,
+    cache_max: i64,
+    model: String,
+    prompt_version: String,
+    started: Instant,
+    fts5: bool,
+}
+
+fn write_line<W: Write>(writer: &mut W, value: &Value) -> Result<(), String> {
+    let line = serde_json::to_string(value).map_err(|e| e.to_string())?;
+    writer
+        .write_all(line.as_bytes())
+        .map_err(|e| e.to_string())?;
+    writer.write_all(b"\n").map_err(|e| e.to_string())?;
+    writer.flush().map_err(|e| e.to_string())
+}
+
+fn as_f64(value: Option<&Value>) -> Option<f64> {
+    value.and_then(|v| v.as_f64())
+}
+
+fn as_usize(value: Option<&Value>) -> Option<usize> {
+    value.and_then(|v| v.as_u64()).map(|v| v as usize)
+}
+
+fn parse_query_vec(value: Option<&Value>) -> Option<Vec<f32>> {
+    let array = value?.as_array()?;
+    if array.is_empty() {
+        return None;
+    }
+    Some(
+        array
+            .iter()
+            .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+            .collect(),
+    )
+}
+
+fn parse_scope(params: &Value) -> Scope {
+    Scope {
+        kb: params
+            .get("kb")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        doc_ids: params
+            .get("docIds")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// 远程/回调 provider：Rust → Node 发 `decision.evaluate`，Node 用 Ark/自建模型打分。
+/// 密钥与出网开关都在 Node；这里只认「每个候选一个 p ∈ [0,1]」。
+struct HostDecider<'a> {
+    io: RefCell<HostIo<'a>>,
+    timeout: Duration,
+}
+
+struct HostIo<'a> {
+    reader: &'a mut StdinReader,
+    writer: &'a mut StdoutLock<'static>,
+    seq: u64,
+}
+
+impl<'a> HostDecider<'a> {
+    fn new(reader: &'a mut StdinReader, writer: &'a mut StdoutLock<'static>) -> Self {
+        Self {
+            io: RefCell::new(HostIo {
+                reader,
+                writer,
+                seq: 0,
+            }),
+            timeout: Duration::from_millis(HOST_CALL_TIMEOUT_MS),
+        }
+    }
+}
+
+impl DecisionModel for HostDecider<'_> {
+    fn id(&self) -> &str {
+        "host"
+    }
+
+    fn score(&self, req: &DecisionRequest) -> Result<Vec<Decision>, DecisionError> {
+        let mut io = self.io.borrow_mut();
+        io.seq += 1;
+        let call_id = format!("d{}", io.seq);
+        let message = json!({
+            "type": "call",
+            "id": call_id,
+            "method": "decision.evaluate",
+            "params": {
+                "query": req.query,
+                "evidence": req.evidence,
+                "candidates": req.candidates,
+            }
+        });
+        write_line(io.writer, &message).map_err(DecisionError::Provider)?;
+
+        let deadline = Instant::now() + self.timeout;
+        loop {
+            if Instant::now() >= deadline {
+                return Err(DecisionError::Timeout);
+            }
+            let mut line = String::new();
+            let read = io
+                .reader
+                .read_line(&mut line)
+                .map_err(|e| DecisionError::Provider(e.to_string()))?;
+            if read == 0 {
+                return Err(DecisionError::Unavailable(
+                    "stdin closed during decision".into(),
+                ));
+            }
+            let value: Value = match serde_json::from_str(line.trim()) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let is_reply = value.get("type").and_then(|t| t.as_str()) == Some("reply");
+            let same_id = value.get("id").and_then(|i| i.as_str()) == Some(call_id.as_str());
+            if is_reply && same_id {
+                if value.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+                    let message = value
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("decision callback failed");
+                    return Err(DecisionError::Provider(message.to_string()));
+                }
+                let result = value
+                    .get("result")
+                    .and_then(|r| r.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let decisions = result
+                    .iter()
+                    .filter_map(|item| {
+                        let id = item.get("candidate_id")?.as_i64()?;
+                        let p = item.get("p")?.as_f64()? as f32;
+                        Some(Decision {
+                            candidate_id: id,
+                            p,
+                            label: item.get("label").and_then(|v| v.as_bool()),
+                            raw: item.get("raw").and_then(|v| v.as_f64()).map(|v| v as f32),
+                            provider: item
+                                .get("provider")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("host")
+                                .to_string(),
+                        })
+                    })
+                    .collect();
+                return Ok(decisions);
+            }
+            // 回调等待期间不接受嵌套请求：明确回 busy，而不是静默丢
+            let busy = json!({
+                "id": value.get("id").cloned().unwrap_or(Value::Null),
+                "ok": false,
+                "error": {"code": "busy", "message": "decision callback in progress"}
+            });
+            write_line(io.writer, &busy).map_err(DecisionError::Provider)?;
+        }
+    }
+}
+
+/// 决策缓存装饰器：key 由 provider/model/prompt/query/chunk/context 组成（方案 §6.5）。
+/// 命中直接返回，未命中才调 provider；写缓存失败不影响检索。
+struct CacheDecider<'a> {
+    inner: &'a dyn DecisionModel,
+    cache: &'a IndexStore,
+    provider: String,
+    model: String,
+    prompt_version: String,
+    query_hash: String,
+    ttl_secs: i64,
+    hits: RefCell<u64>,
+    misses: RefCell<u64>,
+}
+
+impl DecisionModel for CacheDecider<'_> {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn score(&self, req: &DecisionRequest) -> Result<Vec<Decision>, DecisionError> {
+        let context_hash = sha256_hex(&req.evidence.join("\u{1}"));
+        let mut out: Vec<Decision> = Vec::new();
+        let mut missing: Vec<sag_core::Candidate> = Vec::new();
+
+        for candidate in &req.candidates {
+            let chunk_hash = sha256_hex(&candidate.text);
+            let key = cache_key(
+                &self.provider,
+                &self.model,
+                &self.prompt_version,
+                &self.query_hash,
+                &chunk_hash,
+                &context_hash,
+            );
+            match self.cache.cache_get(&key).ok().flatten() {
+                Some(hit) => {
+                    *self.hits.borrow_mut() += 1;
+                    out.push(Decision {
+                        candidate_id: candidate.candidate_id,
+                        p: hit.p,
+                        label: hit.label,
+                        raw: None,
+                        provider: self.provider.clone(),
+                    });
+                }
+                None => missing.push(candidate.clone()),
+            }
+        }
+
+        if !missing.is_empty() {
+            let sub = DecisionRequest {
+                query: req.query.clone(),
+                evidence: req.evidence.clone(),
+                candidates: missing.clone(),
+            };
+            let decisions = self.inner.score(&sub)?;
+            for decision in &decisions {
+                let Some(candidate) = sub
+                    .candidates
+                    .iter()
+                    .find(|c| c.candidate_id == decision.candidate_id)
+                else {
+                    continue;
+                };
+                let key = cache_key(
+                    &self.provider,
+                    &self.model,
+                    &self.prompt_version,
+                    &self.query_hash,
+                    &sha256_hex(&candidate.text),
+                    &context_hash,
+                );
+                let _ = self.cache.cache_put(
+                    &key,
+                    &self.provider,
+                    &self.model,
+                    decision.p,
+                    decision.label,
+                    None,
+                    self.ttl_secs,
+                );
+            }
+            *self.misses.borrow_mut() += decisions.len() as u64;
+            out.extend(decisions);
+        }
+        Ok(out)
+    }
+}
+
+fn hello(state: &State) -> Value {
+    json!({
+        "protocol": PROTOCOL,
+        "version": env!("CARGO_PKG_VERSION"),
+        "schema": sag_index::SCHEMA_VERSION,
+        "tokenizer": sag_core::TOKENIZER_VERSION,
+        "chunker": sag_core::CHUNKER_VERSION,
+        "fts5": state.fts5,
+        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.host"],
+    })
+}
+
+fn health(state: &State) -> Result<Value, RpcError> {
+    let stats = match state.store.as_ref() {
+        Some(store) => {
+            let stats = store
+                .stats()
+                .map_err(|e| RpcError::new("db-error", e.to_string()))?;
+            json!({
+                "documents": stats.documents,
+                "chunks": stats.chunks,
+                "vectors": stats.vectors,
+                "dim": stats.dim,
+                "schema": stats.schema_version,
+                "tokenizer": stats.tokenizer,
+                "chunker": stats.chunker,
+            })
+        }
+        None => Value::Null,
+    };
+    Ok(json!({
+        "ok": state.store.is_some(),
+        "db": state.db_path.as_ref().map(|p| p.display().to_string()),
+        "uptime_ms": state.started.elapsed().as_millis() as u64,
+        "version": env!("CARGO_PKG_VERSION"),
+        "fts5": state.fts5,
+        "stats": stats,
+        "provider": state.provider.as_str(),
+        "strategy": state.config.strategy.as_str(),
+    }))
+}
+
+fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    if let Some(strategy) = params.get("strategy").and_then(|v| v.as_str()) {
+        state.config.strategy = Strategy::parse(strategy)
+            .ok_or_else(|| RpcError::new("bad-strategy", format!("未知策略：{strategy}")))?;
+    }
+    if params.get("allowRemote").and_then(|v| v.as_bool()) == Some(true) {
+        state.allow_remote = true;
+    }
+    if let Some(provider) = params.get("provider").and_then(|v| v.as_str()) {
+        let kind = ProviderKind::parse(provider).ok_or_else(|| {
+            RpcError::new("bad-provider", format!("未知决策 provider：{provider}"))
+        })?;
+        if kind != ProviderKind::Heuristic && !state.allow_remote {
+            return Err(RpcError::new(
+                "remote-disabled",
+                "远程决策默认关闭：configure 必须显式传 allowRemote=true",
+            ));
+        }
+        state.provider = kind;
+    }
+    if let Some(budget) = params.get("budget") {
+        if let Some(v) = as_usize(budget.get("maxHops")) {
+            state.config.max_hops = v.clamp(0, 4);
+        }
+        if let Some(v) = as_usize(budget.get("maxCandidatesPerHop")) {
+            state.config.max_candidates_per_hop = v.clamp(1, 100);
+        }
+        if let Some(v) = as_usize(budget.get("maxDecisions")) {
+            state.config.max_decisions = v.clamp(0, 200);
+        }
+        if let Some(v) = as_usize(budget.get("deadlineMs")) {
+            state.config.deadline_ms = v.clamp(50, 30_000) as u64;
+        }
+        if let Some(v) = as_usize(budget.get("expansionTerms")) {
+            state.config.expansion_terms = v.min(16);
+        }
+    }
+    if let Some(tau) = as_f64(params.get("tau")) {
+        state.config.tau = (tau as f32).clamp(0.0, 1.0);
+    }
+    if let Some(v) = params.get("expansion").and_then(|v| v.as_bool()) {
+        state.config.expansion = v;
+    }
+    if let Some(v) = params.get("trace").and_then(|v| v.as_bool()) {
+        state.config.trace_content = v;
+    }
+    if let Some(v) = as_usize(params.get("limit")) {
+        state.config.limit = v.clamp(1, 100);
+    }
+    if let Some(v) = params.get("cacheTtlDays").and_then(|v| v.as_i64()) {
+        state.cache_ttl_secs = v.max(0) * 24 * 3600;
+    }
+    Ok(json!({
+        "strategy": state.config.strategy.as_str(),
+        "provider": state.provider.as_str(),
+        "allowRemote": state.allow_remote,
+        "budget": {
+            "maxHops": state.config.max_hops,
+            "maxCandidatesPerHop": state.config.max_candidates_per_hop,
+            "maxDecisions": state.config.max_decisions,
+            "deadlineMs": state.config.deadline_ms,
+            "expansionTerms": state.config.expansion_terms,
+        },
+        "tau": state.config.tau,
+        "expansion": state.config.expansion,
+        "limit": state.config.limit,
+    }))
+}
+
+fn open_both(path: &str) -> Result<(IndexStore, IndexStore), RpcError> {
+    let store =
+        open(std::path::Path::new(path)).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let cache =
+        open(std::path::Path::new(path)).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    Ok((store, cache))
+}
+
+fn index_rebuild(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let from = params
+        .get("from")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.rebuild 需要 from（源 kb.db）"))?;
+    let to = params
+        .get("to")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| state.db_path.as_ref().map(|p| p.display().to_string()))
+        .ok_or_else(|| RpcError::new("no-index", "没有目标库：先 index.open 或传 to"))?;
+    let report = rebuild_from(std::path::Path::new(from), std::path::Path::new(&to))
+        .map_err(|e| RpcError::new("rebuild-failed", e.to_string()))?;
+    let (store, cache) = open_both(&to)?;
+    state.store = Some(store);
+    state.cache_store = Some(cache);
+    state.db_path = Some(PathBuf::from(&to));
+    Ok(serde_json::to_value(report).unwrap_or(Value::Null))
+}
+
+fn search(
+    state: &mut State,
+    params: &Value,
+    reader: &mut StdinReader,
+    writer: &mut StdoutLock<'static>,
+) -> Result<Value, RpcError> {
+    let query = params
+        .get("query")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let query_vec = parse_query_vec(params.get("queryVec"));
+    let scope = parse_scope(params);
+    let trace_wanted = params
+        .get("trace")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let mut config = state.config.clone();
+    if let Some(strategy) = params.get("strategy").and_then(|v| v.as_str()) {
+        config.strategy = Strategy::parse(strategy)
+            .ok_or_else(|| RpcError::new("bad-strategy", strategy.to_string()))?;
+    }
+    if let Some(v) = as_usize(params.get("limit")) {
+        config.limit = v.clamp(1, 100);
+    }
+    if let Some(v) = params.get("expansion").and_then(|v| v.as_bool()) {
+        config.expansion = v;
+    }
+    if let Some(tau) = as_f64(params.get("tau")) {
+        config.tau = (tau as f32).clamp(0.0, 1.0);
+    }
+    if let Some(budget) = params.get("budget") {
+        if let Some(v) = as_usize(budget.get("maxHops")) {
+            config.max_hops = v.clamp(0, 4);
+        }
+        if let Some(v) = as_usize(budget.get("maxCandidatesPerHop")) {
+            config.max_candidates_per_hop = v.clamp(1, 100);
+        }
+        if let Some(v) = as_usize(budget.get("maxDecisions")) {
+            config.max_decisions = v.clamp(0, 200);
+        }
+        if let Some(v) = as_usize(budget.get("deadlineMs")) {
+            config.deadline_ms = v.clamp(50, 30_000) as u64;
+        }
+    }
+
+    let provider = state.provider;
+    let qhash = query_hash(&query);
+    let db_path = state.db_path.clone();
+    let store = state
+        .store
+        .as_mut()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开：先 index.open 或 index.rebuild"))?;
+    let cache = state
+        .cache_store
+        .as_ref()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+
+    let mut cache_hits = 0u64;
+    let mut cache_misses = 0u64;
+    let heuristic = HeuristicModel;
+    let base = CacheDecider {
+        inner: &heuristic,
+        cache,
+        provider: "heuristic".to_string(),
+        model: state.model.clone(),
+        prompt_version: state.prompt_version.clone(),
+        query_hash: qhash.clone(),
+        ttl_secs: state.cache_ttl_secs,
+        hits: RefCell::new(0),
+        misses: RefCell::new(0),
+    };
+
+    let result = match provider {
+        ProviderKind::Heuristic => run(store, &base, &query, &config, &scope, query_vec.as_deref())
+            .map_err(|e| RpcError::new("search-failed", e))?,
+        ProviderKind::Host => {
+            let host = HostDecider::new(reader, writer);
+            let host_cache = CacheDecider {
+                inner: &host,
+                cache: base.cache,
+                provider: "host".to_string(),
+                model: state.model.clone(),
+                prompt_version: state.prompt_version.clone(),
+                query_hash: qhash.clone(),
+                ttl_secs: state.cache_ttl_secs,
+                hits: RefCell::new(0),
+                misses: RefCell::new(0),
+            };
+            let first = run(
+                store,
+                &host_cache,
+                &query,
+                &config,
+                &scope,
+                query_vec.as_deref(),
+            )
+            .map_err(|e| RpcError::new("search-failed", e))?;
+            let failed = matches!(
+                first.degraded.as_deref(),
+                Some("decision-error") | Some("decision-timeout")
+            );
+            if failed {
+                // 远程/回调失败 → heuristic 重跑一次（缓存同样生效），不把检索拖死
+                let mut retry = run(store, &base, &query, &config, &scope, query_vec.as_deref())
+                    .map_err(|e| RpcError::new("search-failed", e))?;
+                retry.degraded = first.degraded.clone();
+                cache_hits += host_cache.hits.borrow().to_owned();
+                cache_misses += host_cache.misses.borrow().to_owned();
+                retry
+            } else {
+                cache_hits += host_cache.hits.borrow().to_owned();
+                cache_misses += host_cache.misses.borrow().to_owned();
+                first
+            }
+        }
+        ProviderKind::Remote => {
+            if !state.allow_remote {
+                return Err(RpcError::new("remote-disabled", "远程决策默认关闭"));
+            }
+            // 只留接口：生产包没有内置任何厂商客户端（方案 §6.3 要求先本地校准）
+            let mut outcome = run(store, &base, &query, &config, &scope, query_vec.as_deref())
+                .map_err(|e| RpcError::new("search-failed", e))?;
+            outcome.degraded = Some("decision-error".to_string());
+            outcome
+        }
+    };
+    cache_hits += base.hits.borrow().to_owned();
+    cache_misses += base.misses.borrow().to_owned();
+
+    let trace_json = if config.trace_content || trace_wanted {
+        Some(serde_json::to_string(&result.trace).unwrap_or_default())
+    } else {
+        None
+    };
+    let cache_store = state.cache_store.as_ref();
+    if let Some(cache) = cache_store {
+        let _ = cache.record_run(&RunRecord {
+            id: result.trace.trace_id.clone(),
+            query_hash: qhash,
+            strategy: config.strategy.as_str().to_string(),
+            provider: provider.as_str().to_string(),
+            hops: result.trace.hops,
+            decisions: result.trace.decisions,
+            accepted: result.trace.accepted,
+            latency_ms: result.trace.latency_ms,
+            degraded: result.degraded.clone(),
+            trace_json,
+        });
+        let _ = cache.cache_prune(state.cache_max);
+    }
+
+    let trace_value = if trace_wanted {
+        serde_json::to_value(&result.trace).unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    Ok(json!({
+        "hits": result.hits,
+        "found": result.found,
+        "ftsCount": result.fts_count,
+        "vecCount": result.vec_count,
+        "degraded": result.degraded,
+        "sag": {
+            "strategy": config.strategy.as_str(),
+            "provider": provider.as_str(),
+            "hops": result.trace.hops,
+            "decisions": result.trace.decisions,
+            "accepted": result.trace.accepted,
+            "traceId": result.trace.trace_id,
+            "latencyMs": result.trace.latency_ms,
+            "cacheHits": cache_hits,
+            "cacheMisses": cache_misses,
+            "db": db_path.map(|p| p.display().to_string()),
+        },
+        "trace": trace_value,
+    }))
+}
+
+fn dispatch(
+    state: &mut State,
+    method: &str,
+    params: &Value,
+    reader: &mut StdinReader,
+    writer: &mut StdoutLock<'static>,
+) -> Result<Value, RpcError> {
+    match method {
+        "hello" => Ok(hello(state)),
+        "health" => health(state),
+        "configure" => configure(state, params),
+        "index.open" => {
+            let path = params
+                .get("db")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| RpcError::new("bad-params", "index.open 需要 db"))?;
+            let (store, cache) = open_both(path)?;
+            let stats = store
+                .stats()
+                .map_err(|e| RpcError::new("db-error", e.to_string()))?;
+            state.db_path = Some(PathBuf::from(path));
+            state.store = Some(store);
+            state.cache_store = Some(cache);
+            Ok(json!({ "db": path, "stats": stats }))
+        }
+        "index.rebuild" => index_rebuild(state, params),
+        "search.query" => search(state, params, reader, writer),
+        "shutdown" => Ok(json!({ "ok": true })),
+        "" => Err(RpcError::new("bad-request", "缺少 method")),
+        other => Err(RpcError::new(
+            "unknown-method",
+            format!("未知方法：{other}"),
+        )),
+    }
+}
+
+/// 主循环：stdin 关闭（父进程退出）即退出，不常驻、不留孤儿。
+pub fn serve(db: Option<String>) -> Result<(), String> {
+    let started = Instant::now();
+    let fts5 = fts5_available();
+    if !fts5 {
+        return Err("当前 SQLite 未编译 FTS5，sagd 拒绝启动（方案 §11）".to_string());
+    }
+    let mut state = State {
+        db_path: None,
+        store: None,
+        cache_store: None,
+        config: SagConfig::default(),
+        provider: ProviderKind::Heuristic,
+        allow_remote: false,
+        cache_ttl_secs: 7 * 24 * 3600,
+        cache_max: 50_000,
+        model: "heuristic".to_string(),
+        prompt_version: "heuristic/v1".to_string(),
+        started,
+        fts5,
+    };
+    if let Some(path) = db {
+        let (store, cache) = open_both(&path).map_err(|e| format!("{}: {}", e.code, e.message))?;
+        state.db_path = Some(PathBuf::from(&path));
+        state.store = Some(store);
+        state.cache_store = Some(cache);
+    }
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut reader = BufReader::new(stdin.lock());
+    let mut writer = stdout.lock();
+    eprintln!("[sagd] listening on stdio (protocol {PROTOCOL})");
+
+    loop {
+        let mut line = String::new();
+        let read = reader.read_line(&mut line).map_err(|e| e.to_string())?;
+        if read == 0 {
+            eprintln!("[sagd] stdin closed, exiting");
+            break;
+        }
+        if line.len() > MAX_LINE_BYTES {
+            let _ = write_line(
+                &mut writer,
+                &json!({"id": null, "ok": false, "error": {"code": "too-large", "message": "单条消息超过 8MB"}}),
+            );
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let message: Value = match serde_json::from_str(trimmed) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = write_line(
+                    &mut writer,
+                    &json!({"id": null, "ok": false, "error": {"code": "bad-json", "message": error.to_string()}}),
+                );
+                continue;
+            }
+        };
+        if message.get("type").and_then(|v| v.as_str()) == Some("reply") {
+            continue;
+        }
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let method = message
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        let response = match dispatch(&mut state, &method, &params, &mut reader, &mut writer) {
+            Ok(result) => json!({ "id": id, "ok": true, "result": result }),
+            Err(error) => json!({
+                "id": id,
+                "ok": false,
+                "error": { "code": error.code, "message": error.message }
+            }),
+        };
+        write_line(&mut writer, &response)?;
+        if method == "shutdown" {
+            break;
+        }
+    }
+    Ok(())
+}

@@ -1,4 +1,4 @@
-> 层：架构 · 状态：提案 · 核对：2026-11-29 · 覆盖：SAG2 Rust sidecar 的边界、索引、决策接口与分阶段迁移
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：SAG2 Rust sidecar 的边界、索引、决策接口与分阶段迁移
 
 # Arch · SAG2 Rust 化与知识检索迁移
 
@@ -631,3 +631,18 @@ resources/bin/
 - SQLite FTS5 / BM25：<https://www.sqlite.org/fts5.html>
 - `rusqlite`：<https://github.com/rusqlite/rusqlite>
 - Microsoft-Decision-1.1 / JEV 的官方文档：以接入时的实际 API 合同为准；本文不接受未在本地复现的延迟、价格、校准结论。
+
+## 15. 落地进度（2026-11-29 · 第一阶段）
+
+数字与结论见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md)，基线/影子原始结果在 [`../eval/`](../eval/)。
+
+| 已落地 | 位置 |
+|---|---|
+| Rust workspace（`sag-core` / `sag-index` / `sag-decision` / `sagd`） | `rust/`（`cargo test --workspace`，含 Node↔Rust 兼容 fixture） |
+| stdio JSON-RPC（不监听端口）+ 影子 `kb2.db` 重建 | `rust/crates/sagd/src/server.rs`、`rust/crates/sag-index/src/store.rs` |
+| Node 门面开关 / 回退 / 影子运行 | `electron/knowledge/rust-client.mjs`、`electron/knowledge/sag2.mjs`、`electron/knowledge/index.mjs` |
+| heuristic 决策 + 决策缓存 + trace / `sag_runs` | `rust/crates/sag-decision/`、`rust/crates/sag-index/src/cache.rs` |
+| 构建与评测 | `scripts/build-sagd.mjs`、`scripts/knowledge-sag2-eval.mjs`、`scripts/knowledge-sag2-fixtures.mjs` |
+
+明确未做（本阶段不扩大范围）：P4 切主路径（Rust 仍不写 `kb.db`）、P5 打包签名、远程决策 provider 的真实客户端与校准、
+`chunk_vocab` 词表、设置页 UI 分组。默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic`。

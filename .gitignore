@@ -49,3 +49,7 @@ datasets/
 # 第三方源码（只读参考，不入库）：third-part/<repo>
 # 整个目录忽略，里面的 README.md 也不入库（规则正文在 AGENTS.md）
 third-part/
+
+# Rust sidecar（scripts/build-sagd.mjs 生成，不入库）
+rust/target/
+resources/bin/

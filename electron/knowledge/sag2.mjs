@@ -1,0 +1,239 @@
+/**
+ * SAG2 策略层：Node 门面与 Rust sidecar 之间的开关、索引同步、影子对比与结果归一。
+ *
+ * 默认值是「零回归」：`engine=node`、`strategy=hybrid`、`shadow=false`、`provider=heuristic`。
+ * Rust 失败一律抛 `SagdError`，由 `index.mjs` 捕到后回退 Node 路径（degraded 里带原因）。
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { createSagdClient, resolveSagdBinary, SagdError } from "./rust-client.mjs";
+
+export const SAG_BUDGET = Object.freeze({
+  maxHops: 2,
+  maxCandidatesPerHop: 24,
+  maxDecisions: 32,
+  deadlineMs: 2000,
+  expansionTerms: 8,
+});
+
+export const STRATEGIES = Object.freeze(["hybrid", "sag2-local"]);
+export const ENGINES = Object.freeze(["node", "rust"]);
+export const DECISION_PROVIDERS = Object.freeze(["heuristic", "host", "remote"]);
+
+/** 环境变量只是为了评测/排障，生产默认仍由调用方显式传参。 */
+export function resolveSagConfig({ engine, sag } = {}, env = process.env) {
+  const engineValue = String(engine ?? env.COCKPIT_KNOWLEDGE_ENGINE ?? "node");
+  if (!ENGINES.includes(engineValue)) throw new Error(`未知 knowledge engine：${engineValue}`);
+  const strategy = String(sag?.strategy ?? env.COCKPIT_KNOWLEDGE_RETRIEVAL ?? "hybrid");
+  if (!STRATEGIES.includes(strategy)) throw new Error(`未知检索策略：${strategy}`);
+  const shadow = Boolean(sag?.shadow ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_SAG2_SHADOW || "")));
+  const requestedProvider = String(sag?.provider ?? env.COCKPIT_KNOWLEDGE_DECISION_PROVIDER ?? "heuristic");
+  if (!DECISION_PROVIDERS.includes(requestedProvider)) throw new Error(`未知决策 provider：${requestedProvider}`);
+  // 远程决策必须显式开启；没开就退回 heuristic，不报错（设置页可以只读展示）
+  const remote = Boolean(sag?.remote ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_REMOTE_DECISION || "")));
+  const provider = requestedProvider === "heuristic" || remote ? requestedProvider : "heuristic";
+  return {
+    engine: engineValue,
+    strategy,
+    shadow,
+    provider,
+    remote: provider === "heuristic" ? false : remote,
+    budget: { ...SAG_BUDGET, ...(sag?.budget || {}) },
+    tau: Number.isFinite(Number(sag?.tau)) ? Number(sag.tau) : 0.5,
+    expansion: sag?.expansion !== false,
+    limit: Number(sag?.limit) || 8,
+    trace: Boolean(sag?.trace),
+  };
+}
+
+/**
+ * 影子对比：同一批查询、同一份索引，两条路各取 topK，算命中差异。
+ * 只记录指标，不改变用户看到的结果。
+ */
+export function compareResults(nodeResult, rustResult, limit = 8) {
+  const nodeIds = (nodeResult?.hits || []).slice(0, limit).map((hit) => hit.chunk_id);
+  const rustIds = (rustResult?.hits || []).slice(0, limit).map((hit) => hit.chunk_id);
+  const nodeSet = new Set(nodeIds);
+  const rustSet = new Set(rustIds);
+  const onlyNode = nodeIds.filter((id) => !rustSet.has(id));
+  const onlyRust = rustIds.filter((id) => !nodeSet.has(id));
+  const union = new Set([...nodeIds, ...rustIds]);
+  return {
+    nodeIds,
+    rustIds,
+    onlyNode,
+    onlyRust,
+    jaccard: union.size ? (nodeIds.length - onlyNode.length) / union.size : 1,
+    nodeHits: nodeIds.length,
+    rustHits: rustIds.length,
+    found: { node: Boolean(nodeResult?.found ?? nodeIds.length), rust: Boolean(rustResult?.found ?? rustIds.length) },
+  };
+}
+
+/**
+ * 影子日志：内存环 + 可选 JSONL 落盘（`userData/knowledge/sag-shadow.jsonl`）。
+ * 只写指标与 chunk id，不写问题正文（方案 §9.3 的隐私要求）。
+ */
+export function createShadowLog({ file, limit = 200, logger = console } = {}) {
+  const entries = [];
+  function record(entry) {
+    entries.push(entry);
+    if (entries.length > limit) entries.shift();
+    if (file) {
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, "utf8");
+      } catch (error) {
+        logger?.warn?.(`[knowledge] 影子日志写入失败：${error.message}`);
+      }
+    }
+  }
+  return {
+    file,
+    record,
+    entries: () => entries.slice(),
+    clear: () => {
+      entries.length = 0;
+    },
+  };
+}
+
+/**
+ * Rust 检索器：懒启动 sidecar、按 Node 索引重建 `kb2.db`、把 RPC 结果归一成 Node 的 `search()` 形状。
+ *
+ * 单写者：Node 仍写 `kb.db`；Rust 只读 `kb.db`、写 `kb2.db`（方案 §4.3 阶段 1–3）。
+ */
+export function createRustRetriever({
+  root,
+  sourceDbFile,
+  binary,
+  sag = {},
+  logger = console,
+  spawnImpl,
+  clientFactory,
+  onDecisionCall,
+} = {}) {
+  const rustDbFile = path.join(root, "kb2.db");
+  const resolvedBinary = binary ?? resolveSagdBinary();
+  let client = null;
+  let indexPromise = null;
+  let closed = false;
+
+  function getClient() {
+    if (client) return client;
+    client = clientFactory
+      ? clientFactory({ db: rustDbFile, binary: resolvedBinary, sag, logger })
+      : createSagdClient({
+          binary: resolvedBinary,
+          db: rustDbFile,
+          spawnImpl,
+          logger,
+          onCall: onDecisionCall,
+        });
+    return client;
+  }
+
+  async function ensureIndex({ sourceChunks = 0, sourceVectors = 0, force = false } = {}) {
+    if (closed) throw new SagdError("closed", "Rust 检索器已关闭");
+    if (indexPromise) return indexPromise;
+    indexPromise = (async () => {
+      if (!resolvedBinary) throw new SagdError("no-binary", "找不到 sagd 二进制");
+      const rpc = getClient();
+      await rpc.start();
+      // provider 必须显式配置：默认 heuristic，远程要 allowRemote=true
+      await rpc.request("configure", {
+        strategy: sag.strategy || "sag2-local",
+        provider: sag.provider || "heuristic",
+        allowRemote: Boolean(sag.remote),
+        budget: sag.budget,
+        tau: sag.tau,
+        expansion: sag.expansion !== false,
+        limit: sag.limit || 8,
+        trace: Boolean(sag.trace),
+      });
+      const health = await rpc.request("health", {});
+      const stats = health?.stats || null;
+      const upToDate =
+        !force && stats && Number(stats.chunks) === Number(sourceChunks) && Number(stats.vectors) === Number(sourceVectors);
+      if (upToDate) return { rebuilt: false, health, db: rustDbFile };
+      const report = await rpc.request(
+        "index.rebuild",
+        { from: sourceDbFile, to: rustDbFile },
+        { timeoutMs: Math.max(30_000, Number(sag.budget?.deadlineMs || 2000) * 5) },
+      );
+      return { rebuilt: true, report, health: await rpc.request("health", {}) };
+    })().catch((error) => {
+      indexPromise = null;
+      throw error;
+    });
+    return indexPromise;
+  }
+
+  async function search(query, opts = {}) {
+    const { sourceChunks = 0, sourceVectors = 0, ...searchOpts } = opts;
+    await ensureIndex({ sourceChunks, sourceVectors });
+    const rpc = getClient();
+    const budget = searchOpts.budget || sag.budget || SAG_BUDGET;
+    const result = await rpc.request(
+      "search.query",
+      {
+        query,
+        limit: searchOpts.limit || sag.limit || 8,
+        strategy: searchOpts.strategy || sag.strategy || "sag2-local",
+        queryVec: searchOpts.queryVec || null,
+        kb: searchOpts.kb || null,
+        docIds: searchOpts.docIds || [],
+        tau: searchOpts.tau ?? sag.tau,
+        expansion: searchOpts.expansion ?? sag.expansion,
+        budget,
+        trace: Boolean(searchOpts.trace),
+      },
+      { timeoutMs: Number(budget.deadlineMs || 2000) * 2 + 1500 },
+    );
+    const hits = (result?.hits || []).map((hit) => ({
+      ...hit,
+      source: hit.source || hit.sources?.[0] || "fts",
+    }));
+    return {
+      hits,
+      found: Boolean(result?.found),
+      ftsCount: Number(result?.ftsCount || 0),
+      vecCount: Number(result?.vecCount || 0),
+      degraded: result?.degraded ?? null,
+      sag: result?.sag ?? null,
+      trace: result?.trace ?? null,
+    };
+  }
+
+  function status() {
+    const base = {
+      available: Boolean(resolvedBinary),
+      binary: resolvedBinary || null,
+      db: rustDbFile,
+      engine: "rust",
+      strategy: sag.strategy || "sag2-local",
+      provider: sag.provider || "heuristic",
+      remote: Boolean(sag.remote),
+      indexBytes: fileSize(rustDbFile),
+    };
+    if (!client) return { ...base, state: "idle" };
+    return { ...base, ...client.status() };
+  }
+
+  async function close() {
+    closed = true;
+    indexPromise = null;
+    if (client) await client.close();
+  }
+
+  return { ensureIndex, search, status, close, rustDbFile, binary: resolvedBinary, getClient };
+}
+
+function fileSize(file) {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}

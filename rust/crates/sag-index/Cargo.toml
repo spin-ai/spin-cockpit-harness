@@ -1,0 +1,16 @@
+[package]
+name = "sag-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sag-core = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
