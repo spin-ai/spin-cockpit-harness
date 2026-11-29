@@ -17,7 +17,8 @@
   "permissions": [
     "ui:view",
     "net",
-    "fs:project"
+    "fs:project",
+    "process:spawn"
   ],
   "contributes": {
     "views": [
@@ -81,6 +82,23 @@
           {
             "value": "template",
             "label": "只用本地版式"
+          }
+        ]
+      },
+      {
+        "key": "verify",
+        "type": "enum",
+        "title": "渲染校验",
+        "description": "自动 = 装了 DeckCraft 就用它的 render / slide.inspect 复核每页并出 PNG 预览；关 = 只做本地几何门禁",
+        "default": "auto",
+        "options": [
+          {
+            "value": "auto",
+            "label": "自动（装了就用）"
+          },
+          {
+            "value": "off",
+            "label": "关（只用本地门禁）"
           }
         ]
       },

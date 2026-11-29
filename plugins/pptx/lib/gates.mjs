@@ -8,6 +8,13 @@ import { CANVAS } from "./ooxml/units.mjs";
 
 const MAX_IMAGE_RATIO = 0.9; // 一张图覆盖 90% 画布 = 整页截图路线，直接判不达标
 
+/**
+ * 结构性缺陷：这些错误说明「这一页没有可编辑对象」或「文字被画成路径」，
+ * 修版规则救不回来，只能靠重试 / 回落。几何类错误（越界、溢出、压字）不在此列——
+ * 它们由 lib/geometry.mjs 修，修不动也只降级成 warning，绝不让整页消失。
+ */
+export const STRUCTURAL_CODES = new Set(["EMPTY_PAGE", "PAGE_FAILED", "NO_TEXT", "FOREIGN_OBJECT", "TEXT_AS_PATH", "FULL_PAGE_IMAGE", "EMPTY_CONTENT"]);
+
 export function gatePage({ outline, svgText, translated, pageIndex = 0 }) {
   const issues = [];
   const add = (level, code, message, detail = {}) => issues.push({ level, code, message, ...detail });
@@ -17,7 +24,8 @@ export function gatePage({ outline, svgText, translated, pageIndex = 0 }) {
     return { issues, ok: false };
   }
 
-  const boxes = translated.boxes || [];
+  // 装饰图元（背景块、出血的大圆、色条）允许贴边甚至出血：它们不是内容
+  const boxes = (translated.boxes || []).filter((box) => !box.decor);
   const tolerance = 2;
   const outside = boxes.filter((box) => box.x < -tolerance || box.y < -tolerance || box.x + box.width > CANVAS.width + tolerance || box.y + box.height > CANVAS.height + tolerance);
   if (outside.length) {
