@@ -123,6 +123,9 @@
 交付：
 
 - `docs/eval/wiki-ask.json`（**待建**）：20–30 题，覆盖单跳 / 多跳 / 负样本，标注期望页面或资料 id。
+- 检索层（SAG2 Rust）的评测已先行落地：`docs/eval/knowledge-sag2-arch.jsonl`（`docs/arch` 难语料 / 49 题，
+  单跳 16 · 两跳 11 · 3 跳 8 · 中英混合 6 · 负样本 8），脚本与数字见
+  [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) 与 [`../eval/`](../eval/)。本文的页面侧题集仍待建。
 - `scripts/knowledge-selftest.mjs`（**待建**）：调 `wiki.ask`（现有策略）逐题跑，输出指标。现有的 `tests/knowledge-index.test.mjs` 只测索引与检索，不跑标注题集。
 - 可选对照：把 `sources` 导出成 SAG2 的 `[{title,text}]`，用官方 `search_local.py` 跑同一批题。
 

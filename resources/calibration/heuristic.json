@@ -1,0 +1,42 @@
+{
+  "provider": "heuristic",
+  "method": "logistic-2p",
+  "promptVersion": "heuristic/v1",
+  "featureVersion": "evidence-necessity/v2",
+  "params": {
+    "a": 3.7368550358086217,
+    "b": -2.476415470341722
+  },
+  "tau": 0.1497848,
+  "n": 444,
+  "corpusChunks": 902,
+  "idfFormula": "ln(1 + N/(1+df))",
+  "split": {
+    "trainPairs": 273,
+    "validPairs": 171,
+    "trainQueries": 30,
+    "validQueries": 19,
+    "trainPositives": 43,
+    "validPositives": 25
+  },
+  "ece": 0.01800235116086679,
+  "brier": 0.11977426309710704,
+  "auc": 0.7112328767123288,
+  "accuracy": 0.8538011695906432,
+  "passed": true,
+  "validation": {
+    "tau": 0.1497848,
+    "positivePairs": 25,
+    "positivePairsAccepted": 18,
+    "negativePairs": 146,
+    "negativePairsAccepted": 55,
+    "negativeQueries": 3,
+    "negativeQueriesRejected": 1
+  },
+  "thresholds": {
+    "ece": 0.1,
+    "brier": 0.2
+  },
+  "dataHash": "sha256:2211cf61e603bdc60422f69213e5600c1c03955484aca8670c1a28f98a836b68",
+  "fittedAt": "2026-11-29T06:23:17.462Z"
+}

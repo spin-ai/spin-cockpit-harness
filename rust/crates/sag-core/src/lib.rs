@@ -80,6 +80,10 @@ pub struct DecisionRequest {
     pub query: String,
     pub evidence: Vec<String>,
     pub candidates: Vec<Candidate>,
+    /// 查询 token 的 IDF（由 `sag-index` 的 df 现算，sidecar 内缓存）。
+    /// 空数组时特征退回「未加权覆盖率」，单测与 mock provider 不必提供。
+    #[serde(default)]
+    pub query_idf: Vec<(String, f64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

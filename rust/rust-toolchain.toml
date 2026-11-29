@@ -1,0 +1,7 @@
+# 固定 toolchain（方案 §10.3 / P3 收尾）：`rust-version` 只是下限，CI 会随 stable 漂移。
+# 升级步骤：改 channel → 本地 `cargo test --workspace` + `node scripts/build-sagd.mjs`
+# → 重跑 `node scripts/knowledge-sag2-eval.mjs`，数字全部落盘后再更新 docs/eval/。
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -19,7 +19,34 @@ export const SAG_BUDGET = Object.freeze({
 
 export const STRATEGIES = Object.freeze(["hybrid", "sag2-local"]);
 export const ENGINES = Object.freeze(["node", "rust"]);
-export const DECISION_PROVIDERS = Object.freeze(["heuristic", "host", "remote"]);
+export const DECISION_PROVIDERS = Object.freeze([
+  "heuristic",
+  "heuristic-uncalibrated",
+  "host",
+  "remote",
+]);
+
+/**
+ * 校准产物路径（方案 §6.4）：显式传入 → `<root>/calibration/<provider>.json` →
+ * 仓库随包的 `resources/calibration/<provider>.json`。都没有就返回 null，
+ * sagd 侧对远程 provider 会以 `no-calibration` 拒绝启用。
+ */
+export function resolveCalibrationPath({ root, provider = "heuristic", explicit, repoRoot, fsImpl = fs } = {}) {
+  const base = repoRoot || path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
+  if (explicit !== undefined) {
+    if (!explicit) return null;
+    const abs = path.isAbsolute(explicit) ? explicit : path.resolve(base, explicit);
+    return fsImpl.existsSync(abs) ? abs : null;
+  }
+  const name = `${provider}.json`;
+  const candidates = [];
+  if (root) candidates.push(path.join(root, "calibration", name));
+  candidates.push(path.join(base, "resources/calibration", name));
+  for (const candidate of candidates) {
+    if (fsImpl.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
 
 /** 环境变量只是为了评测/排障，生产默认仍由调用方显式传参。 */
 export function resolveSagConfig({ engine, sag } = {}, env = process.env) {
@@ -32,15 +59,19 @@ export function resolveSagConfig({ engine, sag } = {}, env = process.env) {
   if (!DECISION_PROVIDERS.includes(requestedProvider)) throw new Error(`未知决策 provider：${requestedProvider}`);
   // 远程决策必须显式开启；没开就退回 heuristic，不报错（设置页可以只读展示）
   const remote = Boolean(sag?.remote ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_REMOTE_DECISION || "")));
-  const provider = requestedProvider === "heuristic" || remote ? requestedProvider : "heuristic";
+  const localProvider = requestedProvider === "heuristic" || requestedProvider === "heuristic-uncalibrated";
+  const provider = localProvider || remote ? requestedProvider : "heuristic";
   return {
     engine: engineValue,
     strategy,
     shadow,
     provider,
-    remote: provider === "heuristic" ? false : remote,
+    remote: provider === "heuristic" || provider === "heuristic-uncalibrated" ? false : remote,
     budget: { ...SAG_BUDGET, ...(sag?.budget || {}) },
-    tau: Number.isFinite(Number(sag?.tau)) ? Number(sag.tau) : 0.5,
+    // 不传就交给 sagd：未校准 → 0.5，已校准 → 产物里验证集挑出的 τ
+    tau: Number.isFinite(Number(sag?.tau)) ? Number(sag.tau) : undefined,
+    // 显式校准产物路径；undefined → root/calibration/<provider>.json 或随包 resources/calibration/
+    calibration: sag?.calibration,
     expansion: sag?.expansion !== false,
     limit: Number(sag?.limit) || 8,
     trace: Boolean(sag?.trace),
@@ -116,6 +147,12 @@ export function createRustRetriever({
 } = {}) {
   const rustDbFile = path.join(root, "kb2.db");
   const resolvedBinary = binary ?? resolveSagdBinary();
+  const calibrationPath = resolveCalibrationPath({
+    root,
+    provider: sag.provider || "heuristic",
+    explicit: sag.calibration,
+    repoRoot: sag.repoRoot,
+  });
   let client = null;
   let indexPromise = null;
   let closed = false;
@@ -146,6 +183,7 @@ export function createRustRetriever({
         strategy: sag.strategy || "sag2-local",
         provider: sag.provider || "heuristic",
         allowRemote: Boolean(sag.remote),
+        calibrationPath,
         budget: sag.budget,
         tau: sag.tau,
         expansion: sag.expansion !== false,
@@ -214,6 +252,7 @@ export function createRustRetriever({
       engine: "rust",
       strategy: sag.strategy || "sag2-local",
       provider: sag.provider || "heuristic",
+      calibration: calibrationPath,
       remote: Boolean(sag.remote),
       indexBytes: fileSize(rustDbFile),
     };
@@ -227,7 +266,16 @@ export function createRustRetriever({
     if (client) await client.close();
   }
 
-  return { ensureIndex, search, status, close, rustDbFile, binary: resolvedBinary, getClient };
+  return {
+    ensureIndex,
+    search,
+    status,
+    close,
+    rustDbFile,
+    binary: resolvedBinary,
+    calibrationPath,
+    getClient,
+  };
 }
 
 function fileSize(file) {

@@ -30,11 +30,24 @@ import { packVector, setMeta } from "../electron/knowledge/db.mjs";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
 const DIM = 256;
-const DEFAULT_CONFIGS = ["node-fts", "node-hybrid-sim", "rust-fts", "rust-sag2"];
+const DEFAULT_CONFIGS = ["node-fts", "rust-fts", "rust-sag2", "rust-sag2-cal"];
+const DEFAULT_CALIBRATION = "resources/calibration/heuristic.json";
 
 // ── 参数 ──────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const out = { corpus: "wiki", configs: DEFAULT_CONFIGS, reps: 3, limit: 8, shadow: false, out: null, queries: "docs/eval/knowledge-sag2.jsonl", tau: 0.5 };
+  const out = {
+    corpus: "wiki",
+    configs: DEFAULT_CONFIGS,
+    reps: 3,
+    limit: 8,
+    shadow: false,
+    out: null,
+    queries: "docs/eval/knowledge-sag2.jsonl",
+    tau: null,
+    calibration: DEFAULT_CALIBRATION,
+    tauSweep: [],
+    maxHops: 2,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--corpus") out.corpus = argv[++i];
@@ -44,7 +57,14 @@ function parseArgs(argv) {
     else if (a === "--shadow") out.shadow = true;
     else if (a === "--out") out.out = argv[++i];
     else if (a === "--queries") out.queries = argv[++i];
-    else if (a === "--tau") out.tau = Number(argv[++i]) || 0.5;
+    else if (a === "--tau") out.tau = Number(argv[++i]);
+    else if (a === "--calibration") out.calibration = argv[++i];
+    else if (a === "--max-hops") out.maxHops = Math.max(1, Number(argv[++i]) || 2);
+    else if (a === "--tau-sweep")
+      out.tauSweep = String(argv[++i] || "")
+        .split(",")
+        .map(Number)
+        .filter((value) => Number.isFinite(value) && value > 0 && value < 1);
   }
   return out;
 }
@@ -227,7 +247,20 @@ async function measure(config, { knowledge, db, queries, reps, limit, queryVecs,
   const negatives = perQuery.filter((q) => q.type === "negative");
   const latencies = perQuery.map((q) => q.latencyMs);
   const multi = labeled.filter((q) => q.type === "multi");
+  const multiHop = labeled.filter((q) => q.type === "multi" || q.type === "hop3");
   const avg = (list, key) => (list.length ? round(list.reduce((a, q) => a + q[key], 0) / list.length) : null);
+  // 按题型拆开：三个 hop3 gold 必须同时进 top-k，平均分会被单跳稀释
+  const types = {};
+  for (const type of ["single", "multi", "hop3", "mixed"]) {
+    const list = labeled.filter((q) => q.type === type);
+    if (!list.length) continue;
+    types[type] = {
+      n: list.length,
+      recall5: avg(list, "recall5"),
+      recall10: avg(list, "recall10"),
+      mrr10: avg(list, "rr"),
+    };
+  }
   return {
     latency: {
       p50: Number(percentile(latencies, 50).toFixed(2)),
@@ -239,9 +272,39 @@ async function measure(config, { knowledge, db, queries, reps, limit, queryVecs,
       recall10: avg(labeled, "recall10"),
       mrr10: avg(labeled, "rr"),
       multiRecall10: avg(multi, "recall10"),
+      multiHopRecall10: avg(multiHop, "recall10"),
       negativePass: negatives.length ? round(negatives.filter((q) => q.negativePass).length / negatives.length) : null,
+      byType: types,
     },
     perQuery,
+  };
+}
+
+/**
+ * 切主路径闸门（方案 §9.2，四条必须同时成立）：
+ *   多跳 R@10 相对基线 ≥ +10%；单跳 R@10 不回退 >2%；负样本 100%；p50 ≤ 2× 基线。
+ */
+function evaluateGate(result, baseline, { multiHop = 0.10, single = -0.02, latency = 2 } = {}) {
+  if (!result?.available || !baseline?.available) return { applicable: false };
+  const baseMulti = baseline.quality.multiHopRecall10 ?? baseline.quality.multiRecall10;
+  const baseSingle = baseline.quality.byType?.single?.recall10 ?? baseline.quality.recall10;
+  const multi = result.quality.multiHopRecall10 ?? result.quality.multiRecall10;
+  const singleValue = result.quality.byType?.single?.recall10 ?? result.quality.recall10;
+  const relative = (value, base) => (base == null || base === 0 ? null : round(value / base - 1));
+  const multiRelative = relative(multi, baseMulti);
+  const singleRelative = relative(singleValue, baseSingle);
+  const latencyRatio = baseline.latency.p50 > 0 ? round(result.latency.p50 / baseline.latency.p50) : null;
+  const checks = {
+    multiHopRecall10: { value: multi, baseline: baseMulti, relative: multiRelative, threshold: multiHop, pass: multiRelative != null && multiRelative >= multiHop },
+    singleRecall10: { value: singleValue, baseline: baseSingle, relative: singleRelative, threshold: single, pass: singleRelative != null && singleRelative >= single },
+    negativePass: { value: result.quality.negativePass, threshold: 1, pass: result.quality.negativePass === 1 },
+    latencyP50: { value: result.latency.p50, baseline: baseline.latency.p50, ratio: latencyRatio, threshold: latency, pass: latencyRatio != null && latencyRatio <= latency },
+  };
+  return {
+    applicable: true,
+    passed: Object.values(checks).every((check) => check.pass),
+    baseline: "node-fts",
+    checks,
   };
 }
 
@@ -301,7 +364,7 @@ async function main() {
   const chunks = rows.length;
 
   // 伪向量只在需要混合路配置时安装（默认生产是 FTS-only）
-  const needsSim = args.configs.some((c) => c.includes("sim") || c === "rust-sag2");
+  const needsSim = args.configs.some((c) => c.includes("sim"));
   if (needsSim) installPseudoVectors(db);
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 
@@ -322,61 +385,86 @@ async function main() {
 
   const queryVecOf = (q) => (needsSim ? Array.from(pseudoVector(q.query)) : null);
 
-  let rust = null;
-  let rustStatus = { available: false, reason: "未请求 rust 配置" };
-  if (args.configs.some((c) => c.startsWith("rust"))) {
+  const rusts = {};
+  const calibrationFile = args.calibration ? path.resolve(ROOT, args.calibration) : null;
+  const binary = args.configs.some((c) => c.startsWith("rust"))
+    ? (await import("../electron/knowledge/rust-client.mjs")).resolveSagdBinary()
+    : null;
+
+  async function initRust(name, root, sagConfig) {
     try {
       const client = await import("../electron/knowledge/rust-client.mjs");
       const sag2 = await import("../electron/knowledge/sag2.mjs");
-      const bin = client.resolveSagdBinary();
-      if (!bin) {
-        rustStatus = { available: false, reason: "未找到 sagd 二进制（先跑 node scripts/build-sagd.mjs）" };
-      } else {
-        rust = await sag2.createRustRetriever({
-          root: tmp,
-          sourceDbFile: dbFile,
-          binary: bin,
-          logger: { warn() {}, info() {} },
-          sag: {
-            strategy: "sag2-local",
-            budget: { maxHops: 2, maxCandidatesPerHop: 24, maxDecisions: 32, deadlineMs: 2000, expansionTerms: 8 },
-            tau: args.tau,
-          },
-        });
-        // 冷启动：单独起一个 sidecar，量 spawn → hello 的时间（不含建索引）
-        const coldClient = client.createSagdClient({ binary: bin, db: path.join(tmp, "kb2.db"), logger: { warn() {} } });
-        const coldStart = Date.now();
-        await coldClient.start();
-        const coldStartMs = Date.now() - coldStart;
-        await coldClient.close();
-        const indexInfo = await rust.ensureIndex({ sourceChunks: chunks, sourceVectors: vectors });
-        const health = indexInfo.health;
-        // 常驻内存：读 sidecar 的 RSS（mac/Linux 用 ps，win 跳过）
-        let rssMb = null;
-        const pid = rust.getClient()?.pid;
-        if (pid && process.platform !== "win32") {
-          try {
-            const rss = execFileSync("ps", ["-o", "rss=", "-p", String(pid)]).toString().trim();
-            rssMb = Number((Number(rss) / 1024).toFixed(1));
-          } catch {
-            rssMb = null;
-          }
+      if (!binary) {
+        return { available: false, reason: "未找到 sagd 二进制（先跑 node scripts/build-sagd.mjs）" };
+      }
+      fs.mkdirSync(root, { recursive: true });
+      const retriever = await sag2.createRustRetriever({
+        root,
+        sourceDbFile: dbFile,
+        binary,
+        logger: { warn() {}, info() {} },
+        sag: {
+          strategy: "sag2-local",
+          budget: { maxHops: args.maxHops, maxCandidatesPerHop: 24, maxDecisions: 32, deadlineMs: 2000, expansionTerms: 8 },
+          ...(args.tau == null ? {} : { tau: args.tau }),
+          ...sagConfig,
+        },
+      });
+      const indexInfo = await retriever.ensureIndex({ sourceChunks: chunks, sourceVectors: vectors });
+      let rssMb = null;
+      const pid = retriever.getClient()?.pid;
+      if (pid && process.platform !== "win32") {
+        try {
+          const rss = execFileSync("ps", ["-o", "rss=", "-p", String(pid)]).toString().trim();
+          rssMb = Number((Number(rss) / 1024).toFixed(1));
+        } catch {
+          rssMb = null;
         }
-        rustStatus = {
+      }
+      rusts[name] = {
+        retriever,
+        status: {
           available: true,
-          bin,
-          health,
-          coldStartMs,
+          bin: binary,
+          health: indexInfo.health,
           rssMb,
-          binaryBytes: fileSize(bin),
+          binaryBytes: fileSize(binary),
           indexBytes: indexInfo.report?.bytes ?? indexInfo.health?.stats?.bytes ?? null,
           rebuilt: indexInfo.rebuilt,
           rebuildReport: indexInfo.report || null,
-          ...(await rust.status()),
-        };
-      }
+          calibration: retriever.calibrationPath,
+          ...(await retriever.status()),
+        },
+      };
     } catch (error) {
-      rustStatus = { available: false, reason: `Rust 引擎不可用：${error.message}` };
+      rusts[name] = { retriever: null, status: { available: false, reason: `Rust 引擎不可用：${error.message}` } };
+    }
+  }
+
+  if (args.configs.some((c) => c.startsWith("rust"))) {
+    if (!binary) {
+      rusts.base = rusts.cal = { retriever: null, status: { available: false, reason: "未找到 sagd 二进制（先跑 node scripts/build-sagd.mjs）" } };
+    } else {
+      // 冷启动：单独起一个 sidecar，量 spawn → hello 的时间（不含建索引）
+      try {
+        const client = await import("../electron/knowledge/rust-client.mjs");
+        const coldClient = client.createSagdClient({ binary, db: path.join(tmp, "cold.db"), logger: { warn() {} } });
+        const coldStart = Date.now();
+        await coldClient.start();
+        rusts.coldStartMs = Date.now() - coldStart;
+        await coldClient.close();
+      } catch {
+        rusts.coldStartMs = null;
+      }
+      await initRust("base", path.join(tmp, "rust-base"), { provider: "heuristic-uncalibrated" });
+      await initRust("cal", path.join(tmp, "rust-cal"), {
+        provider: "heuristic",
+        calibration: calibrationFile,
+      });
+      for (const entry of [rusts.base, rusts.cal]) {
+        if (entry?.status) entry.status.coldStartMs = rusts.coldStartMs;
+      }
     }
   }
 
@@ -395,14 +483,20 @@ async function main() {
     },
     "rust-fts": {
       note: "sagd：同一份索引，FTS5 + 相邻合并（单轮，用于和 node-fts 对齐）",
-      run: rust
-        ? async (q) => rust.search(q.query, { limit: args.limit, strategy: "hybrid", queryVec: null, sag: { expansion: false } })
+      run: rusts.base?.retriever
+        ? async (q) => rusts.base.retriever.search(q.query, { limit: args.limit, strategy: "hybrid", queryVec: null, sag: { expansion: false } })
         : null,
     },
     "rust-sag2": {
-      note: "sagd：SAG2 决策循环（heuristic 决策 + 查询扩展 + 多样性 + 预算/trace）",
-      run: rust
-        ? async (q) => rust.search(q.query, { limit: args.limit, strategy: "sag2-local", queryVec: needsSim ? queryVecOf(q) : null })
+      note: "sagd：SAG2 决策循环（手写 heuristic 权重，未校准；消融基线）",
+      run: rusts.base?.retriever
+        ? async (q) => rusts.base.retriever.search(q.query, { limit: args.limit, strategy: "sag2-local", queryVec: needsSim ? queryVecOf(q) : null })
+        : null,
+    },
+    "rust-sag2-cal": {
+      note: "sagd：SAG2 + 2 参数 logistic 校准（calibration/heuristic.json，τ=0.5）",
+      run: rusts.cal?.retriever
+        ? async (q) => rusts.cal.retriever.search(q.query, { limit: args.limit, strategy: "sag2-local", queryVec: needsSim ? queryVecOf(q) : null })
         : null,
     },
   };
@@ -414,15 +508,54 @@ async function main() {
       results.configs[name] = { available: false, note: config?.note ?? "未知配置" };
       continue;
     }
-    const measured = await measure(config, { knowledge, db, queries, reps: args.reps, limit: args.limit, queryVecs: null, rust });
+    const measured = await measure(config, { knowledge, db, queries, reps: args.reps, limit: args.limit, queryVecs: null });
     results.configs[name] = { available: true, note: config.note, ...measured };
+  }
+
+  // τ 敏感性：同一个已校准模型，只改阈值。数字由脚本落盘，报告不手抄。
+  let tauSweep = null;
+  if (args.tauSweep.length && rusts.cal?.retriever) {
+    tauSweep = [];
+    for (const tau of args.tauSweep) {
+      const sweepConfig = {
+        note: `rust-sag2-cal @ τ=${tau}`,
+        run: async (q) =>
+          rusts.cal.retriever.search(q.query, {
+            limit: args.limit,
+            strategy: "sag2-local",
+            tau,
+            queryVec: needsSim ? queryVecOf(q) : null,
+          }),
+      };
+      const measured = await measure(sweepConfig, {
+        knowledge,
+        db,
+        queries,
+        reps: args.reps,
+        limit: args.limit,
+        queryVecs: null,
+      });
+      tauSweep.push({
+        tau,
+        quality: measured.quality,
+        latency: measured.latency,
+        gate: evaluateGate({ available: true, ...measured }, results.configs["node-fts"]),
+      });
+    }
+  }
+
+  // 闸门：以 node-fts 为基线，只有同时满足四条才算「能切」
+  const baseline = results.configs["node-fts"];
+  for (const [name, result] of Object.entries(results.configs)) {
+    if (name === "node-fts" || !result.available) continue;
+    result.gate = evaluateGate(result, baseline);
   }
 
   // 影子对比：同一批查询，Node 默认 vs Rust SAG2
   let shadow = null;
   if (args.shadow) {
     const nodeRes = results.configs["node-fts"];
-    const rustRes = results.configs["rust-sag2"];
+    const rustRes = results.configs["rust-sag2-cal"] || results.configs["rust-sag2"];
     if (nodeRes?.available && rustRes?.available) {
       const overlaps = [];
       const onlyNode = [];
@@ -451,7 +584,7 @@ async function main() {
         mrr10Rust: rustRes.quality.mrr10,
         negativeNode: nodeRes.quality.negativePass,
         negativeRust: rustRes.quality.negativePass,
-        rustIndexBytes: rustStatus.indexBytes,
+        rustIndexBytes: rusts.cal?.status?.indexBytes ?? rusts.base?.status?.indexBytes ?? null,
       };
     }
   }
@@ -467,8 +600,17 @@ async function main() {
       vectorNote: needsSim
         ? "node-hybrid-sim / rust-sag2 的向量是离线 hashed-bigram 伪向量（dim 256），非语义 embedding"
         : "无向量",
-      rust: rustStatus,
-      tau: args.tau,
+      rust: rusts.base?.status ?? { available: false, reason: "未请求 rust 配置" },
+      rustCalibrated: rusts.cal?.status ?? null,
+      calibration: calibrationFile ? path.relative(ROOT, calibrationFile) : null,
+      tau: args.tau ?? rusts.cal?.status?.health?.calibration?.tau ?? 0.5,
+      calibrationArtifact: rusts.cal?.status?.health?.calibration ?? null,
+      tauSweep,
+      gates: Object.fromEntries(
+        Object.entries(results.configs)
+          .filter(([, value]) => value.gate?.applicable)
+          .map(([name, value]) => [name, value.gate]),
+      ),
     },
     configs: results.configs,
     shadow,
@@ -483,25 +625,49 @@ async function main() {
   // ── 控制台摘要（markdown） ──
   console.log(`\n语料 ${corpus.name}：${corpus.files} 篇 / ${corpus.bytes} bytes → ${corpus.chunks} chunks，索引 ${corpus.dbBytes} bytes，建库 ${corpus.buildMs}ms`);
   console.log(`题集：${queries.length} 题${latencyOnly ? "（仅测延迟，不判质量）" : `（${queries.filter((q) => q.type === "negative").length} 负样本）`} · reps=${args.reps} · limit=${args.limit}`);
-  if (!rustStatus.available && rustStatus.reason) console.log(`Rust：${rustStatus.reason}`);
-  console.log("\n| 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 负样本 | p50 | p95 |");
-  console.log("|---|---:|---:|---:|---:|---:|---:|---:|");
+  for (const [name, entry] of Object.entries(rusts)) {
+    if (entry?.status && !entry.status.available && entry.status.reason) console.log(`Rust(${name})：${entry.status.reason}`);
+  }
+  console.log("\n| 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 3 跳 R@10 | 负样本 | p50 | p95 |");
+  console.log("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
   for (const [name, r] of Object.entries(results.configs)) {
     if (!r.available) {
-      console.log(`| ${name} | - | - | - | - | - | - | - |`);
+      console.log(`| ${name} | - | - | - | - | - | - | - | - |`);
       continue;
     }
     console.log(
-      `| ${name} | ${r.quality.recall5} | ${r.quality.recall10} | ${r.quality.mrr10} | ${r.quality.multiRecall10} | ${r.quality.negativePass} | ${r.latency.p50}ms | ${r.latency.p95}ms |`,
+      `| ${name} | ${r.quality.recall5} | ${r.quality.recall10} | ${r.quality.mrr10} | ${r.quality.multiHopRecall10} | ${r.quality.byType?.hop3?.recall10 ?? "-"} | ${r.quality.negativePass} | ${r.latency.p50}ms | ${r.latency.p95}ms |`,
     );
   }
   if (shadow) {
     console.log(`\n影子对比：Jaccard@${args.limit}=${shadow.jaccardAtK} · 仅 Node ${shadow.meanOnlyNode} 条 · 仅 Rust ${shadow.meanOnlyRust} 条`);
     console.log(`延迟 p50：Node ${shadow.latencyNodeP50}ms → Rust ${shadow.latencyRustP50}ms（×${shadow.latencyRatio}）· kb2.db ${shadow.rustIndexBytes} bytes`);
   }
+  const gateLines = Object.entries(report.meta.gates || {});
+  if (gateLines.length) {
+    console.log("\n闸门（多跳 +10% / 单跳 -2% / 负样本 100% / p50 ≤ 2×）：");
+    for (const [name, gate] of gateLines) {
+      const c = gate.checks;
+      console.log(
+        `- ${name}: ${gate.passed ? "通过" : "未通过"} · 多跳 ${(c.multiHopRecall10.relative * 100).toFixed(1)}% · ` +
+          `单跳 ${(c.singleRecall10.relative * 100).toFixed(1)}% · 负样本 ${c.negativePass.value} · p50 ×${c.latencyP50.ratio}`,
+      );
+    }
+  }
+  if (tauSweep) {
+    console.log("\nτ 敏感性（同一校准模型）：");
+    console.log("| τ | R@10 | 多跳 R@10 | 3 跳 R@10 | 负样本 | p50 |");
+    console.log("|---:|---:|---:|---:|---:|---:|");
+    for (const row of tauSweep) {
+      console.log(
+        `| ${row.tau} | ${row.quality.recall10} | ${row.quality.multiHopRecall10} | ${row.quality.byType?.hop3?.recall10 ?? "-"} | ${row.quality.negativePass} | ${row.latency.p50}ms |`,
+      );
+    }
+  }
   if (outFile) console.log(`\n结果已落盘：${path.relative(ROOT, outFile)}`);
   knowledge.close();
-  await rust?.close?.();
+  await rusts.base?.retriever?.close?.();
+  await rusts.cal?.retriever?.close?.();
 }
 
 main().catch((error) => {

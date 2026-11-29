@@ -57,6 +57,8 @@ pub struct RebuildReport {
 pub struct IndexStore {
     pub(crate) conn: Connection,
     pub path: PathBuf,
+    /// 查询期 df / IDF 缓存：同一 term 只 COUNT 一次（900 chunks × 24 term ≈ 首查询多花 1ms）
+    df_cache: std::collections::HashMap<String, u32>,
 }
 
 fn get_meta(conn: &Connection, table: &str, key: &str) -> Result<Option<String>, rusqlite::Error> {
@@ -96,6 +98,7 @@ pub fn open(path: &Path) -> Result<IndexStore, IndexError> {
     Ok(IndexStore {
         conn,
         path: path.to_path_buf(),
+        df_cache: std::collections::HashMap::new(),
     })
 }
 
@@ -216,6 +219,7 @@ pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, Index
         IndexStore {
             conn,
             path: target.to_path_buf(),
+            df_cache: std::collections::HashMap::new(),
         }
     };
 
@@ -389,6 +393,9 @@ impl CandidateSource for IndexStore {
     }
 
     fn doc_freq(&mut self, term: &str) -> Result<u32, String> {
+        if let Some(value) = self.df_cache.get(term) {
+            return Ok(*value);
+        }
         let expr = format!("\"{}\"", term.replace('"', ""));
         let count: i64 = self
             .conn
@@ -398,7 +405,9 @@ impl CandidateSource for IndexStore {
                 |row| row.get(0),
             )
             .map_err(|e| e.to_string())?;
-        Ok(count.max(0) as u32)
+        let value = count.max(0) as u32;
+        self.df_cache.insert(term.to_string(), value);
+        Ok(value)
     }
 
     fn chunk_count(&mut self) -> Result<usize, String> {

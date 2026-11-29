@@ -168,6 +168,26 @@ fn evidence_of(src: &mut dyn CandidateSource, fused: &[FusedHit]) -> Result<Vec<
     Ok(rows)
 }
 
+/// 查询 token 的 IDF：`ln(1 + N / (1 + df))`。IDF 加权覆盖率是 heuristic 与
+/// 校准模型共用的特征口径；没有语料统计时（单测）退回未加权覆盖率。
+fn query_idf_of(
+    src: &mut dyn CandidateSource,
+    tokens: &[String],
+    total_chunks: usize,
+) -> Result<Vec<(String, f64)>, String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for token in tokens {
+        if !seen.insert(token.clone()) {
+            continue;
+        }
+        let df = src.doc_freq(token)? as f64;
+        let idf = (1.0 + total_chunks as f64 / (1.0 + df)).ln();
+        out.push((token.clone(), idf));
+    }
+    Ok(out)
+}
+
 /// 跑一次检索。`hybrid` 只做单轮；`sag2-local` 走决策循环。
 pub fn run(
     src: &mut dyn CandidateSource,
@@ -180,6 +200,13 @@ pub fn run(
     let started = Instant::now();
     let deadline = started + Duration::from_millis(cfg.deadline_ms);
     let q_tokens = query_tokens(query);
+    // IDF 只在 SAG2 循环里需要；单轮 hybrid 不为它多跑 COUNT / df 查询。
+    let (total_chunks, query_idf) = if cfg.strategy == Strategy::Hybrid {
+        (0, Vec::new())
+    } else {
+        let total = src.chunk_count()?;
+        (total, query_idf_of(src, &q_tokens, total)?)
+    };
     let mut trace = SagTrace {
         trace_id: next_trace_id(),
         strategy: cfg.strategy.as_str().to_string(),
@@ -285,6 +312,7 @@ pub fn run(
                 .map(|e| truncate_chars(&e.text, 300))
                 .collect(),
             candidates,
+            query_idf: query_idf.clone(),
         };
 
         let decisions = match decider.score(&request) {
@@ -332,7 +360,6 @@ pub fn run(
             break;
         }
 
-        let total_chunks = src.chunk_count()?;
         let expansion = select_terms(
             &evidence,
             &q_tokens,
