@@ -9,6 +9,17 @@ const oneLine = (value, max = 2000) => String(value ?? "").replace(/\s+/g, " ").
 export function formatContext(ctx, detail = "standard") {
   if (!ctx || typeof ctx !== "object") return "";
   const compact = detail === "compact";
+  if (ctx.kind === "plugin-element") {
+    const lines = [];
+    const source = ctx.source?.file ? ` source="${attr(ctx.source.file)}"` : "";
+    lines.push(`<plugin-context plugin="${attr(ctx.pluginId || "")}" view="${attr(ctx.viewId || "")}" label="${attr(ctx.label || "")}"${source}>`);
+    if (ctx.text) lines.push(`元素：${oneLine(ctx.text, 300)}`);
+    if (ctx.label) lines.push(`标签：${oneLine(ctx.label, 120)}`);
+    if (!compact && ctx.box) lines.push(`位置尺寸：x=${Math.round(ctx.box.x)} y=${Math.round(ctx.box.y)} w=${Math.round(ctx.box.width)} h=${Math.round(ctx.box.height)}`);
+    if (!compact && ctx.payload) lines.push(`数据：${oneLine(JSON.stringify(ctx.payload), 1200)}`);
+    lines.push("</plugin-context>");
+    return lines.join("\n");
+  }
   const lines = [];
   const source = ctx.source?.file
     ? ` source="${attr(ctx.source.file)}${ctx.source.line ? `:${ctx.source.line}` : ""}"`

@@ -39,6 +39,16 @@ for (const entry of fs.readdirSync(pluginsRoot, { withFileTypes: true })) {
   checkSyntax(main);
   const commands = manifest.contributes?.commands || [];
   check(commands.every((c) => c.id && c.title), `${entry.name}: commands have id/title`);
+  const views = manifest.contributes?.views || [];
+  check(views.every((v) => v.id && v.title), `${entry.name}: views have id/title`);
+  const locations = new Set(["main", "sidebar", "settings.section", "workbench.panel", "workbench.page"]);
+  check(views.every((v) => !v.location || locations.has(v.location)), `${entry.name}: view location is known`);
+  for (const view of views) {
+    if (view.location !== "workbench.panel" && view.location !== "workbench.page") continue;
+    const rel = String(view.entry || "").split("?")[0].replace(/^\/+/, "");
+    const asset = path.resolve(dir, rel);
+    check(Boolean(rel) && asset.startsWith(dir + path.sep) && fs.existsSync(asset), `${entry.name}: ${view.id} entry exists and stays inside plugin`);
+  }
 }
 
 check(checked > 0, "at least one plugin discovered");

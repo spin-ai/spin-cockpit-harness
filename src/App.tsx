@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ElementContext, State } from "./types";
+import type { ElementContext, PluginView, State } from "./types";
 import { Rail } from "./components/Rail";
 import { TaskPane } from "./components/TaskPane";
 import { TaskChat } from "./components/TaskChat";
 import { TerminalPanel } from "./components/TerminalPanel";
+import { PluginWorkbench } from "./components/PluginWorkbench";
+import { PluginPage } from "./components/PluginPanel";
 import { FilePanel } from "./components/FilePanel";
 import { GitView } from "./components/GitView";
 import { ProjectHome } from "./components/ProjectHome";
@@ -57,6 +59,11 @@ export default function App() {
 
   /** 预览里拾取的元素上下文：随下一次派活发出去 */
   const [pendingContext, setPendingContext] = useState<ElementContext | null>(null);
+  /** 工作台右侧打开的插件面板；page 视图单独整页打开 */
+  const [pluginPanels, setPluginPanels] = useState<PluginView[]>([]);
+  const [activePluginPanel, setActivePluginPanel] = useState("");
+  const [pluginPage, setPluginPage] = useState<PluginView | null>(null);
+  const pluginPanelOpen = pluginPanels.length > 0;
   /** 对话面聚焦哪一次运行（点运行记录 / 从终端「在对话里继续」进来时设它） */
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
   const [todoW, setTodoW] = useStoredSize("cmh.layout.todoW.v2", 360, 240, 560);
@@ -115,6 +122,28 @@ export default function App() {
     setMaximized((current) => (current === id ? null : current));
     setCollapsed((current) => ({ ...current, [id]: !current[id] }));
   }, []);
+  const openPluginView = useCallback((view: PluginView) => {
+    if (!view.entry) return;
+    if (view.location === "workbench.page") {
+      setPluginPage(view);
+      return;
+    }
+    if (view.location !== "workbench.panel") return;
+    const key = `${view.pluginId}:${view.id}`;
+    setPluginPanels((current) => current.some((item) => `${item.pluginId}:${item.id}` === key) ? current : [...current, view]);
+    setActivePluginPanel(key);
+    setView("terminal");
+    if (collapsed.terminal) togglePane("terminal");
+  }, [collapsed.terminal, togglePane]);
+
+  const closePluginPanel = useCallback((key: string) => {
+    const next = pluginPanels.filter((item) => `${item.pluginId}:${item.id}` !== key);
+    setPluginPanels(next);
+    if (activePluginPanel === key) {
+      const first = next[0];
+      setActivePluginPanel(first ? `${first.pluginId}:${first.id}` : "");
+    }
+  }, [pluginPanels, activePluginPanel]);
   useEffect(() => {
     if (!maximized) return;
     const onKey = (event: KeyboardEvent) => {
@@ -521,6 +550,13 @@ export default function App() {
       { id: "open-guide", label: "使用说明 / Super Agent 怎么用", group: "导航", run: () => setView("guide") },
       ...(notesEnabled ? [{ id: "open-notes", label: "打开知识库", group: "插件", run: () => setView("notes") }] : []),
       ...(zhulongAvailable ? [{ id: "open-zhulong", label: "打开视觉解析", group: "插件", run: () => setView("zhulong") }] : []),
+      ...((state.pluginViews || []).filter((v) => /deckcraft/.test(v.id) || /deckcraft/.test(v.pluginId)).map((v) => ({
+        id: `plugin-open-${v.pluginId}-${v.id}`,
+        label: `打开 ${v.title}`,
+        hint: v.location === "workbench.page" ? "整页" : "工作台右侧",
+        group: "插件",
+        run: () => openPluginView(v),
+      }))),
       ...((state.pluginCommands ?? []).map((c) => ({
         id: `plugin-${c.pluginId}-${c.id}`,
         label: c.title,
@@ -557,7 +593,7 @@ export default function App() {
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state?.projects, state?.todos, state?.threads, state?.activeProjectId, newThread, dispatchInWorkspace, openTodoFromPalette, openThreadFromPalette, addProject, switchProject, openRequirements, act]);
+  }, [state?.projects, state?.todos, state?.threads, state?.pluginViews, state?.activeProjectId, newThread, dispatchInWorkspace, openTodoFromPalette, openThreadFromPalette, addProject, switchProject, openRequirements, act, openPluginView]);
 
   useEffect(() => {
     // 自定义菜单去掉了 Select All 角色（否则 ⌘A 会被应用菜单吞掉，终端无法选择缓冲区）。
@@ -671,8 +707,32 @@ export default function App() {
   // 左栏只剩任务列表：Chat 已合进终端窗格，作为它的第一个标签（⌘J 直达）
   const sep1 = !collapsed.todo && !collapsed.terminal ? "6px" : "0px";
   const sep3 = !collapsed.terminal && !collapsed.files ? "6px" : "0px";
-  // 网格只有：TODO · 终端（主面）· 文件；Chat 是终端窗格里的第一个标签
-  const gridCols = `64px ${todoCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
+  // 网格只有：TODO · 终端（主面）· 文件；插件面板打开时收起文件栏，Chat 常驻在面板左侧
+  const gridCols = pluginPanelOpen
+    ? `64px ${todoCol} ${sep1} ${terminalCol}`
+    : `64px ${todoCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
+
+  const chatPane = (
+    <TaskChat
+      state={scoped!}
+      globalState={state}
+      thread={thread}
+      threads={scoped!.threads}
+      now={now}
+      act={act}
+      onSelect={selectTodo}
+      onOpenGlobal={(id) => void openTodoFromPalette(id)}
+      onNewThread={() => void newThread()}
+      onOpenThread={openSession}
+      context={pendingContext}
+      onClearContext={() => setPendingContext(null)}
+      enterToSend={state.settings?.enterToSend ?? true}
+      confirmStop={state.settings?.confirmStop ?? false}
+      embedded
+      focusRun={focusRun}
+      onClearFocusRun={() => setFocusRunId(null)}
+    />
+  );
 
   return (
     <LangProvider lang={state.settings?.uiLanguage === "en" ? "en" : "zh"}>
@@ -713,26 +773,43 @@ export default function App() {
             {sep1 === "6px" ? <Splitter onDelta={resizeTodo} /> : <div className="splitter-off" />}
             <div className={`terminal-slot is-stacked${maximized === "terminal" ? " pane-max-target" : ""}`}>
               <div className="terminal-slot-main" style={{ display: collapsed.terminal ? "none" : "flex" }}>
-                <TerminalPanel state={state} todo={selected} act={act} onOpenThread={openSession} threadId={threadId} onFocusThread={(id) => setThreadId(id)} onPickedContext={setPendingContext} previewRoot={workdir} previewHost={previewHost} onCollapse={() => togglePane("terminal")} terminalFontSize={state.settings?.terminalFontSize} terminalScrollback={state.settings?.terminalScrollback} previewHomeUrl={state.settings?.previewHomeUrl} maximized={maximized === "terminal"} onToggleMaximize={() => toggleMaximize("terminal")} chat={<TaskChat state={scoped} globalState={state} thread={thread} threads={scoped.threads} now={now} act={act} onSelect={selectTodo} onOpenGlobal={(id) => void openTodoFromPalette(id)} onNewThread={() => void newThread()} onOpenThread={openSession} context={pendingContext} onClearContext={() => setPendingContext(null)} enterToSend={state.settings?.enterToSend ?? true} confirmStop={state.settings?.confirmStop ?? false} embedded focusRun={focusRun} onClearFocusRun={() => setFocusRunId(null)} />} onOpenRunFocus={(runId) => { setFocusRunId(runId); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} onContinueInChat={(taskId) => { const runs = state.runs.filter((r) => r.todoId === taskId); const last = runs.length ? runs[runs.length - 1] : null; setFocusRunId(last?.id ?? null); const th = state.threads.find((t) => t.todoId === taskId); if (th) setThreadId(th.id); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} />
+                <TerminalPanel state={state} todo={selected} act={act} onOpenThread={openSession} threadId={threadId} onFocusThread={(id) => setThreadId(id)} onPickedContext={setPendingContext} previewRoot={workdir} previewHost={previewHost} onCollapse={() => togglePane("terminal")} terminalFontSize={state.settings?.terminalFontSize} terminalScrollback={state.settings?.terminalScrollback} previewHomeUrl={state.settings?.previewHomeUrl} maximized={maximized === "terminal"} onToggleMaximize={() => toggleMaximize("terminal")} chat={pluginPanelOpen ? undefined : chatPane} onOpenRunFocus={(runId) => { setFocusRunId(runId); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} onContinueInChat={(taskId) => { const runs = state.runs.filter((r) => r.todoId === taskId); const last = runs.length ? runs[runs.length - 1] : null; setFocusRunId(last?.id ?? null); const th = state.threads.find((t) => t.todoId === taskId); if (th) setThreadId(th.id); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} />
               </div>
+              {pluginPanelOpen && (
+                <div className="plugin-workbench-overlay">
+                  <PluginWorkbench
+                    chat={chatPane}
+                    panels={pluginPanels}
+                    activeKey={activePluginPanel}
+                    onActivate={setActivePluginPanel}
+                    onClose={closePluginPanel}
+                    onOpenMarket={() => setView("plugins")}
+                    onContext={setPendingContext}
+                  />
+                </div>
+              )}
               {collapsed.terminal && (
                 <CollapsedPane label="工作" title="工作台" icon={<TerminalIcon size={16} />} onExpand={() => togglePane("terminal")} />
               )}
             </div>
-            {sep3 === "6px" ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
-            {collapsed.files ? (
-              <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
-            ) : (
-              <FilePanel
-                state={scoped}
-                root={workdir}
-                now={now}
-                notify={notify}
-                onSelectThread={openSession}
-                onCollapse={() => togglePane("files")}
-                maximized={maximized === "files"}
-                onToggleMaximize={() => toggleMaximize("files")}
-              />
+            {!pluginPanelOpen && (
+              <>
+                {sep3 === "6px" ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
+                {collapsed.files ? (
+                  <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+                ) : (
+                  <FilePanel
+                    state={scoped}
+                    root={workdir}
+                    now={now}
+                    notify={notify}
+                    onSelectThread={openSession}
+                    onCollapse={() => togglePane("files")}
+                    maximized={maximized === "files"}
+                    onToggleMaximize={() => toggleMaximize("files")}
+                  />
+                )}
+              </>
             )}
           </>
           </div>
@@ -787,7 +864,7 @@ export default function App() {
         {view === "persona" && <div className="wide"><Persona act={act} /></div>}
         {view === "bots" && <div className="wide"><Bots state={state} act={act} notify={notify} now={now} onOpenBot={(id) => { setActiveBotId(id); setView("bot"); }} /></div>}
         {view === "bot" && <div className="wide bot-workspace"><BotConsole act={act} notify={notify} state={state} initialBotId={activeBotId} onBackToBots={() => setView("bots")} onOpenThread={(id) => void openThreadFromPalette(id)} onOpenTodo={(id) => void openTodoFromPalette(id)} /></div>}
-        {view === "plugins" && <div className="wide"><PluginMarket state={state} onOpenView={(target) => setView(target)} onOpenSettings={() => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins" } }))} /></div>}
+        {view === "plugins" && <div className="wide"><PluginMarket state={state} onOpenView={(target) => setView(target)} onOpenPanel={openPluginView} onInstallCommunity={(entry) => entry.source === "file" || !entry.url ? act("pluginInstall") : act("pluginInstallUrl", { url: entry.url, sha256: entry.sha256 })} onInstallFile={() => act("pluginInstall")} onTogglePlugin={(id, enabled) => act(enabled ? "pluginEnable" : "pluginDisable", { id })} onOpenSettings={() => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins" } }))} /></div>}
         {view === "zhulong" && <div className="wide"><Zhulong state={state} act={act} notify={notify} onBack={() => setView("plugins")} onOpenSettings={() => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins" } }))} /></div>}
       </div>
 
@@ -821,6 +898,7 @@ export default function App() {
           )}
         </div>
       )}
+      {pluginPage && <PluginPage view={pluginPage} onContext={setPendingContext} onBack={() => setPluginPage(null)} />}
       {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
     </div>
     </LangProvider>

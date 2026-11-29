@@ -1,0 +1,72 @@
+import { useRef, useState, type ReactNode } from "react";
+import type { ElementContext, PluginView } from "../types";
+import { PluginPanel } from "./PluginPanel";
+import { ChevronRightIcon, PlusIcon, XIcon } from "./Icons";
+
+const keyOf = (view: PluginView) => `${view.pluginId}:${view.id}`;
+
+/** P1：Chat 常驻左栏 + 插件 panel 右栏；可拖宽、多 tab、关闭/崩溃互不影响。 */
+export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, onOpenMarket, onContext }: {
+  chat: ReactNode;
+  panels: PluginView[];
+  activeKey: string;
+  onActivate: (key: string) => void;
+  onClose: (key: string) => void;
+  onOpenMarket: () => void;
+  onContext: (ctx: ElementContext) => void;
+}) {
+  const [chatW, setChatW] = useState(420);
+  const dragRef = useRef<{ startX: number; startW: number } | null>(null);
+  const active = panels.find((view) => keyOf(view) === activeKey) || panels[0];
+
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    dragRef.current = { startX: event.clientX, startW: chatW };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    setChatW(Math.max(320, Math.min(560, drag.startW + (event.clientX - drag.startX))));
+  };
+  const stop = () => { dragRef.current = null; };
+
+  return (
+    <div className="plugin-workbench">
+      <div className="plugin-workbench-chat" style={{ width: chatW }}>{chat}</div>
+      <div
+        className="plugin-workbench-split"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整对话宽度"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={stop}
+        onPointerCancel={stop}
+      />
+      <div className="plugin-workbench-panel">
+        <div className="plugin-workbench-tabs" role="tablist" aria-label="插件面板">
+          {panels.map((view) => {
+            const key = keyOf(view);
+            return (
+              <div key={key} className={`plugin-workbench-tab${key === activeKey ? " on" : ""}`}>
+                <button className="plugin-workbench-tab-btn" role="tab" aria-selected={key === activeKey} onClick={() => onActivate(key)} title={`${view.title} · ${view.pluginId}`}>
+                  <span className="dot green" />
+                  <span className="ellipsis">{view.title}</span>
+                </button>
+                <button className="icon-btn plugin-workbench-tab-x" onClick={() => onClose(key)} title={`关闭 ${view.title}`} aria-label={`关闭 ${view.title}`}>
+                  <XIcon size={11} />
+                </button>
+              </div>
+            );
+          })}
+          <button className="icon-btn" onClick={onOpenMarket} title="从插件市场打开" aria-label="从插件市场打开"><PlusIcon size={14} /></button>
+          <span className="spacer" />
+          <span className="plugin-workbench-hint"><ChevronRightIcon size={11} />左侧 Chat · 右侧插件</span>
+        </div>
+        <div className="plugin-workbench-body">
+          {active ? <PluginPanel view={active} onContext={onContext} /> : <div className="plugin-frame-empty">没有打开的面板。</div>}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -54,7 +54,10 @@
     "preview:memory": "node scripts/preview-memory.mjs",
     "probe:ark-tools": "node scripts/probe-ark-tools.mjs",
     "probe:bot": "node scripts/probe-bot-answers.mjs",
-    "i18n:report": "node scripts/i18n-report.mjs"
+    "i18n:report": "node scripts/i18n-report.mjs",
+    "plugin:pack": "node scripts/pack-plugin.mjs",
+    "plugin:deckcraft": "node scripts/build-deckcraft-plugin.mjs",
+    "plugin:deckcraft-cli": "node scripts/build-deckcraft-cli-plugin.mjs"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.77.0",
@@ -162,6 +165,14 @@
       {
         "from": "plugins/zhulong",
         "to": "plugins/zhulong"
+      },
+      {
+        "from": "plugins/catalog.json",
+        "to": "plugins/catalog.json"
+      },
+      {
+        "from": "plugins/pptx",
+        "to": "plugins/pptx"
       }
     ],
     "asar": true,
@@ -172,7 +183,8 @@
       "electron/plugins/runtime.mjs",
       "electron/wiki-mcp-bridge.mjs",
       "electron/agent-cli.mjs",
-      "electron/harness-mcp-bridge.mjs"
+      "electron/harness-mcp-bridge.mjs",
+      "electron/deck-mcp-bridge.mjs"
     ],
     "mac": {
       "target": [

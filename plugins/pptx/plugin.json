@@ -53,8 +53,14 @@
         "description": "极速 = 跳过确认、门禁不阻断；精细 = 先确认大纲、逐页门禁",
         "default": "precise",
         "options": [
-          { "value": "precise", "label": "精细（默认）" },
-          { "value": "quick", "label": "极速" }
+          {
+            "value": "precise",
+            "label": "精细（默认）"
+          },
+          {
+            "value": "quick",
+            "label": "极速"
+          }
         ]
       },
       {
@@ -64,9 +70,18 @@
         "description": "自动 = 配了模型就用模型设计 SVG，失败回落本地版式；本地版式不联网、结果稳定",
         "default": "auto",
         "options": [
-          { "value": "auto", "label": "自动" },
-          { "value": "model", "label": "只用模型" },
-          { "value": "template", "label": "只用本地版式" }
+          {
+            "value": "auto",
+            "label": "自动"
+          },
+          {
+            "value": "model",
+            "label": "只用模型"
+          },
+          {
+            "value": "template",
+            "label": "只用本地版式"
+          }
         ]
       },
       {
@@ -103,10 +118,22 @@
         "description": "纸白 / 石墨 / 陶土 / 墨蓝",
         "default": "paper",
         "options": [
-          { "value": "paper", "label": "纸白" },
-          { "value": "graphite", "label": "石墨" },
-          { "value": "clay", "label": "陶土" },
-          { "value": "ink", "label": "墨蓝" }
+          {
+            "value": "paper",
+            "label": "纸白"
+          },
+          {
+            "value": "graphite",
+            "label": "石墨"
+          },
+          {
+            "value": "clay",
+            "label": "陶土"
+          },
+          {
+            "value": "ink",
+            "label": "墨蓝"
+          }
         ]
       },
       {
@@ -131,5 +158,7 @@
         "placeholder": "克制的瑞士网格，少量强调色"
       }
     ]
-  }
+  },
+  "slug": "cockpit-pptx",
+  "description": "从主题并发生成原生 .pptx；文字、形状可在 PowerPoint 直接编辑。"
 }

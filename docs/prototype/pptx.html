@@ -1,0 +1,1559 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>演示文稿 · 原型</title>
+<!--
+  演示文稿插件（ai.cockpit.pptx）的界面原型
+  ──────────────────────────────────────────────────────────────────────────
+  只回答一件事：**从一句主题到一份原生 .pptx，界面上要经过哪几步、每一步看得见什么。**
+
+  三个面（沿用资料 / 记忆 / 人物 / 视觉解析的结构）：
+    左 232  生成记录（固定顺序，选中不重排、不展开、不滚动）
+    中      主面：新建 → 大纲确认 → 页级并发 → 结果（同一个面板换内容，不跳页）
+    右 264  本次设置 / 报告 / 门禁 / 产物；点某一页时换成这页的详情
+
+  关键取舍：
+    1. 参数不弹窗：主题 / 素材 / 页数 / 模式都在主面的行内表单里，一个 primary（生成大纲）。
+    2. 大纲确认不跳页：主面就地变成「逐页可改」的列表；改标题、展开改要点、拖排序、加/删页。
+    3. 并发是可见的：每页一张 16:9 缩略卡，状态（排队 / 生成 SVG / 翻译 / 完成）、引擎、
+       单页耗时、门禁角标都在卡上；失败页就地「重试」，不重跑整份。
+    4. 门禁不吓人：warning 是灰色小字；只有精细模式的 error 会把该页标失败，极速模式降级为 warning。
+    5. 结果只有一份：deck.pptx 是唯一交付物；报告 / 大纲 / SVG 快照是附件，收进 ⋯ 和右栏。
+    6. 数字不进标题 / tab：页数、耗时、对象数只在结果条、报告和行尾出现。
+
+  可点：
+    · 左栏换记录（不重排）· 新建 · 模式切换 · 页数步进 · 配色
+    · 生成大纲 → 大纲编辑器（改标题 / 展开改要点 / 删除 / 加页 / 拖动排序）→ 确认并生成
+    · 生成过程（模拟并发）· 取消 · 继续 · 失败页重试 · 点页看右栏详情 · 门禁点击定位
+    · 结果条：打开 / 在 Finder 显示 / ⋯（报告 / 大纲 / SVG 快照）
+  定格：
+    ?theme=light|dark       界面亮暗
+    ?state=empty|compose|outline|running|done|failed
+    ?run=1|2|3|4            直接打开某条记录
+    ?mode=quick|precise     新建时的默认模式
+    ?deck=paper|graphite|clay|ink  新建时的配色
+    ?model=off              没有配置模型（本地版式 + 提示）
+  单文件、双击打开、无构建、无依赖；数据全在内存，刷新即还原。不是实现。
+-->
+<style>
+:root{
+  --font-sans:"Geist Variable","Geist",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+  --mono:"Geist Mono Variable","Geist Mono","SF Mono",SFMono-Regular,ui-monospace,Menlo,Consolas,monospace;
+  --radius:10px;--radius-sm:6px;--radius-lg:14px;
+  --shadow-1:0 1px 2px rgba(10,10,10,.045);
+  --shadow-float:0 18px 46px rgba(0,0,0,.22),0 2px 8px rgba(0,0,0,.10);
+  --icon-size:20px;--icon-gap:2px;
+  --gutter:24px;
+}
+:root[data-theme="light"]{
+  --page-canvas:#fafafa;--surface:#ffffff;--surface-hover:#f5f5f5;--surface-selected:#ededed;
+  --border:#e5e5e5;--border-strong:#d4d4d4;--input:#e5e5e5;
+  --fg:#0a0a0a;--fg-2:#404040;--muted:#525252;--faint:#6f6f6f;
+  --brand:#171717;--brand-fg:#ffffff;--brand-soft:#f2f2f2;--brand-line:#dedede;
+  --green:#3f9a68;--green-soft:#edf8f2;--green-line:#d5eedf;
+  --amber:#a97a2f;--amber-soft:#fdf8ee;--amber-line:#f2e3c4;
+  --red:#cf5f5d;--red-soft:#fdf2f2;--red-line:#f4d7d7;
+  --blue:#416ee6;
+}
+:root[data-theme="dark"]{
+  --page-canvas:#0a0a0a;--surface:#171717;--surface-hover:#262626;--surface-selected:#2e2e2e;
+  --border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.14);--input:rgba(255,255,255,.16);
+  --fg:#f0f0f0;--fg-2:#d4d4d4;--muted:#a3a3a3;--faint:#8a8a8a;
+  --brand:#e5e5e5;--brand-fg:#0a0a0a;--brand-soft:#262626;--brand-line:#3a3a3a;
+  --green:#5fb884;--green-soft:rgba(95,184,132,.12);--green-line:rgba(95,184,132,.28);
+  --amber:#c9a25c;--amber-soft:rgba(201,162,92,.12);--amber-line:rgba(201,162,92,.26);
+  --red:#d97a78;--red-soft:rgba(217,122,120,.12);--red-line:rgba(217,122,120,.26);
+  --blue:#7aaaff;
+  --shadow-1:0 1px 2px rgba(0,0,0,.22);
+  --shadow-float:0 18px 46px rgba(0,0,0,.52),0 2px 8px rgba(0,0,0,.28);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--page-canvas);color:var(--fg);font:13px/1.55 var(--font-sans);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+svg{display:block}
+::selection{background:color-mix(in srgb,var(--fg) 14%,transparent);color:inherit}
+[data-theme="light"] .moon,[data-theme="dark"] .sun{display:none}
+
+/* ── 外壳：rail 56 + 标准页（1280 / padding 24/24/32 / 左对齐） ── */
+.app{display:grid;grid-template-columns:56px minmax(0,1fr);height:100vh}
+.rail{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0;border-right:1px solid var(--border);background:var(--sidebar);overflow:auto}
+.rail-btn{width:48px;height:44px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);font-size:9px;line-height:1}
+.rail-btn:hover{background:var(--surface-hover);color:var(--fg)}
+.rail-btn.on{background:var(--surface-selected);color:var(--fg)}
+.rail-btn svg{width:18px;height:18px}
+.rail-sep{width:24px;height:1px;background:var(--border);margin:6px 0}
+.rail-bottom{margin-top:auto;display:flex;flex-direction:column;gap:2px}
+.wide{overflow:auto;padding:24px var(--gutter) 32px;background:var(--page-canvas)}
+.page{max-width:1280px;display:flex;flex-direction:column;gap:16px}
+
+/* ── 页头 ── */
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:0 2px 2px}
+.page-head h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.02em;line-height:1.25}
+.page-sub{margin-top:3px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.page-sub .sep{color:var(--border-strong)}
+.head-actions{display:flex;align-items:center;gap:6px;flex:none}
+
+/* ── 控件 ── */
+.btn{height:26px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{background:var(--surface-hover)}
+.btn:disabled{opacity:.55;cursor:default}
+.btn.primary{background:var(--fg);border-color:var(--fg);color:var(--surface)}
+.btn.primary:hover{opacity:.9}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}
+.btn.ghost:hover{background:var(--surface-hover);color:var(--fg)}
+.btn svg{width:13px;height:13px}
+.btn.tiny{height:26px;padding:0 8px;font-size:12px}
+.icon-btn{width:var(--icon-size);height:var(--icon-size);display:inline-flex;align-items:center;justify-content:center;border-radius:var(--radius-sm);color:var(--muted);border:0;background:transparent;flex:none}
+.icon-btn:hover{background:var(--surface-hover);color:var(--fg)}
+.icon-btn svg{width:15px;height:15px}
+.icon-row{display:flex;align-items:center;gap:var(--icon-gap);margin-left:auto;flex:none}
+.chip{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:11px;color:var(--muted);white-space:nowrap;background:var(--surface)}
+.chip.amber{border-color:var(--amber-line);background:var(--amber-soft);color:var(--amber)}
+.chip.green{border-color:var(--green-line);background:var(--green-soft);color:var(--green)}
+.chip.red{border-color:var(--red-line);background:var(--red-soft);color:var(--red)}
+.chip.mono{font-family:var(--mono)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-hover);padding:2px}
+.seg button{height:22px;padding:0 8px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);font-size:12px}
+.seg button.on{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
+.mono{font-family:var(--mono)}
+.faint{color:var(--faint)}
+.muted{color:var(--muted)}
+.link{border:0;background:none;padding:0;font-size:12px;color:var(--fg-2);text-decoration:underline;text-decoration-color:var(--border-strong);text-underline-offset:2px;cursor:pointer}
+.link:hover{color:var(--fg)}
+:where(button,input,textarea,select):focus-visible{outline:1px solid var(--border-strong);outline-offset:0}
+.input{height:28px;padding:0 8px;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:13px;min-width:0}
+.input.sel{padding-right:22px}
+textarea.input{height:auto;padding:7px 8px;line-height:1.55;resize:vertical;min-height:64px}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field>label{font-size:12px;color:var(--muted);font-weight:500;display:flex;align-items:center;gap:6px}
+.field .hint{font-size:11px;color:var(--faint);line-height:1.5}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--input);border-radius:var(--radius-sm);height:28px;background:var(--surface)}
+.stepper button{width:24px;height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.stepper button:hover{color:var(--fg);background:var(--surface-hover)}
+.stepper button svg{width:12px;height:12px}
+.stepper .val{min-width:34px;text-align:center;font:12px/1 var(--mono);color:var(--fg)}
+
+/* ── 三列 ── */
+.pptx-grid{display:grid;grid-template-columns:232px minmax(0,1fr) 264px;gap:24px;align-items:start}
+.pptx-grid.single{grid-template-columns:minmax(0,1fr)}
+.side{display:flex;flex-direction:column;gap:8px;min-width:0}
+.sec-head{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--faint);min-height:20px}
+.sec-head .spacer{flex:1}
+.sec-head .n{font-weight:400;font-size:11px;color:var(--faint);font-family:var(--mono)}
+.run-list{display:flex;flex-direction:column;gap:1px;min-width:0}
+.run{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:7px 8px;border-radius:var(--radius-sm);border:0;background:transparent;min-width:0}
+.run:hover{background:var(--surface-hover)}
+.run.on{background:var(--surface-selected)}
+.run b{font-size:13px;font-weight:500;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.run .meta{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--faint);min-width:0}
+.run .meta .st{display:inline-flex;align-items:center;gap:4px;flex:none}
+.dot{width:5px;height:5px;border-radius:50%;background:var(--faint);flex:none}
+.dot.done{background:var(--green)}
+.dot.live{background:var(--blue);animation:pulse 1.4s ease-in-out infinite}
+.dot.amber{background:var(--amber)}
+.dot.red{background:var(--red)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.side-foot{padding-top:12px;border-top:1px solid var(--border);font-size:11px;line-height:1.6;color:var(--faint)}
+.side-foot code{font-family:var(--mono);font-size:11px;color:var(--muted)}
+
+/* ── 主面（唯一的面） ── */
+.main{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-1);overflow:hidden}
+.main-head{display:flex;align-items:center;gap:8px;padding:10px 16px;min-height:44px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.main-head .title{font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.main-head .sub{font-size:11.5px;color:var(--faint);font-family:var(--mono);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.main-head .acts{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
+.main-body{padding:16px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.main-foot{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border);font-size:11.5px;color:var(--faint);flex-wrap:wrap}
+.main-foot .acts{margin-left:auto;display:flex;gap:6px;align-items:center}
+.notice{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-hover);font-size:12px;color:var(--muted);line-height:1.5}
+.notice svg{width:13px;height:13px;flex:none;margin-top:2px;color:var(--faint)}
+.notice b{font-weight:600;color:var(--fg-2)}
+.notice .acts{margin-left:auto;display:flex;gap:6px;align-items:center;flex:none}
+.notice.amber{border-color:var(--amber-line);background:var(--amber-soft);color:var(--amber)}
+.notice.amber svg{color:var(--amber)}
+.notice.red{border-color:var(--red-line);background:var(--red-soft);color:var(--red)}
+.notice.red svg{color:var(--red)}
+.prog{height:3px;border-radius:2px;background:var(--surface-selected);overflow:hidden}
+.prog i{display:block;height:100%;background:var(--fg);border-radius:2px;transition:width .2s ease}
+
+/* ── 新建：行内表单 ── */
+.compose{display:flex;flex-direction:column;gap:16px}
+.compose .grow{display:flex;flex-direction:column;gap:6px}
+.mode-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--faint);line-height:1.5}
+.mode-line .desc{color:var(--muted)}
+.suggest{display:flex;gap:6px;flex-wrap:wrap}
+.suggest button{height:22px;padding:0 8px;border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent;font-size:11.5px;color:var(--muted)}
+.suggest button:hover{background:var(--surface-hover);color:var(--fg)}
+
+/* ── 大纲 ── */
+.outline{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden}
+.oline{display:grid;grid-template-columns:14px 20px 62px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 10px;border-top:1px solid var(--border);background:var(--surface);min-width:0}
+.oline:first-child{border-top:0}
+.oline:hover{background:var(--surface-hover)}
+.oline.drag{opacity:.45}
+.oline.grow-body{border-top:0;background:var(--surface-hover);padding-top:0}
+.oline .handle{color:var(--faint);cursor:grab;display:flex;align-items:center}
+.oline .handle svg{width:11px;height:11px}
+.oline .idx{font:11px/1 var(--mono);color:var(--faint)}
+.oline .layout{font-size:10.5px;color:var(--muted);border:1px solid var(--border);border-radius:var(--radius-sm);height:19px;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;background:var(--surface)}
+.oline .t{width:100%;border:0;background:transparent;font-size:13px;padding:3px 4px;border-radius:var(--radius-sm);min-width:0}
+.oline .t:hover{background:var(--surface)}
+.oline .t:focus{outline:1px solid var(--border-strong);background:var(--surface)}
+.expand{padding:2px 10px 10px 60px;display:grid;gap:8px;border-top:1px solid var(--border);background:var(--surface-hover)}
+.expand label{display:grid;gap:4px;font-size:11px;color:var(--faint)}
+.expand textarea,.expand input{width:100%;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);font-size:12px;padding:6px 8px;line-height:1.55;resize:vertical;min-height:0}
+.expand textarea{min-height:52px}
+.add-page{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;padding:4px 2px;font-size:12px;color:var(--muted)}
+.add-page:hover{color:var(--fg)}
+.add-page svg{width:12px;height:12px}
+
+/* ── 生成 / 结果：页卡 ── */
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tile{display:flex;flex-direction:column;gap:6px;padding:5px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);text-align:left;min-width:0;position:relative}
+.tile:hover{border-color:var(--border-strong)}
+.tile.sel{border-color:var(--border-strong);box-shadow:var(--shadow-1)}
+.tile[data-state="queued"] .thumb{opacity:.55}
+.tile[data-state="queued"]{background:transparent}
+.tile[data-state="failed"]{border-color:var(--red-line)}
+.tile[data-state="generating"] .thumb,.tile[data-state="translating"] .thumb{opacity:.9}
+.tile[data-state="generating"] .thumb::after,.tile[data-state="translating"] .thumb::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,color-mix(in srgb,var(--surface) 55%,transparent) 50%,transparent 80%);animation:shimmer 1.2s linear infinite}
+@keyframes shimmer{from{transform:translateX(-60%)}to{transform:translateX(60%)}}
+.thumb{position:relative;aspect-ratio:16/9;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;background:var(--bg,#fff);flex:none}
+.tile-meta{display:flex;align-items:center;gap:6px;min-width:0;padding:0 1px}
+.tile-meta .idx{font:10.5px/1 var(--mono);color:var(--faint);flex:none}
+.tile-meta .name{font-size:11.5px;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tile-meta .st{margin-left:auto;font-size:10.5px;color:var(--faint);flex:none}
+.tile[data-state="done"] .st{color:var(--green)}
+.tile[data-state="failed"] .st{color:var(--red)}
+.tile[data-state="generating"] .st,.tile[data-state="translating"] .st{color:var(--blue)}
+.tile-foot{display:flex;align-items:center;gap:6px;padding:0 1px;min-height:18px}
+.tile-foot .mono{font-size:10.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile-foot .right{margin-left:auto;display:flex;align-items:center;gap:4px;flex:none}
+.badge{display:inline-flex;align-items:center;gap:3px;height:16px;padding:0 5px;border-radius:var(--radius-sm);font-size:10px;border:1px solid transparent}
+.badge.warn{color:var(--amber);border-color:var(--amber-line);background:var(--amber-soft)}
+.badge.err{color:var(--red);border-color:var(--red-line);background:var(--red-soft)}
+.badge.ok{color:var(--green);border-color:var(--green-line);background:var(--green-soft)}
+.badge svg{width:9px;height:9px}
+.mini-retry{height:18px;padding:0 6px;font-size:10.5px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg-2);display:inline-flex;align-items:center;gap:4px}
+.mini-retry:hover{background:var(--surface-hover)}
+.mini-retry svg{width:10px;height:10px}
+.tile-preview-hint{position:absolute;right:6px;top:6px;display:inline-flex;align-items:center;gap:3px;height:16px;padding:0 5px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--fg) 70%,transparent);color:var(--page-canvas);font-size:9.5px;opacity:0;transition:opacity .12s}
+.tile:hover .tile-preview-hint{opacity:1}
+
+/* 结果条 */
+.result{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-hover)}
+.result .file{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--fg-2)}
+.result .file svg{width:14px;height:14px;color:var(--muted);flex:none}
+.result .file .path{font-family:var(--mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.result .facts{display:flex;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--faint)}
+.result .facts span{display:inline-flex;gap:4px;align-items:center}
+.result .facts b{font-weight:500;color:var(--fg-2);font-family:var(--mono);font-size:11px}
+.result .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+
+/* 右栏 */
+.aside{display:flex;flex-direction:column;gap:16px;min-width:0}
+.aside .sec{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.aside .sec:first-child{border-top:0;padding-top:0}
+.aside .sec-head{color:var(--muted)}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px;font-size:12px;margin:0}
+.kv dt{color:var(--muted);white-space:nowrap}
+.kv dd{margin:0;text-align:right;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kv dd.mono{font-size:11.5px}
+.kv dd .faint{color:var(--faint)}
+.rep{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rep .cell{border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 8px;min-width:0}
+.rep .cell b{display:block;font:600 13px/1.2 var(--mono);color:var(--fg)}
+.rep .cell span{font-size:10.5px;color:var(--faint)}
+.gates{display:flex;flex-direction:column;gap:1px;margin:0 -6px}
+.gate{display:grid;grid-template-columns:6px 42px minmax(0,1fr);gap:6px;align-items:start;text-align:left;padding:5px 6px;border-radius:var(--radius-sm);border:0;background:transparent}
+.gate:hover{background:var(--surface-hover)}
+.gate i{width:5px;height:5px;border-radius:50%;background:var(--amber);margin-top:5px}
+.gate.err i{background:var(--red)}
+.gate .p{font:10.5px/1.5 var(--mono);color:var(--faint)}
+.gate .msg{font-size:11px;line-height:1.45;color:var(--muted);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.gate .msg b{display:block;font:500 10.5px/1.4 var(--mono);color:var(--faint)}
+.files{display:flex;flex-direction:column;gap:4px;font-size:11.5px}
+.files .f{display:flex;align-items:center;gap:6px;color:var(--fg-2);min-width:0}
+.files .f svg{width:12px;height:12px;color:var(--faint);flex:none}
+.files .f .sz{margin-left:auto;font:10.5px/1 var(--mono);color:var(--faint);flex:none}
+.files .f .nm{font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.block{padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-hover);font-size:11.5px;line-height:1.6;color:var(--muted)}
+.block b{display:block;font-size:11px;color:var(--fg-2);margin-bottom:2px;font-weight:600}
+.steps{display:flex;flex-direction:column;gap:8px}
+.steps>div{display:flex;flex-direction:column;gap:2px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.steps>div:last-child{border-bottom:0;padding-bottom:0}
+.steps b{font-size:11.5px;font-weight:600;color:var(--fg-2)}
+.steps span{font-size:11.5px;line-height:1.55;color:var(--muted)}
+
+/* 空态 */
+.main.empty{padding:56px 24px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px}
+.empty-mark{width:34px;height:34px;border:1px solid var(--border);border-radius:var(--radius);display:flex;align-items:center;justify-content:center;color:var(--faint)}
+.empty-mark svg{width:16px;height:16px}
+.main.empty b{font-size:13px;font-weight:600;margin-top:8px}
+.main.empty p{margin:0;font-size:12px;color:var(--muted);max-width:360px;line-height:1.6}
+.main.empty .btn{margin-top:12px}
+
+/* 原型说明 */
+.proto{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--faint);padding:0 2px}
+.proto code{font-family:var(--mono);font-size:10.5px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(8px);padding:7px 12px;border-radius:var(--radius-sm);background:var(--fg);color:var(--page-canvas);font-size:12px;opacity:0;pointer-events:none;transition:opacity .16s,transform .16s;z-index:700;max-width:min(560px,80vw)}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+.menu-wrap{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 6px);min-width:190px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-float);padding:4px;z-index:400;display:flex;flex-direction:column}
+.menu[hidden]{display:none}
+.menu .note{padding:5px 8px;font-size:10.5px;color:var(--faint)}
+.menu button{text-align:left;padding:6px 8px;border-radius:var(--radius-sm);font-size:12px;color:var(--fg-2);display:flex;align-items:center;gap:8px}
+.menu button:hover{background:var(--surface-hover);color:var(--fg)}
+.menu button svg{width:13px;height:13px;color:var(--faint)}
+.menu .sep{height:1px;background:var(--border);margin:4px 2px}
+
+/* ── 缩略图（插画，不是 UI surface） ── */
+.sd{position:absolute;inset:0;color:var(--fg);overflow:hidden}
+.sd *{position:absolute}
+.sd .h1{left:9%;top:38%;font-size:12px;font-weight:700;line-height:1.25;max-width:64%;letter-spacing:-.01em}
+.sd .kicker{left:9%;top:24%;font-size:4.5px;letter-spacing:.14em;color:var(--acc)}
+.sd .rule{left:9%;top:64%;width:14%;height:2px;background:var(--acc)}
+.sd .sub{left:9%;top:69%;font-size:5px;color:var(--mut)}
+.sd .orb{right:-8%;top:-14%;width:40%;aspect-ratio:1;border-radius:50%;background:color-mix(in srgb,var(--acc) 11%,transparent);border:1px solid color-mix(in srgb,var(--acc) 20%,transparent)}
+.sd .page{right:8%;bottom:7%;font-size:4.5px;color:var(--mut)}
+.sd .bar{height:3px;border-radius:2px;background:color-mix(in srgb,var(--fg) 16%,transparent)}
+.sd .bar.acc{background:var(--acc)}
+.sd .num{font:700 7px/1 var(--mono);color:var(--acc)}
+.sd .h1.sm{font-size:10px;top:14%;max-width:82%}
+.sd .vline{width:2px;background:var(--acc)}
+.sd .quote{left:18%;top:40%;font-size:9px;font-weight:600;line-height:1.35;max-width:66%;letter-spacing:-.01em}
+.sd .tag{font-size:4.5px;color:var(--mut)}
+.sd .cell{background:color-mix(in srgb,var(--fg) 5%,transparent);border:1px solid color-mix(in srgb,var(--fg) 12%,transparent);border-radius:2px}
+.sd .cell b{position:absolute;left:8px;top:7px;font:700 9px/1 var(--mono);color:var(--fg)}
+.sd .cell span{position:absolute;left:8px;bottom:6px;font-size:4.5px;color:var(--mut)}
+.sd .track{height:1px;background:color-mix(in srgb,var(--fg) 20%,transparent)}
+.sd .node{width:5px;height:5px;border-radius:50%;background:var(--acc);border:2px solid var(--bg)}
+.sd .blk{background:color-mix(in srgb,var(--fg) 5%,transparent);border:1px solid color-mix(in srgb,var(--fg) 12%,transparent);border-radius:2px}
+
+@media (max-width:1220px){
+  .pptx-grid{grid-template-columns:232px minmax(0,1fr)}
+  .pptx-aside{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+  .pptx-aside .sec{border-top:0;padding-top:0}
+}
+@media (max-width:1000px){
+  .wide{padding:16px 16px 24px}
+  .pptx-grid{grid-template-columns:minmax(0,1fr)}
+  .pptx-side{order:2}
+  .pptx-main{order:1}
+  .pptx-aside{grid-column:1;grid-template-columns:repeat(2,minmax(0,1fr));order:3}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="主导航">
+    <button class="rail-btn" data-toast="原型里只做了「演示文稿」这一页">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 10h8M8 14h5"/></svg>机器人
+    </button>
+    <button class="rail-btn" data-toast="工作台：任务 · 终端 · 文件">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>工作台
+    </button>
+    <button class="rail-btn" data-toast="项目">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>项目
+    </button>
+    <button class="rail-btn" data-toast="场景">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="12" rx="1.6"/><path d="M8 21h8M12 17v4"/></svg>场景
+    </button>
+    <div class="rail-sep"></div>
+    <button class="rail-btn" data-toast="记忆">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 4h9l3 3v13H6z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>记忆
+    </button>
+    <button class="rail-btn" data-toast="知识库">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 4h10l3 3v13H5z"/><path d="M8 8h7M8 12h7"/></svg>知识库
+    </button>
+    <button class="rail-btn" data-toast="人物">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>人物
+    </button>
+    <button class="rail-btn on" aria-current="page" title="插件市场（当前视图：演示文稿）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><rect x="8" y="8" width="8" height="8" rx="2"/></svg>插件
+    </button>
+    <div class="rail-bottom">
+      <button class="rail-btn" id="themeBtn" data-act="theme" title="切亮暗（?theme=light|dark）" aria-label="切换亮暗">
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>
+        亮暗
+      </button>
+      <button class="rail-btn" data-toast="说明">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>说明
+      </button>
+    </div>
+  </nav>
+
+  <div class="wide">
+    <div class="page">
+      <header class="page-head">
+        <div>
+          <h1>演示文稿</h1>
+          <div class="page-sub" id="pageSub"></div>
+        </div>
+        <div class="head-actions" id="headActions"></div>
+      </header>
+
+      <div class="pptx-grid" id="grid">
+        <aside class="side pptx-side" aria-label="生成记录">
+          <div class="sec-head">生成记录<span class="spacer"></span></div>
+          <div class="run-list" id="runList"></div>
+          <div class="side-foot">
+            输出到项目目录 <code>pptx/&lt;时间&gt;-&lt;标题&gt;/</code>；最近 12 次保留在内存，重启后从磁盘读回。
+          </div>
+        </aside>
+
+        <main class="main pptx-main" id="main"></main>
+
+        <aside class="aside pptx-aside" id="aside" aria-label="本次设置与报告"></aside>
+      </div>
+
+      <p class="proto">
+        原型：不接后端，生成过程与门禁为模拟 · 亮暗 / 状态定格见文件头注释
+        <code>?state=empty|compose|outline|running|done|failed</code>
+      </p>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+
+/* ── 工具 ─────────────────────────────────────────────── */
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = (() => { let n = 0; return (p = 'id') => `${p}${++n}`; })();
+
+const I = {
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 12h14"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  grip: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v5h4"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14l11-7z"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>',
+  alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 4 3 20h18z"/><path d="M12 10v4M12 17h.01"/></svg>',
+  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>',
+  external: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>',
+  slide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="12" rx="1.6"/><path d="M8 21h8M12 17v4"/></svg>'
+};
+
+/* ── 主题与数据 ─────────────────────────────────────────── */
+const THEMES = {
+  paper: { label: '纸白', bg: '#F7F7F5', fg: '#14161A', muted: '#5B6472', accent: '#2F6FED', accent2: '#12A594', panel: '#FFFFFF' },
+  graphite: { label: '石墨', bg: '#14161A', fg: '#F5F6F8', muted: '#9AA3B2', accent: '#6E9BFF', accent2: '#3ED0BE', panel: '#1E222A' },
+  clay: { label: '陶土', bg: '#FBF7F2', fg: '#241E1A', muted: '#6B5D52', accent: '#C26B3F', accent2: '#2F6F6A', panel: '#FFFFFF' },
+  ink: { label: '墨蓝', bg: '#0E1A24', fg: '#EDF3F7', muted: '#93A6B4', accent: '#4FB3D9', accent2: '#F0B36B', panel: '#16242F' }
+};
+const LAYOUT_LABEL = {
+  cover: '封面', agenda: '目录', section: '章节', bullets: '要点', 'two-column': '两栏',
+  quote: '引言', metrics: '指标', timeline: '时间轴', closing: '收尾'
+};
+const MODE_LABEL = { precise: '精细', quick: '极速' };
+const PAGE_KIT = [
+  { layout: 'cover', title: '{title}', subtitle: '2026 Q4 · 产品与交付', bullets: [], notes: '开场 30 秒：为什么现在做这份复盘。' },
+  { layout: 'agenda', title: '今天讲什么', bullets: ['结果回看', '关键判断', '下季度目标', '落地路径', '需要你决定'], notes: '' },
+  { layout: 'bullets', title: '结果回看', bullets: ['12 个版本上线，0 次回滚', '交付周期从 14 天压到 6 天', '两个关键客户续约'], notes: '数据来自 10 月交付周报。' },
+  { layout: 'metrics', title: '三个数字', bullets: ['12|版本上线', '6 天|交付周期', '98%|一次通过'], notes: '' },
+  { layout: 'bullets', title: '关键判断', bullets: ['真正卡住的是评审串行', '并发不是把任务丢出去', '交付质量取决于第一页'], notes: '这一页只讲一个结论：把评审拆小。' },
+  { layout: 'two-column', title: '下季度架构', bullets: ['入口层：任务与对话', '编排层：计划与并发', '执行层：Agent 与工具', '沉淀层：知识与记忆'], notes: '' },
+  { layout: 'timeline', title: '落地路径', bullets: ['10 月：骨架与翻译器', '11 月：并发与门禁', '12 月：模板与交付'], notes: '' },
+  { layout: 'bullets', title: '风险与对策', bullets: ['模型不稳定：单页重试', '版式跑偏：固定栅格', '维护成本：翻译器优先'], notes: '' },
+  { layout: 'metrics', title: '指标与验收', bullets: ['2 分钟|12 页出稿', '100%|原生对象', '1 次|失败页重试'], notes: '验收口径：PowerPoint 里点开任意文字可改。' },
+  { layout: 'quote', title: '速度不是砍质量，是把任务拆到能并发的粒度', bullets: ['设计原则 01'], notes: '' },
+  { layout: 'bullets', title: '需要你决定', bullets: ['先做模板还是先做风格', '并发数定 5 还是 6', '谁来验收第一版'], notes: '' },
+  { layout: 'closing', title: '下一步', bullets: ['选一个真实场景跑 12 页', '用报告做优化依据'], notes: '约下一次评审：11 月 5 日。' }
+];
+const OBJECTS = { cover: 10, agenda: 20, bullets: 22, section: 9, 'two-column': 28, quote: 12, metrics: 26, timeline: 24, closing: 14 };
+const TEXTS = { cover: 4, agenda: 7, bullets: 6, section: 3, 'two-column': 6, quote: 3, metrics: 8, timeline: 6, closing: 4 };
+
+function pagesFromKit(title, count, state = 'queued') {
+  const list = [];
+  const kit = count >= PAGE_KIT.length
+    ? PAGE_KIT
+    : [...PAGE_KIT.slice(0, Math.max(1, count - 1)), PAGE_KIT[PAGE_KIT.length - 1]];
+  for (let i = 0; i < count; i += 1) {
+    const page = JSON.parse(JSON.stringify(kit[i] || PAGE_KIT[PAGE_KIT.length - 1]));
+    page.id = `p${i + 1}`;
+    page.title = page.title.replace('{title}', title || '未命名演示');
+    page.state = state;
+    page.engine = 'model';
+    page.ms = 0;
+    page.issues = [];
+    page.objects = OBJECTS[page.layout] || 20;
+    page.texts = TEXTS[page.layout] || 5;
+    list.push(page);
+  }
+  return list;
+}
+
+function makeRun(seed) {
+  const pages = seed.pages || pagesFromKit(seed.title, seed.count || 12, seed.pageState || 'queued');
+  const run = {
+    id: seed.id || uid('run-'),
+    title: seed.title,
+    mode: seed.mode || 'precise',
+    theme: seed.theme || 'paper',
+    engine: seed.engine || 'model',
+    model: seed.model !== undefined ? seed.model : 'doubao-seed-2.1-turbo',
+    concurrency: seed.concurrency || 5,
+    pages,
+    phase: seed.phase || 'done',
+    durationMs: seed.durationMs || 0,
+    peak: seed.peak || 0,
+    createdAt: seed.createdAt || '今天 14:20',
+    dir: seed.dir || '',
+    startedAt: 0,
+    failures: seed.failures || []
+  };
+  if (seed.finish) finishRun(run, { silent: true });
+  return run;
+}
+
+function finishRun(run, { silent = false } = {}) {
+  const done = run.pages.filter((p) => p.state === 'done');
+  run.totals = {
+    slides: done.length,
+    objects: done.reduce((sum, p) => sum + (p.objects || 0), 0),
+    texts: done.reduce((sum, p) => sum + (p.texts || 0), 0),
+    notes: done.filter((p) => String(p.notes || '').trim()).length,
+    warnings: done.reduce((sum, p) => sum + (p.issues || []).filter((i) => i.level === 'warn').length, 0),
+    errors: done.reduce((sum, p) => sum + (p.issues || []).filter((i) => i.level === 'error').length, 0)
+  };
+  const failed = run.pages.filter((p) => p.state === 'failed');
+  run.failed = failed.map((p) => p.id);
+  run.phase = failed.length ? 'done_with_errors' : 'done';
+  if (!run.durationMs) run.durationMs = Math.max(1000, done.length * 2200);
+  run.peak = run.peak || run.concurrency;
+  run.dir = run.dir || outputDir(run);
+  if (!silent) render();
+}
+
+function outputDir(run) {
+  const stamp = '20261128-142001';
+  const slug = String(run.title || 'deck').replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 24) || 'deck';
+  return `pptx/${stamp}-${slug}`;
+}
+
+function seedRuns() {
+  const configured = PARAMS.get('model') !== 'off';
+
+  const r1Pages = pagesFromKit('季度复盘与下季度规划', 12, 'done');
+  r1Pages.forEach((p, i) => {
+    p.ms = [1810, 2440, 2120, 2680, 1960, 3120, 2280, 2040, 2860, 1740, 2380, 1520][i] || 2200;
+    if (i === 2 || i === 8) p.issues = [{ level: 'warn', code: 'SAFE_AREA', message: '2 个对象贴边（装饰图形，不阻断）' }];
+  });
+  const r1 = makeRun({
+    id: 'r1', title: '季度复盘与下季度规划', mode: 'quick', theme: 'paper', engine: 'model',
+    pages: r1Pages, phase: 'done', durationMs: 46000, peak: 5, createdAt: '今天 14:20',
+    dir: 'pptx/20261128-142001-季度复盘与下季度规划', finish: true
+  });
+
+  const r2Pages = pagesFromKit('多 Agent 工作台 · 产品介绍', 12, 'done');
+  r2Pages.forEach((p, i) => { p.ms = 1900 + ((i * 431) % 1600); });
+  r2Pages[3].state = 'failed';
+  r2Pages[3].issues = [{ level: 'error', code: 'GEOMETRY_BOUNDS', message: '3 个对象超出画布（首个：x=1500, y=-210）' }];
+  r2Pages[8].state = 'failed';
+  r2Pages[8].issues = [{ level: 'error', code: 'NO_TEXT', message: '这一页没有可编辑文字' }];
+  r2Pages[5].issues = [{ level: 'warn', code: 'TEXT_THIN', message: '只有 3 个文本块，内容可能过少' }];
+  const r2 = makeRun({
+    id: 'r2', title: '多 Agent 工作台 · 产品介绍', mode: 'precise', theme: 'ink', engine: 'model',
+    pages: r2Pages, phase: 'done_with_errors', durationMs: 52000, peak: 5, createdAt: '今天 11:05',
+    dir: 'pptx/20261128-110532-多-Agent-工作台-产品介绍', finish: true
+  });
+
+  const r3Pages = pagesFromKit('客户成功案例集', 12, 'queued');
+  r3Pages.slice(0, 7).forEach((p, i) => { p.state = 'done'; p.engine = 'model'; p.ms = 2100 + i * 160; });
+  r3Pages[7].state = 'generating';
+  r3Pages[8].state = 'translating';
+  const r3 = makeRun({
+    id: 'r3', title: '客户成功案例集', mode: 'precise', theme: 'clay', engine: 'model',
+    pages: r3Pages, phase: 'running', durationMs: 38000, peak: 5, createdAt: '今天 10:32',
+    dir: 'pptx/20261128-103201-客户成功案例集'
+  });
+
+  const r4 = makeRun({
+    id: 'r4', title: '2027 年度规划', mode: 'precise', theme: 'graphite', engine: 'template', model: '',
+    pages: pagesFromKit('2027 年度规划', 9, 'queued'), phase: 'awaiting_outline',
+    durationMs: 0, peak: 0, createdAt: '昨天 18:40', dir: ''
+  });
+
+  const runs = [r1, r2, r3, r4];
+  if (!configured) runs.forEach((run) => { run.model = ''; });
+  return runs;
+}
+
+/* ── 状态 ─────────────────────────────────────────────── */
+const PARAMS = new URLSearchParams(location.search);
+const LIGHT = PARAMS.get('theme') === 'dark' ? 'dark' : 'light';
+document.documentElement.dataset.theme = LIGHT;
+
+let runs = seedRuns();
+let activeId = 'r1';
+let composing = false;
+let composingDraft = {
+  material: '',
+  mode: PARAMS.get('mode') === 'quick' ? 'quick' : 'precise',
+  theme: THEMES[PARAMS.get('deck')] ? PARAMS.get('deck') : 'paper',
+  count: 12,
+  title: ''
+};
+let planning = false;
+let selectedPage = '';
+let expanded = new Set();
+let simTimer = 0;
+let menuOpen = '';
+
+/* ── 缩略图（插画，只用翻译器覆盖的元素） ── */
+function thumb(page, themeKey) {
+  const t = THEMES[themeKey] || THEMES.paper;
+  const title = esc(page.title || '');
+  const bullets = page.bullets || [];
+  const style = `--bg:${t.bg};--fg:${t.fg};--mut:${t.muted};--acc:${t.accent};--acc2:${t.accent2};--panel:${t.panel}`;
+  const bar = (top, left, width, extra = '') => `<div class="bar" style="top:${top}%;left:${left}%;width:${width}%${extra}"></div>`;
+  let body = '';
+
+  if (page.layout === 'cover') {
+    body = `<div class="kicker">PRESENTATION</div><div class="h1">${title}</div><div class="rule"></div>
+      <div class="sub">${esc(page.subtitle || '2026 Q4 · 产品与交付')}</div><div class="orb"></div>`;
+  } else if (page.layout === 'agenda') {
+    body = `<div class="h1 sm">${title}</div>` + [0, 1, 2, 3, 4].slice(0, Math.max(3, bullets.length)).map((i) =>
+      `<div class="num" style="left:9%;top:${38 + i * 11}%">0${i + 1}</div>${bar(40 + i * 11, 22, 36 + (i % 3) * 9)}`).join('');
+  } else if (page.layout === 'section') {
+    body = `<div class="h1" style="top:44%;left:12%;font-size:14px">${title}</div><div class="rule" style="top:60%;left:12%;width:9%"></div>`;
+  } else if (page.layout === 'quote') {
+    body = `<div class="vline" style="left:9%;top:26%;height:52%"></div><div class="quote" style="left:15%;top:34%">“${title}”</div>
+      <div class="tag" style="left:15%;bottom:16%">${esc((bullets[0] || '设计原则'))}</div>`;
+  } else if (page.layout === 'metrics') {
+    const cells = bullets.slice(0, 3);
+    body = `<div class="h1 sm">${title}</div>` + cells.map((cell, i) => {
+      const [num, label] = String(cell).split('|');
+      return `<div class="cell" style="left:${8 + i * 29}%;top:44%;width:26%;height:36%"><b>${esc(num || '—')}</b><span>${esc(label || '')}</span></div>`;
+    }).join('');
+  } else if (page.layout === 'timeline') {
+    body = `<div class="h1 sm">${title}</div><div class="track" style="left:8%;top:58%;width:84%"></div>`
+      + [0, 1, 2, 3].slice(0, Math.max(3, bullets.length)).map((i) =>
+        `<div class="node" style="left:${9 + i * 24}%;top:${56.4}%"></div>${bar(66, 6 + i * 24, 14)}`).join('');
+  } else if (page.layout === 'two-column') {
+    body = `<div class="h1 sm">${title}</div>`
+      + [0, 1, 2, 3].map((i) => bar(42 + i * 9, 8, 34)).join('')
+      + [0, 1, 2].map((i) => `<div class="blk" style="left:56%;top:${36 + i * 18}%;width:34%;height:14%"></div>`).join('');
+  } else if (page.layout === 'closing') {
+    body = `<div class="h1" style="top:40%;left:10%">${title}</div><div class="rule" style="top:58%;left:10%;width:12%"></div>`
+      + bar(68, 10, 28) + `<div class="page">END</div>`;
+  } else {
+    body = `<div class="h1 sm">${title}</div>` + [0, 1, 2, 3].map((i) =>
+      `<div class="bar acc" style="top:${43 + i * 12}%;left:8%;width:2%;height:5px"></div>${bar(44.5 + i * 12, 13, 48 + (i % 2) * 12)}`).join('');
+  }
+  return `<div class="thumb" style="${style}"><div class="sd">${body}</div></div>`;
+}
+
+/* ── 派生 ─────────────────────────────────────────────── */
+function activeRun() { return runs.find((run) => run.id === activeId) || null; }
+function activePages() { const run = activeRun(); return run ? run.pages : []; }
+function settled(page) { return ['done', 'failed', 'canceled'].includes(page.state); }
+function progress(run) {
+  const total = run.pages.length || 1;
+  const done = run.pages.filter((p) => settled(p)).length;
+  return { total: run.pages.length, done, pct: Math.round((done / total) * 100) };
+}
+function runTotals(run) {
+  const done = run.pages.filter((p) => p.state === 'done');
+  return {
+    slides: done.length,
+    objects: done.reduce((sum, p) => sum + (p.objects || 0), 0),
+    texts: done.reduce((sum, p) => sum + (p.texts || 0), 0),
+    notes: done.filter((p) => String(p.notes || '').trim()).length,
+    ms: done.reduce((sum, p) => sum + (p.ms || 0), 0)
+  };
+}
+function statusOf(run) {
+  if (run.phase === 'awaiting_outline') return { label: '待确认大纲', dot: 'amber', cls: '' };
+  if (run.phase === 'running') return { label: '生成中', dot: 'live', cls: '' };
+  if (run.phase === 'done_with_errors') return { label: '有失败页', dot: 'red', cls: '' };
+  if (run.phase === 'canceled') return { label: '已取消', dot: '', cls: '' };
+  return { label: '已完成', dot: 'done', cls: '' };
+}
+function seconds(ms) { return ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10000 ? 0 : 1)}s` : `${ms}ms`; }
+function pageLabel(id) { return id.replace(/^p/, '').padStart(2, '0'); }function modelConfigured() { return PARAMS.get('model') !== 'off'; }
+
+/* ── 渲染：页头 / 左栏 ─────────────────────────────────── */
+function renderHeader() {
+  const run = activeRun();
+  const sub = $('#pageSub');
+  if (composing) {
+    sub.innerHTML = `<span>插件视图</span><span class="sep">·</span><span>主题 / Markdown → 大纲 → 页级并发出原生 .pptx</span>`;
+  } else if (run) {
+    const model = modelConfigured() && run.engine !== 'template'
+      ? `<span class="mono">${esc(run.model || 'doubao-seed-2.1-turbo')}</span>`
+      : `<span>本地版式</span>`;
+    sub.innerHTML = [
+      `<span>${MODE_LABEL[run.mode]}</span>`,
+      `<span class="sep">·</span><span>${THEMES[run.theme].label}</span>`,
+      `<span class="sep">·</span><span>并发 ${run.concurrency}</span>`,
+      `<span class="sep">·</span>${model}`,
+      run.dir ? `<span class="sep">·</span><span class="mono">${esc(run.dir)}</span>` : ''
+    ].join('');
+  } else {
+    sub.innerHTML = `<span>提示一次，逐页并发出原生 .pptx；文字和形状都能在 PowerPoint 里直接改</span>`;
+  }
+
+  const actions = $('#headActions');
+  const menu = `
+    <div class="menu-wrap">
+      <button class="icon-btn" data-act="menu" title="更多" aria-label="更多" aria-expanded="${menuOpen === 'head'}">${I.more}</button>
+      <div class="menu" ${menuOpen === 'head' ? '' : 'hidden'}>
+        <div class="note">插件</div>
+        <button data-act="shortcut">${I.info}快捷键与口径</button>
+        <button data-act="cleanup">${I.x}清理已完成的记录</button>
+      </div>
+    </div>`;
+  const back = `<button class="btn ghost" data-act="back" title="回到插件市场" aria-label="回到插件市场">${I.back}</button>`;
+  actions.innerHTML = back + (run && !composing
+    ? `<button class="btn" data-act="new">${I.plus}新建演示文稿</button>`
+    : '') + menu;
+}
+
+function renderRuns() {
+  const list = $('#runList');
+  if (!runs.length) {
+    list.innerHTML = `<p class="faint" style="font-size:11.5px;margin:0;line-height:1.6">还没有记录。新建一次后会出现在这里，顺序固定（选中不会重排）。</p>`;
+    return;
+  }
+  list.innerHTML = runs.map((run) => {
+    const st = statusOf(run);
+    const facts = run.phase === 'awaiting_outline'
+      ? `${run.pages.length} 页 · 待确认`
+      : `${run.pages.length} 页 · ${seconds(run.durationMs || 0)}`;
+    return `<button class="run ${run.id === activeId && !composing ? 'on' : ''}" data-act="run" data-run="${run.id}" title="${esc(run.title)}">
+      <b>${esc(run.title)}</b>
+      <span class="meta"><span class="st"><i class="dot ${st.dot}"></i>${st.label}</span><span class="sep">·</span>${facts}</span>
+    </button>`;
+  }).join('');
+}
+
+/* ── 渲染：主面 ───────────────────────────────────────── */
+function renderMain() {
+  const main = $('#main');
+  const empty = !runs.length && !composing;
+  $('#grid').classList.toggle('single', empty);
+  $('#grid').querySelector('.pptx-side').hidden = empty;
+  $('#aside').hidden = empty;
+  if (empty) {
+    main.className = 'main pptx-main empty';
+    main.innerHTML = `
+      <div class="empty-mark">${I.slide}</div>
+      <b>还没有生成过演示文稿</b>
+      <p>给一个主题或一份 Markdown，先看大纲，再逐页并发出原生 .pptx。文字、形状、图表都能在 PowerPoint 里直接改。</p>
+      <button class="btn primary" data-act="new">${I.plus}新建演示文稿</button>`;
+    return;
+  }
+  main.className = 'main pptx-main';
+  if (composing) { main.innerHTML = mainCompose(); return; }
+  const run = activeRun();
+  if (!run) { main.innerHTML = ''; return; }
+  if (run.phase === 'awaiting_outline') { main.innerHTML = mainOutline(run); return; }
+  main.innerHTML = mainRun(run);
+}
+
+function mainCompose() {
+  const theme = THEMES[composingDraft.theme];
+  return `
+    <div class="main-head">
+      <span class="title">新建演示文稿</span>
+      <span class="sub">${modelConfigured() ? '模型设计版式 · 本地兜底' : '本地版式'}</span>
+      <div class="acts">
+        <button class="btn primary" data-act="plan" ${planning ? 'disabled' : ''}>
+          ${planning ? '正在出大纲…' : composingDraft.mode === 'quick' ? '极速出稿' : '生成大纲'}
+        </button>
+      </div>
+    </div>
+    <div class="main-body">
+      <div class="compose">
+        <div class="grow">
+          <div class="field">
+            <label for="material">素材 <span class="faint" style="font-weight:400">主题 / Markdown / 链接，任选一种</span></label>
+            <textarea class="input" id="material" rows="3" placeholder="例如：季度复盘与下季度规划 · 面向管理层，12 页&#10;或粘贴 Markdown / 网页链接，先抓正文再拆页">${esc(composingDraft.material)}</textarea>
+            <div class="suggest">
+              <button data-act="suggest" data-text="季度复盘与下季度规划，面向管理层，突出结果与下季度判断">季度复盘</button>
+              <button data-act="suggest" data-text="多 Agent 工作台产品介绍：为什么要并发、原生导出、如何验收">产品介绍</button>
+              <button data-act="suggest" data-text="客户成功案例集：三个客户、同一套落地路径、可复用清单">案例集</button>
+            </div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field" style="width:96px">
+            <label>页数</label>
+            <div class="stepper">
+              <button data-act="count" data-delta="-1" title="减少一页" aria-label="减少一页">${I.minus}</button>
+              <span class="val">${composingDraft.count}</span>
+              <button data-act="count" data-delta="1" title="增加一页" aria-label="增加一页">${I.plus}</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>模式</label>
+            <div class="seg" role="group" aria-label="生成模式">
+              <button class="${composingDraft.mode === 'precise' ? 'on' : ''}" data-act="mode" data-mode="precise" aria-pressed="${composingDraft.mode === 'precise'}">精细</button>
+              <button class="${composingDraft.mode === 'quick' ? 'on' : ''}" data-act="mode" data-mode="quick" aria-pressed="${composingDraft.mode === 'quick'}">极速</button>
+            </div>
+          </div>
+          <div class="field" style="width:104px">
+            <label for="deckTheme">配色</label>
+            <select class="input sel" id="deckTheme" data-act="theme-opt" aria-label="配色">
+              ${Object.entries(THEMES).map(([key, t]) => `<option value="${key}" ${key === composingDraft.theme ? 'selected' : ''}>${t.label}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="mode-line">
+          <span class="desc">${composingDraft.mode === 'precise'
+            ? '精细：先给你看大纲，可以改标题 / 加删页 / 调顺序；门禁 error 阻断该页。'
+            : '极速：跳过大纲确认直接并发生成；门禁问题只记 warning，不阻断交付。'}</span>
+        </div>
+        ${modelConfigured() ? '' : `<div class="notice">${I.info}<span><b>还没有配置模型：</b>先用本地版式出稳定稿（不联网、结果一致）；配置模型后同一套翻译器会改用逐页 SVG 设计。</span><button class="btn tiny" data-act="settings">去设置 → 插件</button></div>`}
+        <div class="notice">${I.info}<span>交付物只有一份原生 <b>.pptx</b>；每页另外留一张 SVG 视觉稿用于对照，不参与交付。输出落在项目 <span class="mono">pptx/&lt;时间&gt;-&lt;标题&gt;/</span>。</span></div>
+      </div>
+    </div>
+    <div class="main-foot">
+      <span>${composingDraft.count} 页 · ${theme.label} · 并发 5</span>
+      <span class="acts">
+        <button class="btn ghost" data-act="cancel-compose">取消</button>
+      </span>
+    </div>`;
+}
+
+function mainOutline(run) {
+  const total = run.pages.length;
+  const rows = run.pages.map((page, index) => {
+    const open = expanded.has(page.id);
+    const body = open ? `<div class="expand">
+        <label>要点（每行一条，最多 6 条）
+          <textarea data-bullets="${page.id}" rows="3" placeholder="这一页只讲一个结论">${esc((page.bullets || []).join('\n'))}</textarea>
+        </label>
+        <label>演讲者备注
+          <input data-notes="${page.id}" value="${esc(page.notes || '')}" placeholder="写给讲的人，不显示在页面上" />
+        </label>
+      </div>` : '';
+    return `<div class="oline" draggable="true" data-page="${page.id}" data-row>
+        <span class="handle" title="拖动排序" aria-hidden="true">${I.grip}</span>
+        <span class="idx">${String(index + 1).padStart(2, '0')}</span>
+        <span class="layout">${LAYOUT_LABEL[page.layout] || page.layout}</span>
+        <input class="t" value="${esc(page.title)}" data-title="${page.id}" aria-label="第 ${index + 1} 页标题" />
+        <span class="icon-row">
+          <button class="icon-btn" data-act="expand" data-page="${page.id}" title="${open ? '收起要点' : '展开要点'}" aria-label="${open ? '收起要点' : '展开要点'}" aria-expanded="${open}" style="transform:rotate(${open ? 180 : 0}deg);transition:transform .12s">${I.chevron}</button>
+          <button class="icon-btn" data-act="del" data-page="${page.id}" title="删除这一页" aria-label="删除这一页">${I.x}</button>
+        </span>
+      </div>${body}`;
+  }).join('');
+
+  return `
+    <div class="main-head">
+      <span class="title">大纲</span>
+      <span class="sub">${total} 页 · ${run.engine === 'template' ? '本地骨架' : '模型大纲'}</span>
+      <div class="acts">
+        <button class="btn ghost" data-act="cancel-outline">返回素材</button>
+        <button class="btn primary" data-act="confirm">确认并生成</button>
+      </div>
+    </div>
+    <div class="main-body">
+      <div class="notice">${I.info}<span>确认后每页作为一个独立任务并发生成（并发 ${run.concurrency}）。单页失败可以只重试这一页，不用整份重来。</span></div>
+      <div class="outline" id="outline">${rows}</div>
+      <button class="add-page" data-act="add-page">${I.plus}加一页</button>
+    </div>
+    <div class="main-foot">
+      <span>拖动手柄排序 · 点行尾箭头改要点与备注 · ${THEMES[run.theme].label}</span>
+    </div>`;
+}
+
+function mainRun(run) {
+  const p = progress(run);
+  const totals = runTotals(run);
+  const failed = run.pages.filter((page) => page.state === 'failed').length;
+  const phase = run.phase;
+
+  let head = '';
+  if (phase === 'running') {
+    head = `<div class="main-head">
+      <span class="title">生成中</span>
+      <span class="sub">${p.done} / ${p.total} 页 · 并发 ${run.concurrency} · ${seconds(run.durationMs || 0)}</span>
+      <div class="acts"><button class="btn" data-act="cancel">取消</button></div>
+    </div>`;
+  } else if (phase === 'canceled') {
+    head = `<div class="main-head">
+      <span class="title">已取消</span>
+      <span class="sub">${totals.slides} 页已完成 · 未落盘</span>
+      <div class="acts"><button class="btn primary" data-act="resume">${I.play}继续生成</button></div>
+    </div>`;
+  } else if (phase === 'done_with_errors') {
+    head = `<div class="main-head">
+      <span class="title">已生成 · 有失败页</span>
+      <span class="sub">${totals.slides} / ${p.total} 页 · ${seconds(run.durationMs)}</span>
+      <div class="acts">
+        <button class="btn" data-act="open">${I.external}打开 .pptx</button>
+        <button class="btn primary" data-act="retry-failed">${I.refresh}重试失败页</button>
+      </div>
+    </div>`;
+  } else {
+    head = `<div class="main-head">
+      <span class="title">已生成</span>
+      <span class="sub">${totals.slides} 页 · ${seconds(run.durationMs)}</span>
+      <div class="acts">
+        <button class="btn primary" data-act="open">${I.external}打开 .pptx</button>
+        <button class="btn" data-act="reveal">${I.folder}在 Finder 显示</button>
+        <div class="menu-wrap">
+          <button class="icon-btn" data-act="menu" data-menu="run" title="更多" aria-label="更多" aria-expanded="${menuOpen === 'run'}">${I.more}</button>
+          <div class="menu" ${menuOpen === 'run' ? '' : 'hidden'} style="min-width:170px">
+            <div class="note">${esc(run.dir || '')}</div>
+            <button data-act="report">${I.file}运行报告</button>
+            <button data-act="outline-file">${I.file}大纲 JSON</button>
+            <button data-act="svg-dir">${I.folder}打开 SVG 快照</button>
+            <div class="sep"></div>
+            <button data-act="reveal">${I.folder}在 Finder 显示</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  let banner = '';
+  if (phase === 'done_with_errors') {
+    const failedNames = run.pages.filter((page) => page.state === 'failed').map((page) => page.id).join('、');
+    banner = `<div class="notice red">${I.alert}<span><b>${failed} 页未完成：</b>${failedNames}。已交付 ${totals.slides} 页，报告里保留失败页 ID；极速模式下同样的门禁问题只记 warning。</span></div>`;
+  } else if (phase === 'canceled') {
+    banner = `<div class="notice">${I.info}<span><b>已取消：</b>没有写文件。已完成的 ${totals.slides} 页保留在内存；继续只跑剩下的 ${p.total - p.done} 页，完成后一起装包。</span></div>`;
+  } else if (phase === 'running') {
+    banner = `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}" aria-label="生成进度"><i style="width:${p.pct}%"></i></div>`;
+  }
+
+  const result = (phase === 'done' || phase === 'done_with_errors') ? `
+    <div class="result">
+      <div class="file">${I.file}<span class="path">${esc(run.dir)}/deck.pptx</span></div>
+      <div class="facts">
+        <span><b>${totals.slides}</b> 页</span><span>·</span>
+        <span><b>${totals.objects}</b> 个原生对象</span><span>·</span>
+        <span><b>${totals.texts}</b> 个文本块</span><span>·</span>
+        <span><b>${totals.notes}</b> 条备注</span><span>·</span>
+        <span><b>${seconds(run.durationMs)}</b> · 并发峰值 <b>${run.peak}</b></span>
+      </div>
+    </div>` : '';
+
+  return `${head}${banner ? `<div class="main-body" style="padding-bottom:0">${banner}</div>` : ''}<div class="main-body">
+    ${result}
+    <div class="tiles">${run.pages.map((page, index) => tile(run, page, index)).join('')}</div>
+  </div>
+  <div class="main-foot">
+    <span>点一页看右栏详情 · 失败页可就地重试 · 门禁问题不挡交付</span>
+    <span class="acts">${run.dir ? `<span class="mono faint">${esc(run.dir.split('/').pop())}</span>` : ''}</span>
+  </div>`;
+}
+
+function tile(run, page, index) {
+  const issues = page.issues || [];
+  const errors = issues.filter((i) => i.level === 'error');
+  const warns = issues.filter((i) => i.level === 'warn');
+  const stateText = {
+    queued: '排队', generating: '生成 SVG', translating: '翻译', done: page.ms ? seconds(page.ms) : '完成',
+    failed: '失败', canceled: '取消'
+  }[page.state] || page.state;
+  const engine = page.state === 'done' || page.state === 'failed' ? (page.engine === 'template' ? 'template' : 'model') : (page.state === 'generating' ? 'model' : '');
+  const meta = [engine, page.state === 'done' ? seconds(page.ms) : '', LAYOUT_LABEL[page.layout] || page.layout].filter(Boolean).join(' · ');
+  const sel = selectedPage === page.id;
+  const clickable = page.state === 'done' || page.state === 'failed';
+  const badges = [
+    errors.length ? `<span class="badge err" title="${esc(errors.map((i) => i.message).join('；'))}">${I.alert}${errors.length}</span>` : '',
+    warns.length ? `<span class="badge warn" title="${esc(warns.map((i) => i.message).join('；'))}">${I.alert}${warns.length}</span>` : ''
+  ].join('');
+  return `<div class="tile ${sel ? 'sel' : ''}" data-state="${page.state}" data-page="${page.id}" ${clickable ? `data-act="page" data-run="${run.id}" role="button" tabindex="0"` : ''} aria-label="第 ${index + 1} 页 ${esc(page.title)}">
+    ${thumb(page, run.theme)}
+    ${clickable ? `<span class="tile-preview-hint">${I.file}详情</span>` : ''}
+    <div class="tile-meta"><span class="idx">${String(index + 1).padStart(2, '0')}</span><span class="name">${esc(page.title)}</span><span class="st">${stateText}</span></div>
+    <div class="tile-foot"><span class="mono">${esc(meta)}</span><span class="right">${badges}${page.state === 'failed' ? `<button class="mini-retry" data-act="retry" data-page="${page.id}">${I.refresh}重试</button>` : ''}</span></div>
+  </div>`;
+}
+
+/* ── 渲染：右栏 ───────────────────────────────────────── */
+function renderAside() {
+  const aside = $('#aside');
+  if (!runs.length) { aside.innerHTML = ''; return; }
+  if (composing) { aside.innerHTML = asideDefaults(); return; }
+  const run = activeRun();
+  if (!run) { aside.innerHTML = ''; return; }
+  if (selectedPage) {
+    const page = run.pages.find((p) => p.id === selectedPage);
+    if (page) { aside.innerHTML = asidePage(run, page); return; }
+  }
+  aside.innerHTML = asideRun(run);
+}
+
+function asideDefaults() {
+  return `
+    <section class="sec">
+      <div class="sec-head">本次设置</div>
+      <dl class="kv">
+        <dt>模式</dt><dd>${MODE_LABEL[composingDraft.mode]}</dd>
+        <dt>页数</dt><dd class="mono">${composingDraft.count}</dd>
+        <dt>配色</dt><dd>${THEMES[composingDraft.theme].label}</dd>
+        <dt>引擎</dt><dd>${modelConfigured() ? '模型 + 本地兜底' : '本地版式'}</dd>
+        <dt>模型</dt><dd>${modelConfigured() ? '<span class="mono">doubao-seed-2.1-turbo</span>' : '<span class="faint">未配置 · 去设置</span>'}</dd>
+        <dt>并发</dt><dd class="mono">5</dd>
+      </dl>
+    </section>
+    <section class="sec">
+      <div class="sec-head">这次会做什么</div>
+      <div class="steps">
+        <div><b>拆页</b><span>素材 → 结构化大纲（页 / 版式 / 要点 / 备注），精细模式先给你确认。</span></div>
+        <div><b>并发出页</b><span>每页独立任务，默认 5 路；失败页单独重试。</span></div>
+        <div><b>原生导出</b><span>SVG → DrawingML：文字是文本框、形状是原生图形，不是整页截图。</span></div>
+      </div>
+    </section>`;
+}
+
+function asideRun(run) {
+  const settings = `
+    <section class="sec">
+      <div class="sec-head">本次设置</div>
+      <dl class="kv">
+        <dt>模式</dt><dd>${MODE_LABEL[run.mode]}</dd>
+        <dt>引擎</dt><dd>${run.engine === 'template' ? '本地版式' : '模型 + 本地兜底'}</dd>
+        <dt>模型</dt><dd>${run.engine === 'template' ? '<span class="faint">未使用（本地版式）</span>' : run.model && modelConfigured() ? `<span class="mono">${esc(run.model)}</span>` : '<span class="faint">未配置 · 本地版式</span>'}</dd>
+        <dt>配色</dt><dd>${THEMES[run.theme].label}</dd>
+        <dt>并发</dt><dd class="mono">${run.concurrency}</dd>
+        <dt>页数</dt><dd class="mono">${run.pages.length}</dd>
+      </dl>
+      ${run.model && modelConfigured() ? '' : '<button class="link" data-act="settings">去设置 → 插件</button>'}
+    </section>`;
+
+  const totals = runTotals(run);
+  const report = (run.phase === 'done' || run.phase === 'done_with_errors' || run.phase === 'running')
+    ? `<section class="sec">
+        <div class="sec-head">报告${run.phase === 'running' ? '<span class="n">进行中</span>' : ''}</div>
+        <div class="rep">
+          <div class="cell"><b>${totals.objects}</b><span>原生对象</span></div>
+          <div class="cell"><b>${totals.texts}</b><span>文本块</span></div>
+          <div class="cell"><b>${totals.notes}</b><span>备注</span></div>
+          <div class="cell"><b>${run.peak || run.concurrency}</b><span>并发峰值</span></div>
+        </div>
+        <dl class="kv">
+          <dt>总耗时</dt><dd class="mono">${run.durationMs ? seconds(run.durationMs) : '—'}</dd>
+          <dt>失败页</dt><dd>${run.failed && run.failed.length ? `<span class="faint">${run.failed.join('、')}</span>` : '无'}</dd>
+          <dt>门禁</dt><dd>${run.failed && run.failed.length ? '<span class="faint">error 阻断该页</span>' : '全部通过或仅 warning'}</dd>
+        </dl>
+      </section>` : '';
+
+  const allGates = [];
+  run.pages.forEach((page) => (page.issues || []).forEach((issue) => allGates.push({ page, issue })));
+  const gates = allGates.length ? `
+    <section class="sec">
+      <div class="sec-head">门禁 <span class="n">${allGates.length}</span></div>
+      <div class="gates">
+        ${allGates.slice(0, 8).map(({ page, issue }) => `<button class="gate ${issue.level === 'error' ? 'err' : ''}" data-act="gate" data-page="${page.id}" title="${esc(issue.message)}">
+          <i></i><span class="p">${page.id}</span><span class="msg"><b>${issue.code}</b>${esc(issue.message)}</span>
+        </button>`).join('')}
+      </div>
+    </section>` : '';
+
+  const files = (run.phase === 'done' || run.phase === 'done_with_errors') ? `
+    <section class="sec">
+      <div class="sec-head">产物</div>
+      <div class="files">
+        <div class="f">${I.file}<span class="nm">deck.pptx</span><span class="sz">1.4 MB</span></div>
+        <div class="f">${I.file}<span class="nm">deck.report.json</span><span class="sz">12 KB</span></div>
+        <div class="f">${I.file}<span class="nm">outline.json</span><span class="sz">4 KB</span></div>
+        <div class="f">${I.folder}<span class="nm">slides/</span><span class="sz">${run.pages.length} SVG</span></div>
+      </div>
+    </section>` : run.phase === 'canceled' ? `
+    <section class="sec">
+      <div class="sec-head">产物</div>
+      <p class="faint" style="font-size:11.5px;margin:0;line-height:1.55">这次没有写文件。继续生成跑完剩余页后才会落盘。</p>
+    </section>` : '';
+
+  return settings + report + gates + files;
+}
+
+function asidePage(run, page) {
+  const index = run.pages.indexOf(page);
+  const issues = page.issues || [];
+  return `
+    <section class="sec">
+      <div class="sec-head">单页<span class="spacer"></span><button class="link" data-act="page-back">返回本次</button></div>
+      <dl class="kv">
+        <dt>页码</dt><dd class="mono">${String(index + 1).padStart(2, '0')} / ${run.pages.length}</dd>
+        <dt>版式</dt><dd>${LAYOUT_LABEL[page.layout] || page.layout}</dd>
+        <dt>状态</dt><dd>${page.state === 'failed' ? '<span class="chip red">失败</span>' : page.state === 'done' ? '<span class="chip green">完成</span>' : page.state}</dd>
+        <dt>引擎</dt><dd class="mono">${page.engine || '—'}</dd>
+        <dt>耗时</dt><dd class="mono">${page.ms ? seconds(page.ms) : '—'}</dd>
+        <dt>对象</dt><dd class="mono">${page.objects || 0} 个</dd>
+      </dl>
+    </section>
+    <section class="sec">
+      <div class="sec-head">标题</div>
+      <div class="block" style="font-size:12px;color:var(--fg-2)">${esc(page.title)}</div>
+      ${(page.bullets || []).length ? `<div class="files">${page.bullets.map((b) => `<div class="f"><span class="dot" style="background:var(--faint)"></span><span class="nm" style="font-family:var(--font-sans);font-size:11.5px">${esc(b)}</span></div>`).join('')}</div>` : ''}
+    </section>
+    <section class="sec">
+      <div class="sec-head">门禁 <span class="n">${issues.length || '无'}</span></div>
+      ${issues.length ? `<div class="gates">${issues.map((issue) => `<div class="gate ${issue.level === 'error' ? 'err' : ''}" style="cursor:default"><i></i><span class="p">${issue.level === 'error' ? 'error' : 'warn'}</span><span class="msg"><b>${issue.code}</b>${esc(issue.message)}</span></div>`).join('')}</div>`
+        : `<p class="faint" style="font-size:11.5px;margin:0;line-height:1.55">没有门禁问题：对象都在画布内、有可编辑文字、不是整页位图。</p>`}
+    </section>
+    ${page.notes ? `<section class="sec"><div class="sec-head">演讲者备注</div><div class="block">${esc(page.notes)}</div></section>` : ''}
+    ${page.state === 'failed' ? `<section class="sec"><button class="btn" data-act="retry" data-page="${page.id}">${I.refresh}只重试这一页</button></section>` : ''}`;
+}
+
+/* ── 渲染入口 ─────────────────────────────────────────── */
+function render() {
+  renderHeader();
+  renderRuns();
+  renderMain();
+  renderAside();
+}
+
+/* ── 交互 ─────────────────────────────────────────────── */
+function toast(message) {
+  const el = $('#toast');
+  el.textContent = message;
+  el.classList.add('on');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove('on'), 2200);
+}
+
+function pauseRunning() {
+  if (!simTimer) return;
+  stopSim();
+  const run = activeRun();
+  if (run && run.phase === 'running') {
+    run.phase = 'canceled';
+    run.pages.forEach((page) => { if (['generating', 'translating'].includes(page.state)) page.state = 'canceled'; });
+  }
+}
+
+function selectRun(id) {
+  pauseRunning();
+  composing = false;
+  planning = false;
+  selectedPage = '';
+  expanded = new Set();
+  menuOpen = '';
+  activeId = id;
+  render();
+}
+
+function startCompose() {
+  pauseRunning();
+  composing = true;
+  planning = false;
+  selectedPage = '';
+  menuOpen = '';
+  render();
+  const input = $('#material');
+  if (input) input.focus();
+}
+
+function generateOutline() {
+  if (planning) return;
+  planning = true;
+  render();
+  const title = composingDraft.material.split(/[\n。；;]/)[0].replace(/^#+\s*/, '').trim().slice(0, 40) || '未命名演示';
+  setTimeout(() => {
+    if (!composing) { planning = false; return; }
+    planning = false;
+    const run = makeRun({
+      id: uid('run-'),
+      title,
+      mode: composingDraft.mode,
+      theme: composingDraft.theme,
+      engine: modelConfigured() ? 'model' : 'template',
+      model: modelConfigured() ? 'doubao-seed-2.1-turbo' : '',
+      pages: pagesFromKit(title, composingDraft.count, 'queued'),
+      phase: 'awaiting_outline',
+      createdAt: '刚刚'
+    });
+    runs.unshift(run);
+    composing = false;
+    activeId = run.id;
+    selectedPage = '';
+    render();
+    if (run.mode === 'quick') startGeneration(run);
+  }, 700);
+}
+
+function startGeneration(run) {
+  if (simTimer) stopSim();
+  run.phase = 'running';
+  run.startedAt = Date.now();
+  run.durationMs = 0;
+  run.failed = [];
+  run.pages.forEach((page) => {
+    if (!['done', 'failed'].includes(page.state)) { page.state = 'queued'; page.ms = 0; page.engine = 'model'; }
+  });
+  // 精细模式留一个必然失败的页用来看「单页重试」；极速模式同一页只记 warning
+  const flaky = run.pages[Math.min(8, run.pages.length - 1)];
+  flaky.shouldFail = run.mode === 'precise';
+  tick(run);
+  simTimer = setInterval(() => tick(run), 280);
+}
+
+function stopSim() {
+  if (simTimer) clearInterval(simTimer);
+  simTimer = 0;
+}
+
+function tick(run) {
+  if (run.phase !== 'running') { stopSim(); return; }
+  run.durationMs = Date.now() - run.startedAt;
+  for (const page of run.pages) {
+    if (!['generating', 'translating'].includes(page.state)) continue;
+    page.ticks = (page.ticks || 0) + 1;
+    if (page.state === 'generating' && page.ticks >= (page.genTicks || 2)) {
+      page.state = 'translating';
+      page.ticks = 0;
+    } else if (page.state === 'translating' && page.ticks >= 1) {
+      settlePage(run, page);
+    }
+  }
+  let slots = run.concurrency - run.pages.filter((page) => ['generating', 'translating'].includes(page.state)).length;
+  for (const page of run.pages) {
+    if (slots <= 0) break;
+    if (page.state === 'queued') {
+      page.state = 'generating';
+      page.ticks = 0;
+      page.genTicks = 1 + Math.floor(Math.random() * 2);
+      slots -= 1;
+    }
+  }
+  if (run.pages.every(settled)) {
+    stopSim();
+    run.durationMs = Math.max(run.durationMs, 4200);
+    finishRun(run, { silent: true });
+  }
+  render();
+}
+
+function settlePage(run, page) {
+  const index = run.pages.indexOf(page);
+  const flakyIndex = Math.min(8, run.pages.length - 1);
+  page.engine = 'model';
+  page.ms = 1600 + Math.floor(Math.random() * 2200);
+  if (page.shouldFail) {
+    page.state = 'failed';
+    page.issues = [{ level: 'error', code: 'GEOMETRY_BOUNDS', message: '2 个对象超出画布（首个：x=1500, y=-210）' }];
+    return;
+  }
+  page.state = 'done';
+  if (index === flakyIndex && run.mode === 'quick') {
+    page.issues = [{ level: 'warn', code: 'GEOMETRY_BOUNDS', message: '2 个对象超出画布（极速模式降级为 warning，不阻断）', downgraded: true }];
+  } else if (index === 2) {
+    page.issues = [{ level: 'warn', code: 'SAFE_AREA', message: '2 个对象贴边（装饰图形，不阻断）' }];
+  } else {
+    page.issues = [];
+  }
+}
+
+function cancelRun() {
+  const run = activeRun();
+  if (!run) return;
+  stopSim();
+  run.phase = 'canceled';
+  run.pages.forEach((page) => {
+    if (['generating', 'translating'].includes(page.state)) { page.state = 'canceled'; page.ticks = 0; }
+  });
+  render();
+  toast('已取消：已完成的页保留在内存，没有写文件');
+}
+
+function resumeRun() {
+  const run = activeRun();
+  if (!run) return;
+  const runnable = run.pages.some((page) => page.state === 'queued' || page.state === 'canceled');
+  if (!runnable) { toast('没有剩余页需要继续'); return; }
+  run.pages.forEach((page) => {
+    if (page.state === 'canceled') page.state = 'queued';
+    if (page.state === 'failed') page.state = 'queued';
+  });
+  run.phase = 'running';
+  run.startedAt = Date.now() - (run.durationMs || 0);
+  simTimer = setInterval(() => tick(run), 280);
+  tick(run);
+}
+
+function retryPage(id) {
+  const run = activeRun();
+  if (!run) return;
+  const page = run.pages.find((p) => p.id === id);
+  if (!page) return;
+  page.state = 'translating';
+  page.ticks = 0;
+  page.shouldFail = false;
+  render();
+  setTimeout(() => {
+    page.state = 'done';
+    page.ms = 1800 + Math.floor(Math.random() * 1200);
+    page.issues = [{ level: 'warn', code: 'SAFE_AREA', message: '2 个对象贴边（装饰图形，不阻断）' }];
+    finishRun(run, { silent: true });
+    render();
+  }, 1100);
+}
+
+function retryFailed() {
+  const run = activeRun();
+  if (!run) return;
+  const failed = run.pages.filter((page) => page.state === 'failed');
+  if (!failed.length) { toast('没有失败页'); return; }
+  failed.forEach((page) => { page.state = 'translating'; page.shouldFail = false; });
+  render();
+  setTimeout(() => {
+    failed.forEach((page) => {
+      page.state = 'done';
+      page.ms = 1800 + Math.floor(Math.random() * 1200);
+      page.issues = [{ level: 'warn', code: 'SAFE_AREA', message: '2 个对象贴边（装饰图形，不阻断）' }];
+    });
+    finishRun(run, { silent: true });
+    render();
+    toast('失败页已重试完成');
+  }, 1200);
+}
+
+function navigate(pageId) {
+  selectedPage = pageId;
+  render();
+  const tile = $(`.tile[data-page="${pageId}"]`);
+  if (tile) {
+    tile.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    tile.style.outline = '1px solid var(--border-strong)';
+    setTimeout(() => { tile.style.outline = ''; }, 900);
+  }
+}
+
+/* 大纲：拖动排序 */
+let dragId = '';
+document.addEventListener('dragstart', (event) => {
+  const row = event.target.closest?.('[data-row]');
+  if (!row) return;
+  dragId = row.dataset.page;
+  row.classList.add('drag');
+  event.dataTransfer.effectAllowed = 'move';
+  try { event.dataTransfer.setData('text/plain', dragId); } catch { /* ignore */ }
+});
+document.addEventListener('dragend', (event) => {
+  document.querySelectorAll('[data-row]').forEach((row) => row.classList.remove('drag'));
+  dragId = '';
+});
+document.addEventListener('dragover', (event) => {
+  if (!dragId) return;
+  const row = event.target.closest?.('[data-row]');
+  if (row) event.preventDefault();
+});
+document.addEventListener('drop', (event) => {
+  const row = event.target.closest?.('[data-row]');
+  if (!row || !dragId) return;
+  event.preventDefault();
+  const run = activeRun();
+  if (!run) return;
+  const from = run.pages.findIndex((page) => page.id === dragId);
+  const to = run.pages.findIndex((page) => page.id === row.dataset.page);
+  if (from < 0 || to < 0 || from === to) { dragId = ''; return; }
+  const [moved] = run.pages.splice(from, 1);
+  run.pages.splice(to, 0, moved);
+  dragId = '';
+  render();
+});
+
+/* 大纲：标题 / 要点 / 备注 就地编辑 */
+document.addEventListener('input', (event) => {
+  const run = activeRun();
+  if (!run) return;
+  const titleInput = event.target.closest?.('[data-title]');
+  if (titleInput) {
+    const page = run.pages.find((p) => p.id === titleInput.dataset.title);
+    if (page) page.title = titleInput.value;
+    return;
+  }
+  const bullets = event.target.closest?.('[data-bullets]');
+  if (bullets) {
+    const page = run.pages.find((p) => p.id === bullets.dataset.bullets);
+    if (page) page.bullets = bullets.value.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 6);
+    return;
+  }
+  const notes = event.target.closest?.('[data-notes]');
+  if (notes) {
+    const page = run.pages.find((p) => p.id === notes.dataset.notes);
+    if (page) page.notes = notes.value;
+    return;
+  }
+  if (event.target.id === 'material') composingDraft.material = event.target.value;
+});
+
+document.addEventListener('change', (event) => {
+  if (event.target.id === 'deckTheme') {
+    composingDraft.theme = event.target.value;
+    render();
+  }
+});
+
+/* 交互分发 */
+document.addEventListener('click', (event) => {
+  const trigger = event.target.closest?.('[data-act]');
+  if (!trigger) {
+    if (menuOpen) { menuOpen = ''; render(); }
+    return;
+  }
+  const act = trigger.dataset.act;
+  const run = activeRun();
+
+  if (act !== 'menu' && menuOpen) menuOpen = '';
+
+  switch (act) {
+    case 'theme':
+      document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      render();
+      return;
+    case 'menu':
+      event.stopPropagation();
+      menuOpen = menuOpen === (trigger.dataset.menu || 'head') ? '' : (trigger.dataset.menu || 'head');
+      render();
+      return;
+    case 'new': startCompose(); return;
+    case 'run': selectRun(trigger.dataset.run); return;
+    case 'suggest':
+      composingDraft.material = trigger.dataset.text;
+      render();
+      return;
+    case 'count': {
+      composingDraft.count = Math.max(3, Math.min(20, composingDraft.count + Number(trigger.dataset.delta)));
+      render();
+      return;
+    }
+    case 'mode':
+      composingDraft.mode = trigger.dataset.mode;
+      render();
+      return;
+    case 'plan': generateOutline(); return;
+    case 'cancel-compose': composing = false; render(); return;
+    case 'cancel-outline':
+      composing = true;
+      if (run) runs = runs.filter((item) => item.id !== run.id);
+      activeId = runs[0]?.id || '';
+      render();
+      return;
+    case 'confirm':
+      if (run) startGeneration(run);
+      return;
+    case 'expand':
+      if (expanded.has(trigger.dataset.page)) expanded.delete(trigger.dataset.page);
+      else expanded.add(trigger.dataset.page);
+      render();
+      return;
+    case 'del':
+      if (run) {
+        run.pages = run.pages.filter((page) => page.id !== trigger.dataset.page);
+        render();
+      }
+      return;
+    case 'add-page': {
+      if (!run) return;
+      const index = run.pages.length;
+      const page = JSON.parse(JSON.stringify(PAGE_KIT[Math.min(index, PAGE_KIT.length - 2)] || PAGE_KIT[2]));
+      page.id = `p${Date.now().toString(36)}`;
+      page.title = page.title.replace('{title}', run.title);
+      page.state = 'queued';
+      page.engine = 'model';
+      page.ms = 0;
+      page.issues = [];
+      page.objects = OBJECTS[page.layout] || 20;
+      page.texts = TEXTS[page.layout] || 5;
+      run.pages.push(page);
+      expanded.add(page.id);
+      render();
+      return;
+    }
+    case 'cancel': cancelRun(); return;
+    case 'resume': resumeRun(); return;
+    case 'retry': retryPage(trigger.dataset.page); return;
+    case 'retry-failed': retryFailed(); return;
+    case 'page': navigate(trigger.dataset.page); return;
+    case 'page-back': selectedPage = ''; render(); return;
+    case 'gate': navigate(trigger.dataset.page); return;
+    case 'open': toast('打开 deck.pptx（原型：调用系统默认应用）'); return;
+    case 'reveal': toast(run?.dir ? `在 Finder 中显示 ${run.dir}` : '在 Finder 中显示输出目录'); return;
+    case 'settings': toast('去 设置 → 插件 → 演示文稿（模型 / 并发 / 默认模式）'); return;
+    case 'report': toast('打开 deck.report.json（每页耗时 / 门禁 / 并发峰值）'); return;
+    case 'outline-file': toast('打开 outline.json（确认过的大纲）'); return;
+    case 'svg-dir': toast('打开 slides/（每页一张 SVG 视觉稿，仅对照）'); return;
+    case 'shortcut': toast('⌘↵ 确认大纲 · Esc 取消 · 拖动排序 · 点页看详情'); return;
+    case 'cleanup': toast('清理已完成的记录（原型：只清内存里的记录）'); return;
+    case 'back': toast('回到插件市场（演示文稿是插件视图，不占 rail）'); return;
+    default: return;
+  }
+});
+
+document.addEventListener('click', (event) => {
+  if (event.target.closest?.('.menu-wrap')) return;
+  if (menuOpen) { menuOpen = ''; render(); }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    if (menuOpen) { menuOpen = ''; render(); return; }
+    if (selectedPage) { selectedPage = ''; render(); return; }
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    const run = activeRun();
+    if (composing) { event.preventDefault(); generateOutline(); }
+    else if (run?.phase === 'awaiting_outline') { event.preventDefault(); startGeneration(run); }
+  }
+});
+
+/* 原型里的其它入口只给提示 */
+document.querySelectorAll('[data-toast]').forEach((el) => {
+  el.addEventListener('click', () => toast(el.dataset.toast));
+});
+
+/* ── 入口 ─────────────────────────────────────────────── */
+(function boot() {
+  const state = PARAMS.get('state');
+  const runParam = PARAMS.get('run');
+  const byId = { '1': 'r1', '2': 'r2', '3': 'r3', '4': 'r4' };
+
+  if (state === 'empty') {
+    runs = [];
+    activeId = '';
+  } else if (state === 'compose') {
+    composing = true;
+  } else if (state === 'outline') {
+    activeId = 'r4';
+  } else if (state === 'running') {
+    activeId = 'r3';
+  } else if (state === 'failed') {
+    activeId = 'r2';
+  } else if (state === 'done') {
+    activeId = 'r1';
+  } else if (runParam) {
+    activeId = byId[runParam] || 'r1';
+  }
+
+  if (PARAMS.get('model') === 'off') {
+    runs.forEach((run) => {
+      run.model = '';
+      run.engine = 'template';
+      run.pages.forEach((page) => { page.engine = 'template'; });
+    });
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from "react";
+import type { ElementContext, PluginView } from "../types";
+import { ChevronLeftIcon, RefreshIcon, XIcon } from "./Icons";
+
+const viewKey = (view: PluginView) => `${view.pluginId}:${view.id}`;
+const viewUrl = (view: PluginView) => {
+  const entry = String(view.entry || "").replace(/^\/+/, "");
+  return entry ? `plugin://${encodeURIComponent(view.pluginId)}/${entry}` : "";
+};
+
+/**
+ * 插件 UI iframe。P0 只做三件事：加载 plugin://、把选中元素回传给 Chat、崩了能重载。
+ * 不给 allow-same-origin：插件是独立 origin，只能通过 postMessage 跟宿主说话。
+ */
+export function PluginPanel({ view, onContext, full = false }: {
+  view: PluginView;
+  onContext: (ctx: ElementContext) => void;
+  full?: boolean;
+}) {
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const src = viewUrl(view);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [view.pluginId, view.id, nonce]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
+      const data = event.data as { source?: string; type?: string; payload?: Record<string, unknown> } | null;
+      if (!data || data.source !== "cockpit-plugin") return;
+      if (data.type === "plugin.invoke") {
+        const reqId = String((data as { id?: string }).id || "");
+        const method = String((data as { method?: string }).method || "");
+        const params = ((data as { params?: Record<string, unknown> }).params || {}) as Record<string, unknown>;
+        void (async () => {
+          try {
+            const res = await window.harness.action("pluginInvoke", { pluginId: view.pluginId, method, args: params });
+            const result = (res as { result?: unknown } | null)?.result ?? res;
+            frameRef.current?.contentWindow?.postMessage({ source: "cockpit-host", type: "plugin.result", id: reqId, ok: true, result }, "*");
+          } catch (err) {
+            frameRef.current?.contentWindow?.postMessage({ source: "cockpit-host", type: "plugin.result", id: reqId, ok: false, error: String((err as Error)?.message || err) }, "*");
+          }
+        })();
+        return;
+      }
+      if (data.type !== "ui.context.set") return;
+      const payload = data.payload || {};
+      const file = String(payload.file || "");
+      onContext({
+        kind: "plugin-element",
+        pluginId: view.pluginId,
+        viewId: view.id,
+        label: String(payload.label || "元素"),
+        payload: (payload.payload as Record<string, unknown>) || { file },
+        url: src,
+        selector: `${view.title} · ${String(payload.label || "元素")}`,
+        tag: "plugin",
+        text: String(payload.text || ""),
+        outerHTML: "",
+        component: view.title,
+        source: file ? { file } : null,
+        box: payload.box as ElementContext["box"],
+      });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [onContext, src, view.title]);
+
+  const sendTheme = () => {
+    try {
+      const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+      frameRef.current?.contentWindow?.postMessage({ type: "cockpit:theme", theme }, "*");
+    } catch { /* iframe 还没 ready */ }
+  };
+
+  if (!src) {
+    return <div className="plugin-frame-empty">插件没有声明 <span className="mono">entry</span>，无法加载 UI。</div>;
+  }
+
+  return (
+    <div className={`plugin-frame${full ? " is-full" : ""}`}>
+      {failed ? (
+        <div className="plugin-frame-empty">
+          <b>插件面板加载失败</b>
+          <span>插件 UI 没有起来；Chat 和工作台不受影响。</span>
+          <button className="btn tiny" onClick={() => { setFailed(false); setNonce((n) => n + 1); }}>
+            <RefreshIcon size={13} />重载面板
+          </button>
+        </div>
+      ) : (
+        <iframe
+          key={`${viewKey(view)}-${nonce}`}
+          ref={frameRef}
+          title={view.title}
+          src={src}
+          sandbox="allow-scripts allow-forms allow-downloads"
+          onLoad={sendTheme}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 整页插件：Jupyter / Typst / CAD 这类重工具，不挤右栏。 */
+export function PluginPage({ view, onContext, onBack }: {
+  view: PluginView;
+  onContext: (ctx: ElementContext) => void;
+  onBack: () => void;
+}) {
+  return (
+    <div className="plugin-page" role="dialog" aria-label={view.title}>
+      <div className="plugin-page-head">
+        <button className="btn ghost tiny" onClick={onBack} title="关闭整页插件" aria-label="关闭整页插件">
+          <ChevronLeftIcon size={14} />返回工作台
+        </button>
+        <b>{view.title}</b>
+        <span className="chip">插件 · 整页</span>
+        <span className="spacer" />
+        <button className="icon-btn" onClick={onBack} title="关闭" aria-label="关闭"><XIcon size={13} /></button>
+      </div>
+      <div className="plugin-page-body">
+        <PluginPanel view={view} onContext={onContext} full />
+      </div>
+    </div>
+  );
+}

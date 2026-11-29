@@ -1224,6 +1224,9 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                           <button className="chat-suggestion" title={t("chat.sug.clarifyHint", "拆目标、验收和涉及模块")} onClick={() => updateText(t("chat.sug.clarifyPrompt", "先帮我理一下这个任务："))}>
                             <b>{t("chat.sug.clarify", "先理清楚")}</b><span>{t("chat.sug.clarifyHint", "拆目标、验收和涉及模块")}</span>
                           </button>
+                          <button className="chat-suggestion" title={t("chat.sug.pptHint", "先出大纲，再并发生成可编辑的 .pptx")} onClick={() => updateText(t("chat.sug.pptPrompt", "制作一份演示文稿："))}>
+                            <b>{t("chat.sug.ppt", "PPT 制作")}</b><span>{t("chat.sug.pptHint", "结构化大纲 · 原生 .pptx")}</span>
+                          </button>
                         </div>
                       )}
                       <button className="link chat-guide-link" onClick={() => window.dispatchEvent(new CustomEvent("harness:view", { detail: { view: "guide", page: "super-agent" } }))}>{t("chat.guideLink", "Super Agent 怎么用？")}</button>

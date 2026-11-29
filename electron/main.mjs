@@ -450,6 +450,7 @@ let wikiMcpServer = null;
 let wikiMcpUrl = "";
 let deckMcpUrl = "";
 const deckTokens = new Map();
+const DECKCRAFT_PLUGIN_ID = "com.artcraft.deckcraft";
 const wikiTokens = new Map();
 /** 终端 Agent 窄通道：一次性 token（按 run / 终端）+ 本地 HTTP */
 let agentBridgeServer = null;
@@ -1854,7 +1855,7 @@ function releaseWikiToken(runId) {
 }
 
 function deckPluginEnabled() {
-  return Boolean(store.state.plugins?.some((p) => p.id === "ai.cockpit.deckcraft" && p.enabled));
+  return Boolean(store.state.plugins?.some((p) => p.id === DECKCRAFT_PLUGIN_ID && p.enabled));
 }
 
 function startDeckMcpServer() {
@@ -1871,7 +1872,7 @@ function startDeckMcpServer() {
       const { name, arguments: args = {} } = JSON.parse(body || "{}");
       if (!pluginHost) throw new Error("插件宿主未启动");
       if (!deckPluginEnabled()) throw new Error("DeckCraft 插件未启用");
-      const call = (method, params) => pluginHost.invoke("ai.cockpit.deckcraft", method, params);
+      const call = (method, params) => pluginHost.invoke(DECKCRAFT_PLUGIN_ID, method, params);
       let result;
       switch (name) {
         case "deck_open": result = await call("deck.open", { rel: String(args.rel || ""), index: Number(args.index) || 0 }); break;
@@ -7578,12 +7579,13 @@ const actions = {
   /**
    * 预览周报：两种视图
    * - email：邮件正文（内联 SVG 里程碑）
-   * - workbook：真把 xlsx 生成出来，再用应用自己的样式渲染器（xlsxToHtml）转 HTML —— 跟导出的文件一致
+   * - workbook：真把 xlsx 生成出来，再用应用自己的样式渲染器（xlsxToHtml）转 HTML —— 跟导出的文件一模一样
    */
   reportPreview: async ({ view = "email", template = "standard", payload = {} } = {}) => {
     if (view === "workbook") {
       const { xlsxToHtml } = await import("./xlsx-html.mjs");
-      const styled = xlsxToHtml(buildXlsxBuffer(payload, template), { maxRows: 400, maxCols: 40 });
+      const buffer = buildXlsxBuffer(payload, template);
+      const styled = xlsxToHtml(buffer, { maxRows: 400, maxCols: 40 });
       return { html: `<div class="doc-body">${styled.html}</div>`, template, view: "workbook" };
     }
     // 邮件视图用内联 SVG：矢量、中文清楚；导出 Excel 仍是 PNG（Excel 只认位图）

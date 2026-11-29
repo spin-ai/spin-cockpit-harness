@@ -875,7 +875,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
                 <div className="settings-plugin-row" key={plugin.id}>
                   <div className="settings-plugin-main">
                     <div className="settings-plugin-name">
-                      <b>{plugin.manifest?.name || plugin.id}</b>
+                      <b>{plugin.manifest?.slug || plugin.manifest?.name || plugin.id}</b>
                       {plugin.builtin && <span className="tag">内置</span>}
                       <span className="mono tiny faint">{plugin.version}</span>
                       <span className={`pill status ${plugin.enabled ? "done" : "cancelled"}`}>{plugin.enabled ? "已启用" : "已禁用"}</span>
@@ -895,6 +895,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
               <Row title="本地插件" hint="选择一个包含 plugin.json 的目录；安装后默认禁用，确认权限后手动启用">
                 <button className="btn tiny" onClick={() => void act("pluginInstall")}>安装插件文件 / 目录…</button>
               </Row>
+              <PluginUrlInstall act={act} />
               <Row title="Notes 插件" hint="内置 Obsidian 风格插件；启用后在左侧「知识库」里选择 vault">
                 <span className="muted small set-row-value">first-party · fs:vault · tasks:write</span>
               </Row>
@@ -969,6 +970,40 @@ function Card({ title, children }: { title?: string; children: ReactNode }) {
       {title && <div className="set-card-head"><b>{title}</b></div>}
       <div className="set-card-body">{children}</div>
     </section>
+  );
+}
+
+function PluginUrlInstall({ act }: { act: Act }) {
+  const [url, setUrl] = useState("");
+  const [sha256, setSha256] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const install = async () => {
+    if (!url.trim() || busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const record = await act("pluginInstallUrl", { url: url.trim(), sha256: sha256.trim() });
+      setMessage(`已安装 ${record?.manifest?.name || record?.id || "插件"} · 去上面启用`);
+      setUrl("");
+      setSha256("");
+    } catch (err) {
+      setMessage(String((err as Error)?.message || err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Row title="从 URL 安装" hint=".cockpit-plugin；只允许 HTTPS（调试可用 127.0.0.1）；SHA256 可选，下载后校验">
+        <div className="settings-plugin-url">
+          <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/deckcraft-0.1.0.cockpit-plugin" aria-label="插件下载地址" />
+          <input className="input" value={sha256} onChange={(e) => setSha256(e.target.value)} placeholder="SHA256（可选）" aria-label="插件包 SHA256" />
+          <button className="btn tiny" disabled={!url.trim() || busy} onClick={() => void install()}>{busy ? "下载中…" : "下载并安装"}</button>
+        </div>
+      </Row>
+      {message && <Row title="安装结果"><span className="small muted">{message}</span></Row>}
+    </>
   );
 }
 

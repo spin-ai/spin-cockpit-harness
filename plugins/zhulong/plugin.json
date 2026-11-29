@@ -126,5 +126,7 @@
         "default": 60000
       }
     ]
-  }
+  },
+  "slug": "cockpit-vision",
+  "description": "把架构图 / 截图 / PDF 页面解析成区块与关系。"
 }

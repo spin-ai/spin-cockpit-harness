@@ -355,7 +355,7 @@ export interface Run {
   resultAt?: number | null;
 }
 export interface PluginManifest {
-  id: string; name: string; version: string; apiVersion: number;
+  id: string; slug?: string; name: string; description?: string; version: string; apiVersion: number;
   engines?: { cockpit?: string };
   main?: string;
   activation?: string[];
@@ -382,15 +382,27 @@ export interface PluginRecord {
   lastError: string | null; lastRunAt: number | null;
 }
 export interface PluginCommand { pluginId: string; id: string; title: string; description?: string; }
-/** 插件 manifest 声明的 UI view；目前只有已注册组件的 view 会被渲染（notes / zhulong） */
-export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; }
+/** 插件 manifest 声明的 UI view；first-party 走已注册组件，workbench.panel/page 走 plugin:// iframe */
+export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; entry?: string; }
+export interface PluginCatalogEntry {
+  id: string; slug?: string; name: string; version: string; publisher?: string; description?: string;
+  kind: "community";
+  source?: "file" | "url";
+  url?: string; sha256?: string; size?: number; platforms?: string[];
+  permissions?: string[];
+}
 export interface TodoLink {
   id: string; todoId: string; pluginId: string; kind: string; ref: string; title: string; createdAt: number;
 }
 export interface Approval { id: string; requestId: string; runId: string; todoId: string; title: string; description: string; options: { id: string; name: string; kind: string }[]; missionId?: string | null; childTitle?: string | null; }
 /** 预览区拾取的 UI 元素，随消息注入 Agent（见 docs/arch/ARCH-ui-context.md） */
 export interface ElementContext {
-  kind: "dom-element";
+  kind: "dom-element" | "plugin-element";
+  /** plugin-element：哪个插件 / 哪个 view */
+  pluginId?: string;
+  viewId?: string;
+  label?: string;
+  payload?: Record<string, unknown>;
   url: string;
   selector: string;
   tag: string;
@@ -570,7 +582,7 @@ export interface BotChatSummary {
 export interface State {
   hosts: Host[]; agents: Agent[]; todos: Todo[]; runs: Run[]; threads: Thread[]; messages: Message[];
   missionPlans?: MissionPlanRecord[]; delegations?: Delegation[];
-  plugins?: PluginRecord[]; pluginCommands?: PluginCommand[]; pluginViews?: PluginView[]; todoLinks?: TodoLink[];
+  plugins?: PluginRecord[]; pluginCommands?: PluginCommand[]; pluginViews?: PluginView[]; pluginCatalog?: PluginCatalogEntry[]; todoLinks?: TodoLink[];
   artifacts: Artifact[]; events: Event[]; context: ContextState;
   approvals: Approval[];
   summary: { activeRuns: number; cost: number; tokens: number; failures: number };

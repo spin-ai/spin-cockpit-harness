@@ -557,6 +557,31 @@ export class PluginHost {
     return out;
   }
 
+  /** Community catalog shipped with the app; built-in plugins come from statePlugins(). */
+  catalog() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(this.builtinRoot, "catalog.json"), "utf8"));
+      return Array.isArray(raw?.community) ? raw.community : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Resolve a UI asset for plugin://; stays inside the plugin directory. */
+  uiAsset(id, rel) {
+    const plugin = this.record(id);
+    if (!plugin?.enabled) return null;
+    const base = path.resolve(plugin.path);
+    const target = path.resolve(base, String(rel || ""));
+    if (target !== base && !target.startsWith(base + path.sep)) return null;
+    try {
+      if (!fs.statSync(target).isFile()) return null;
+    } catch {
+      return null;
+    }
+    return target;
+  }
+
   emit(event, payload) {
     for (const [id, child] of this.children) {
       const plugin = this.record(id);
@@ -564,6 +589,28 @@ export class PluginHost {
       const events = plugin.manifest?.contributes?.events || [];
       if (!events.includes(event)) continue;
       try { child.postMessage({ type: "event", event, payload }); } catch { /* ignore */ }
+    }
+  }
+
+  async installFromUrl(url, { sha256 = "", maxBytes = 128 * 1024 * 1024 } = {}) {
+    const raw = String(url || "").trim();
+    if (!/^https:\/\//i.test(raw) && !/^http:\/\/127\.0\.0\.1(:\d+)?\//i.test(raw)) {
+      throw new Error("只允许 https，或本机 127.0.0.1 的调试地址");
+    }
+    const res = await fetch(raw, { redirect: "follow", signal: AbortSignal.timeout(120000) });
+    if (!res.ok) throw new Error(`下载失败：HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error("插件包超过 128MB");
+    const digest = crypto.createHash("sha256").update(buf).digest("hex");
+    if (sha256 && digest !== String(sha256).toLowerCase()) throw new Error("SHA256 校验失败");
+    const temp = path.join(this.userRoot, `.download-${crypto.randomUUID()}.cockpit-plugin`);
+    fs.mkdirSync(this.userRoot, { recursive: true });
+    fs.writeFileSync(temp, buf);
+    try {
+      const record = await this.installFromZip(temp);
+      return { ...record, sha256: digest, bytes: buf.length };
+    } finally {
+      fs.rmSync(temp, { force: true });
     }
   }
 
