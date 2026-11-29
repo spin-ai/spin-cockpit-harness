@@ -9,12 +9,12 @@
  * 覆盖：rect / circle / ellipse / line / polyline / polygon / path / text / image / g（含 use）。
  * 不支持：foreignObject、filter、mask、pattern（记 warning，跳过）。
  */
-import { CANVAS, px, fontPt, lineEmu, rotUnits } from "../ooxml/units.mjs";
+import { CANVAS, PT_PER_PX, px, fontPt, lineEmu, rotUnits } from "../ooxml/units.mjs";
 import { parseSvg, walk, collectDefs, styleOf, num, len } from "./parse.mjs";
 import { parsePath, transformSubpaths, subpathsBounds } from "./path.mjs";
 import { IDENTITY, multiply, parseTransform, applyMatrix, decompose } from "./transform.mjs";
 import { parseColor, alphaValue } from "./color.mjs";
-import { estimateTextWidth } from "./metrics.mjs";
+import { estimateTextWidth, textLineWidth } from "./metrics.mjs";
 
 const INHERITED = ["fill", "stroke", "stroke-width", "font-family", "font-size", "font-weight", "font-style", "text-anchor", "opacity", "fill-opacity", "stroke-opacity"];
 
@@ -87,6 +87,11 @@ function strokeXml(attrs, defs, extraAlpha = 1) {
 
 export { estimateTextWidth };
 
+/** 某一行最终生效的字距（splitLines 已经把 text / tspan 的属性并进 attrs） */
+function finalSpacing(line) {
+  return num(line.attrs?.["letter-spacing"], 0);
+}
+
 /** 文本行只保留一个换行：多行由 tspan / 多个 <text> 表达 */
 function splitLines(node) {
   const lines = [];
@@ -132,12 +137,14 @@ function textShape(node, ctx, inherited) {
   // 每行：先算本行宽度与基线，再折算成文本框
   let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
   const paragraphs = [];
+  // 每行的基线：tspan 给了 y 就用它，否则按 1.35em 递推（与旧行为一致）
+  const baselines = lines.map((line, index) => (line.attrs?.y !== undefined ? num(line.attrs.y, y) : y + index * size * 1.35));
   lines.forEach((line, index) => {
     const attrs = line.attrs || {};
     const size = Math.max(1, num(attrs["font-size"], num(style["font-size"], 24)) * Math.abs(decomp.sy || 1));
     const lineX = attrs.x !== undefined ? num(attrs.x, x) : x;
-    const lineY = attrs.y !== undefined ? num(attrs.y, y) : y + index * size * 1.35;
-    const width = Math.max(1, estimateTextWidth(line.text, size));
+    const lineY = baselines[index];
+    const width = Math.max(1, textLineWidth(line.text, size, finalSpacing(line)));
     const lineAnchor = String(attrs["text-anchor"] || anchor);
     const startX = lineAnchor === "middle" ? lineX - width / 2 : lineAnchor === "end" ? lineX - width : lineX;
     left = Math.min(left, startX); right = Math.max(right, startX + width);
@@ -157,11 +164,15 @@ function textShape(node, ctx, inherited) {
       // 西文与中日韩分开指定：只写一个 latin 字体，PowerPoint / LibreOffice 会拿它排中文，
       // 字体里没有 CJK 字形就整段消失（踩过：中文全部不显示）。
       const eaFont = families.find((name) => /PingFang|Hei|Song|Kai|YaHei|Noto Sans (SC|TC|JP|KR)|Source Han|WenQuanYi|SimSun|SimHei|Hiragino|Ming/i.test(name)) || "PingFang SC";
-      const spacing = runStyle["letter-spacing"] ? ` spc="${Math.round(num(runStyle["letter-spacing"], 0) * 75)}"` : "";
+      // 1px = 0.5pt = 50（1/100pt）；字距同样按这个换（曾经按 75 折算，字距和行距整体大 1.5 倍）
+      const spacing = runStyle["letter-spacing"] ? ` spc="${Math.round(num(runStyle["letter-spacing"], 0) * PT_PER_PX * 100)}"` : "";
       return `<a:r><a:rPr lang="zh-CN" altLang="en-US" sz="${fontPt(runSize)}"${bold ? ' b="1"' : ""}${italic ? ' i="1"' : ""}${underline ? ' u="sng"' : ""} dirty="0"${spacing}>${solidFill(color, opacity)}<a:latin typeface="${xmlEscape(latinFont)}"/><a:ea typeface="${xmlEscape(eaFont)}"/></a:rPr><a:t>${xmlEscape(run.text)}</a:t></a:r>`;
     }).join("");
-    const spacingAfter = index === lines.length - 1 ? 0 : Math.round((size * 1.35) * 75);
-    paragraphs.push(`<a:p><a:pPr algn="${align}"><a:lnSpc><a:spcPts val="${Math.round(size * 1.25 * 75)}"/></a:lnSpc>${spacingAfter ? `<a:spcAft><a:spcPts val="${spacingAfter}"/></a:spcAft>` : ""}</a:pPr>${xmlRuns}</a:p>`);
+    // 段落行距 + 段后距 = SVG 里两条基线的实际距离（lnSpc 只负责行盒，advance 由 spcAft 补齐）
+    const advance = index + 1 < baselines.length ? Math.max(size, baselines[index + 1] - lineY) : 0;
+    const lineBox = Math.round(size * 1.2 * PT_PER_PX * 100);
+    const spacingAfter = advance ? Math.max(0, Math.round((advance - size * 1.2) * PT_PER_PX * 100)) : 0;
+    paragraphs.push(`<a:p><a:pPr algn="${align}"><a:lnSpc><a:spcPts val="${lineBox}"/></a:lnSpc>${spacingAfter ? `<a:spcAft><a:spcPts val="${spacingAfter}"/></a:spcAft>` : ""}</a:pPr>${xmlRuns}</a:p>`);
   });
 
   // 旋转文本：DrawingML 绕形状中心转，所以按中心反算 off
@@ -173,7 +184,7 @@ function textShape(node, ctx, inherited) {
   const offsetY = canvasCenter[1] - height / 2;
   const bbox = { x: offsetX, y: offsetY, width, height };
   ctx.stats.texts += 1;
-  ctx.boxes.push({ ...bbox, kind: "text" });
+  ctx.boxes.push({ ...bbox, kind: "text", decor: Boolean(inherited?.decor) });
 
   const id = ctx.nextId();
   const shapePr = `<p:spPr><a:xfrm${Math.abs(decomp.rotation) > 0.01 ? ` rot="${rotUnits(decomp.rotation)}"` : ""}><a:off x="${px(offsetX)}" y="${px(offsetY)}"/><a:ext cx="${px(width)}" cy="${px(height)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>`;
@@ -205,7 +216,7 @@ function pictureShape(node, ctx, inherited) {
   const relId = ctx.addMedia(asset);
   const id = ctx.nextId();
   ctx.stats.images += 1;
-  ctx.boxes.push({ x: minX, y: minY, width, height, kind: "image" });
+  ctx.boxes.push({ x: minX, y: minY, width, height, kind: "image", decor: Boolean(inherited?.decor) });
   const xml = `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Image ${id}" descr="${xmlEscape(style.alt || style["aria-label"] || "")}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm${Math.abs(decomp.rotation) > 0.01 ? ` rot="${rotUnits(decomp.rotation)}"` : ""}><a:off x="${px(minX)}" y="${px(minY)}"/><a:ext cx="${px(width)}" cy="${px(height)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
   return { xml, bbox: { x: minX, y: minY, width, height } };
 }
@@ -236,7 +247,7 @@ function customGeometryShape(subpaths, ctx, style, inherited, { closed = true } 
   const fill = closed ? fillXml({ ...style, fill: style.fill ?? "none" }, ctx.defs, num(style.opacity, 1)) : "<a:noFill/>";
   const id = ctx.nextId();
   ctx.stats.shapes += 1;
-  ctx.boxes.push({ ...bounds, kind: "path" });
+  ctx.boxes.push({ ...bounds, kind: "path", decor: Boolean(inherited?.decor) });
   const xml = `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Path ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${px(bounds.x)}" y="${px(bounds.y)}"/><a:ext cx="${px(width)}" cy="${px(height)}"/></a:xfrm><a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${Math.max(1, Math.round(width))}" h="${Math.max(1, Math.round(height))}">${pathParts}</a:path></a:pathLst></a:custGeom>${fill}${strokeXml(style, ctx.defs, num(style.opacity, 1))}</p:spPr></p:sp>`;
   return { xml, bbox: bounds };
 }
@@ -245,7 +256,7 @@ function presetShape(prst, box, ctx, style, inherited, { extraGeometry = "", tex
   const opacity = num(style.opacity, 1);
   const id = ctx.nextId();
   ctx.stats.shapes += 1;
-  ctx.boxes.push({ ...box, kind: "preset" });
+  ctx.boxes.push({ ...box, kind: "preset", decor: Boolean(inherited?.decor) });
   const fill = fillXml(style, ctx.defs, opacity);
   const stroke = strokeXml(style, ctx.defs, opacity);
   const xml = `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${prst} ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${px(box.x)}" y="${px(box.y)}"/><a:ext cx="${px(box.width)}" cy="${px(box.height)}"/></a:xfrm><a:prstGeom prst="${prst}"><a:avLst>${extraGeometry}</a:avLst></a:prstGeom>${fill}${stroke}</p:spPr></p:sp>`;
@@ -366,7 +377,7 @@ function groupShape(node, ctx, inherited) {
   const height = Math.max(1, maxY - minY);
   const id = ctx.nextId();
   ctx.stats.groups += 1;
-  ctx.boxes.push({ x: minX, y: minY, width, height, kind: "group" });
+  ctx.boxes.push({ x: minX, y: minY, width, height, kind: "group", decor: Boolean(inherited?.decor) });
   const xml = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="${px(minX)}" y="${px(minY)}"/><a:ext cx="${px(width)}" cy="${px(height)}"/><a:chOff x="${px(minX)}" y="${px(minY)}"/><a:chExt cx="${px(width)}" cy="${px(height)}"/></a:xfrm></p:grpSpPr>${children.map((c) => c.xml).join("")}</p:grpSp>`;
   return { xml, bbox: { x: minX, y: minY, width, height } };
 }
@@ -417,7 +428,7 @@ function translateChildren(node, ctx, inherited) {
   for (const child of node.children || []) {
     if (!child.tag || SKIP.has(child.tag)) continue;
     if (child.tag === "a" && !child.attrs?.href && !child.attrs?.["xlink:href"]) continue; // <a> 只做超链接包装，当前不支持跳转
-    const result = translateNode(child, ctx, inherited);
+    const result = translateNode(child, ctx, { ...inherited, decor: Boolean(inherited?.decor) || String(child.attrs?.["data-decor"] || "") === "1" });
     if (result) out.push(result);
   }
   return out;

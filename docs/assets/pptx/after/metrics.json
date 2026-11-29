@@ -1,0 +1,166 @@
+{
+  "label": "after",
+  "generatedAt": "2026-11-29T05:00:13.914Z",
+  "commit": "0c45d12",
+  "outline": {
+    "title": "Cockpit Harness 演示文稿生成",
+    "pages": 8,
+    "source": "scripts/fixtures/pptx-bench.md"
+  },
+  "native": {
+    "pages": 8,
+    "written": 8,
+    "failedPages": [],
+    "failureRate": 0,
+    "ms": 20,
+    "bytes": 25332,
+    "gateErrors": 0,
+    "gateWarnings": 0,
+    "objects": 194,
+    "texts": 72,
+    "engines": [
+      "template",
+      "template",
+      "template",
+      "template",
+      "template",
+      "template",
+      "template",
+      "template"
+    ],
+    "filters": [],
+    "reasons": [
+      {
+        "page": "p1",
+        "issues": []
+      },
+      {
+        "page": "p2",
+        "issues": []
+      },
+      {
+        "page": "p3",
+        "issues": []
+      },
+      {
+        "page": "p4",
+        "issues": []
+      },
+      {
+        "page": "p5",
+        "issues": []
+      },
+      {
+        "page": "p6",
+        "issues": []
+      },
+      {
+        "page": "p7",
+        "issues": []
+      },
+      {
+        "page": "p8",
+        "issues": []
+      }
+    ],
+    "fixes": 0,
+    "precise": {
+      "ok": true,
+      "ms": 8,
+      "written": 8,
+      "failed": 0
+    }
+  },
+  "deckcraft": {
+    "ok": true,
+    "file": "/Users/spin/orca/workspaces/spin-cockpit-harness/spiderfish/docs/assets/pptx/after/deckcraft.pptx",
+    "bytes": 29422,
+    "ms": 16,
+    "commands": 9
+  },
+  "inspect": {
+    "native": {
+      "slides": 8,
+      "textBoxes": 72,
+      "outsideCanvas": 0,
+      "outsideSafe": 0,
+      "overlaps": 0,
+      "emptyText": 0,
+      "pagesWithIssues": []
+    },
+    "deckcraft": {
+      "slides": 8,
+      "textBoxes": 15,
+      "outsideCanvas": 0,
+      "outsideSafe": 0,
+      "overlaps": 0,
+      "emptyText": 0,
+      "pagesWithIssues": []
+    }
+  },
+  "renders": {
+    "native": 8,
+    "deckcraft": 8,
+    "renderMs": {
+      "native": 73,
+      "deckcraft": 62
+    },
+    "dir": "docs/assets/pptx/after"
+  },
+  "renderOverflow": {
+    "pages": [
+      {
+        "index": 0,
+        "textPixels": 11486,
+        "outsidePixels": 0,
+        "ratio": 0
+      },
+      {
+        "index": 1,
+        "textPixels": 8158,
+        "outsidePixels": 0,
+        "ratio": 0
+      },
+      {
+        "index": 2,
+        "textPixels": 12882,
+        "outsidePixels": 0,
+        "ratio": 0
+      },
+      {
+        "index": 3,
+        "textPixels": 10400,
+        "outsidePixels": 0,
+        "ratio": 0
+      },
+      {
+        "index": 4,
+        "textPixels": 9660,
+        "outsidePixels": 0,
+        "ratio": 0
+      },
+      {
+        "index": 5,
+        "textPixels": 9722,
+        "outsidePixels": 0,
+        "ratio": 0
+      },
+      {
+        "index": 6,
+        "textPixels": 9350,
+        "outsidePixels": 13,
+        "ratio": 0.001
+      },
+      {
+        "index": 7,
+        "textPixels": 13271,
+        "outsidePixels": 0,
+        "ratio": 0
+      }
+    ],
+    "textPixels": 84929,
+    "outsidePixels": 13,
+    "ratio": 0,
+    "pagesWithOverflow": 0
+  }
+}

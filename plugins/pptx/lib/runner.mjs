@@ -5,10 +5,12 @@
  * 两条路径都走同一个 svg → DrawingML 翻译器。
  */
 import { buildDeterministicOutline, normalizeOutline, outlineToPromptText } from "./outline.mjs";
-import { renderPageSvg, resolveTheme, THEME_NAMES } from "./designer.mjs";
+import { renderPageLayout, resolveTheme, THEME_NAMES } from "./designer.mjs";
+import { itemsToSvg } from "./layout.mjs";
 import { translateSvg } from "./svg/translate.mjs";
 import { collectImageHrefs, loadImages } from "./images.mjs";
-import { gatePage, applyMode } from "./gates.mjs";
+import { gatePage, applyMode, STRUCTURAL_CODES } from "./gates.mjs";
+import { checkSvgGeometry, fitItems, shrinkSvgText } from "./geometry.mjs";
 import { runPool } from "./pool.mjs";
 import { buildPptx } from "./ooxml/deck.mjs";
 
@@ -57,10 +59,18 @@ function summarizeGates(gates) {
   return summarizeIssues(gates.issues || []);
 }
 
-async function producePage({ page, index, total, outline, mode, llm, theme, signal, imageLoader, styleHint, allowModel, onProgress }) {
+/**
+ * 一页的完整链路：出稿 → 翻译成原生对象 → 几何门禁 → 修版 → （修不动）回落本地版式。
+ *
+ * 模型稿和本地稿走同一个翻译器、同一个门禁；差别只在「谁决定版式」和修法：
+ *  - 本地稿：门禁读版面图元（字号 / 行数 / 容器都是已知量），修法是缩字号 + 重新断行；
+ *  - 模型稿：门禁读 SVG 里反推出来的行，修法是整页缩字号，仍不过就回落本地版式。
+ */
+async function producePage({ page, index, total, outline, mode, llm, theme, signal, imageLoader, styleHint, allowModel, onProgress, forceSafe = false }) {
   const started = Date.now();
   const attempts = [];
-  const attemptsAllowed = allowModel && llm?.available ? MODES[mode].retries : 0;
+  const fixes = [];
+  const attemptsAllowed = allowModel && llm?.available && !forceSafe ? MODES[mode].retries : 0;
   let lastError = null;
 
   async function translateAndGate(svgText, engine) {
@@ -76,15 +86,42 @@ async function producePage({ page, index, total, outline, mode, llm, theme, sign
     return { svg: svgText, translated, gates };
   }
 
+  /** 本地版式：图元门禁 + 自动修版，最后一定吐一份能翻的 SVG */
+  async function templateProduced({ safe = false, reason = "", shrink = 1 } = {}) {
+    const layout = renderPageLayout(page, { theme, index, total, deckTitle: outline.title, safe });
+    const fitted = fitItems(layout.items, { maxPasses: 4 });
+    const items = shrink === 1 ? fitted.items : fitted.items.map((item) => (item.kind === "text" ? { ...item, size: item.size * shrink } : item));
+    fixes.push(...fitted.fixes.map((fix) => ({ ...fix, engine: "template" })));
+    if (reason) fixes.push({ action: reason, page: page.page_id });
+    const svg = itemsToSvg(items, { background: "" });
+    const produced = await translateAndGate(svg, "template");
+    if (!fitted.ok) {
+      for (const issue of fitted.unresolved) {
+        produced.gates.issues.push({ ...issue, level: "warn", unrepaired: true });
+      }
+    }
+    return produced;
+  }
+
   for (let attempt = 1; attempt <= attemptsAllowed; attempt += 1) {
     const attemptStarted = Date.now();
     try {
       onProgress?.({ type: "page", page_id: page.page_id, index, state: "generating", engine: "model", attempt, total });
       const { svg } = await llm.pageSvg({ outline, page, index, total, theme, styleHint, signal });
-      const produced = await translateAndGate(svg, "model");
-      attempts.push({ engine: "model", attempt, ms: Date.now() - attemptStarted, issues: produced.gates.issues.length, errors: produced.gates.errors });
+      let candidate = svg;
+      // 模型稿的几何修版：整页缩字号，最多三档；仍不过就交给本地版式
+      let geometry = null;
+      for (const step of [1, 0.92, 0.84]) {
+        if (step !== 1) candidate = shrinkSvgText(candidate, step);
+        const boxes = translateSvg(candidate, {}).boxes;
+        geometry = checkSvgGeometry(candidate, { boxes });
+        if (step !== 1 && geometry.errors) fixes.push({ action: "shrink-model-svg", to: step, page: page.page_id, engine: "model" });
+        if (geometry.ok) break;
+      }
+      const produced = await translateAndGate(candidate, "model");
+      attempts.push({ engine: "model", attempt, ms: Date.now() - attemptStarted, issues: produced.gates.issues.length, errors: produced.gates.errors, geometry: geometry?.errors || 0 });
       if (!produced.gates.errors || mode === "quick") {
-        return { ...produced, engine: "model", attempts, ms: Date.now() - started, index };
+        return { ok: true, ...produced, engine: "model", attempts, ms: Date.now() - started, index, fixes };
       }
       lastError = new Error(`模型稿门禁未通过：${produced.gates.issues.filter((i) => i.level === "error").map((i) => i.message).join("；")}`);
     } catch (err) {
@@ -95,24 +132,29 @@ async function producePage({ page, index, total, outline, mode, llm, theme, sign
 
   // 模板兜底：与模型稿同一个翻译器和门禁，差距只在「谁决定版式」
   const attemptStarted = Date.now();
-  const svg = renderPageSvg(page, { theme, index, total, deckTitle: outline.title });
   let produced;
   try {
-    produced = await translateAndGate(svg, "template");
+    produced = await templateProduced({ safe: forceSafe, reason: lastError ? "fallback-template" : "" });
   } catch (err) {
-    return {
-      ok: false,
-      page_id: page.page_id,
-      index,
-      title: page.title,
-      engine: "template",
-      error: String(err?.message || err),
-      attempts,
-      ms: Date.now() - started,
-    };
+    // 本地版式都翻不出来：再退一步，用最稳的 bullets 版式重出一次
+    try {
+      produced = await templateProduced({ safe: true, reason: "fallback-safe-layout" });
+    } catch (inner) {
+      return {
+        ok: false,
+        page_id: page.page_id,
+        index,
+        title: page.title,
+        engine: "template",
+        error: String(inner?.message || err),
+        attempts,
+        ms: Date.now() - started,
+        fixes,
+      };
+    }
   }
   attempts.push({ engine: "template", attempt: 1, ms: Date.now() - attemptStarted, issues: produced.gates.issues.length, errors: produced.gates.errors });
-  return { ...produced, engine: "template", attempts, ms: Date.now() - started, index, lastError: lastError ? String(lastError?.message || lastError) : "" };
+  return { ok: true, ...produced, engine: "template", attempts, ms: Date.now() - started, index, fixes, lastError: lastError ? String(lastError?.message || lastError) : "" };
 }
 
 /**
@@ -130,6 +172,8 @@ export async function generateDeck({
   imageLoader = {},
   styleHint = "",
   runId = "",
+  verifier = null,
+  verifyRepair = true,
 } = {}) {
   const settings = normalizeMode(mode);
   const resolvedTheme = resolveTheme(theme || outline.theme || "paper");
@@ -174,7 +218,9 @@ export async function generateDeck({
       const value = result.value;
       const issues = applyMode(value.gates.issues, settings.id);
       const gates = summarizeGates({ ...value.gates, issues });
-      const blocked = Boolean(gates.errors && settings.blockOnError);
+      // 只有结构性缺陷才丢页；几何问题修完降级成 warning，照常交付（宁可带注记，也不输出空白）
+      const structural = (value.gates.issues || []).filter((issue) => issue.level === "error" && STRUCTURAL_CODES.has(issue.code));
+      const blocked = Boolean(structural.length && settings.blockOnError);
       const slide = { shapes: value.translated.shapes, media: value.translated.media, notes: page.notes || "" };
       rendered.push({ page_id: page.page_id, index, slide: blocked ? null : slide });
       pages.push({
@@ -186,7 +232,9 @@ export async function generateDeck({
         engine: value.engine,
         ms: value.ms,
         attempts: value.attempts,
-        gates,
+        gates: { ...gates, fixes: value.fixes || [] },
+        fixes: value.fixes || [],
+        textBoxes: (value.translated.boxes || []).filter((box) => box.kind === "text" && !box.decor),
         objects: value.translated.shapes.length,
         texts: value.translated.stats.texts,
         images: value.translated.stats.images,
@@ -220,7 +268,37 @@ export async function generateDeck({
   const failedPages = pages.filter((page) => page.state === "failed").map((page) => page.page_id);
   if (!slides.length) throw new Error("所有页面都失败了，没有可交付的文件");
 
-  const buffer = buildPptx({ slides, title: outline.title, background: resolvedTheme.bg });
+  let buffer = buildPptx({ slides, title: outline.title, background: resolvedTheme.bg });
+  let verify = null;
+
+  // DeckCraft 校验：读回 box + 实渲染对差。发现真溢出就先按页回落本地版式，再核一遍。
+  if (typeof verifier === "function") {
+    verify = await verifier({ buffer, slides, pages, outline, rendered, background: resolvedTheme.bg }).catch((err) => ({ available: false, reason: String(err?.message || err) }));
+    if (verify?.available) {
+      const overflowPages = new Set((verify.pages || []).filter((entry) => entry.issues?.some((issue) => issue.code === "RENDER_TEXT_OVERFLOW")).map((entry) => entry.index));
+      if (verifyRepair && overflowPages.size) {
+        for (const index of overflowPages) {
+          const page = outline.pages[index];
+          const repaired = await producePage({
+            page, index, total, outline, mode: settings.id, llm, theme: resolvedTheme, signal, imageLoader, styleHint, allowModel: false, onProgress, forceSafe: true,
+          }).catch((err) => ({ ok: false, error: String(err?.message || err) }));
+          if (!repaired || repaired.error) continue;
+          const record = pages[index];
+          record.engine = repaired.engine;
+          record.repaired = true;
+          record.fixes = [...(record.fixes || []), { action: "fallback-safe-layout", reason: "deckcraft 实渲染溢出", page: page.page_id }];
+          record.gates = { ...summarizeGates(applyMode(repaired.gates.issues, settings.id)), fixes: record.fixes };
+          record.textBoxes = (repaired.translated.boxes || []).filter((box) => box.kind === "text" && !box.decor);
+          record.svg = repaired.svg;
+          rendered[index] = { page_id: page.page_id, index, slide: { shapes: repaired.translated.shapes, media: repaired.translated.media, notes: page.notes || "" } };
+        }
+        const rebuilt = rendered.filter((entry) => entry.slide).map((entry) => entry.slide);
+        buffer = buildPptx({ slides: rebuilt, title: outline.title, background: resolvedTheme.bg });
+        verify = await verifier({ buffer, slides: rebuilt, pages, outline, rendered, background: resolvedTheme.bg }).catch((err) => ({ available: false, reason: String(err?.message || err) }));
+        if (verify?.available) verify.repairedPages = [...overflowPages];
+      }
+    }
+  }
   const durationMs = Date.now() - started;
   const report = {
     runId,
@@ -244,12 +322,30 @@ export async function generateDeck({
       notes: slides.filter((slide) => String(slide.notes || "").trim()).length,
       gateErrors: pages.reduce((sum, page) => sum + (page.gates?.errors || 0), 0),
       gateWarnings: pages.reduce((sum, page) => sum + (page.gates?.warnings || 0), 0),
+      fixes: pages.reduce((sum, page) => sum + (page.fixes?.length || 0), 0),
+      unrepaired: pages.reduce((sum, page) => sum + (page.gates?.issues || []).filter((issue) => issue.unrepaired).length, 0),
+      renderChecks: verify?.available ? (verify.pages || []).length : 0,
+      renderErrors: verify?.available ? (verify.pages || []).reduce((sum, entry) => sum + (entry.issues || []).filter((issue) => issue.level === "error").length, 0) : 0,
     },
+    verify: verify
+      ? {
+        available: Boolean(verify.available),
+        tool: verify.tool || null,
+        reason: verify.reason || "",
+        repairedPages: verify.repairedPages || [],
+        pages: (verify.pages || []).map((entry) => ({
+          index: entry.index,
+          page_id: entry.page_id,
+          issues: (entry.issues || []).map((issue) => ({ level: issue.level, code: issue.code, message: issue.message })),
+          render: entry.render || null,
+        })),
+      }
+      : null,
     outlineDigest: outlineToPromptText(outline),
   };
 
   onProgress?.({ type: "done", report, total });
-  return { buffer, slides, pages, report, svgs, rendered, warnings: globalWarnings };
+  return { buffer, slides, pages, report, svgs, rendered, warnings: globalWarnings, verify: report.verify, previews: verify?.previews || [] };
 }
 
 /** 单页重试 / 局部重排之后重新装包（report 由调用方合并） */
@@ -266,6 +362,7 @@ export { producePage };
 export async function runDeck({
   input = {}, outline: provided = null, mode = "precise", concurrency = 5, theme = "", engine = "auto",
   pageCount = 12, llm = null, signal, onProgress, imageLoader = {}, styleHint = "", runId = "", writeFile,
+  verifier = null, verifyRepair = true,
 } = {}) {
   const warnings = [];
   let outline = provided;
@@ -275,7 +372,7 @@ export async function runDeck({
     warnings.push(...planned.warnings);
   }
   if (!theme && outline.theme) theme = outline.theme;
-  const result = await generateDeck({ outline, mode, concurrency, theme, engine, llm, signal, onProgress, imageLoader, styleHint, runId });
+  const result = await generateDeck({ outline, mode, concurrency, theme, engine, llm, signal, onProgress, imageLoader, styleHint, runId, verifier, verifyRepair });
   if (writeFile) await writeFile({ buffer: result.buffer, report: result.report, svgs: result.svgs, outline });
   return { ...result, outline, warnings: [...warnings, ...result.warnings] };
 }

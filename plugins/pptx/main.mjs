@@ -17,6 +17,7 @@ import { normalizeOutline } from "./lib/outline.mjs";
 import { applyMode } from "./lib/gates.mjs";
 import { createLlm } from "./lib/llm.mjs";
 import { resolveTheme, THEMES, THEME_NAMES } from "./lib/designer.mjs";
+import { createDeckcraftVerifier, discoverDeckcraftCli } from "./lib/verify.mjs";
 
 const MAX_RUNS = 12;
 const runs = new Map();
@@ -57,11 +58,26 @@ async function readConfig() {
     pageCount: Math.max(3, Math.min(20, Number(await setting("pageCount", 12)) || 12)),
     timeoutMs: Math.max(10000, Number(await setting("timeoutMs", 120000)) || 120000),
     styleHint: String(await setting("styleHint", "")),
+    verify: String(await setting("verify", "auto")),
   };
 }
 
 function makeLlm(config) {
   return createLlm({ endpoint: config.endpoint, apiKey: config.apiKey, model: config.model, timeoutMs: config.timeoutMs });
+}
+
+/** DeckCraft 只在「装了就校验」：没装就是空校验器，插件行为与以前一致 */
+function makeVerifier() {
+  try {
+    const dataDir = String(ctxRef?.dataDir || "");
+    const roots = dataDir ? [path.resolve(dataDir, "..", "..", "plugins"), path.resolve(dataDir, "..", "..", "..")] : [];
+    const cli = discoverDeckcraftCli({ roots });
+    if (!cli) return null;
+    return createDeckcraftVerifier({ cli, workDir: "", renderScale: 1 });
+  } catch (err) {
+    ctxRef?.log?.warn?.(`deckcraft 校验不可用：${String(err?.message || err)}`);
+    return null;
+  }
 }
 
 function makeImageLoader() {
@@ -111,6 +127,9 @@ function snapshot(run) {
       attempts: live.attempts || reported.attempts || [],
       objects: reported.objects || 0,
       texts: reported.texts || 0,
+      fixes: reported.fixes || [],
+      repaired: Boolean(reported.repaired),
+      render: (run.report?.verify?.pages || []).find((item) => item.index === index) || null,
       svg: reported.svg ? sanitizeSvg(reported.svg) : "",
     };
   });
@@ -157,6 +176,10 @@ function refreshReport(run) {
     notes: run.report.pages.filter((page) => String(page.note || "").trim()).length,
     gateErrors: run.report.pages.reduce((sum, page) => sum + (page.gates?.errors || 0), 0),
     gateWarnings: run.report.pages.reduce((sum, page) => sum + (page.gates?.warnings || 0), 0),
+    fixes: run.report.pages.reduce((sum, page) => sum + (page.fixes?.length || 0), 0),
+    unrepaired: run.report.pages.reduce((sum, page) => sum + (page.gates?.issues || []).filter((issue) => issue.unrepaired).length, 0),
+    renderChecks: run.report.verify?.available ? (run.report.verify.pages || []).length : 0,
+    renderErrors: run.report.verify?.available ? (run.report.verify.pages || []).reduce((sum, entry) => sum + (entry.issues || []).filter((issue) => issue.level === "error").length, 0) : 0,
   };
   run.report.finishedAt = new Date().toISOString();
 }
@@ -176,6 +199,9 @@ async function persist(run) {
     await ctxRef.fs.writeProjectFile(`${dir}/deck.report.json`, reportJson);
     for (let index = 0; index < run.svgs.length; index += 1) {
       await ctxRef.fs.writeProjectFile(`${dir}/slides/${String(index + 1).padStart(2, "0")}.svg`, run.svgs[index]);
+    }
+    for (const preview of run.previews || []) {
+      await ctxRef.fs.writeProjectBinary(`${dir}/slides/${String(preview.index + 1).padStart(2, "0")}.png`, preview.data.toString("base64"));
     }
     return {
       dir,
@@ -197,6 +223,9 @@ async function persist(run) {
   await fs.writeFile(path.join(dir, "deck.report.json"), reportJson, "utf8");
   for (let index = 0; index < run.svgs.length; index += 1) {
     await fs.writeFile(path.join(dir, "slides", `${String(index + 1).padStart(2, "0")}.svg`), run.svgs[index], "utf8");
+  }
+  for (const preview of run.previews || []) {
+    await fs.writeFile(path.join(dir, "slides", `${String(preview.index + 1).padStart(2, "0")}.png`), preview.data);
   }
   return {
     dir,
@@ -227,6 +256,7 @@ async function execute(run) {
       imageLoader: run.imageLoader,
       styleHint: run.styleHint,
       runId: run.id,
+      verifier: String(await setting("verify", "auto")) === "off" ? null : makeVerifier(),
       onProgress: (event) => {
         if (event.type === "page" && event.page_id) {
           const previous = run.pages.get(event.page_id) || {};
@@ -236,6 +266,7 @@ async function execute(run) {
       },
     });
     run.buffer = result.buffer;
+    run.previews = result.previews || [];
     run.svgs = result.svgs;
     run.rendered = result.rendered;
     run.report = result.report;
@@ -401,6 +432,7 @@ export async function activate(ctx) {
       defaults: {
         mode: normalizeMode(config.mode).id,
         engine: config.engine,
+        verify: config.verify,
         concurrency: config.concurrency,
         theme: config.theme,
         pageCount: config.pageCount,
