@@ -14,6 +14,11 @@
 - **基准可复现**：`scripts/pptx-bench.mjs` + `scripts/fixtures/pptx-bench.md`，同一份大纲跑原生导出与 DeckCraft 路径，出页数 / 耗时 / 失败 / 门禁计数 / inspect 复核 / 墨迹越界比例，样本与 `metrics.json` 落在 `docs/assets/pptx/{before,after}/`
 - **单测**：`tests/pptx.test.mjs`（`npm test -- pptx`）覆盖单位换算、宽度标定、六类门禁、四类修版、`unresolved` 回落、10 版式 × 4 主题零错误、模型稿回落、inspect / 渲染 issue 转换、PNG 解码与墨迹外接框
 - **文档**：`docs/arch/ARCH-pptx-generation.md`（管线、token、门禁规则表、DeckCraft 接入、before/after 指标、明确未做）
+### Added（GridCraft 面板：选中单元格 → Chat）
+- `com.artcraft.gridcraft` 改为 ZCode GridCraft MCP Apps 面板：完整编辑器在右栏，`engine/server.mjs` 做 MCP 引擎，包内 `ui/index.html` 实现 `ui/initialize` / `resources/read` / `tools/call`
+- 选中单元格 / 方向键后用一次 `inspect_workbook` 取当前选区，发 `ui.context.set` 到 Chat；不做定时轮询，避免堵住编辑器自动化队列
+- `plugin://` CSP 允许 `blob:` script，解决 panel 用 Blob URL 加载 wasm app 时的 `Failed to fetch dynamically imported module`
+- 构建脚本 `scripts/build-gridcraft-mcp-plugin.mjs`；包在 `release/plugins/gridcraft.cockpit-plugin`（20.1MB）
 
 ### Changed（术语定死：计划 / 任务 / 派工）
 - `docs/arch/ARCH-concepts.md` 新增 §3「三个需要先定死的词」：**计划** = 需求 + 里程碑（项目层）、**任务** = 一条被认领的活（`todos`）、**派工** = 把任务拆出去并行执行（不叫计划）。两条使用规则：批准只在需求一处；没需求也能派工，但要写一句「为什么做」

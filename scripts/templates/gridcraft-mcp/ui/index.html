@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GridCraft</title>
+  <style>
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f3f3f3}
+    iframe{display:block;width:100%;height:100%;border:0;background:#f3f3f3}
+    #boot{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#6b6b6b;background:#f3f3f3}
+    #boot[hidden]{display:none}
+  </style>
+</head>
+<body>
+  <div id="boot">正在打开 GridCraft…</div>
+  <iframe id="app" src="../engine/panel.html" title="GridCraft"></iframe>
+  <script>
+  (() => {
+    const frame = document.getElementById("app");
+    const boot = document.getElementById("boot");
+    const assetCache = new Map();
+    const gzCache = new Map();
+    let assets = null;
+    let lastContextKey = "";
+    let attached = false;
+
+    const send = (msg) => frame.contentWindow?.postMessage(msg, "*");
+    const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
+    const fail = (id, error) => send({ jsonrpc: "2.0", id, error: { code: -32603, message: String(error?.message || error) } });
+    const invoke = (method, params, timeout = 180000) => new Promise((resolve, reject) => {
+      const id = "g" + Math.random().toString(36).slice(2);
+      const timer = setTimeout(() => { window.removeEventListener("message", onResult); reject(new Error("插件宿主请求超时")); }, timeout);
+      const onResult = (event) => {
+        if (event.source !== window.parent) return;
+        const data = event.data;
+        if (!data || data.source !== "cockpit-host" || data.type !== "plugin.result" || data.id !== id) return;
+        window.removeEventListener("message", onResult);
+        clearTimeout(timer);
+        if (data.ok) resolve(data.result);
+        else reject(new Error(String(data.error || "插件调用失败")));
+      };
+      window.addEventListener("message", onResult);
+      window.parent.postMessage({ source: "cockpit-plugin", type: "plugin.invoke", id, method, params }, "*");
+    });
+
+    async function readText(path) {
+      const res = await fetch(new URL(path, location.href));
+      if (!res.ok) throw new Error(`读取 ${path} 失败（${res.status}）`);
+      return res.text();
+    }
+    async function loadAssetsMeta() {
+      if (!assets) assets = JSON.parse(await readText("../engine/assets.json"));
+      return assets;
+    }
+    async function loadAssetBytes(id) {
+      if (assetCache.has(id)) return assetCache.get(id);
+      const promise = (async () => {
+        let gz = gzCache.get(id);
+        if (!gz) {
+          const res = await fetch(new URL(`../engine/assets/${id}.gz`, location.href));
+          if (!res.ok) throw new Error(`读取素材 ${id} 失败（${res.status}）`);
+          gz = new Uint8Array(await res.arrayBuffer());
+          gzCache.set(id, gz);
+        }
+        if (typeof DecompressionStream !== "function") throw new Error("当前浏览器不支持 gzip 解压");
+        const stream = new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+      })();
+      assetCache.set(id, promise);
+      return promise;
+    }
+    function base64(bytes) {
+      let out = "";
+      const step = 0x8000;
+      for (let i = 0; i < bytes.length; i += step) out += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+      return btoa(out);
+    }
+    async function readResource(uri) {
+      const value = String(uri || "");
+      if (value.endsWith("/assets.json")) {
+        const text = await readText("../engine/assets.json");
+        return { contents: [{ uri: value, mimeType: "application/json", text }] };
+      }
+      const match = value.match(/\/asset\/([a-f0-9]+)\/(\d+)$/);
+      if (match) {
+        const meta = await loadAssetsMeta();
+        const asset = (meta.assets || []).find((item) => item.id === match[1]);
+        if (!asset) throw new Error("未知的 GridCraft 素材");
+        const bytes = await loadAssetBytes(asset.id);
+        const part = Number(match[2]);
+        const chunk = bytes.subarray(part * meta.chunkBytes, Math.min(bytes.length, (part + 1) * meta.chunkBytes));
+        return { contents: [{ uri: value, mimeType: asset.mime || "application/octet-stream", blob: base64(chunk) }] };
+      }
+      // 面板打开工作区文件时会读 ui://…/file/<id>；这类资源由包内 MCP 引擎提供。
+      return invoke("gridcraft.mcp", { method: "resources/read", params: { uri: value } });
+    }
+
+    async function toolCall(name, args, timeout = 180000) {
+      return invoke("gridcraft.tool", { name, args: args || {} }, timeout);
+    }
+
+    function parseToolPayload(result) {
+      if (result?.structuredContent && typeof result.structuredContent === "object") return result.structuredContent;
+      const blocks = Array.isArray(result?.content) ? result.content : [];
+      for (const block of blocks) {
+        if (block?.type !== "text" || typeof block.text !== "string") continue;
+        try {
+          const value = JSON.parse(block.text);
+          if (value && typeof value === "object") return value;
+        } catch { /* not JSON */ }
+      }
+      return {};
+    }
+
+    function contextFromInspect(result) {
+      const data = parseToolPayload(result);
+      const workbook = data.workbook || data;
+      const selection = data.selection ?? workbook.selection;
+      const active = data.activeCell ?? data.active_cell ?? selection?.active ?? selection?.activeCell;
+      const ranges = selection?.ranges || selection?.range || selection?.areas || (typeof selection === "string" ? [selection] : []);
+      const sheetIndex = Number(data.activeSheet ?? data.active_sheet);
+      const sheet = data.sheet || workbook.activeSheet || workbook.active_sheet
+        || (Number.isFinite(sheetIndex) ? data.sheets?.[sheetIndex]?.name : "")
+        || data.sheets?.[0]?.name || "";
+      if (!active && (!Array.isArray(ranges) || !ranges.length)) return null;
+      let ref = "";
+      if (typeof active === "string") ref = active;
+      else if (active && typeof active === "object") ref = active.ref || active.address || active.cell || "";
+      if (!ref && Array.isArray(ranges) && ranges.length) {
+        const first = ranges[0];
+        ref = typeof first === "string" ? first : first?.ref || first?.range || "";
+      }
+      if (!ref) return null;
+      if (sheet && !String(ref).includes("!")) ref = `${sheet}!${ref}`;
+      const value = active && typeof active === "object" ? (active.value ?? active.text ?? active.display ?? "") : "";
+      return {
+        label: ref,
+        text: typeof value === "string" ? value : String(value ?? ""),
+        file: data.path || workbook.path || "",
+        payload: {
+          title: data.title || workbook.title || "",
+          sheet: sheet || "",
+          ref,
+          selection: selection || ref,
+          ranges: Array.isArray(ranges) ? ranges : [],
+          activeCell: active || ref,
+        },
+      };
+    }
+
+    let inspecting = false;
+    let inspectAgain = false;
+    let inspectTimer = 0;
+
+    async function inspectSelection() {
+      if (inspecting) { inspectAgain = true; return; }
+      inspecting = true;
+      try {
+        const result = await toolCall("inspect_workbook", {}, 15000);
+        if (result?.isError) return;
+        const ctx = contextFromInspect(result);
+        if (!ctx) return;
+        const key = JSON.stringify({ sheet: ctx.payload.sheet, ref: ctx.payload.ref, selection: ctx.payload.selection });
+        if (key === lastContextKey) return;
+        lastContextKey = key;
+        window.parent.postMessage({ source: "cockpit-plugin", type: "ui.context.set", payload: ctx }, "*");
+        console.log("[gridcraft] selection", ctx);
+      } catch (err) {
+        console.debug("[gridcraft] selection inspect skipped", String(err?.message || err));
+      } finally {
+        inspecting = false;
+        if (inspectAgain) { inspectAgain = false; scheduleInspect(60); }
+      }
+    }
+
+    function scheduleInspect(delay = 120) {
+      clearTimeout(inspectTimer);
+      inspectTimer = setTimeout(() => { inspectTimer = 0; void inspectSelection(); }, delay);
+    }
+
+    function bindSelectionEvents() {
+      let doc = null;
+      try { doc = frame.contentDocument; } catch { return; }
+      if (!doc || doc.__gcSelectionBound) return;
+      doc.__gcSelectionBound = true;
+      doc.addEventListener("pointerup", () => scheduleInspect(140), true);
+      doc.addEventListener("keyup", (event) => {
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab", "PageUp", "PageDown", "Home", "End"].includes(event.key)) scheduleInspect(140);
+      }, true);
+      doc.addEventListener("drop", () => scheduleInspect(500), true);
+    }
+
+    window.__gc = { inspect: inspectSelection, schedule: scheduleInspect };
+
+    async function handleRequest(msg) {
+      const method = String(msg.method || "");
+      if (method === "ui/initialize") {
+        return {
+          protocolVersion: "2026-01-26",
+          hostInfo: { name: "Cockpit Harness", version: "0.3.0" },
+          hostCapabilities: { serverTools: {}, openLinks: {}, logging: {} },
+          hostContext: {
+            theme: "light",
+            displayMode: "inline",
+            availableDisplayModes: ["inline"],
+            locale: "zh-CN",
+            platform: "desktop",
+            containerDimensions: { maxWidth: 2000, maxHeight: 2000 },
+            deviceCapabilities: { touch: false, hover: true },
+          },
+        };
+      }
+      if (method === "resources/read") return readResource(msg.params?.uri);
+      if (method === "tools/call") {
+        const name = msg.params?.name;
+        const result = await toolCall(name, msg.params?.arguments || {});
+        if (name === "_editor_attach") { attached = true; bindSelectionEvents(); scheduleInspect(300); }
+        return result;
+      }
+      if (method === "ping") return {};
+      if (method === "ui/open-link") return { isError: false };
+      if (method === "ui/download-file") return { isError: true };
+      if (method === "ui/request-display-mode") return { mode: "inline" };
+      if (method === "ui/update-model-context" || method === "ui/message") return {};
+      throw new Error(`未实现的 MCP Apps 方法：${method}`);
+    }
+
+    window.addEventListener("message", async (event) => {
+      if (event.source !== frame.contentWindow) return;
+      const msg = event.data;
+      if (!msg || msg.jsonrpc !== "2.0") return;
+      if (msg.id === undefined) {
+        if (msg.method === "ui/notifications/initialized") {
+          boot.hidden = true;
+          bindSelectionEvents();
+        }
+        return;
+      }
+      try {
+        const result = await handleRequest(msg);
+        reply(msg.id, result);
+      } catch (err) {
+        fail(msg.id, err);
+      }
+    });
+
+    // 宿主主题：把变化转成 MCP Apps 的 host-context-changed。
+    window.addEventListener("message", (event) => {
+      if (event.source !== window.parent) return;
+      const data = event.data;
+      if (!data || data.type !== "cockpit:theme") return;
+      send({
+        jsonrpc: "2.0",
+        method: "ui/notifications/host-context-changed",
+        params: { theme: data.theme === "dark" ? "dark" : "light" },
+      });
+    });
+
+    frame.addEventListener("load", () => { setTimeout(() => { boot.hidden = true; }, 1200); bindSelectionEvents(); });
+    window.addEventListener("beforeunload", () => {
+      clearTimeout(inspectTimer);
+      window.parent.postMessage({ source: "cockpit-plugin", type: "ui.context.clear" }, "*");
+    });
+  })();
+  </script>
+</body>
+</html>

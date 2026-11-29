@@ -25,7 +25,7 @@
 
 ### 非目标（v1 不做）
 
-- 把 DeckCraft 的完整 ribbon 编辑器嵌进面板（web 构建没有简体中文字体，中文会显示成方框）。
+- 把 DeckCraft 的完整 ribbon 编辑器嵌进面板（web 构建没有简体中文字体，中文会显示成方框）；GridCraft 的 ZCode MCP Apps 面板已作为独立社区插件落地。
 - 把 Chat 嵌进插件 iframe。
 - 插件直接拿 Node / 文件系统 / 任意进程。
 - 远程市场自动更新（P3 才做，且默认手动确认）。
@@ -319,6 +319,8 @@ export interface PluginElementContext {
 - **DeckCraft web 包（备选）**：12.4MB web release 也可打包打开，但中文豆腐块，只适合英文/完整 ribbon 逃生口
 - **插件市场（2026-11-29）**：内置 / 社区分区；`plugins/catalog.json` 社区目录；DeckCraft 条目可本地包安装；slug `cockpit-wiki / cockpit-vision / cockpit-pptx`（ID 仍 reverse-DNS）
 - **P4 MCP（2026-11-29）**：`electron/deck-mcp-bridge.mjs` + main 的 `cockpit_deck` MCP server；工具 `deck_open / deck_inspect / deck_page / deck_set_text / deck_replace / deck_save`，只在 DeckCraft 插件启用时注入到 run；Agent 可直接改稿
+- **GridCraft MCP Apps 面板（2026-11-29）**：`com.artcraft.gridcraft` 用 ZCode GridCraft panel（wasm）+ `engine/server.mjs` MCP 引擎；`ui/index.html` 是 MCP Apps 宿主桥，实现 `ui/initialize` / `resources/read` / `tools/call`。选中单元格在 `pointerup` / 方向键后调用一次 `inspect_workbook`，回传 `ui.context.set`，不轮询（避免把编辑器的自动化队列堵住）。构建：`scripts/build-gridcraft-mcp-plugin.mjs --dist <zcode-gridcraft-dist> --out release/plugins/gridcraft.cockpit-plugin`
+- `plugin://` 的 CSP 给 `script-src` 加 `blob:`：ZCode panel 会把 wasm app 包成 Blob URL 再 `import()`；不加会报 `Failed to fetch dynamically imported module: blob:plugin://...`
 - **P2 原生 CLI 包（2026-11-29）**：macOS 92MB 包；插件 main spawn `deckcraft-cli`，面板显示原生 render 的 PNG + `slide.inspect` 覆盖层；实测选中回传、改标题写回；中文正常
 - **通用 `PluginElementContext`（2026-11-29）**：`kind="plugin-element"` + `pluginId / viewId / label / payload`；`ui-context.mjs` 输出 `<plugin-context>`；DeckCraft/画布/notebook 共用
 - 仍待：Windows/Linux CLI 包、ed25519 签名/更新（P3 收尾）；P4 还缺一次真实 Chat run 的 `deck_*` 端到端验收
@@ -329,6 +331,7 @@ export interface PluginElementContext {
 - [ ] 点「打开面板」→ 工作台右侧出现 DeckCraft tab；左侧 Chat 和任务栏仍在。
 - [ ] 点「打开页面」→ Jupyter/Typst 作为整页 tab 打开，不占右栏；Chat 仍可从原 tab 使用。
 - [ ] 面板里点标题 / 指标卡 → composer 出现 `元素 · DeckCraft · 第 4 页 · 标题` chip；发送后 Agent 能看到该上下文。
+- [ ] GridCraft 面板里点单元格 / 按方向键 → composer 出现 `元素 · GridCraft · Sheet1!B3` chip；不轮询、不阻塞编辑器。
 - [ ] 切到 Excalidraw panel / Jupyter page，选中元素 → chip 变成对应插件；Chat 仍可用；切 tab 时选区清空。
 - [ ] Chat 调 `deck.set_text` → 预览更新；`deck.save` 写回 `deck.pptx`；重新打开面板内容一致。
 - [ ] 拔掉插件目录 / 面板崩溃 → 工作台与 Chat 不崩；面板可重载。

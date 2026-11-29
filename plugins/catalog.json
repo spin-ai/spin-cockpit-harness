@@ -25,10 +25,10 @@
       "id": "com.artcraft.gridcraft",
       "name": "GridCraft",
       "slug": "gridcraft",
-      "version": "0.1.0",
+      "version": "0.20.0",
       "publisher": "ArtCraft",
       "icon": "table",
-      "description": "表格：打开 xlsx、按 sheet 出图、点单元格带进对话、改单元格写回（原生 CLI，中文正常）。需先有 gridcraft-cli，用 scripts/build-gridcraft-cli-plugin.mjs 打包后在这里选包安装。",
+      "description": "表格：完整 GridCraft 编辑器嵌在工作台右侧；选中单元格回传 Chat。",
       "kind": "community",
       "source": "file",
       "platforms": [
@@ -39,7 +39,9 @@
         "ui:view",
         "fs:project",
         "process:spawn"
-      ]
+      ],
+      "sha256": "e2d2ffd89a28c0be1bc83630f3894b535977f7e0104f5f2c0a7e6764cdbd890d",
+      "size": 20116471
     }
   ]
 }

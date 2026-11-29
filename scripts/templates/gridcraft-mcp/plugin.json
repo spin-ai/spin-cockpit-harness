@@ -1,0 +1,24 @@
+{
+  "id": "com.artcraft.gridcraft",
+  "slug": "gridcraft",
+  "name": "GridCraft",
+  "version": "0.20.0",
+  "apiVersion": 1,
+  "engines": { "cockpit": ">=0.3.0" },
+  "main": "main.mjs",
+  "defaultEnabled": true,
+  "activation": ["onView:gridcraft"],
+  "permissions": ["ui:view", "fs:project", "process:spawn"],
+  "contributes": {
+    "views": [
+      {
+        "id": "gridcraft",
+        "title": "GridCraft",
+        "location": "workbench.panel",
+        "entry": "ui/index.html",
+        "icon": "table"
+      }
+    ]
+  },
+  "description": "表格：完整 GridCraft 编辑器嵌在工作台右侧；选中单元格回传 Chat。"
+}

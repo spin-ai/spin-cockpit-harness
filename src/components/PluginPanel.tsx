@@ -10,7 +10,8 @@ const viewUrl = (view: PluginView) => {
 
 /**
  * 插件 UI iframe。P0 只做三件事：加载 plugin://、把选中元素回传给 Chat、崩了能重载。
- * 不给 allow-same-origin：插件是独立 origin，只能通过 postMessage 跟宿主说话。
+ * 插件是独立 origin；靠 postMessage 跟宿主说话。allow-same-origin 只用于
+ * 需要 WebAssembly / Blob URL 的第三方面板（GridCraft）；不把宿主 API 暴露给插件。
  */
 export function PluginPanel({ view, onContext, onClear, onOpenView, full = false }: {
   view: PluginView;
