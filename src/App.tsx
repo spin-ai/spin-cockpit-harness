@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { ElementContext, PluginView, State } from "./types";
 import { Rail } from "./components/Rail";
 import { TaskPane } from "./components/TaskPane";
@@ -18,6 +18,7 @@ import { LangProvider } from "./i18n";
 import { CollapsedPane } from "./components/CollapsedPane";
 import { FilesIcon, ListIcon, TerminalIcon, XIcon } from "./components/Icons";
 import { Settings, type SettingsSection } from "./components/Settings";
+import { AssistantDock } from "./components/AssistantDock";
 import { Guide } from "./components/Guide";
 import { Notes } from "./components/Notes";
 import { Zhulong } from "./components/Zhulong";
@@ -53,6 +54,9 @@ export default function App() {
   const [botUnread, setBotUnread] = useState(0);
   /** 打开设置时落到哪个分区（主机 / 统计已经从 rail 收进设置） */
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
+  /** 配置助手侧栏：任何页面都能拉开，不切页面、不打断终端 */
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantW, setAssistantW] = useStoredSize("cmh.layout.assistantW", 380, 320, 560);
   /** 从机器人页点「打开会话」进来时要落到哪个 bot */
   const [activeBotId, setActiveBotId] = useState<string | null>(null);
   /** 工作区右侧的机器人配置抽屉：当前在看哪个 bot */
@@ -551,6 +555,7 @@ export default function App() {
       { id: "edit-todo", label: "编辑任务", hint: "⌘E", group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:edit-todo")) },
       { id: "open-project", label: "打开 / 添加项目…", hint: "⌘P", group: "项目", run: () => void addProject() },
       { id: "open-settings", label: "打开设置", hint: "⌘,", group: "导航", run: () => setView("settings") },
+      { id: "open-assistant", label: "配置助手：解释或修改 cockpit 设置", hint: "⇧⌘A", group: "导航", run: () => setAssistantOpen(true) },
       { id: "open-model-key", label: "配置模型密钥（DEEPSEEK_API_KEY 等）", group: "导航", hint: "设置 → 执行", run: () => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "execution", focus: "dshEnv" } })) },
       { id: "open-guide", label: "使用说明 / Super Agent 怎么用", group: "导航", run: () => setView("guide") },
       ...(notesEnabled ? [{ id: "open-notes", label: "打开知识库", group: "插件", run: () => setView("notes") }] : []),
@@ -629,6 +634,8 @@ export default function App() {
       // 终端内的 ⌘T / ⌘W 由 TerminalPanel 自己处理；也避免 Windows/Linux 的 ⌃T / ⌃W 抢 shell 按键
       const inTerminal = !!(e.target as HTMLElement)?.closest?.(".term-instance");
       if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen((v) => !v); return; }
+      // 配置助手：任何页面都能拉开（⌘⇧A）；在输入框里也不拦，它是全局面板
+      if (mod && e.shiftKey && e.key.toLowerCase() === "a") { e.preventDefault(); setAssistantOpen((v) => !v); return; }
       if (mod && e.key.toLowerCase() === "t" && !inTerminal) { e.preventDefault(); runInWorkspace(() => new Event("harness:new-terminal")); return; }
       if (mod && e.key.toLowerCase() === "w" && !inTerminal) { e.preventDefault(); window.dispatchEvent(new Event("harness:close-terminal")); return; }
       if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); void addProject(); return; }
@@ -741,9 +748,12 @@ export default function App() {
 
   return (
     <LangProvider lang={state.settings?.uiLanguage === "en" ? "en" : "zh"}>
-    <div className="app">
+    <div
+      className={`app${assistantOpen ? " assistant-open" : ""}`}
+      style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
+    >
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
-        <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
         {/* 工作区始终挂载、只切显隐：切到项目 / 设置再回来时，终端 pty、标签、滚动位置都不能丢 */}
         {/* 网格（TODO / 终端 / 文件）只在终端模式显示；BOT 模式是下面那张独立页面 */}
         {scoped && (
@@ -876,6 +886,21 @@ export default function App() {
       </div>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
+      <AssistantDock
+        open={assistantOpen}
+        width={assistantW}
+        onClose={() => setAssistantOpen(false)}
+        onResize={(delta) => setAssistantW((w) => w + delta)}
+        screen={{
+          view,
+          projectName: state.projects.find((p) => p.id === state.activeProjectId)?.name,
+          todoKey: selected?.key,
+          todoTitle: selected?.title,
+          threadTitle: thread?.title,
+          panel: pluginPanelOpen ? "插件工作台" : undefined,
+        }}
+        context={pendingContext}
+      />
       <ConfirmHost />
       {(state.approvals?.length > 0 || errors.length > 0) && (
         <div className="float-stack">
