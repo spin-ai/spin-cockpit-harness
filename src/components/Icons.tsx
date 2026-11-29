@@ -124,7 +124,7 @@ export const SendIcon = (p: IconProps) => (
   <Svg {...p}><path d="M12 19V5" /><path d="m5 12 7-7 7 7" /></Svg>
 );
 
-/** 助手：AI 动作的图标（四角星），只用在「配置助手」入口与面板头部 */
+/** 助手：AI 动作的图标（四角星），只用在「小龙」入口与面板头部 */
 export const SparklesIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M12 3.5l1.7 4.4 4.4 1.7-4.4 1.7L12 15.7l-1.7-4.4L5.9 9.6l4.4-1.7L12 3.5Z" />

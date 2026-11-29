@@ -1,5 +1,5 @@
 /**
- * 流式回复的订阅：CHAT 的机器人会话 / BOT 页 / 配置助手共用一份。
+ * 流式回复的订阅：CHAT 的机器人会话 / BOT 页 / 小龙共用一份。
  *
  * 主进程只往三条现有频道推：`harness:bot-delta`（增量）、`harness:bot-tool`
  * （正在调哪个工具）、`harness:bot-phase`（thinking / done）。都是按 `botId`

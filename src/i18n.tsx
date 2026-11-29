@@ -16,7 +16,8 @@ const ZH: Dict = {
   "nav.memory": "记忆",
   "nav.people": "人物",
   "nav.guide": "说明",
-  "nav.assistant": "助手",
+  "nav.assistant": "小龙",
+  "assistant.title": "小龙",
   "nav.settings": "设置",
 
   "page.projects": "项目",
@@ -552,7 +553,8 @@ const EN: Dict = {
   "nav.memory": "Memory",
   "nav.people": "People",
   "nav.guide": "Guide",
-  "nav.assistant": "Assistant",
+  "nav.assistant": "Xiaolong",
+  "assistant.title": "Xiaolong",
   "nav.settings": "Settings",
 
   "page.projects": "Projects",

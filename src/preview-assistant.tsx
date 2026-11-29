@@ -1,5 +1,5 @@
 /**
- * 配置助手的隔离预览入口（只给 scripts/preview-assistant.mjs 用，不进正式构建）。
+ * 小龙（配置助手）的隔离预览入口（只给 scripts/preview-assistant.mjs 用，不进正式构建）。
  *
  * 面板现在是 Chat 的一条专用会话：消息来自 state.messages（threads.kind = "assistant"），
  * 流式走 harness:bot-delta / bot-tool / bot-phase。这里用一个内存 store + 假事件总线
@@ -25,7 +25,7 @@ type Msg = {
 };
 
 const THREAD = {
-  id: "th-assistant", todoId: null, title: "配置助手", projectId: null, project: "",
+  id: "th-assistant", todoId: null, title: "小龙", projectId: null, project: "",
   agentId: null, kind: "assistant" as const, botId: null, createdAt: Date.now(), updatedAt: Date.now(),
 };
 

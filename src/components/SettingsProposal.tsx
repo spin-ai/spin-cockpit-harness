@@ -1,5 +1,5 @@
 /**
- * 配置助手的变更卡：提议 → diff 预览 → 应用（走 actions.setSettings）→ 撤销。
+ * 小龙的变更卡：提议 → diff 预览 → 应用（走 actions.setSettings）→ 撤销。
  *
  * 数据不在渲染层：提议随 agent 消息存在主进程（`messages.meta.proposal`），
  * 「应用 / 撤销」只带消息 id，patch 由主进程从这条消息里读 —— 界面改不了要写什么。

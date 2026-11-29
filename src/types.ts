@@ -110,7 +110,7 @@ export interface Thread {
   modelName?: string;
   effort?: string;
   /** bot = 人格 bot 的持续会话（todo_id 为空，但**不是**全局空会话） */
-  /** assistant = 配置助手的专用会话（同一条 messages / 同一套渲染） */
+  /** assistant = 小龙的专用会话（同一条 messages / 同一套渲染） */
   kind?: "chat" | "mission" | "bot" | "assistant";
   botId?: string | null;
   /** 纯聊天：无 Todo 的受管对话 Run 承载；可随时 promoteThreadToTodo 转为任务 */
@@ -434,7 +434,7 @@ export interface MessageMeta {
   /** 哪个 Agent / 哪个机器人起的这一步（群聊归属） */
   agentId?: string | null;
   botId?: string | null;
-  /** 配置助手的变更提议（只读展示；应用 / 撤销由主进程按消息 id 处理） */
+  /** 小龙的变更提议（只读展示；应用 / 撤销由主进程按消息 id 处理） */
   proposal?: unknown;
   /** 审批消息：决策文案与原命令描述 */
   decision?: string;
