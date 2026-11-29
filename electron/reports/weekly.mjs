@@ -9,7 +9,7 @@
  * - Outlook 邮件（.eml，MIME + HTML 表格）：`X-Unsent: 1` 让它以「未发送」草稿打开
  */
 import { createSheet } from "./xlsx.mjs";
-import { renderTimelinePng } from "./timeline.mjs";
+import { renderTimelinePng, renderTimelineSvg } from "./timeline.mjs";
 
 /** standard = 完整周报；brief = 只要进展与问题；delivery = 交付验收，多一张验收明细 */
 export const REPORT_TEMPLATES = ["standard", "brief", "delivery"];
@@ -124,8 +124,14 @@ function table(head, rows, empty = "—") {
     + `</table>`;
 }
 
-/** 邮件正文（HTML）：窄栏、表格、无脚本，Outlook 与手机都能读 */
-export function buildHtmlReport(payload, template = "standard") {
+/**
+ * 邮件正文（HTML）：窄栏、表格、无脚本，Outlook 与手机都能读。
+ * 里程碑的形态：
+ * - `table`（默认，最保险）
+ * - `svg`：内联矢量图（预览 / 现代邮件客户端都清楚）
+ * - `cid`：内联 PNG（Outlook 只认图片，eml 走这条）
+ */
+export function buildHtmlReport(payload, template = "standard", { timeline = "table", cidName = "weekly-timeline@cockpit" } = {}) {
   const t = TPL(template);
   const parts = [];
   const h = (text) => `<h3 style="margin:20px 0 8px;font-size:13px;color:#111;font-family:-apple-system,'Segoe UI','PingFang SC',sans-serif">${esc(text)}</h3>`;
@@ -137,7 +143,16 @@ export function buildHtmlReport(payload, template = "standard") {
     parts.push(h("目标"));
     parts.push(`<p style="margin:0;font-size:13px;line-height:1.7">${esc(payload?.goal) || "还没有写目标"}</p>`);
     parts.push(h("里程碑"));
-    parts.push(table(MS_HEAD, milestoneRows(payload), "还没有里程碑"));
+    const ms = (payload?.milestones || []).slice(0, 6);
+    if (!ms.length) {
+      parts.push(`<p style="margin:0;font-size:13px;color:#888">还没有里程碑</p>`);
+    } else if (timeline === "svg") {
+      parts.push(`<div style="margin:4px 0 12px">${renderTimelineSvg(ms)}</div>`);
+    } else if (timeline === "cid") {
+      parts.push(`<p style="margin:4px 0 12px"><img src="cid:${esc(cidName)}" width="700" alt="里程碑时间轴" style="display:block;width:100%;max-width:700px;border:0"></p>`);
+    } else {
+      parts.push(table(MS_HEAD, milestoneRows(payload), "还没有里程碑"));
+    }
   }
   if (t === "delivery") {
     parts.push(h("验收明细"));
@@ -164,22 +179,48 @@ export function encodeHeader(value) {
 
 const CRLF = "\r\n";
 
-/** .eml：Outlook / Apple Mail 双击即以「未发送」消息打开 */
+/** .eml：Outlook / Apple Mail 双击即以「未发送」消息打开（时间轴走 CID 内联图，Outlook 才显示） */
 export function buildEml(payload, template = "standard", { to = "" } = {}) {
   const t = TPL(template);
   const subject = `[周报] ${s(payload?.projectName)} · ${s(payload?.periodLabel)}`;
-  const html = buildHtmlReport(payload, t);
+  const ms = (payload?.milestones || []).slice(0, 6);
+  const withImage = t !== "brief" && ms.length > 0;
+  const cidName = "weekly-timeline@cockpit";
+  const html = buildHtmlReport(payload, t, { timeline: withImage ? "cid" : "table", cidName });
+  const boundary = "----cockpit-weekly-report";
   const headers = [
     `Subject: ${encodeHeader(subject)}`,
     `Date: ${new Date().toUTCString()}`,
     to ? `To: ${s(to)}` : "",
     "MIME-Version: 1.0",
-    "Content-Type: text/html; charset=utf-8",
-    "Content-Transfer-Encoding: 8bit",
+    withImage
+      ? `Content-Type: multipart/related; type="text/html"; boundary="${boundary}"`
+      : "Content-Type: text/html; charset=utf-8",
+    ...(withImage ? [] : ["Content-Transfer-Encoding: 8bit"]),
     "X-Unsent: 1",
   ].filter(Boolean);
-  // 正文按 76 列折行不方便，这里整段不折（8bit，UTF-8 直接放）
-  return headers.join(CRLF) + CRLF + CRLF + html + CRLF;
+
+  if (!withImage) return headers.join(CRLF) + CRLF + CRLF + html + CRLF;
+
+  const png = renderTimelinePng(ms);
+  const b64 = png.toString("base64").replace(/(.{76})/g, "$1" + CRLF);
+  const parts = [
+    `--${boundary}`,
+    "Content-Type: text/html; charset=utf-8",
+    "Content-Transfer-Encoding: 8bit",
+    "",
+    html,
+    `--${boundary}`,
+    'Content-Type: image/png; name="timeline.png"',
+    "Content-Transfer-Encoding: base64",
+    `Content-ID: <${cidName}>`,
+    'Content-Disposition: inline; filename="timeline.png"',
+    "",
+    b64,
+    `--${boundary}--`,
+    "",
+  ];
+  return headers.join(CRLF) + CRLF + CRLF + parts.join(CRLF) + CRLF;
 }
 
 /** Markdown：贴到群里 / issue 里（保留原有的复制能力，只是不再是主按钮） */

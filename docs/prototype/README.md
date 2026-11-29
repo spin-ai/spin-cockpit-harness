@@ -155,6 +155,7 @@ rail 56 │ 左栏 232（唯一的项目列表） │ 主面：页头一行 · �
 - XLSX：**单张 sheet**（`项目周报`），标题带深色底、分栏带浅灰底、表头单独一档、正文细框线、关网格线、打印一页宽；
   模板决定带哪些段落（精简版没有目标 / 里程碑，交付版把进展换成验收明细）；空数据也出表头，不是坏文件。
   导出前可在应用里 **预览**（跟邮件正文同一份 HTML，弹层里直接看，并可「导出 PDF」）；
+  预览里的里程碑是**内联 SVG**（矢量、放大不糊），邮件里换成 **CID 内联 PNG**（Outlook 不认 SVG），XLSX 里仍是位图（Excel 贴图）；
   行高按「中文算双宽」估（否则 10.5pt 中文会被低估一半，字被切掉）；
   顶部有统计块（数字 + 标签两行），**里程碑画成时间轴图片**（`electron/reports/timeline.mjs`，canvas 画点线再作为 PNG 钉进 A..最后一列），
   不是一行文字；表格隔行浅底、打印缩到**一页**（`fitToWidth/Height=1`）。
@@ -469,7 +470,7 @@ Multica 的许可最严（Apache-2.0 + 附加条款），只读思路。
 - 后端配合：`knowledgePreview`、`knowledgeSearch/Ask` 支持 `docIds`；`memoryInject` 返回逐条决策；
   `memoryEntrySources` / `memoryEntryDemote` / `memoryNoteBulk`
 
-字段与动作的现状见 [`../arch/ARCH-memory-persona-im.md`](../arch/ARCH-memory-persona-im.md)。
+字段与动作的现状见 [`../arch/ARCH-persona.md`](../arch/ARCH-persona.md)。
 
 `coordination-scene.html` 目前是设计原型，尚未落地。它把「场景」拆成两层：
 低颗粒度的**执行配置**（worktree / runtime / concurrency）和高层的**协作场景**

@@ -836,6 +836,7 @@ function snapshot() {
     plugins: store.state.plugins || [],
     pluginCommands: pluginHost?.commands() || [],
     pluginViews: pluginHost?.views() || [],
+    pluginCatalog: pluginHost?.catalog() || [],
     todoLinks: store.state.todoLinks || [],
     settings: {
       ...(store.state.settings || { ...DEFAULT_SETTINGS }),
@@ -7575,7 +7576,8 @@ const actions = {
   },
   /** 周报预览：跟邮件正文同一份 HTML，导出前先看（也可直接导出 PDF） */
   reportPreview: ({ template = "standard", payload = {} } = {}) => ({
-    html: buildHtmlReport(payload, template),
+    // 预览用内联 SVG：矢量、中文清楚；导出 Excel 仍是 PNG（Excel 只认位图）
+    html: buildHtmlReport(payload, template, { timeline: "svg" }),
     template,
   }),
 

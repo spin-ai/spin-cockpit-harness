@@ -183,11 +183,30 @@ assert.equal(soloWs.A4.v, "a");
 assert.equal(soloWs.B4.v, "b");
 assert.equal(soloWs["!merges"].length, 5, "标题 / 分栏 / 段落整行合并 + 表头与数据行的 B:C 跨度");
 
+/* 预览用矢量图：内联 SVG（点 / 线 / 文字都在，放大不糊） */
+const svgHtml = buildHtmlReport(payload, "standard", { timeline: "svg" });
+assert.ok(/<svg[^>]*viewBox="0 0 760 150"/.test(svgHtml), "里程碑要是内联 SVG");
+assert.equal((svgHtml.match(/<circle/g) || []).length >= 2, true, "每个里程碑一个点（含进行中的光晕）");
+assert.ok(/<line [^>]*stroke=/.test(svgHtml), "时间轴要有线");
+assert.ok(svgHtml.includes("ORCA 对照收口"), "名字在 SVG 文字里");
+assert.ok(svgHtml.includes("#B7791F"), "进行中用琥珀描边");
+// 两端节点的文字不能越出画布
+for (const m of svgHtml.matchAll(/<text x="([\d.]+)"[^>]*font-size="13"/g)) {
+  const x = Number(m[1]);
+  assert.ok(x >= 0 && x <= 760, `文字被推出画布：x=${x}`);
+}
+const tableHtml = buildHtmlReport(payload, "standard", { timeline: "table" });
+assert.ok(!/<svg/.test(tableHtml) && /<table/.test(tableHtml), "默认仍是表格（最保险）");
+
 /* 邮件：主题按 RFC 2047 编码；正文是 HTML 表格；X-Unsent 让 Outlook 当草稿 */
 const eml = buildEml(payload, "standard");
 const [head, ...bodyParts] = eml.split("\r\n\r\n");
 assert.ok(head.includes("MIME-Version: 1.0"));
-assert.ok(head.includes("Content-Type: text/html; charset=utf-8"));
+assert.ok(/Content-Type: multipart\/related/.test(head), "有里程碑 → multipart/related（PNG 内联）");
+// 没有里程碑时退回单段 text/html，别塞空图
+const emlPlain = buildEml({ ...payload, milestones: [] }, "brief");
+assert.ok(emlPlain.includes("Content-Type: text/html; charset=utf-8"), "无图时就是单段 HTML");
+assert.ok(!/multipart\/related/.test(emlPlain));
 assert.ok(head.includes("X-Unsent: 1"), "Outlook 需要 X-Unsent 才是未发送草稿");
 assert.ok(/^Subject: =\?UTF-8\?B\?/m.test(head), "中文主题必须编码");
 assert.ok(!head.includes("Subject: [周报]"), "未编码的中文主题会乱码");
@@ -196,6 +215,11 @@ assert.ok(decodedSubject.includes("spin-cockpit-harness"));
 assert.ok(decodedSubject.includes("11-23 → 11-29"));
 
 const html = bodyParts.join("\r\n\r\n");
+// 时间轴在邮件里走 CID 内联图（Outlook 不认 SVG）
+assert.ok(/multipart\/related/.test(eml), "带图的邮件是 multipart/related");
+assert.ok(/Content-ID: <weekly-timeline@cockpit>/.test(eml), "图片要有 Content-ID");
+assert.ok(/Content-Type: image\/png/.test(eml), "PNG 作为第二段");
+assert.ok(html.includes("cid:weekly-timeline@cockpit"), "正文引用 cid");
 assert.ok(html.includes("<table"), "邮件正文要有表格");
 assert.ok(html.includes("US-09"));
 assert.ok(html.includes("拖卡片改状态"));
