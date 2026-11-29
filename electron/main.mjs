@@ -55,7 +55,8 @@ import { prepareWorktree, removeWorktree, removeStaleWorktrees, repoRoot, listWo
 import { pickElement, cancelPick, detachPreview } from "./preview.mjs";
 import { openTunnel, closeTunnel, closeAllTunnels, toRemoteUrl, onTunnelClosed } from "./preview-tunnel.mjs";
 import { formatContext, detectDevUrl } from "./ui-context.mjs";
-import { catalogEntry, destructiveChange, formatSettingsBrief, normalizeChangeValue, parseAssistantJSON, planChanges, settingsSnapshot, writableByAssistant } from "./assistant.mjs";
+import { ASSISTANT_TOOLS, ASSISTANT_TOOL_META, assistantSystemPrompt, catalogEntry, destructiveChange, formatSettingsBrief, normalizeChangeValue, planChanges, settingsSnapshot, writableByAssistant } from "./assistant.mjs";
+import { runToolLoop } from "./agent-loop.mjs";
 import { classifyFile, PREVIEW_NATIVE_EXT } from "./file-kinds.mjs";
 import { pageImage as renderPageImage } from "./knowledge/pageimage.mjs";
 import { MAX_DOC_BYTES, officeKind, renderOffice } from "./doc-preview.mjs";
@@ -5403,21 +5404,16 @@ function arkKeyFromSettings() {
 }
 
 /* ── 配置助手（docs/arch/ARCH-assistant.md）────────────────────────
- * 只读设置 + 提议变更：模型永远拿不到密钥明文，也永远不直接落盘。
- * 应用 / 撤销都走 actions.setSettings（同一套校验与审计），撤销栈只在内存里。
+ * 助手是 Chat 的一条**专用会话**（threads.kind = "assistant"、固定 id）：
+ *  - 消息走 messages 表（关掉再打开还在），回合账走 bot_turns（同一张 turn 表）；
+ *  - 流式走现有 harness:bot-delta / bot-tool / bot-phase（按 botId 分片，不新增频道）；
+ *  - 配置能力挂在两个工具上（settings.read / settings.propose），循环见 agent-loop.mjs；
+ *  - 密钥永远拿不到明文，也永远不直接落盘：应用 / 撤销都走 actions.setSettings。
  */
-const ASSISTANT_SYSTEM = [
-  "你是 Cockpit Harness 桌面应用的配置助手，只帮用户理解和修改这个应用自己的设置。",
-  "规则：",
-  "1. 只依据下面给出的「设置清单」「当前值」和「界面上下文」回答；清单里没有的能力就说没有，不要编。",
-  "2. 先给结论，再给「在哪」：用「设置 → 分区 → 行标题」的写法；不要泛泛介绍产品。",
-  "3. 需要改设置时，在 changes 里给出精确 key 与新值，而不是让用户自己去找；值类型要和当前值一致。",
-  "4. 密钥类（标记「密钥·只读」）只显示已配置 / 未配置：你不能修改，也不要猜测或复述其内容。",
-  "5. 一次最多 4 项变更；拿不准就只解释、不给 changes。",
-  "6. 只输出 JSON，不要 markdown 代码块：",
-  '{"answer":"给用户看的回答","changes":[{"key":"设置键","value":"新值","reason":"为什么改"}]}',
-  "没有变更时 changes 为 []。",
-].join("\n");
+const ASSISTANT_THREAD_ID = "th-assistant";
+/** 流式频道与回合账上的归属（不是 state.bots 里的机器人，不参与群聊 / 主动开口） */
+const ASSISTANT_BOT_ID = "assistant";
+const ASSISTANT_NAME = "配置助手";
 
 /** 当前页面 / 项目 / 面板：给助手「用户在哪儿问的」这一点上下文 */
 function assistantScreenText(screen = {}) {
@@ -5437,11 +5433,100 @@ function assistantBrief() {
   return { snapshot, text: formatSettingsBrief(snapshot) };
 }
 
-/** 撤销栈：只在内存里，重启即失效（不把「旧密钥值」落盘） */
+/** 助手会话：固定一条 scoped thread（kind=assistant），消息仍走 messages */
+function assistantThread() {
+  const threads = store.state.threads;
+  const existing = threads.find((t) => t.kind === "assistant");
+  if (existing) return existing;
+  const thread = {
+    id: ASSISTANT_THREAD_ID, todoId: null, title: ASSISTANT_NAME,
+    projectId: null, project: "", agentId: null,
+    model: "", modelName: "", effort: "",
+    kind: "assistant", botId: null,
+    createdAt: now(), updatedAt: now(),
+  };
+  threads.push(thread);
+  store.persist();
+  return thread;
+}
+
+/**
+ * 会话历史：最近 10 条（user / agent）。system/error 行只给人看，不进模型上下文
+ * —— 否则一次缺密钥的报错会跟着后面每一轮。
+ */
+function assistantHistory(threadId) {
+  return (store.state.messages || [])
+    .filter((m) => m.threadId === threadId && (m.role === "user" || m.role === "agent") && m.content && !m.supersededBy)
+    .slice(-10)
+    .map((m) => ({ role: m.role === "agent" ? "assistant" : "user", content: String(m.content).slice(0, 2000) }));
+}
+
+/**
+ * settings.read / settings.propose 的执行端（主进程才拿得到 store 与 SETTINGS_SPEC）。
+ * 两个工具都是**只读**：读的是脱敏快照，提议只算 patch，一个字节都不落盘。
+ */
+function assistantToolRun() {
+  return async (name, args = {}) => {
+    if (name === "settings.read") {
+      const brief = assistantBrief();
+      const keys = Array.isArray(args.keys) ? args.keys.map(String) : [];
+      const section = String(args.section || "").trim();
+      const query = String(args.query || "").trim().toLowerCase();
+      let items = brief.snapshot;
+      if (keys.length) items = items.filter((item) => keys.includes(item.key));
+      if (section) items = items.filter((item) => item.section === section);
+      if (query) items = items.filter((item) => `${item.key} ${item.label} ${item.hint} ${item.value}`.toLowerCase().includes(query));
+      const limit = Math.min(Math.max(Number(args.limit) || 40, 1), 60);
+      return items.slice(0, limit).map((item) => ({
+        key: item.key, section: item.section, label: item.label, value: item.value,
+        hint: item.hint, effect: item.effect,
+        readonly: Boolean(item.secret || item.internal),
+      }));
+    }
+    if (name === "settings.propose") {
+      const changes = Array.isArray(args.changes) ? args.changes : [];
+      const current = { ...DEFAULT_SETTINGS, ...(store.state.settings || {}) };
+      const plan = planChanges({ current, changes, spec: SETTINGS_SPEC });
+      return {
+        ok: true,
+        answer: String(args.answer || "").slice(0, 600),
+        rows: plan.rows, patch: plan.patch, blocked: plan.blocked, notes: plan.notes, destructive: plan.destructive,
+        note: plan.rows.length ? "这只是提议：用户点「应用」才落盘，应用后能撤销。" : "没有可应用的变更。",
+      };
+    }
+    return { error: `工具 ${name} 不可用：配置助手只有 settings.read / settings.propose` };
+  };
+}
+
+/** 从这一轮的工具轨迹里取最后一份有效提议（挂到消息上，刷新后仍在） */
+function assistantProposalOf(toolTrace = []) {
+  const found = toolTrace
+    .filter((step) => step.name === "settings.propose" && step.ok && step.result)
+    .map((step) => { try { return JSON.parse(step.result); } catch { return null; } })
+    .filter((res) => res && res.ok && Array.isArray(res.rows) && res.rows.length)
+    .at(-1);
+  if (!found) return null;
+  return {
+    rows: found.rows, patch: found.patch || {}, blocked: found.blocked || [], notes: found.notes || [],
+    destructive: Boolean(found.destructive), answer: String(found.answer || "").slice(0, 600),
+    applied: false, undone: false, proposedAt: now(),
+  };
+}
+
+/** 撤销栈：只在内存里，重启即失效（不把「旧密钥值」落盘）；按消息 id 记账 */
 const assistantUndos = new Map();
 function rememberUndo(id, previous) {
-  assistantUndos.set(id, { previous, at: now(), used: false });
+  assistantUndos.set(String(id), { previous, at: now(), used: false });
   while (assistantUndos.size > 12) assistantUndos.delete(assistantUndos.keys().next().value);
+}
+
+/** 写回消息上的提议状态（应用 / 撤销都复用这一条消息） */
+function setProposalState(messageId, patch) {
+  const msg = (store.state.messages || []).find((m) => m.id === String(messageId || ""));
+  if (!msg?.meta?.proposal) return null;
+  const meta = { ...msg.meta, proposal: { ...msg.meta.proposal, ...patch } };
+  store.updateMessage(msg.id, { meta });
+  return meta.proposal;
 }
 
 /** 知识索引：懒加载，首次使用时才建 userData/knowledge/kb.db（删掉即可重建）。 */
@@ -5568,75 +5653,109 @@ async function deliverHandoffFromOneToOne({ from, handoff, turn, threadId = "", 
 }
 
 const actions = {
-  /** 助手状态：有没有 key、用哪个模型、清单多少项（面板空态 / 缺 key 引导用） */
-  assistantStatus: () => ({
-    hasKey: Boolean(arkKeyFromSettings()),
-    model: MODELS.fast,
-    catalog: assistantBrief().snapshot.length,
-  }),
-  /**
-   * 问答 + 变更提议。返回 { ok, answer, rows, patch, blocked, notes, destructive }。
-   * 缺 key / 模型失败都返回**结构化错误**（不 throw），面板才能给出可操作的引导。
-   */
-  assistantAsk: async ({ question, screen, context } = {}) => {
-    const text = String(question || "").trim().slice(0, 2000);
-    if (!text) return { ok: false, code: "empty", message: "先写一句要问什么" };
-    const key = arkKeyFromSettings();
-    if (!key) {
-      return {
-        ok: false,
-        code: "no-key",
-        message: "还没有配置模型密钥，助手没法回答",
-        hint: "设置 → 执行 → 模型密钥 / 环境变量里加一行 ARK_API_KEY=…",
-      };
-    }
-    const brief = assistantBrief();
-    const parts = [];
-    const where = assistantScreenText(screen);
-    if (where) parts.push(`<页面>\n${where}\n</页面>`);
-    parts.push(`<设置清单>\n${brief.text}\n</设置清单>`);
-    if (context) {
-      const block = formatContext(context, "compact");
-      if (block) parts.push(`<界面上下文>\n${block}\n</界面上下文>`);
-    }
-    parts.push(`问题：${text}`);
-    const messages = [{ role: "system", content: ASSISTANT_SYSTEM }, { role: "user", content: parts.join("\n\n") }];
-    let res;
-    try {
-      res = await arkChat(messages, { key, model: MODELS.fast, maxTokens: 900, temperature: 0.1, json: true });
-    } catch {
-      // 网关不支持 response_format 时退回普通对话：解析仍然容错
-      try {
-        res = await arkChat(messages, { key, model: MODELS.fast, maxTokens: 900, temperature: 0.1 });
-      } catch (err) {
-        return { ok: false, code: "model", message: `模型调用失败：${String(err?.message || err).slice(0, 300)}` };
-      }
-    }
-    const parsed = parseAssistantJSON(res?.text || "");
-    const current = { ...DEFAULT_SETTINGS, ...(store.state.settings || {}) };
-    const plan = planChanges({ current, changes: parsed.changes, spec: SETTINGS_SPEC });
-    store.addEvent("assistant.ask", `assistant.ask ${plan.rows.length ? `${plan.rows.length} 项建议` : "只解释"} · ${redactSecrets(text.slice(0, 60)).text}`);
+  /** 助手状态：有没有 key、用哪个模型、清单多少项、会话 thread（面板空态 / 缺 key 引导用） */
+  assistantStatus: () => {
+    const thread = (store.state.threads || []).find((t) => t.kind === "assistant") || null;
     return {
-      ok: true,
-      answer: parsed.answer,
-      rows: plan.rows,
-      patch: plan.patch,
-      blocked: plan.blocked,
-      notes: plan.notes,
-      destructive: plan.destructive,
-      snapshot: brief.snapshot,
-      model: res?.model || MODELS.fast,
-      usage: res?.usage || null,
-      at: now(),
+      hasKey: Boolean(arkKeyFromSettings()),
+      model: MODELS.fast,
+      catalog: assistantBrief().snapshot.length,
+      threadId: thread?.id || ASSISTANT_THREAD_ID,
+      messages: thread ? (store.state.messages || []).filter((m) => m.threadId === thread.id && !m.supersededBy).length : 0,
     };
   },
   /**
-   * 应用助手提议的变更：走现有 settings 写入路径（actions.setSettings）+ 审计。
-   * 密钥类 / 未知键 / 类型不合法一律拒绝；放宽边界的变更必须 confirm:true（面板已二次确认）。
+   * 发一句话给配置助手：落 user 消息 → 工具循环（settings.read / settings.propose）
+   * → 落 agent 消息（提议挂在 meta 上）→ 写一条 bot_turn 审计。
+   *
+   * 缺 key / 模型失败都**不 throw**：问题与失败原因都进会话（关掉再打开还看得到），
+   * 返回值里带结构化 code，面板据此给可操作的引导与「重试」。
    */
-  assistantApply: ({ patch = {}, confirm = false } = {}) => {
+  assistantSend: async ({ text, screen, context, retry = false } = {}) => {
+    const thread = assistantThread();
+    const key = arkKeyFromSettings();
+    const history = assistantHistory(thread.id);
+    const lastUser = [...(store.state.messages || [])].reverse().find((m) => m.threadId === thread.id && m.role === "user");
+    const question = retry ? String(lastUser?.content || "").slice(0, 2000) : String(text || "").trim().slice(0, 2000);
+    if (!question) return { ok: false, code: "empty", message: "先写一句要问什么" };
+    if (!retry) store.addMessage(thread.id, null, "user", "text", question);
+    if (!key) {
+      const hint = "设置 → 执行 → 模型密钥 / 环境变量里加一行 ARK_API_KEY=…";
+      store.addMessage(thread.id, null, "system", "error", `还没有配置模型密钥，助手没法回答。${hint}`);
+      return { ok: false, code: "no-key", message: "还没有配置模型密钥，助手没法回答", hint };
+    }
+    const brief = assistantBrief();
+    const where = assistantScreenText(screen);
+    const contextBlock = context ? formatContext(context, "compact") : "";
+    const messages = [
+      { role: "system", content: assistantSystemPrompt({ brief: brief.text, where, contextBlock }) },
+      ...history,
+      { role: "user", content: question },
+    ];
+    const base = { botId: ASSISTANT_BOT_ID, name: ASSISTANT_NAME, threadId: thread.id };
+    sendPhase(base, "thinking");
+    try {
+      const res = await runToolLoop({
+        messages,
+        tools: ASSISTANT_TOOLS,
+        toolMeta: ASSISTANT_TOOL_META,
+        actor: null, actorId: ASSISTANT_BOT_ID,
+        model: MODELS.fast, maxTokens: 900, maxRounds: 3, effort: "quick",
+        chatStream: arkChatStream, key: () => arkKeyFromSettings(), now,
+        runTool: assistantToolRun(),
+        onDelta: (delta) => sendDelta(base, delta),
+        onReasoning: (delta) => sendThought(base, delta),
+        onTool: (tool) => sendTool(base, tool),
+      });
+      const answer = String(res?.text || "").trim();
+      if (!answer) throw new Error(res?.stopReason ? `模型停在这里：${res.stopReason}` : "模型没有返回内容");
+      const proposal = assistantProposalOf(res.toolTrace || []);
+      const msg = store.addMessage(thread.id, null, "agent", "text", answer, proposal ? { meta: { proposal } } : {});
+      // 回合账：与 bot 同一张表、同一套字段（trace / cost / threadId），审计里能回看这一步花了什么
+      const turn = {
+        id: `at${now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+        botId: ASSISTANT_BOT_ID, channel: "assistant",
+        trigger: { kind: "chat", ref: msg.id },
+        input: question, inputRole: "user", reply: answer, decision: "replied",
+        threadId: thread.id, createdAt: now(),
+        cost: {
+          tokens: res?.usage?.total_tokens ?? null, ms: 0,
+          ttftMs: res?.ttft ?? null, model: res?.model || MODELS.fast,
+          rounds: res?.rounds?.used ?? null, toolCalls: res?.rounds?.calls ?? null,
+        },
+        tools: (res?.toolTrace || []).slice(0, 40),
+        trace: [...(res?.events || []), ...(res?.toolTrace || [])].slice(0, 200),
+        proposal: proposal ? { rows: proposal.rows.length, keys: Object.keys(proposal.patch), destructive: proposal.destructive } : null,
+        messageId: msg.id,
+        mirrored: true,
+      };
+      store.state.botTurns = [...(store.state.botTurns || []), turn].slice(-300);
+      thread.updatedAt = now();
+      store.addEvent("assistant.ask", `assistant.ask ${proposal ? `${proposal.rows.length} 项建议` : "只解释"} · ${redactSecrets(question.slice(0, 60)).text}`);
+      store.persist();
+      return { ok: true, messageId: msg.id, answer, proposal };
+    } catch (err) {
+      const message = redactSecrets(String(err?.message || err)).text.slice(0, 400);
+      store.addMessage(thread.id, null, "system", "error", `助手没能完成：${message}`);
+      store.addEvent("assistant.failed", `assistant.failed ${message.slice(0, 160)}`);
+      return { ok: false, code: err?.code === "no-key" ? "no-key" : "model", message };
+    } finally {
+      flushDelta(base);
+      sendPhase(base, "done");
+    }
+  },
+  /**
+   * 应用这条消息上的提议：走现有 settings 写入路径（actions.setSettings）+ 审计。
+   * 密钥类 / 未知键 / 类型不合法一律拒绝；放宽边界的变更必须 confirm:true（面板已二次确认）。
+   * patch 只从主进程保存的提议里读，不信渲染层传回来的值。
+   */
+  assistantApply: ({ messageId, confirm = false } = {}) => {
+    const msg = (store.state.messages || []).find((m) => m.id === String(messageId || ""));
+    const proposal = msg?.meta?.proposal;
+    if (!msg || !proposal) return { ok: false, code: "no-proposal", message: "这条消息没有可应用的变更" };
+    if (proposal.applied) return { ok: false, code: "applied", message: "这条变更已经应用过了（可以撤销后重新应用）" };
     const clean = {};
-    for (const [key, value] of Object.entries(patch || {})) {
+    for (const [key, value] of Object.entries(proposal.patch || {})) {
       if (!writableByAssistant(key)) {
         const entry = catalogEntry(key);
         throw new Error(entry?.secret ? `「${entry.label}」是密钥类设置，助手不能写入` : `「${key}」不能由助手改`);
@@ -5662,20 +5781,21 @@ const actions = {
       };
     }
     actions.setSettings(clean);
-    const undoId = crypto.randomUUID();
-    rememberUndo(undoId, previous);
+    rememberUndo(msg.id, previous);
+    setProposalState(msg.id, { applied: true, undone: false, appliedAt: now(), keys });
     store.addEvent("assistant.apply", `assistant.apply ${keys.join(",")}`);
-    return { ok: true, keys, undoId, destructive: widened };
+    return { ok: true, keys, undoId: msg.id, destructive: widened };
   },
-  /** 撤销上一次应用：把变更前的值走同一条写入路径写回去 */
-  assistantUndo: ({ id } = {}) => {
-    const record = assistantUndos.get(String(id || ""));
+  /** 撤销这条消息上的应用：把变更前的值走同一条写入路径写回去 */
+  assistantUndo: ({ messageId } = {}) => {
+    const record = assistantUndos.get(String(messageId || ""));
     if (!record) return { ok: false, code: "no-undo", message: "这次变更已经无法撤销（可能撤销过，或应用重启过）" };
     if (record.used) return { ok: false, code: "no-undo", message: "这次变更已经撤销过了" };
     const keys = Object.keys(record.previous || {});
     if (!keys.length) return { ok: false, code: "no-undo", message: "没有可恢复的值" };
     record.used = true;
     actions.setSettings(record.previous);
+    setProposalState(messageId, { applied: false, undone: true, undoneAt: now() });
     store.addEvent("assistant.undo", `assistant.undo ${keys.join(",")}`);
     return { ok: true, keys, previous: record.previous };
   },

@@ -1,18 +1,32 @@
-import { useEffect, useRef, useState } from "react";
-import type { ElementContext } from "../types";
-import { confirmDialog } from "./ConfirmHost";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ElementContext, Message, State } from "../types";
 import { EmptyState } from "./EmptyState";
-import { SendIcon, SparklesIcon, XIcon } from "./Icons";
+import { SparklesIcon, XIcon } from "./Icons";
 import { Splitter } from "./Splitter";
+import { ChatComposer } from "./chat/ChatComposer";
+import { ChatMessage, RichText, copyText } from "./chat/transcript";
+import { useChatScroll } from "./chat/useChatScroll";
+import { useChatStream } from "./chat/useChatStream";
+import { SettingsProposalCard, type SettingsProposal } from "./SettingsProposal";
+import { useT } from "../i18n";
+
+type Act = (type: string, payload?: unknown) => Promise<any>;
 
 /**
  * 配置助手侧栏：任何页面都能拉开，问「某项设置在哪 / 现在是啥 / 改了会怎样」，
  * 也可以让模型提议变更 —— 但只看 diff，点「应用」才落盘，应用后可撤销。
  *
+ * 它是 Chat 的一条**专用会话**，不是第二套聊天框：
+ *  - 消息来自 `state.messages`（threads.kind = "assistant"），关掉再打开还在；
+ *  - 流式用 `useChatStream`（harness:bot-delta / bot-tool / bot-phase），没有独立通道；
+ *  - 渲染用 `chat/transcript` 的 ChatMessage / RichText（同字号、同气泡、同行高）；
+ *  - 滚动与「N 条新消息」用 `useChatScroll`，composer 用 `ChatComposer`。
+ *
  * 安全边界（docs/arch/ARCH-assistant.md）：
  *  - 设置快照在**主进程**脱敏，密钥只给「已配置 / 未配置」，明文不进 prompt、不进渲染层；
  *  - 密钥类设置助手不能写（主进程 writableByAssistant 再拦一次）；
- *  - 应用 / 撤销都走 actions.setSettings（同一套校验 + settings.changed 审计）；
+ *  - 应用 / 撤销都走 actions.setSettings（同一套校验 + settings.changed 审计），
+ *    patch 由主进程从这条消息的 meta 里读，界面传不了值；
  *  - 放宽边界的变更（审批策略 allow、信任自签名、清站点授权…）要二次确认。
  */
 export type AssistantScreen = {
@@ -25,46 +39,7 @@ export type AssistantScreen = {
   panel?: string;
 };
 
-type ChangeRow = {
-  key: string;
-  section: string;
-  label: string;
-  from: string;
-  to: string;
-  reason: string;
-  danger: boolean;
-};
-
-type AskResult = {
-  ok: boolean;
-  code?: string;
-  message?: string;
-  hint?: string;
-  answer?: string;
-  rows?: ChangeRow[];
-  patch?: Record<string, unknown>;
-  blocked?: string[];
-  notes?: string[];
-  destructive?: boolean;
-  snapshot?: { key: string }[];
-};
-
-type ApplyResult = { ok: boolean; code?: string; message?: string; undoId?: string | null; keys?: string[] };
-
-type Msg = {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  at: number;
-  rows?: ChangeRow[];
-  patch?: Record<string, unknown>;
-  blocked?: string[];
-  notes?: string[];
-  dangerous?: boolean;
-  undoId?: string | null;
-  applied?: boolean;
-  undone?: boolean;
-};
+type Status = { hasKey?: boolean; model?: string; threadId?: string };
 
 const SUGGESTIONS = [
   "主题在哪改？现在是什么值？",
@@ -72,31 +47,57 @@ const SUGGESTIONS = [
   "并发上限改成 2 会怎样？",
 ];
 
-const cleanError = (raw: unknown) => String((raw as Error)?.message || raw || "未知错误")
-  .replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/i, "")
-  .replace(/^Error:\s*/i, "")
-  .trim();
+const ASSISTANT_BOT_ID = "assistant";
 
-export function AssistantDock({ open, width, onClose, onResize, screen, context }: {
+export function AssistantDock({ open, width, onClose, onResize, screen, context, state, act, now, notify }: {
   open: boolean;
   width: number;
   onClose: () => void;
   onResize: (delta: number) => void;
   screen: AssistantScreen;
   context: ElementContext | null;
+  state: State;
+  act: Act;
+  now: number;
+  notify?: (message: string) => void;
 }) {
-  const [messages, setMessages] = useState<Msg[]>([]);
+  const t = useT();
+  const thread = useMemo(() => state.threads.find((one) => one.kind === "assistant") ?? null, [state.threads]);
+  /** 这条会话的转录：和 Chat 读的是同一张 messages 表 */
+  const messages = useMemo(
+    () => (thread ? state.messages.filter((m) => m.threadId === thread.id && !m.supersededBy) : []),
+    [state.messages, thread],
+  );
+  const stream = useChatStream(open ? ASSISTANT_BOT_ID : null);
+  const [status, setStatus] = useState<Status | null>(null);
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<{ code?: string; message: string; hint?: string } | null>(null);
-  const [hasKey, setHasKey] = useState<boolean | null>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const call = async <T,>(type: string, payload?: unknown): Promise<T> => {
-    const res = await window.harness.action(type, payload);
-    return (res?.result ?? null) as T;
-  };
+  const lastContent = messages.length ? messages[messages.length - 1].content : "";
+  const scroll = useChatScroll({
+    count: messages.length,
+    contentKey: lastContent,
+    streamKey: stream.stream + (sending ? "1" : "0"),
+    resetKey: thread?.id,
+    total: messages.length,
+  });
+
+  // 每次打开都重新问一次：用户可能刚在设置里填了 key，回来就不该再让他「去设置」
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await act("assistantStatus");
+        if (alive) setStatus((res as Status) || null);
+      } catch { if (alive) setStatus(null); }
+    })();
+    return () => { alive = false; };
+  }, [open, act]);
 
   useEffect(() => {
     if (!open) return;
@@ -104,151 +105,117 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context 
     return () => window.clearTimeout(timer);
   }, [open]);
 
-  // 每次打开都重新问一次：用户可能刚在设置里填了 key，回来就不该再让他「去设置」
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    setHasKey(null);
-    void (async () => {
-      try {
-        const status = await call<{ hasKey?: boolean }>("assistantStatus");
-        if (alive) setHasKey(Boolean(status?.hasKey));
-      } catch { if (alive) setHasKey(null); }
-    })();
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  useEffect(() => {
-    const el = bodyRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, busy, error]);
-
   if (!open) return null;
-
-  const patchMessage = (id: string, patch: Partial<Msg>) => {
-    setMessages((prev) => prev.map((msg) => (msg.id === id ? { ...msg, ...patch } : msg)));
-  };
-
-  const send = async (raw?: string) => {
-    const question = String(raw ?? draft).trim();
-    if (!question || busy) return;
-    setDraft("");
-    setError(null);
-    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: question, at: Date.now() }]);
-    setBusy(true);
-    try {
-      const res = await call<AskResult>("assistantAsk", { question, screen, context });
-      if (!res?.ok) {
-        setError({ code: res?.code, message: res?.message || "助手没有返回内容", hint: res?.hint });
-        return;
-      }
-      setHasKey(true);
-      setMessages((prev) => [...prev, {
-        id: `a-${Date.now()}`,
-        role: "assistant",
-        text: res.answer || "（模型没有给出回答）",
-        at: Date.now(),
-        rows: res.rows || [],
-        patch: res.patch || {},
-        blocked: res.blocked || [],
-        notes: res.notes || [],
-        dangerous: Boolean(res.destructive),
-      }]);
-    } catch (err) {
-      setError({ code: "ipc", message: cleanError(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const applyMessage = async (msg: Msg) => {
-    if (!msg.patch || busy) return;
-    const keys = Object.keys(msg.patch);
-    if (!keys.length) return;
-    setError(null);
-    const run = async (confirm: boolean) => call<ApplyResult>("assistantApply", { patch: msg.patch, confirm });
-    setBusy(true);
-    try {
-      let res = await run(false);
-      if (res && res.ok === false && res.code === "confirm") {
-        const ok = await confirmDialog({
-          title: "应用这项变更？",
-          desc: `${(msg.rows || []).map((row) => `${row.label}：${row.from} → ${row.to}`).join("；")}\n\n这会放宽安全边界（或清掉已授权的项）。应用后可以撤销。`,
-          ok: "确认应用",
-          danger: true,
-        });
-        if (!ok) return;
-        res = await run(true);
-      }
-      if (!res?.ok) {
-        setError({ code: res?.code, message: res?.message || "应用失败" });
-        return;
-      }
-      patchMessage(msg.id, { applied: true, undone: false, undoId: res.undoId || null });
-    } catch (err) {
-      setError({ code: "ipc", message: cleanError(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const undoMessage = async (msg: Msg) => {
-    if (!msg.undoId || busy) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await call<ApplyResult>("assistantUndo", { id: msg.undoId });
-      if (!res?.ok) {
-        setError({ code: res?.code, message: res?.message || "撤销失败" });
-        return;
-      }
-      patchMessage(msg.id, { applied: false, undone: true, undoId: null });
-    } catch (err) {
-      setError({ code: "ipc", message: cleanError(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const openKeySettings = () => {
     window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "execution", focus: "dshEnv" } }));
   };
+
+  const send = async (raw?: string, retry = false) => {
+    const value = String(raw ?? draft).trim();
+    if ((!value && !retry) || sending) return;
+    setError(null);
+    stream.reset();
+    if (!retry) { setPending(value); setDraft(""); }
+    setSending(true);
+    scroll.stickToBottom();
+    try {
+      const res = await act("assistantSend", { text: value, screen, context, retry });
+      if (res && res.ok === false) {
+        setError({ code: String(res.code || ""), message: String(res.message || "助手没能完成"), hint: res.hint ? String(res.hint) : undefined });
+        // 失败也保留用户写的那句（重试不用重打）
+        if (value) setDraft(value);
+      } else if (res?.ok) {
+        setDraft("");
+        scroll.stickToBottom();
+      }
+    } catch (err) {
+      setError({ code: "ipc", message: String((err as Error)?.message || err) });
+      if (value) setDraft(value);
+    } finally {
+      setPending(null);
+      setSending(false);
+      inputRef.current?.focus();
+    }
+  };
+
+  const copyMessage = async (message: Message) => {
+    if (await copyText(message.content)) {
+      setCopiedId(message.id);
+      window.setTimeout(() => setCopiedId((cur) => (cur === message.id ? null : cur)), 1200);
+    }
+  };
+
+  const toolNote = stream.tool
+    ? t("chat.streamUsing", "正在{act} · {tool}")
+      .replace("{act}", t("assistant.tool.act", "查"))
+      .replace("{tool}", stream.tool === "settings.read" ? t("assistant.tool.read", "设置当前值") : t("assistant.tool.propose", "整理变更"))
+    : "";
 
   return (
     <>
       <div className="assistant-splitter" style={{ right: width }}>
         <Splitter orientation="vertical" onDelta={(delta) => onResize(-delta)} />
       </div>
-      <aside
-        className="assistant-dock"
-        aria-label="配置助手"
-        style={{ width }}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          if (draft) { setDraft(""); return; }
-          onClose();
-        }}
-      >
+      <aside className="assistant-dock" aria-label={t("assistant.title", "配置助手")} style={{ width }}>
         <div className="assistant-head">
           <SparklesIcon size={15} />
-          <b>配置助手</b>
-          <button className="icon-btn" title="关闭助手" aria-label="关闭助手" onClick={onClose}><XIcon size={15} /></button>
+          <b>{t("assistant.title", "配置助手")}</b>
+          <button className="icon-btn" title={t("assistant.close", "关闭助手")} aria-label={t("assistant.close", "关闭助手")} onClick={onClose}><XIcon size={15} /></button>
         </div>
 
-        <div className="assistant-body" ref={bodyRef}>
-          {messages.length === 0 && !busy && (
+        <div className="chat-body-wrap assistant-body-wrap">
+        <div className="chat-scroll assistant-thread" ref={scroll.bodyRef} onScroll={scroll.onScroll} onWheel={scroll.onWheel}>
+          {scroll.hidden > 0 && (
+            <button className="ds-earlier" onClick={scroll.loadEarlier}>{t("chat.earlier.load", "加载更早")} · {scroll.hidden} {t("chat.unit.blocks", "块")}</button>
+          )}
+
+          {messages.map((message) => (
+            <div className="assistant-entry" key={message.id}>
+              <ChatMessage
+                message={message}
+                agentName={t("assistant.title", "配置助手")}
+                now={now}
+                copied={copiedId === message.id}
+                onCopy={() => void copyMessage(message)}
+                onRetry={() => undefined}
+              />
+              {Boolean(message.meta?.proposal) && message.role === "agent" && (
+                <SettingsProposalCard
+                  proposal={message.meta?.proposal as SettingsProposal}
+                  messageId={message.id}
+                  act={act}
+                  notify={notify}
+                />
+              )}
+            </div>
+          ))}
+
+          {/* 这一轮先本地显出来，不等整轮跑完（真实消息落库后由 state 接管） */}
+          {pending && (
+            <div className="ds-user"><div className="ds-bubble">{pending}</div></div>
+          )}
+          {sending && (
+            <div className="ds-assistant">
+              <div className="ds-assistant-body">
+                {stream.stream ? <RichText text={stream.stream} /> : <span className="ds-shimmer">{t("assistant.thinking", "正在读设置…")}</span>}
+                {toolNote && <span className="ds-stream-note">{toolNote}</span>}
+              </div>
+            </div>
+          )}
+
+          {messages.length === 0 && !sending && (
             <div className="assistant-empty">
               <EmptyState
                 compact
                 mark="✦"
-                title="问设置、直接改"
-                desc={hasKey === false
-                  ? "助手需要一个模型密钥才能回答。"
-                  : `当前页面：${screen.view}${screen.projectName ? ` · ${screen.projectName}` : ""}。问「在哪改 / 现在是什么值 / 改了会怎样」，也可以让我直接给变更预览。`}
+                title={t("assistant.empty.title", "问设置、直接改")}
+                desc={status?.hasKey === false
+                  ? t("assistant.empty.noKey", "助手需要一个模型密钥才能回答。")
+                  : t("assistant.empty.desc", "问「在哪改 / 现在是什么值 / 改了会怎样」，也可以让我直接给变更预览。改完能撤销。")}
               />
-              {hasKey === false ? (
-                <button className="btn tiny primary" onClick={openKeySettings}>去设置里配置模型密钥</button>
+              {status?.hasKey === false ? (
+                <button className="btn tiny primary" onClick={openKeySettings}>{t("assistant.empty.goSettings", "去设置里配置模型密钥")}</button>
               ) : (
                 <div className="chat-empty-hints">
                   {SUGGESTIONS.map((text) => (
@@ -259,106 +226,60 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context 
             </div>
           )}
 
-          {messages.map((msg) => (
-            <div key={msg.id} className={`assistant-msg ${msg.role === "user" ? "user" : "assistant"}`}>
-              <div className="assistant-msg-text">{msg.text}</div>
-
-              {msg.role === "assistant" && Boolean(msg.rows?.length) && (
-                <div className="assistant-change">
-                  <div className="assistant-change-head">
-                    <span>变更预览</span>
-                    {msg.dangerous && <span className="assistant-warn">放宽边界 · 应用前会再确认</span>}
-                  </div>
-                  <div className="assistant-diff">
-                    {msg.rows!.map((row) => (
-                      <div className="assistant-diff-row" key={row.key}>
-                        <div className="assistant-diff-label">
-                          <span>{row.section} · {row.label}</span>
-                          <code>{row.key}</code>
-                        </div>
-                        <div className="assistant-diff-from">{row.from}</div>
-                        <div className="assistant-diff-to">{row.to}</div>
-                        {row.reason && <div className="assistant-note">{row.reason}</div>}
-                      </div>
-                    ))}
-                  </div>
-                  <div className="assistant-change-actions">
-                    {msg.applied ? (
-                      <>
-                        <span className="assistant-ok">已应用</span>
-                        <button className="btn tiny" disabled={busy} onClick={() => void undoMessage(msg)}>撤销</button>
-                      </>
-                    ) : msg.undone ? (
-                      <>
-                        <span className="assistant-note">已撤销</span>
-                        <button className="btn tiny" disabled={busy} onClick={() => void applyMessage(msg)}>重新应用</button>
-                      </>
-                    ) : (
-                      <button
-                        className="btn tiny primary"
-                        disabled={busy}
-                        onClick={() => void applyMessage(msg)}
-                        title={msg.dangerous ? "会先让你确认" : "写入设置，应用后可撤销"}
-                      >应用</button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {Boolean(msg.blocked?.length) && (
-                <div className="assistant-notes">
-                  {msg.blocked!.map((line) => <div className="assistant-note warn" key={line}>{line}</div>)}
-                </div>
-              )}
-              {Boolean(msg.notes?.length) && (
-                <div className="assistant-notes">
-                  {msg.notes!.map((line) => <div className="assistant-note" key={line}>{line}</div>)}
-                </div>
-              )}
-            </div>
-          ))}
-
-          {busy && <div className="assistant-thinking" role="status">正在读设置、整理答案…</div>}
-
           {error && (
-            <div className="assistant-error" role="alert">
-              <b>{error.code === "no-key" ? "缺少模型密钥" : "助手没能完成"}</b>
-              <span>{error.message}</span>
-              {error.hint && <span className="assistant-note">{error.hint}</span>}
-              <div className="assistant-change-actions">
-                {error.code === "no-key" && <button className="btn tiny" onClick={openKeySettings}>去设置里填</button>}
-                <button className="btn tiny" onClick={() => setError(null)}>知道了</button>
+            <div className="ds-fail" role="alert">
+              <div className="ds-fail-head">
+                <span className="ds-fail-tag">{error.code === "no-key" ? t("assistant.err.noKey", "缺少模型密钥") : t("assistant.err.title", "助手没能完成")}</span>
+                <span className="ds-fail-msg">{error.message}</span>
+              </div>
+              {error.hint && <div className="ds-fail-hint">{error.hint}</div>}
+              <div className="ds-fail-actions">
+                {error.code === "no-key" && <button className="btn tiny" onClick={openKeySettings}>{t("assistant.err.goSettings", "去设置里填")}</button>}
+                <button className="btn tiny" onClick={() => { setError(null); void send(undefined, true); }}>{t("assistant.err.retry", "重试")}</button>
+                <button className="btn tiny" onClick={() => setError(null)}>{t("assistant.err.dismiss", "知道了")}</button>
               </div>
             </div>
           )}
         </div>
 
-        <div className="assistant-composer">
-          {context && (
-            <div className="assistant-ctx" title={context.selector}>
-              界面上下文：{context.component || context.tag || context.kind} · {context.selector.slice(0, 40)}
-            </div>
-          )}
-          <textarea
-            ref={inputRef}
+        {!scroll.atBottom && (
+          <button className="chat-jump" onClick={scroll.jumpToBottom}>
+            {scroll.unseen > 0 ? `${scroll.unseen} ${t("chat.newMsg", "条新消息")}` : t("chat.jumpBottom", "回到底部")} ↓
+          </button>
+        )}
+        </div>
+
+        <div className="assistant-composer-wrap">
+          <ChatComposer
             value={draft}
-            rows={3}
-            placeholder="问「某项设置在哪儿、现在是什么值」，或直接说「把并发上限改成 2」"
-            aria-label="问配置助手"
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={setDraft}
+            onSend={() => void send()}
+            inputRef={inputRef}
+            placeholder={t("assistant.placeholder", "问「某项设置在哪儿、现在是什么值」，或直接说「把并发上限改成 2」")}
+            ariaLabel={t("assistant.ask", "问配置助手")}
+            sending={sending}
+            sendDisabled={!draft.trim()}
+            sendTitle={t("assistant.send", "发送")}
+            sendLabel={t("assistant.send", "发送")}
+            before={context && (
+              <div className="composer-ctx">
+                <span className="ctx-tag">{t("chat.tag.element", "元素")}</span>
+                <span className="mono ellipsis" title={context.selector}>{context.selector.slice(0, 60)}</span>
+              </div>
+            )}
+            chips={(
+              <span className="ds-tag" title={t("assistant.scope", "问的是这个应用自己的设置；消息记在 Chat 的同一条会话里")}>
+                <SparklesIcon size={11} /> {t("assistant.scopeTag", "设置")}
+              </span>
+            )}
+            note={t("assistant.note", "密钥只显示已配置 / 未配置 · 应用后可撤销")}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void send();
-              }
+              if (event.key !== "Escape") return false;
+              if (draft) { setDraft(""); return true; }
+              onClose();
+              return true;
             }}
           />
-          <div className="assistant-composer-foot">
-            <span>密钥只显示已配置 / 未配置 · 应用后可撤销</span>
-            <button className="btn tiny primary" disabled={busy || !draft.trim()} onClick={() => void send()}>
-              <SendIcon size={14} /> 发送
-            </button>
-          </div>
         </div>
       </aside>
     </>

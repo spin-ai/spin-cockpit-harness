@@ -20,6 +20,11 @@ import { skillsFor } from "./skills.mjs";
 import { isFreshEvent } from "./github.mjs";
 import { normalizeToolStatus, toolFamily } from "../tool-format.mjs";
 import { reasoningParams } from "./reasoning.mjs";
+import { DEFAULT_BUDGET, MAX_TOOL_CALLS, MAX_TOOL_ROUNDS, MAX_TOOL_ROUNDS_HARD, TOOL_REPEAT_LIMIT, effortPolicy, runToolLoop, temperatureFor, toolSignature } from "../agent-loop.mjs";
+
+// 工具循环与它的常量住在 electron/agent-loop.mjs（配置助手共用一份实现）；
+// 这里保持原来的导出面，旧的测试与调用方不用改。
+export { DEFAULT_BUDGET, MAX_TOOL_CALLS, MAX_TOOL_ROUNDS, MAX_TOOL_ROUNDS_HARD, TOOL_REPEAT_LIMIT, effortPolicy, temperatureFor, toolSignature };
 
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
@@ -51,7 +56,6 @@ export const DEFAULT_POLICY = {
   escalate: "对外发言 / 删除 / 花钱",
 };
 
-export const DEFAULT_BUDGET = { tokensPerTurn: 2048, tokensPerHour: 12000 };
 
 /**
  * 提问卡片：
@@ -291,40 +295,12 @@ export function collectCandidates(state, { now = Date.now(), recentTurns = [], b
  * 记忆传 `inject()` 的 markdown（含正文），不是条目表——只给标题等于只给目录。
  * 兼容传数组的旧写法（selftest / 调用方），但数组里的 body 会一起带上。
  */
-export const MAX_TOOL_ROUNDS = 8;
-export const MAX_TOOL_ROUNDS_HARD = 16;
-export const MAX_TOOL_CALLS = 24;
-export const TOOL_REPEAT_LIMIT = 3;
 export const HISTORY_KEEP = 10;
 export const HISTORY_DIGEST_AT = 24;
 export const BOT_INJECT_CHARS = 8000;
 const DIGEST_CHARS = 2400;
 const SKILL_CHARS = 2400;
 const TEAMMATE_CHARS = 1200;
-
-/** 工具轮低温、闲聊正常温：0.7 下模型更爱「聊」而不是「查」 */
-export function temperatureFor(hasTools) {
-  return hasTools ? 0.3 : 0.7;
-}
-
-/** 思考档：只改「最多查几轮 / 工具轮温度」，不改 token 上限（配额不被人一键绕过） */
-export function effortPolicy(effort) {
-  // 快速档：工具轮次压到 2 轮，优先首字和整轮时长；要多查就切「标准/深入」
-  if (effort === "quick") return { rounds: 2, temperature: 0.4, label: "快速" };
-  if (effort === "deep") return { rounds: 12, temperature: 0.2, label: "深入" };
-  return { rounds: MAX_TOOL_ROUNDS, temperature: 0.3, label: "标准" };
-}
-
-/** 同一工具同参数重复 3 次 → 停：键序不影响签名（`{a,b}` 与 `{b,a}` 算同一次） */
-export function toolSignature(name, rawArgs) {
-  let args = rawArgs;
-  try {
-    args = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : (rawArgs || {});
-  } catch { args = {}; }
-  if (!args || typeof args !== "object" || Array.isArray(args)) return `${name}?`;
-  const stable = Object.keys(args).sort().map((k) => `${k}=${JSON.stringify(args[k])}`).join("&");
-  return `${name}?${stable}`;
-}
 
 /**
  * 长对话压缩：超过 `at` 条就把「最近 keep 条」之外的内容压成一段背景。
@@ -1352,146 +1328,23 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
 
   /**
    * 一轮对话可能包含多次只读工具调用：模型要查，就去查；查完再回答。
-   *
-   * 设计边界（和 capability 三档对齐）：
-   *  - 这里**只**能调只读工具（记忆 / 资料 / 任务 / 运行），执行体在 main；
-   *  - 写操作（改文件、跑命令、起任务）不在工具表里，只能靠提议给人确认；
-   *  - 最多 4 轮，防模型在两个工具之间来回问；网关不支持 tools 时自动退回纯对话。
+   * 循环本身在 electron/agent-loop.mjs（配置助手复用同一份），这里只把 bot 的
+   * 能力档 / 模型 / 预算摊成参数。
    */
   async function chatStreamWithTools(messages, bot, onDelta, signal, onTool, { turnId = "", groupId = "", groupThreadId = "", onReasoning } = {}) {
     // read 档也发工具：只读工具 + 自己的记忆。能力档只决定有没有 task_create。
-    const tools = runTool ? botToolsFor(bot.capability) : [];
-    const allowed = new Set(tools.map((t) => t.function.name));
-    const model = String(bot.model || "").trim() || undefined;
-    const maxTokens = Number(bot.budget?.tokensPerTurn) || DEFAULT_BUDGET.tokensPerTurn;
-    const policy = effortPolicy(bot.effort);
-    const maxRounds = Math.min(Math.max(Number(bot.budget?.maxRounds) || policy.rounds, 1), MAX_TOOL_ROUNDS_HARD);
-    const trace = [];
-    const events = [];
-    const seen = new Map();
-    let conversation = messages;
-    let text = "";
-    let toolCalls = 0;
-    let stopReason = "";
-    const rounds = { used: 0, max: maxRounds, calls: 0 };
-    /** 思考档 → 网关字段（按模型家族给；不认的网关会 400，下面回退一次） */
-    let reasoningOpts = reasoningParams({ model: String(model || ""), effort: String(bot.effort || "") });
-    /** 这一轮所有思考文本（推理模型才有）；落库进 trace，轨迹里能回看 */
-    let reasoning = "";
-
-    for (let round = 0; round < maxRounds; round += 1) {
-      rounds.used = round + 1;
-      const roundAt = now();
-      const callOnce = () => chatStream(conversation, {
-        key: key(),
-        model,
-        maxTokens,
-        temperature: tools.length ? policy.temperature : 0.7,
-        onDelta,
-        onReasoning: (delta) => { reasoning += delta; onReasoning?.(delta); },
-        signal,
-        ...(Object.keys(reasoningOpts.fields).length ? { extra: reasoningOpts.fields } : {}),
-        tools: tools.length ? tools : null,
-      });
-      let res;
-      try {
-        res = await callOnce();
-      } catch (err) {
-        // 不认识推理字段的网关：去掉它们重试一次，别让「快速档」直接失败
-        if (Object.keys(reasoningOpts.fields).length && /thinking|reasoning|400|invalid/i.test(String(err?.message || ""))) {
-          reasoningOpts = { fields: {} };
-          res = await callOnce();
-        } else if (round === 0 && tools.length && /tools?|function|400/i.test(String(err?.message || ""))) {
-          res = await chatStream(messages, {
-            key: key(), model, maxTokens,
-            temperature: temperatureFor(false), onDelta, signal,
-            onReasoning: (delta) => { reasoning += delta; onReasoning?.(delta); },
-          });
-          return { ...res, toolTrace: [], events, stopReason: "", toolFallback: true, rounds };
-        }
-        throw err;
-      }
-      events.push({
-        kind: "request", round,
-        at: roundAt, ms: Math.max(0, now() - roundAt),
-        usage: res?.usage || {}, ttft: res?.ttft, text: String(res?.text || ""),
-      });
-      text += String(res?.text || "");
-      // 兜底：网关在最终结果里给了整段 reasoning、却没走增量回调（非流式降级）
-      if (!reasoning && res?.reasoning) { reasoning = String(res.reasoning); try { onReasoning?.(reasoning); } catch { /* 忽略 */ } }
-      const calls = res?.toolCalls || [];
-      if (!calls.length) {
-        if (reasoning.trim()) events.push({ kind: "thought", at: now(), text: reasoning.slice(0, 1500) });
-        return { ...res, text, reasoning, toolTrace: trace, events, stopReason, rounds };
-      }
-
-      // 模型可能编出工具表里没有的名字：照样回一条 tool 错误，让它自己改口，不执行。
-      conversation = [
-        ...conversation,
-        {
-          role: "assistant",
-          content: String(res?.text || ""),
-          tool_calls: calls.map((c) => ({ id: c.id || c.name, type: "function", function: { name: c.name, arguments: c.args || "{}" } })),
-        },
-      ];
-      for (const call of calls) {
-        toolCalls += 1;
-        rounds.calls = toolCalls;
-        if (toolCalls > MAX_TOOL_CALLS) { stopReason = `工具调用超过 ${MAX_TOOL_CALLS} 次`; break; }
-        const sig = toolSignature(call.name, call.args);
-        const repeats = (seen.get(sig) || 0) + 1;
-        seen.set(sig, repeats);
-        if (repeats > TOOL_REPEAT_LIMIT) { stopReason = `同一工具同参数调了 ${repeats} 次`; break; }
-        let result;
-        if (allowed.has(call.name)) {
-          const parsedArgs = parseToolArgs(call.args);
-          // 入参先封口：模型可能把一个 Bearer token 当参数传进来，它既没地方用也不该落库
-          const cleanArgs = redactToolArgs(parsedArgs);
-          const args = cleanArgs.args;
-          const startedAt = now();
-          try { onTool?.({ name: call.name, phase: "start" }); } catch { /* 回调失败不影响查询 */ }
-          try { result = await runTool(call.name, args, { bot, turnId, groupId, groupThreadId }); } catch (err) { result = { error: String(err?.message || err) }; }
-          try { onTool?.({ name: call.name, phase: "done" }); } catch { /* 忽略 */ }
-          // 结果同样封口：文件 / git / 运行内容里可能就写着 token
-          result = redactToolResult(result).result;
-          const failed = Boolean(result && typeof result === "object" && "error" in result);
-          const cap = Number(BOT_TOOL_META[call.name]?.maxResultChars) || 6000;
-          const resultText = JSON.stringify(result).slice(0, cap);
-          trace.push({
-            name: call.name,
-            args: JSON.stringify(args).slice(0, 240),
-            argsRaw: JSON.stringify(args).slice(0, 6000),
-            result: resultText,
-            ms: Math.max(0, now() - startedAt),
-            at: startedAt,
-            ok: !failed,
-            preview: String(failed ? result.error : resultText).slice(0, 240),
-            // 和 ACP 侧同一套字段：前端按 family/status 选卡，不再靠工具名正则猜
-            family: toolFamily({ title: call.name }),
-            statusKind: normalizeToolStatus(failed ? "failed" : "completed", { failed }),
-            durationMs: Math.max(0, now() - startedAt),
-            agentId: bot.id,
-          });
-          events.push({ kind: "tool", name: call.name, argsRaw: JSON.stringify(args).slice(0, 6000), result: resultText, ms: Math.max(0, now() - startedAt), at: startedAt, ok: !failed, family: toolFamily({ title: call.name }), statusKind: failed ? "failed" : "done" });
-        } else {
-          const rejectedAt = now();
-          trace.push({ name: call.name, rejected: true, ok: false, at: rejectedAt, preview: "不在工具表里", family: toolFamily({ title: call.name }), statusKind: "denied", durationMs: 0, agentId: bot.id });
-          events.push({ kind: "tool", name: call.name, argsRaw: String(call.args || "{}").slice(0, 6000), result: "不在工具表里", at: rejectedAt, ms: 0, ok: false, rejected: true, family: toolFamily({ title: call.name }), statusKind: "denied" });
-          result = { error: `工具 ${call.name} 不可用：可用的工具是 ${[...allowed].join(" / ")}；改文件 / 跑任意命令 / 改设置仍不允许。` };
-        }
-        conversation = [...conversation, {
-          role: "tool", tool_call_id: call.id || call.name,
-          content: JSON.stringify(result).slice(0, 4000),
-        }];
-      }
-      if (stopReason) break;
-    }
-    if (reasoning.trim()) events.push({ kind: "thought", at: now(), text: reasoning.slice(0, 4000) });
-    return {
-      text, toolCalls: [], usage: {}, toolTrace: trace, events, rounds, reasoning,
-      stopReason: stopReason || `达到 ${maxRounds} 轮工具上限`,
-    };
+    return runToolLoop({
+      messages,
+      tools: runTool ? botToolsFor(bot.capability) : [],
+      toolMeta: BOT_TOOL_META,
+      actor: bot, actorId: bot.id,
+      model: bot.model, maxTokens: bot.budget?.tokensPerTurn, maxRounds: bot.budget?.maxRounds, effort: bot.effort,
+      chatStream, key, runTool, now, temperatureForRef: temperatureFor, effortPolicyFn: effortPolicy,
+      onDelta, signal, onTool, onReasoning,
+      turnId, groupId, groupThreadId,
+    });
   }
+
 
   /** 被动回复：同一个 bot、同一份记忆，流式吐字；落一条 decision=replied 的回合 */
   async function reply(bot, text, {

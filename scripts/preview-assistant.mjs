@@ -4,11 +4,10 @@
  *
  *   node scripts/preview-assistant.mjs
  *
- * 覆盖「预览 → 应用 → 撤销」和空态 / 加载 / 错误三态：
- *   ?state=ok       正常问答 + 变更预览 + 应用 + 撤销
- *   ?state=loading  模型没回来（正在读设置）
- *   ?state=error    模型调用失败
- *   ?state=nokey    缺模型密钥 → 面板给「去设置」按钮
+ * 面板是 Chat 的一条专用会话，所以这里验证的是「同一套行为」：
+ *  - 空态 / 流式（harness:bot-delta）/ 失败卡 / 缺密钥；
+ *  - 提议 → 应用 → 撤销（渲染层只传消息 id，patch 留在主进程）；
+ *  - `?state=history`：关掉再打开（重新挂载）时历史与已应用的卡都还在。
  * 截图落在 .preview/assistant-*.png（哑图，用来看排布与三态，不做像素回归）。
  */
 import { spawn } from "node:child_process";
@@ -137,7 +136,7 @@ const openState = async (state, theme = "light") => {
 
 /** 受控 textarea：用原生 setter 写值，再派发 input，React 才认 */
 const typeQuestion = (text) => run(`
-  const el = document.querySelector(".assistant-composer textarea");
+  const el = document.querySelector(".assistant-dock .ds-composer-input");
   if (!el) throw new Error("找不到输入框");
   const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
   setter.call(el, ${JSON.stringify(text)});
@@ -156,22 +155,25 @@ const clickByText = (selector, text) => run(`
 `);
 
 try {
-  // 1) 正常态：空态 → 问答 → 变更预览 → 应用 → 撤销
+  // 1) 正常态：空态 → 流式问答 → 变更预览 → 应用 → 撤销
   await openState("ok");
   check("头部有「配置助手」", await ev(`document.querySelector(".assistant-head").textContent.includes("配置助手")`));
   check("空态给出三个示例问题", (await ev(`document.querySelectorAll(".assistant-empty .chat-empty-hints button").length`)) === 3);
-  check("空态说明带当前页面", await ev(`document.querySelector(".assistant-empty .empty-state p").textContent.includes("settings")`));
+  check("转录用 Chat 的容器（.chat-scroll）", await ev(`!!document.querySelector(".assistant-dock .chat-scroll")`));
+  check("composer 用 Chat 的外壳（.ds-composer）", await ev(`!!document.querySelector(".assistant-dock .ds-composer .ds-composer-input")`));
   await shot(path.join(OUT, "assistant-empty.png"));
 
   await clickByText(".assistant-empty .chat-empty-hints button", "主题");
-  await wait(async () => (await ev(`!!document.querySelector(".assistant-msg.assistant .assistant-msg-text")`)), 10000, "助手回答");
-  check("回答给出设置路径", await ev(`document.querySelector(".assistant-msg.assistant .assistant-msg-text").textContent.includes("设置 → 外观 → 主题")`));
+  // 等这一轮流式结束（否则会在半个回答 / sending=true 的时候往下点）
+  await wait(async () => (await ev(`(document.querySelector(".assistant-dock .ds-assistant-body")?.textContent || "").includes("不用重启")`)), 15000, "助手回答");
+  check("回答给出设置路径（走 Chat 的 markdown 渲染）", await ev(`document.querySelector(".assistant-dock .ds-assistant-body").textContent.includes("设置 → 外观 → 主题")`));
+  check("用户气泡用 Chat 的 .ds-user / .ds-bubble", await ev(`!!document.querySelector(".assistant-dock .ds-user .ds-bubble")`));
   check("纯问答不生成变更卡片", (await ev(`document.querySelectorAll(".assistant-change").length`)) === 0);
 
   await typeQuestion("并发上限改成 2 会怎样？");
-  await clickByText(".assistant-composer .btn", "发送");
-  await wait(async () => (await ev(`document.querySelectorAll(".assistant-msg.user").length >= 2`)), 10000, "第二条提问");
-  await wait(async () => (await ev(`!!document.querySelector(".assistant-change")`)), 10000, "变更预览");
+  await run(`document.querySelector(".assistant-dock .ds-send").dispatchEvent(new MouseEvent("click", { bubbles: true })); await new Promise((r) => setTimeout(r, 80)); return true;`);
+  await wait(async () => (await ev(`!!document.querySelector(".assistant-change")`)), 20000, "变更预览");
+  check("两条提问都在历史里", (await ev(`document.querySelectorAll(".assistant-dock .ds-user").length`)) >= 2);
   check("预览行显示设置名与 key", await ev(`document.querySelector(".assistant-diff-label").textContent.includes("全局并发上限")`));
   check("预览显示旧值 0", (await ev(`document.querySelector(".assistant-diff-from").textContent.trim()`)) === "0");
   check("预览显示新值 2", (await ev(`document.querySelector(".assistant-diff-to").textContent.trim()`)) === "2");
@@ -181,53 +183,60 @@ try {
   await clickByText(".assistant-change-actions .btn", "应用");
   await wait(async () => (await ev(`!!document.querySelector(".assistant-ok")`)), 10000, "应用完成");
   check("应用后显示「已应用」", await ev(`document.querySelector(".assistant-ok").textContent.includes("已应用")`));
-  check("应用只提交预览里那一项", (await ev(`window.__applied && window.__applied.patch.maxConcurrentRuns`)) === 2);
+  check("应用只带消息 id（patch 留在主进程）", await ev(`window.__applied && !!window.__applied.messageId && window.__applied.patch === undefined`));
   check("应用后出现撤销按钮", await ev(`[...document.querySelectorAll(".assistant-change-actions .btn")].some((b) => b.textContent.includes("撤销"))`));
   await shot(path.join(OUT, "assistant-applied.png"));
 
   await clickByText(".assistant-change-actions .btn", "撤销");
   await wait(async () => (await ev(`document.querySelector(".assistant-change").textContent.includes("已撤销")`)), 10000, "撤销完成");
-  check("撤销带上 undoId", (await ev(`window.__undone && window.__undone.id`)) === "undo-1");
+  check("撤销只带消息 id", await ev(`window.__undone && !!window.__undone.messageId`));
   check("撤销后可以重新应用", await ev(`[...document.querySelectorAll(".assistant-change-actions .btn")].some((b) => b.textContent.includes("重新应用"))`));
   await shot(path.join(OUT, "assistant-undone.png"));
 
-  // 2) 加载态
+  // 2) 关掉再打开：历史与变更卡都在（同一张 messages 表）
+  await openState("history");
+  await wait(async () => (await ev(`!!document.querySelector(".assistant-change")`)), 10000, "历史里的变更卡");
+  check("重开后有历史（2 问 2 答）", (await ev(`document.querySelectorAll(".assistant-dock .ds-user").length`)) === 2
+    && (await ev(`document.querySelectorAll(".assistant-dock .ds-assistant-body").length`)) === 2);
+  check("重开后变更卡还在（不是关掉即清空）", await ev(`document.querySelector(".assistant-diff-to").textContent.trim() === "2"`));
+  await shot(path.join(OUT, "assistant-history.png"));
+
+  // 3) 加载态（流式还没吐字）
   await openState("loading");
   await typeQuestion("主题在哪改？");
-  await clickByText(".assistant-composer .btn", "发送");
-  await wait(async () => (await ev(`!!document.querySelector(".assistant-thinking")`)), 10000, "加载态");
-  check("加载态显示「正在读设置」", await ev(`document.querySelector(".assistant-thinking").textContent.includes("正在读设置")`));
+  await run(`document.querySelector(".assistant-dock .ds-send").dispatchEvent(new MouseEvent("click", { bubbles: true })); await new Promise((r) => setTimeout(r, 120)); return true;`);
+  await wait(async () => (await ev(`!!document.querySelector(".assistant-dock .ds-shimmer")`)), 10000, "加载态");
+  check("加载态显示「正在读设置」", await ev(`document.querySelector(".assistant-dock .ds-shimmer").textContent.includes("正在读设置")`));
   await shot(path.join(OUT, "assistant-loading.png"));
 
-  // 3) 错误态
+  // 4) 错误态：失败卡落在对话里（不是只有页头 banner）
   await openState("error");
   await typeQuestion("主题在哪改？");
-  await clickByText(".assistant-composer .btn", "发送");
-  await wait(async () => (await ev(`!!document.querySelector(".assistant-error")`)), 10000, "错误态");
-  check("错误态显示模型失败原因", await ev(`document.querySelector(".assistant-error").textContent.includes("模型调用失败")`));
+  await run(`document.querySelector(".assistant-dock .ds-send").dispatchEvent(new MouseEvent("click", { bubbles: true })); await new Promise((r) => setTimeout(r, 120)); return true;`);
+  await wait(async () => (await ev(`!!document.querySelector(".assistant-dock .ds-fail")`)), 10000, "错误态");
+  check("错误态显示模型失败原因", await ev(`document.querySelector(".assistant-dock .ds-fail").textContent.includes("模型调用失败")`));
+  check("失败也留痕：问题还在转录里", (await ev(`document.querySelectorAll(".assistant-dock .ds-system").length`)) >= 1);
   await shot(path.join(OUT, "assistant-error.png"));
 
-  // 4) 缺密钥
+  // 5) 缺密钥
   await openState("nokey");
   await wait(async () => (await ev(`!!document.querySelector(".assistant-empty")`)), 10000, "缺 key 空态");
   check("缺 key 时直接给「去设置」按钮", await ev(`document.querySelector(".assistant-empty").textContent.includes("去设置里配置模型密钥")`));
   await shot(path.join(OUT, "assistant-nokey.png"));
 
-  // 5) 暗色（同一份面板，不另做一套样式）
-  await openState("ok", "dark");
+  // 6) 暗色（同一份面板，不另做一套样式）
+  await openState("history", "dark");
   await shot(path.join(OUT, "assistant-dark.png"));
   check("暗色主题生效", (await ev(`document.documentElement.dataset.theme`)) === "dark");
-
-  if (consoleErrors.length) {
-    console.log(`\n控制台报错（${consoleErrors.length}）：`);
-    for (const line of consoleErrors.slice(0, 5)) console.log(`  ${String(line).slice(0, 200)}`);
-  }
 } catch (err) {
   fails += 1;
-  console.error(`\n✗ 预览失败：${err.message}`);
-  console.error((await ev(`document.body.innerHTML.slice(0, 600)`)).toString());
+  console.error(`✗ ${String(err?.message || err)}`);
 } finally {
-  console.log(fails ? `\n配置助手预览：${fails} 项失败` : "\n配置助手预览：全部通过；截图在 .preview/assistant-*.png");
+  ws.close();
   cleanup();
+  for (const one of consoleErrors) console.error(`  控制台报错：${one.slice(0, 300)}`);
+  const noise = consoleErrors.filter((line) => !/Failed to load resource|favicon/i.test(line));
+  if (noise.length) fails += 1;
+  console.log(fails ? `\n失败 ${fails} 项` : "\n全部通过 · 截图：.preview/assistant-*.png");
   process.exit(fails ? 1 : 0);
 }

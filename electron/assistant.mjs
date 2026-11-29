@@ -168,6 +168,80 @@ export function formatSettingsBrief(snapshot = []) {
   return lines.join("\n").trim();
 }
 
+/* ── 助手会话：agent 侧的两个工具 ─────────────────────────────────────
+ * 配置能力挂在工具上，不再让面板自己拼 prompt / 解析 JSON：
+ *  - settings.read   ：读当前值，主进程脱敏（密钥只回答「已配置 / 未配置」）；
+ *  - settings.propose：产出变更提议，仍只算 patch（落盘要人点「应用」）。
+ * schema 是 OpenAI / Ark 的 function calling 格式，工具循环见 electron/agent-loop.mjs。
+ */
+const toolFn = (name, description, properties = {}, required = []) => ({
+  type: "function",
+  function: { name, description, parameters: { type: "object", properties, required } },
+});
+
+export const SETTINGS_READ_TOOL = toolFn(
+  "settings.read",
+  "读这个应用的设置当前值（已脱敏：密钥类只返回「已配置 / 未配置」，永不回显明文）。问「现在是什么值 / 在哪改」时用它，不要凭记忆回答。",
+  {
+    keys: { type: "array", items: { type: "string" }, description: "只要这几个设置键；空 = 按分区取" },
+    section: { type: "string", description: "只看某个分区（通用 / 外观 / 执行 / 终端 / 预览 / 数据 / 即时通信）" },
+    query: { type: "string", description: "按标题 / 键 / 说明里的子串过滤（例如「并发」「密钥」）" },
+    limit: { type: "integer", description: "最多返回几条，默认 40" },
+  },
+);
+
+export const SETTINGS_PROPOSE_TOOL = toolFn(
+  "settings.propose",
+  "提议一组设置变更（不落盘：用户点「应用」才写入，写入后能撤销）。先 settings.read 确认当前值；密钥类 / 内部字段会被拒绝。",
+  {
+    answer: { type: "string", description: "给用户看的一句话结论（为什么改、改完会怎样）" },
+    changes: {
+      type: "array",
+      description: "最多 4 项；键必须是设置清单里的 key",
+      items: {
+        type: "object",
+        properties: {
+          key: { type: "string", description: "设置键，例如 maxConcurrentRuns" },
+          value: { description: "新值，类型与当前值一致（开关用 true/false，数字用整数，枚举用清单里的字符串）" },
+          reason: { type: "string", description: "为什么改（一句话）" },
+        },
+        required: ["key", "value"],
+      },
+    },
+  },
+  ["changes"],
+);
+
+export const ASSISTANT_TOOLS = [SETTINGS_READ_TOOL, SETTINGS_PROPOSE_TOOL];
+
+/** 工具结果的展示上限（和 bot 工具同一套口径） */
+export const ASSISTANT_TOOL_META = Object.freeze({
+  "settings.read": { risk: "read", label: "读设置", timeoutMs: 3000, maxResultChars: 12000 },
+  "settings.propose": { risk: "read", label: "提议变更", timeoutMs: 3000, maxResultChars: 4000 },
+});
+
+/**
+ * 助手这一轮的 system prompt：设置清单（唯一事实源）+ 当前页面 + 行为边界。
+ * 会话历史由调用方拼在 messages 里，这里不重复。
+ */
+export function assistantSystemPrompt({ brief = "", where = "", contextBlock = "" } = {}) {
+  return [
+    "你是 Cockpit Harness 桌面应用的配置助手。你只帮用户理解和修改这个应用自己的设置，不改代码、不动项目文件。",
+    "",
+    "规则：",
+    "1. 先给结论，再给「在哪」：用「设置 → 分区 → 行标题」的写法；不要泛泛介绍产品。",
+    "2. 当前值以 settings.read 的返回为准；下面那份清单是目录（可能比实际旧一点），拿不准就读一次。",
+    "3. 要改设置时调用 settings.propose 给出精确 key 与新值，不要只说「你可以去设置里改」。",
+    "4. 密钥类（清单里标「密钥·只读」）只显示已配置 / 未配置：你不能读明文、不能写，也不要猜测或复述。",
+    "5. 一次最多 4 项变更；拿不准就只解释、不提案。用户点「应用」才会落盘，应用后可以撤销。",
+    "6. 破坏性变更（放宽审批、信任自签名、清站点授权、开云索引 / 桌面操作）会被标出来并要求二次确认——照实说，不要承诺「已经改好」。",
+    "",
+    where ? `【用户在哪】\n${where}` : "",
+    contextBlock ? `【界面上下文】\n${contextBlock}` : "",
+    brief ? `【设置清单（key / 分区 / 行标题 / 生效时机）】\n${brief}` : "",
+  ].filter(Boolean).join("\n");
+}
+
 /** 从模型回复里取出 { answer, changes }；不是 JSON 就整段当回答（不假装有变更）。 */
 export function parseAssistantJSON(text) {
   const raw = String(text || "").trim();

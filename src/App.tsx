@@ -901,6 +901,10 @@ export default function App() {
           panel: pluginPanelOpen ? "插件工作台" : undefined,
         }}
         context={pendingContext}
+        state={state}
+        act={act}
+        now={now}
+        notify={notify}
       />
       <ConfirmHost />
       {(state.approvals?.length > 0 || errors.length > 0) && (
