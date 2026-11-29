@@ -11,7 +11,7 @@
 
 use sag_core::sag2::{run, SagConfig, Strategy};
 use sag_core::{Decision, DecisionError, DecisionModel, DecisionRequest, Scope};
-use sag_decision::{HeuristicModel, ProviderKind};
+use sag_decision::{Artifact, HeuristicModel, LogisticModel, ProviderKind};
 use sag_index::{
     cache_key, fts5_available, open, query_hash, rebuild_from, sha256_hex, IndexStore, RunRecord,
 };
@@ -49,6 +49,8 @@ struct State {
     config: SagConfig,
     provider: ProviderKind,
     allow_remote: bool,
+    /// 已加载并通过闸门的校准产物；None → heuristic 用原始手工权重
+    calibration: Option<Artifact>,
     cache_ttl_secs: i64,
     cache_max: i64,
     model: String,
@@ -272,6 +274,7 @@ impl DecisionModel for CacheDecider<'_> {
                 query: req.query.clone(),
                 evidence: req.evidence.clone(),
                 candidates: missing.clone(),
+                query_idf: req.query_idf.clone(),
             };
             let decisions = self.inner.score(&sub)?;
             for decision in &decisions {
@@ -315,7 +318,7 @@ fn hello(state: &State) -> Value {
         "tokenizer": sag_core::TOKENIZER_VERSION,
         "chunker": sag_core::CHUNKER_VERSION,
         "fts5": state.fts5,
-        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.host"],
+        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.calibrated", "decision.host"],
     })
 }
 
@@ -346,6 +349,7 @@ fn health(state: &State) -> Result<Value, RpcError> {
         "stats": stats,
         "provider": state.provider.as_str(),
         "strategy": state.config.strategy.as_str(),
+        "calibration": state.calibration.as_ref().map(|a| a.summary()),
     }))
 }
 
@@ -357,15 +361,50 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
     if params.get("allowRemote").and_then(|v| v.as_bool()) == Some(true) {
         state.allow_remote = true;
     }
+    if let Some(value) = params.get("calibrationPath") {
+        match value {
+            Value::String(path) if !path.trim().is_empty() => {
+                let artifact = Artifact::load(std::path::Path::new(path)).map_err(|e| {
+                    RpcError::new("bad-calibration", format!("校准产物不可用：{e}"))
+                })?;
+                // 产物自带在验证集上挑出的 τ；调用方随后显式传 tau 可以覆盖。
+                state.config.tau = artifact.tau.clamp(0.0, 1.0);
+                state.calibration = Some(artifact);
+            }
+            Value::Null | Value::String(_) => state.calibration = None,
+            _ => {
+                return Err(RpcError::new(
+                    "bad-calibration",
+                    "calibrationPath 必须是字符串或 null",
+                ))
+            }
+        }
+    }
     if let Some(provider) = params.get("provider").and_then(|v| v.as_str()) {
         let kind = ProviderKind::parse(provider).ok_or_else(|| {
             RpcError::new("bad-provider", format!("未知决策 provider：{provider}"))
         })?;
-        if kind != ProviderKind::Heuristic && !state.allow_remote {
-            return Err(RpcError::new(
-                "remote-disabled",
-                "远程决策默认关闭：configure 必须显式传 allowRemote=true",
-            ));
+        if kind.requires_calibration() {
+            if !state.allow_remote {
+                return Err(RpcError::new(
+                    "remote-disabled",
+                    "远程决策默认关闭：configure 必须显式传 allowRemote=true",
+                ));
+            }
+            let calibrated = state
+                .calibration
+                .as_ref()
+                .filter(|a| a.provider == kind.as_str());
+            if calibrated.is_none() {
+                return Err(RpcError::new(
+                    "no-calibration",
+                    format!(
+                        "provider={} 没有 calibration/{}.json（先用本地校准集过 ECE≤0.10 / Brier≤0.20）",
+                        kind.as_str(),
+                        kind.as_str()
+                    ),
+                ));
+            }
         }
         state.provider = kind;
     }
@@ -405,6 +444,7 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
         "strategy": state.config.strategy.as_str(),
         "provider": state.provider.as_str(),
         "allowRemote": state.allow_remote,
+        "calibration": state.calibration.as_ref().map(|a| a.summary()),
         "budget": {
             "maxHops": state.config.max_hops,
             "maxCandidatesPerHop": state.config.max_candidates_per_hop,
@@ -507,12 +547,24 @@ fn search(
 
     let mut cache_hits = 0u64;
     let mut cache_misses = 0u64;
+    // provider=heuristic 且已有校准产物 → 2 参数 logistic；否则原始手工权重。
+    // 远程/回调失败一律回落到这个 base（校准过的 heuristic 优先）。
     let heuristic = HeuristicModel;
+    let logistic = state.calibration.clone().map(LogisticModel::new);
+    let use_calibrated = provider == ProviderKind::Heuristic && logistic.is_some();
+    let base_decider: &dyn sag_core::DecisionModel = match (&logistic, use_calibrated) {
+        (Some(model), true) => model,
+        _ => &heuristic,
+    };
+    let base_model = match (&state.calibration, use_calibrated) {
+        (Some(artifact), true) => artifact.model_id(),
+        _ => state.model.clone(),
+    };
     let base = CacheDecider {
-        inner: &heuristic,
+        inner: base_decider,
         cache,
-        provider: "heuristic".to_string(),
-        model: state.model.clone(),
+        provider: base_decider.id().to_string(),
+        model: base_model,
         prompt_version: state.prompt_version.clone(),
         query_hash: qhash.clone(),
         ttl_secs: state.cache_ttl_secs,
@@ -521,8 +573,10 @@ fn search(
     };
 
     let result = match provider {
-        ProviderKind::Heuristic => run(store, &base, &query, &config, &scope, query_vec.as_deref())
-            .map_err(|e| RpcError::new("search-failed", e))?,
+        ProviderKind::Heuristic | ProviderKind::HeuristicUncalibrated => {
+            run(store, &base, &query, &config, &scope, query_vec.as_deref())
+                .map_err(|e| RpcError::new("search-failed", e))?
+        }
         ProviderKind::Host => {
             let host = HostDecider::new(reader, writer);
             let host_cache = CacheDecider {
@@ -613,6 +667,7 @@ fn search(
         "sag": {
             "strategy": config.strategy.as_str(),
             "provider": provider.as_str(),
+            "decisionProvider": result.trace.provider,
             "hops": result.trace.hops,
             "decisions": result.trace.decisions,
             "accepted": result.trace.accepted,
@@ -676,6 +731,7 @@ pub fn serve(db: Option<String>) -> Result<(), String> {
         config: SagConfig::default(),
         provider: ProviderKind::Heuristic,
         allow_remote: false,
+        calibration: None,
         cache_ttl_secs: 7 * 24 * 3600,
         cache_max: 50_000,
         model: "heuristic".to_string(),

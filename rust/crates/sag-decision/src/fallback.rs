@@ -82,6 +82,7 @@ mod tests {
                 text: "知识库检索用 RRF 融合。".into(),
                 score: 1.0,
             }],
+            query_idf: vec![],
         };
         let decisions = decider.score(&request).unwrap();
         assert_eq!(decisions.len(), 1);
