@@ -125,10 +125,4 @@ function itemToSvg(item) {
   }
 }
 
-/** 文本图元按比例缩字号（修版规则用），行数不变 */
-export function scaleTextItem(item, factor) {
-  const size = Math.round(item.size * factor * 10) / 10;
-  return { ...item, size, maxWidth: item.maxWidth ? item.maxWidth : item.maxWidth };
-}
-
 export { estimateTextWidth, textLineWidth, wrapText };

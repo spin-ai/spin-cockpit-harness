@@ -20,10 +20,10 @@ import { fitText, itemBox, itemsToSvg, textBox, textItem, rectItem, circleItem }
 import { checkItems, repairItems, checkSvgGeometry, shrinkSvgText, checkInspectShapes } from "../plugins/pptx/lib/geometry.mjs";
 import { renderPageLayout, renderPageSvg, resolveTheme, THEME_NAMES } from "../plugins/pptx/lib/designer.mjs";
 import { buildDeterministicOutline, LAYOUTS } from "../plugins/pptx/lib/outline.mjs";
-import { generateDeck } from "../plugins/pptx/lib/runner.mjs";
+import { generateDeck, producePage } from "../plugins/pptx/lib/runner.mjs";
 import { translateSvg } from "../plugins/pptx/lib/svg/translate.mjs";
 import { decodePng, diffMask, maskBounds, maskOutsideBoxes } from "../plugins/pptx/lib/png.mjs";
-import { stripTextShapes } from "../plugins/pptx/lib/verify.mjs";
+import { createDeckcraftVerifier, stripTextShapes } from "../plugins/pptx/lib/verify.mjs";
 import { buildPptx } from "../plugins/pptx/lib/ooxml/deck.mjs";
 
 let failures = 0;
@@ -313,6 +313,19 @@ const packed = buildPptx({ slides: [{ shapes: translatedCover.shapes, media: tra
 fs.writeFileSync(path.join(tmp, "one.pptx"), packed);
 check("单页打包成功", packed.length > 5000 && fs.statSync(path.join(tmp, "one.pptx")).size === packed.length);
 check("文字以 <a:t> 落盘（不是位图）", translatedCover.shapes.join("").includes("<a:t>"));
+
+/* --------------------------- 11. 单页重试与降级 --------------------------- */
+console.log("单页重试 / 降级");
+const single = await producePage({
+  page: outline.pages[2], index: 2, total: outline.pages.length, outline, mode: "precise", llm: null,
+  theme: resolveTheme("paper"), signal: undefined, imageLoader: {}, styleHint: "", allowModel: false,
+});
+check("producePage 成功时返回 ok:true（单页重试依赖它）", single.ok === true && single.translated.shapes.length > 0, JSON.stringify(Object.keys(single)));
+check("单页结果带 fixes 数组", Array.isArray(single.fixes));
+
+const noCli = createDeckcraftVerifier({ cli: "" });
+const noCliResult = await noCli({ buffer: packed, slides: [], pages: [] });
+check("没装 DeckCraft 时校验层自动关闭", noCliResult.available === false && /deckcraft-cli/.test(noCliResult.reason), noCliResult.reason);
 
 console.log(failures ? `\npptx 自检失败：${failures} 项` : "\npptx 自检通过");
 process.exit(failures ? 1 : 0);

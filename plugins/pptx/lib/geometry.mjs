@@ -13,7 +13,7 @@
 import { CANVAS } from "./ooxml/units.mjs";
 import { itemBox, textBox, wrapText } from "./layout.mjs";
 import { FRAME, TYPE } from "./tokens.mjs";
-import { parseSvg, walk, styleOf, num } from "./svg/parse.mjs";
+import { parseSvg, styleOf, num } from "./svg/parse.mjs";
 import { estimateTextWidth, textLineWidth } from "./svg/metrics.mjs";
 
 export const GATE = {

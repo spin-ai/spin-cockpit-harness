@@ -97,6 +97,7 @@ export function createDeckcraftVerifier({
     if (deckBackground) background = deckBackground;
     if (!cli) return { available: false, reason: "没找到 deckcraft-cli（COCKPIT_DECKCRAFT_CLI 未设置）" };
     if (!cached) cached = { version: await version(cli) };
+    const started = Date.now();
     const dir = workDir || await fs.mkdtemp(path.join(os.tmpdir(), "pptx-verify-"));
     await fs.mkdir(dir, { recursive: true });
     const deckPath = path.join(dir, "verify.pptx");
@@ -144,7 +145,7 @@ export function createDeckcraftVerifier({
         previews: keepPng ? previews : [],
         stats: {
           inspected: results.length,
-          renderMs: 0,
+          renderMs: Date.now() - started,
           issues: issues.length,
           errors: issues.filter((issue) => issue.level === "error").length,
           warnings: issues.filter((issue) => issue.level === "warn").length,

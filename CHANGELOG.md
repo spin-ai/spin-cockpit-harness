@@ -9,6 +9,7 @@
 - **DeckCraft 当版式校验引擎**：`plugins/pptx/lib/verify.mjs` 用 `slide.inspect` 的 box 复核文本盒越界 / 压字，用 `render` 渲两次（正片 + 去掉 `<a:t>` 的底稿）做像素差，量出**真实字体**的文字墨迹；墨迹落在文本框外的页回落本地安全版式再核一遍，结果进 `report.verify` / `report.totals.renderChecks`，PNG 预览落 `pptx/<时间>-<标题>/slides/NN.png`。没装 `deckcraft-cli` 时整层自动关闭；插件设置新增 `verify`（auto / off），并补 `process:spawn` 权限
 - **版式换成 token 驱动**：新增 `plugins/pptx/lib/tokens.mjs`（18/22/30/40/56/84 + 装饰 200 的字号阶梯、四档行高、8pt 栅格、安全区）与 `plugins/pptx/lib/layout.mjs`（一页 = 带几何的图元，装饰打 `data-decor` 透传给门禁）；10 种版式的裸数字全部换掉，标题按边界退档、正文带由标题块推出、时间轴首末标签按页边距收、收尾页行块居中、图文比 1024+80+624
 - **修掉两个让排版全错的单位 bug**：`fontPt` / `lineEmu` 曾按 `1px = 0.75pt` 折算（1920px ↔ 960pt 应为 0.5），字号、线宽、字距、行距整体大 1.5 倍；同时翻译器漏算 `letter-spacing`。修前 43.7% 的文字墨迹落在声明文本框外，修后 0%（判定来自 DeckCraft 实渲染对差，不是自评）
+- **单页重试真的能重试了**：`producePage` 成功时没返回 `ok`，`pptx.retryPage` 因此永远走「重试失败」分支；现在返回 `ok: true`，并补了断言
 - **精细模式不再交白卷**：装饰出血曾被判 `GEOMETRY_BOUNDS`，导致默认设置下每一页 error、整份抛「所有页面都失败了」；现在装饰豁免，精细模式 8 页全出
 - **基准可复现**：`scripts/pptx-bench.mjs` + `scripts/fixtures/pptx-bench.md`，同一份大纲跑原生导出与 DeckCraft 路径，出页数 / 耗时 / 失败 / 门禁计数 / inspect 复核 / 墨迹越界比例，样本与 `metrics.json` 落在 `docs/assets/pptx/{before,after}/`
 - **单测**：`tests/pptx.test.mjs`（`npm test -- pptx`）覆盖单位换算、宽度标定、六类门禁、四类修版、`unresolved` 回落、10 版式 × 4 主题零错误、模型稿回落、inspect / 渲染 issue 转换、PNG 解码与墨迹外接框

@@ -121,7 +121,7 @@ async function producePage({ page, index, total, outline, mode, llm, theme, sign
       const produced = await translateAndGate(candidate, "model");
       attempts.push({ engine: "model", attempt, ms: Date.now() - attemptStarted, issues: produced.gates.issues.length, errors: produced.gates.errors, geometry: geometry?.errors || 0 });
       if (!produced.gates.errors || mode === "quick") {
-        return { ...produced, engine: "model", attempts, ms: Date.now() - started, index, fixes };
+        return { ok: true, ...produced, engine: "model", attempts, ms: Date.now() - started, index, fixes };
       }
       lastError = new Error(`模型稿门禁未通过：${produced.gates.issues.filter((i) => i.level === "error").map((i) => i.message).join("；")}`);
     } catch (err) {
@@ -154,7 +154,7 @@ async function producePage({ page, index, total, outline, mode, llm, theme, sign
     }
   }
   attempts.push({ engine: "template", attempt: 1, ms: Date.now() - attemptStarted, issues: produced.gates.issues.length, errors: produced.gates.errors });
-  return { ...produced, engine: "template", attempts, ms: Date.now() - started, index, fixes, lastError: lastError ? String(lastError?.message || lastError) : "" };
+  return { ok: true, ...produced, engine: "template", attempts, ms: Date.now() - started, index, fixes, lastError: lastError ? String(lastError?.message || lastError) : "" };
 }
 
 /**
