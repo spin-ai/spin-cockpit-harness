@@ -14,7 +14,8 @@
 | `knowledge-sag2.jsonl` | 34 题固定题集：单跳 15 / 多跳 11 / 中英混合 2 / 负样本 6。gold 用**原文唯一锚句**标注，不写死 `chunk_id` |
 | `sag2-rust-baseline-wiki.json` | Node 基线（`resources/wiki` 语料，带质量指标） |
 | `sag2-rust-baseline-arch.json` | Node 基线（`docs/arch/ARCH-*.md` 规模语料，只测延迟/体积） |
-| `sag2-rust-results.json` | 第一阶段最终结果（Node 基线 + Rust sidecar + 影子对比） |
+| `sag2-rust-results.json` | 第一阶段最终结果（wiki 语料：Node 基线 + Rust sidecar + 影子对比） |
+| `sag2-rust-results-arch.json` | 规模语料（`docs/arch`，864 chunks）的延迟/体积对照 |
 
 原始结果由脚本生成，不要手改数字：
 
