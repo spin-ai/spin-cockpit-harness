@@ -247,6 +247,7 @@ p             = sigmoid(a·combined + b)
 | 远程 provider（JEV / Decision-1.1） | 只有接口 | 需先有该 provider 自己的校准集与产物；目前只有 `heuristic.json`，`host/remote` 会被 `no-calibration` 拒绝 |
 | 真实 Ark embedding 质量 | 未测 | 环境无 Ark key；`embed=false`，混合路径仍只有伪向量对照 |
 | 20k chunk 性能 | 未实测 | 仓库内最大语料仍是 902 chunks |
+| 校准产物随包 | 只进 git | `resources/calibration/heuristic.json` 目前靠仓库路径解析；P5 要把它加进 `extraResources`（与 `resources/bin` 同批），否则打包后只能走未校准 heuristic |
 | 设置页「知识检索」分组 | 未做 | 属 P4/P5；开关已在代码里，但 UI 上线前必须先写清出网提示 |
 | `chunk_vocab` 词表 | 未用 | df 由 `COUNT(*) … MATCH` 现算 + sidecar 内缓存；902 chunks 足够，20k 时再评估 |
 
