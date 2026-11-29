@@ -4,10 +4,12 @@
  */
 import assert from "node:assert/strict";
 import * as XLSX from "xlsx";
+import AdmZip from "adm-zip";
 import {
-  REPORT_TEMPLATES, REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer,
-  encodeHeader, reportFileName, safeName, sheetNamesFor,
+  REPORT_SHEET_NAME, REPORT_TEMPLATES, REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown,
+  buildXlsxBuffer, encodeHeader, reportFileName, safeName,
 } from "../electron/reports/weekly.mjs";
+import { colName, createSheet } from "../electron/reports/xlsx.mjs";
 
 const payload = {
   projectName: "spin-cockpit-harness",
@@ -41,49 +43,104 @@ assert.equal(safeName("   "), "project");
 assert.equal(reportFileName(payload, "xlsx"), "spin-cockpit-harness-周报-11-23_11-29.xlsx");
 assert.equal(reportFileName(payload, "eml"), "spin-cockpit-harness-周报-11-23_11-29.eml");
 
-/* 模板 → sheet 取舍 */
+/* 单表：一份周报一张 sheet，分栏用行带出来 */
 assert.deepEqual(REPORT_TEMPLATES, ["standard", "brief", "delivery"]);
-assert.deepEqual(sheetNamesFor("standard"), ["概览", "进展", "里程碑", "问题与求助"]);
-assert.deepEqual(sheetNamesFor("brief"), ["概览", "进展", "问题与求助"]);
-assert.deepEqual(sheetNamesFor("delivery"), ["概览", "里程碑", "验收", "问题与求助"]);
-assert.deepEqual(sheetNamesFor("不认识"), sheetNamesFor("standard"));
+assert.equal(REPORT_SHEET_NAME, "项目周报");
 assert.equal(REPORT_TEMPLATE_LABEL.delivery, "交付验收");
 
-/* xlsx：能被重新读出来，表头与行对得上 */
-for (const tpl of REPORT_TEMPLATES) {
-  const buf = buildXlsxBuffer(payload, tpl);
-  assert.ok(buf.length > 4000, `${tpl} 的 xlsx 太小`);
-  const wb = XLSX.read(buf, { type: "buffer" });
-  assert.deepEqual(wb.SheetNames, sheetNamesFor(tpl), `${tpl} 的 sheet 不一致`);
+/* 列名：0 → A、25 → Z、26 → AA */
+assert.equal(colName(0), "A");
+assert.equal(colName(25), "Z");
+assert.equal(colName(26), "AA");
 
-  const overview = XLSX.utils.sheet_to_json(wb.Sheets["概览"], { header: 1 }).flat().join(" ");
-  assert.ok(overview.includes("spin-cockpit-harness"));
-  assert.ok(overview.includes("本周 11-23 → 11-29"));
-  assert.ok(overview.includes("精简周报") || overview.includes(REPORT_TEMPLATE_LABEL[tpl]));
-
-  if (tpl !== "brief") assert.ok(overview.includes("让一个项目跑完定义到复盘"), "标准/交付模板应带目标");
-  else assert.ok(!overview.includes("让一个项目跑完定义到复盘"), "精简模板不该带目标");
-
-  if (wb.SheetNames.includes("进展")) {
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets["进展"], { header: 1 });
-    assert.deepEqual(rows[0], ["编号", "工作项", "类型", "状态", "负责人", "说明", "更新"]);
-    assert.equal(rows.length, payload.progress.length + 1);
-    assert.equal(rows[1][0], "US-09");
-  }
-  if (wb.SheetNames.includes("验收")) {
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets["验收"], { header: 1 });
-    assert.deepEqual(rows[0], ["需求", "验收判据", "是否完成"]);
-    assert.equal(rows.length, 3); // 表头 + 两条判据
-    assert.ok(rows.some((r) => r[2] === "已完成"));
-    assert.ok(rows.some((r) => r[2] === "未完成"));
-  }
+/** 把 xlsx 拆开，拿 sheet XML / styles XML 直接断言样式（SheetJS 读不出样式） */
+function parts(buf) {
+  const zip = new AdmZip(buf);
+  return {
+    sheet: zip.readAsText("xl/worksheets/sheet1.xml"),
+    styles: zip.readAsText("xl/styles.xml"),
+    wb: zip.readAsText("xl/workbook.xml"),
+  };
 }
 
-/* xlsx：空数据也要给出表头（打开是空表，不是坏文件） */
-const emptyBuf = buildXlsxBuffer({ projectName: "p" }, "standard");
+const sectionNames = (rows) => rows.map((r) => String(r[0] ?? "")).filter((v) => ["一句话进展", "目标", "里程碑", "进展", "验收明细", "问题与求助"].includes(v));
+
+for (const tpl of REPORT_TEMPLATES) {
+  const buf = buildXlsxBuffer(payload, tpl);
+  assert.ok(buf.length > 2500, `${tpl} 的 xlsx 太小`);
+  assert.equal(buf.subarray(0, 2).toString(), "PK", `${tpl} 要是 zip 包`);
+  const wb = XLSX.read(buf, { type: "buffer" });
+  // 只要一张表
+  assert.deepEqual(wb.SheetNames, [REPORT_SHEET_NAME], `${tpl} 应该是单 sheet`);
+  const ws = wb.Sheets[REPORT_SHEET_NAME];
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1 });
+  const flat = rows.flat().join(" ");
+
+  assert.ok(flat.includes("spin-cockpit-harness · 项目周报"), "标题行");
+  assert.ok(flat.includes("本周 11-23 → 11-29"), "周期");
+  assert.ok(flat.includes(REPORT_TEMPLATE_LABEL[tpl]), "模板名");
+  assert.ok(flat.includes("本周 11-23 → 11-29"));
+  assert.ok(flat.includes("36") && flat.includes("15"), "统计行");
+
+  const secs = sectionNames(rows);
+  assert.deepEqual(secs, tpl === "brief"
+    ? ["一句话进展", "进展", "问题与求助"]
+    : tpl === "delivery"
+      ? ["一句话进展", "目标", "里程碑", "验收明细", "问题与求助"]
+      : ["一句话进展", "目标", "里程碑", "进展", "问题与求助"], `${tpl} 的分栏不对`);
+
+  if (tpl === "brief") assert.ok(!flat.includes("让一个项目跑完定义到复盘"), "精简版不带目标");
+  else assert.ok(flat.includes("让一个项目跑完定义到复盘"), "标准/交付版带目标");
+  if (tpl === "delivery") assert.ok(flat.includes("拖完顺序不变"), "交付版带验收明细");
+  else assert.ok(flat.includes("拖卡片改状态"), "标准版带进展行");
+
+  // 样式：标题 / 分栏 / 表头三档底色，细框线，关掉网格线
+  const { sheet, styles, wb: workbook } = parts(buf);
+  assert.ok(/<fills count="5">/.test(styles), "样式表要有 5 个 fill（标题 / 分栏 / 表头 / 默认）");
+  assert.ok(/<fgColor rgb="FF1F1F1F"\/>/.test(styles), "标题带的深色底");
+  assert.ok(/<fgColor rgb="FFE8E8E8"\/>/.test(styles), "分栏带的浅灰底");
+  assert.ok(/<fgColor rgb="FFF1F1F1"\/>/.test(styles), "表头的底色");
+  assert.ok(/<borders count="3">/.test(styles), "细框线");
+  assert.ok((sheet.match(/<c [^>]*s="[1-7]"/g) || []).length > 10, "单元格要带样式（不是白板）");
+  assert.ok(/showGridLines="0"/.test(sheet), "关网格线，只留自己画的框");
+  assert.ok(/fitToPage="1"/.test(sheet), "打印一页宽");
+  assert.ok(/<mergeCells count="\d+">/.test(sheet), "标题 / 段落 / 表格列跨度都要合并");
+  assert.ok(/<sheet name="项目周报"/.test(workbook));
+
+  // 合并必须落在有内容的格子上（以前合并落在空白格 → 表格右边缘断掉）
+  const merges = (ws["!merges"] || []).map((m) => ({ s: m.s, e: m.e }));
+  assert.ok(merges.some((m) => m.s.r === 0 && m.s.c === 0 && m.e.c === 6), "标题行整行合并");
+  const tableMergeStarts = merges.filter((m) => m.e.c > m.s.c && m.s.r > 0);
+  assert.ok(tableMergeStarts.length > 0, "表格里要有列跨度");
+  for (const m of tableMergeStarts) {
+    const anchor = ws[XLSX.utils.encode_cell(m.s)];
+    assert.ok(anchor && String(anchor.v ?? "") !== "", `合并 ${XLSX.utils.encode_range(m)} 的起点不能是空单元格`);
+  }
+
+  // 数据行：手写行、问题行、空数据兜底都在
+  assert.ok(flat.includes("US-09"), "进展数据");
+  assert.ok(flat.includes("未派活"), "问题行");
+}
+
+/* 空数据：只有表头，不是坏文件 */
+const emptyBuf = buildXlsxBuffer({ projectName: "p" }, "brief");
 const emptyWb = XLSX.read(emptyBuf, { type: "buffer" });
-const emptyRows = XLSX.utils.sheet_to_json(emptyWb.Sheets["进展"], { header: 1 });
-assert.deepEqual(emptyRows[0], ["编号", "工作项", "类型", "状态", "负责人", "说明", "更新"]);
+const emptyRows = XLSX.utils.sheet_to_json(emptyWb.Sheets[REPORT_SHEET_NAME], { header: 1 });
+assert.ok(emptyRows.flat().includes("本周没有可写的进展"), "空进展给一句说明");
+
+/* 单个 xlsx 写入器：标题 / 分栏 / 段落的合并与行高 */
+const sheet = createSheet({ widths: [10, 20, 10], sheetName: "T" });
+sheet.title("t").section("s").paragraph("p").table(["a", "b"], [["1", "2"]], { spans: [1, 2] });
+const solo = sheet.toBuffer();
+const soloWb = XLSX.read(solo, { type: "buffer" });
+assert.deepEqual(soloWb.SheetNames, ["T"]);
+const soloWs = soloWb.Sheets.T;
+assert.equal(soloWs.A1.v, "t");
+assert.equal(soloWs.A3.v, "p");
+assert.equal(soloWs.A2.v, "s", "分栏标题按原样（不转大写）");
+assert.equal(soloWs.A4.v, "a");
+assert.equal(soloWs.B4.v, "b");
+assert.equal(soloWs["!merges"].length, 5, "标题 / 分栏 / 段落整行合并 + 表头与数据行的 B:C 跨度");
 
 /* 邮件：主题按 RFC 2047 编码；正文是 HTML 表格；X-Unsent 让 Outlook 当草稿 */
 const eml = buildEml(payload, "standard");

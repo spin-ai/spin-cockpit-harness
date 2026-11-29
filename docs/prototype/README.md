@@ -80,7 +80,7 @@ rail 56 │ 任务 / 项目 320 │ Chat 400 │ splitter │ DeckCraft 面板�
 - 安装：`从插件市场安装` → 进度 / 校验 → 面板出现；已安装再看市场是「打开面板 / 卸载」
 - 定格：`?theme=light|dark`、`?state=panel|empty|install|crash`、`?plugin=deck|excalidraw|jupyter`、`?deck=paper|ink`、`?page=4&select=title|card-2`、`?fold=task`
 
-**与实现的关系**：尚未落地。插件面板、`workbench.page`、下载安装、通用 `PluginElementContext`、App 托管 DeckCraft 引擎的完整方案见 [`ARCH-plugin-panels.md`](../arch/ARCH-plugin-panels.md)；这里验证「任务 │ Chat │ 面板/整页」的布局、多 tab、选中链路和安装/崩溃态。
+**与实现的关系**：P0/P1 已落一部分（`plugin://`、工作台 panel/page、插件选中回传 Chat）；`DeckCraft` 真实引擎、下载签名、MCP 改稿仍待 P2–P4，方案见 [`ARCH-plugin-panels.md`](../arch/ARCH-plugin-panels.md)。原型继续作为布局与交互基准。
 
 ### 项目主页（`project-home.html`）
 
@@ -152,7 +152,9 @@ rail 56 │ 左栏 232（唯一的项目列表） │ 主面：页头一行 · �
 - 汇总不再只有「复制」：右上角一个 `导出周报`，里面三种出去的方式（导出 Excel / 发 Outlook 邮件 / 复制 Markdown）+ 三档模板。
 - 模板：`标准周报`（进展 + 目标 + 里程碑 + 问题）、`精简周报`（只进展 + 问题，适合每天发）、
   `交付验收`（里程碑 + 验收明细 + 问题，适合评审）；选择记在 `localStorage.ph.reportTpl`。
-- XLSX（SheetJS）：`概览 / 进展 / 里程碑 / 验收 / 问题与求助` 按模板取舍；空数据也出表头，不是坏文件。
+- XLSX：**单张 sheet**（`项目周报`），标题带深色底、分栏带浅灰底、表头单独一档、正文细框线、关网格线、打印一页宽；
+  模板决定带哪些段落（精简版没有目标 / 里程碑，交付版把进展换成验收明细）；空数据也出表头，不是坏文件。
+  样式是自己拼 OOXML（`electron/reports/xlsx.mjs` + adm-zip）——`xlsx` 社区版写文件会丢 `cell.s`，生成出来是白板。
 - Outlook：生成 `.eml`（MIME + HTML 表格 + `X-Unsent: 1`），双击即以「未发送」草稿打开；中文主题按 RFC 2047 编码。
 - 页面渲染与导出共用同一份数据（payload 由 `SummaryPane` 算），Markdown 也交给主进程生成，渲染层不再维护第二份模板。
 

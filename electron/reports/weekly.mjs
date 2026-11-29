@@ -8,7 +8,7 @@
  * - XLSX（`xlsx`，SheetJS）：概览 / 进展 / 问题 / 里程碑 / 验收，按模板取舍
  * - Outlook 邮件（.eml，MIME + HTML 表格）：`X-Unsent: 1` 让它以「未发送」草稿打开
  */
-import * as XLSX from "xlsx";
+import { createSheet } from "./xlsx.mjs";
 
 /** standard = 完整周报；brief = 只要进展与问题；delivery = 交付验收，多一张验收明细 */
 export const REPORT_TEMPLATES = ["standard", "brief", "delivery"];
@@ -34,40 +34,19 @@ export function reportFileName(payload, ext) {
   return `${project}-周报-${range}.${ext}`;
 }
 
-/** 表格里要放哪些 sheet（模板决定） */
-export function sheetNamesFor(template) {
-  const t = TPL(template);
-  if (t === "brief") return ["概览", "进展", "问题与求助"];
-  if (t === "delivery") return ["概览", "里程碑", "验收", "问题与求助"];
-  return ["概览", "进展", "里程碑", "问题与求助"];
-}
-
-const MISSING = "";
-
-/** 概览 sheet 的键值对 */
-function overviewRows(payload, template) {
-  const rows = [
-    ["项目", s(payload?.projectName)],
-    ["周期", s(payload?.periodLabel)],
-    ["导出时间", s(payload?.generatedLabel)],
-    ["周报模板", REPORT_TEMPLATE_LABEL[TPL(template)]],
-  ];
-  if (TPL(template) !== "brief") rows.push(["目标", s(payload?.goal) || MISSING]);
-  rows.push(["一句话进展", s(payload?.oneLine)]);
-  for (const stat of payload?.stats || []) rows.push([s(stat.label), s(stat.value)]);
-  return rows;
-}
+/** 单表：一份周报一张 sheet，按段落排下去（不再拆概览 / 进展 / 里程碑多张表） */
+export const REPORT_SHEET_NAME = "项目周报";
 
 const PROGRESS_HEAD = ["编号", "工作项", "类型", "状态", "负责人", "说明", "更新"];
 const ASK_HEAD = ["编号", "问题", "责任人", "影响", "需要你"];
-const MS_HEAD = ["日期", "里程碑", "状态"];
 const ACC_HEAD = ["需求", "验收判据", "是否完成"];
+const MS_HEAD = ["日期", "里程碑", "状态"];
 
 function progressRows(payload) {
-  return (payload?.progress || []).map((r) => [s(r.key), s(r.title), s(r.kind), s(r.status), s(r.owner), s(r.note), s(r.updatedLabel)]);
+  return (payload?.progress || []).map((r) => [s(r.key) || "—", s(r.title), s(r.kind), s(r.status), s(r.owner), s(r.note), s(r.updatedLabel)]);
 }
 function askRows(payload) {
-  return (payload?.asks || []).map((a) => [s(a.key), s(a.what), s(a.owner) || "未指派", s(a.impact), s(a.need)]);
+  return (payload?.asks || []).map((a) => [s(a.key) || "—", s(a.what), s(a.owner) || "未指派", s(a.impact), s(a.need)]);
 }
 function milestoneRows(payload) {
   return (payload?.milestones || []).map((m) => [s(m.dateLabel), s(m.name), s(m.statusLabel)]);
@@ -78,26 +57,53 @@ function acceptanceRows(payload) {
   );
 }
 
-function buildSheet(header, rows) {
-  const aoa = [header, ...(rows.length ? rows : [header.map(() => "—")])];
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws["!cols"] = header.map((h, i) => ({ wch: Math.min(60, Math.max(8, h.length * 2 + 6 + (i === 1 ? 20 : 0))) }));
-  return ws;
-}
-
-/** 生成 .xlsx 的 Buffer（纯函数，测试直接重开校验） */
+/**
+ * 单 sheet 的周报：标题带 → meta → 各段落（分栏带 + 段落框 / 表格 + 细框线）。
+ * 列宽固定 7 列，表格用 spans 铺满，打印时横向缩放一页宽。
+ */
 export function buildXlsxBuffer(payload, template = "standard") {
   const t = TPL(template);
-  const wb = XLSX.utils.book_new();
-  const wanted = sheetNamesFor(t);
-  const ov = XLSX.utils.aoa_to_sheet([["项目周报", ""], ...overviewRows(payload, t)]);
-  ov["!cols"] = [{ wch: 16 }, { wch: 80 }];
-  XLSX.utils.book_append_sheet(wb, ov, "概览");
-  if (wanted.includes("进展")) XLSX.utils.book_append_sheet(wb, buildSheet(PROGRESS_HEAD, progressRows(payload)), "进展");
-  if (wanted.includes("里程碑")) XLSX.utils.book_append_sheet(wb, buildSheet(MS_HEAD, milestoneRows(payload)), "里程碑");
-  if (wanted.includes("验收")) XLSX.utils.book_append_sheet(wb, buildSheet(ACC_HEAD, acceptanceRows(payload)), "验收");
-  if (wanted.includes("问题与求助")) XLSX.utils.book_append_sheet(wb, buildSheet(ASK_HEAD, askRows(payload)), "问题与求助");
-  return XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+  const sheet = createSheet({ widths: [12, 26, 10, 10, 12, 38, 13], sheetName: REPORT_SHEET_NAME });
+  sheet.title(`${s(payload?.projectName)} · 项目周报`);
+  sheet.meta(`${s(payload?.periodLabel)} · ${s(payload?.generatedLabel)} · 模板：${REPORT_TEMPLATE_LABEL[t]}`);
+  const stats = (payload?.stats || []).map((st) => `${s(st.label)} ${s(st.value)}`).join(" · ");
+  if (stats) sheet.meta(stats);
+  sheet.blank();
+
+  sheet.section("一句话进展");
+  sheet.paragraph(payload?.oneLine);
+
+  if (t !== "brief") {
+    sheet.spacer();
+    sheet.section("目标");
+    sheet.paragraph(payload?.goal, { empty: "还没有写目标" });
+    sheet.spacer();
+    sheet.section("里程碑");
+    const ms = milestoneRows(payload);
+    if (ms.length) {
+      sheet.paragraph(ms.map(([date, name, status]) => `${date} ${name}（${status}）`).join("　·　"));
+    } else {
+      sheet.paragraph("", { empty: "还没有里程碑" });
+    }
+  }
+
+  if (t === "delivery") {
+    sheet.spacer();
+    sheet.section("验收明细");
+    sheet.table(ACC_HEAD, acceptanceRows(payload), { spans: [2, 3, 2], emptyText: "没有验收判据" });
+  } else {
+    sheet.spacer();
+    sheet.section("进展");
+    sheet.table(PROGRESS_HEAD, progressRows(payload), { spans: [1, 2, 1, 1, 1, 1, 1], emptyText: "本周没有可写的进展" });
+  }
+
+  sheet.spacer();
+  sheet.section("问题与求助");
+  sheet.table(ASK_HEAD, askRows(payload), { spans: [1, 2, 1, 1, 2], emptyText: "没有需要你处理的问题" });
+
+  sheet.blank();
+  sheet.meta("由 Cockpit Harness 导出 · 手写的内容以项目页「汇总」为准");
+  return sheet.toBuffer();
 }
 
 const esc = (v) => s(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
