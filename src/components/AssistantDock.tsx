@@ -122,9 +122,9 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
     try {
       const res = await act("assistantSend", { text: value, screen, context, retry });
       if (res && res.ok === false) {
+        // 问题已经由主进程落进会话（含失败行），不再回填草稿，否则会出现两条一样的提问；
+        // 「重试」按钮会复用那条消息，不用重打。
         setError({ code: String(res.code || ""), message: String(res.message || "助手没能完成"), hint: res.hint ? String(res.hint) : undefined });
-        // 失败也保留用户写的那句（重试不用重打）
-        if (value) setDraft(value);
       } else if (res?.ok) {
         setDraft("");
         scroll.stickToBottom();
