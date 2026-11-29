@@ -1,12 +1,13 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-14 · 覆盖：4+1 视图：宿主 / 执行 / 存储 / 远程
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：4+1 视图：宿主 / 执行 / 存储 / 远程
 
 # Cockpit Harness 架构方案（4+1 视图）
 
-> 对应需求 `docs/product/REQ-multi-agent-workspace.md`（76 条）· 参考 `docs/deepseek-harness`
+> 对应需求 `docs/product/REQ-multi-agent-workspace.md`（76 条）· 参考实现 `dsh`（DeepSeek Harness，作为执行层接入，不是本地文档）
 >
-> **结论**：自研 Electron 壳 + **dsh 作为执行层（ACP）** + **定向复用开源实现中的终端 / worktree 模块**。
-> 参考实现一次性 pin 版本、不跟上游；dsh 用协议依赖、不读它的 Cordis 插件树。
+> **结论**：自研 Electron 壳 + **dsh 作为执行层（ACP）** + 终端 / worktree 模块**自研重写**（早期计划是拷入 vendor，实际没做，见 §3.3）。
+> dsh 用协议依赖、不读它的 Cordis 插件树。
 
+> **2026-11-29 复核**：ACP 走 `dsh --profile acp`（`electron/acp.mjs`）、`mcpServers` 注入、SQLite WAL 存储、worktree / pty 复用均与本文一致。本文的偏差已按代码修正：旧的「Run 必须先有 Todo」模型已被 [`ARCH-workbench-execution.md`](ARCH-workbench-execution.md) 替代（§1.3），开发 / 物理视图里 pnpm / better-sqlite3 / vendor 目录 / 200MB 包体 / 自动更新 / 公证 这几项与实现不符（§3–§4）。领域对象的不变量以 [`ARCH-workbench-execution.md`](ARCH-workbench-execution.md) 为准（该文 11-24 更新，更贴近当前代码）。
 
 ## 0. 决策摘要
 
@@ -14,7 +15,7 @@
 |---|---|---|
 | 宿主 | 自研 Electron + React + TS | 产品形态是编排控制台，不是 IDE |
 | 执行 | **dsh `--profile acp`**，每 run 一个会话 | 会话/工具/审批/技能成熟，事件结构化 |
-| 开源参考实现 | **vendor 指定模块**（MIT，pin commit） | 复用 worktree/终端/Agent 启动/看板交互，不 fork 整个仓 |
+| 开源参考实现 | **只读对照 `third-part/`**（不入库），代码自己重写（计划里的 vendor 拷入未执行） | 避开许可证与上游漂移；一次性 pin 版本、不跟上游 |
 | 存储 | 本地 SQLite（WAL） | 单文件、可备份、并发够用 |
 | 远程 | `ssh host 'dsh --profile acp'` + git worktree | MVP 不写守护进程，协议跑在 SSH stdio 上 |
 | 不做 | 代码编辑器、域面板、多租户 | 域面板归 IDE；一期单人 |
@@ -66,40 +67,50 @@
 | `ui/board` | 看板、卡片、拖拽、筛选 | 开源看板交互参考 |
 | `ui/kit` | 按钮/弹层/表格/终端/diff | 参考实现 UI 组件选摘 |
 
-### 1.3 领域模型与不变量
+### 1.3 领域模型与调度不变量
 
+> **领域对象与安装规则以 [`ARCH-workbench-execution.md`](ARCH-workbench-execution.md) 为准**（2026-11-24 更新、带 M0–M4 迁移与落地状态，I1–I10 十条不变量在它的 §2.2）。本节只保留**本文负责的那部分**：调度与队列的运行时行为。下面这张关系图是旧模型，标了「已被替代」的部分不要再引用。
+
+```text
+旧模型（2026-11，已被弃用）：Host 1─n Agent 1─n Run n─1 Todo（Run 必须先有 Todo）
+
+当前模型（以 ARCH-workbench-execution §2.1 为准）：
+Project 1─n Todo 1─n Run(aCP/pty, todoId 可空) 1─n Message
+         ╰─n Thread（可纯聊天，可后转任务）
+         ╰─n Terminal（pty；可承载 Run，也可只是人的 shell）
+Tab / Pane  只是视图：不拥有进程、执行或任务的生命周期
 ```
-Host  1 ── n Agent 1 ── n Run n ── 1 Todo
-Todo  1 ── n Run 1 ── n Message / Artifact
-```
 
-> 目标模型调整见 [`ARCH-workbench-execution.md`](ARCH-workbench-execution.md)（部分落地，M1/M2 核心已落地）：任务 Run 仍先绑定 Todo；探索 Run / 纯聊天 Run 允许创建时 `todoId=null`，之后再关联，避免隐藏 Todo 与假 Run。下文描述任务执行链路的不变量，探索 Run 是它的显式例外。
+**Run 的安装规则**（详见 ARCH-workbench-execution §2.2 / §5.1）：`dispatchTodo()` 是任务 Run 的唯一创建入口；探索 Run 与纯聊天 Run 允许 `todoId=null` 之后关联；手动 Terminal 关联任务**不创建** Run。
 
-- **Run 必须绑定** `todo + agent + host`，不漂移。
-- **状态机**：`queued → running → (waiting_input) → completed | failed | cancelled`；Todo 侧由用户/Agent 推进。
-- **回写**：Run 结束必须写 `结论 + artifact`，否则 Todo 标黄、不得进 `done`。
-- **同一 cwd 串行**：并发排队，原因可见（超并发 / 等待目录 / 依赖未完成）。
+**Run 状态机**：`queued → running → (waiting_input) → completed | failed | cancelled`（另加 `interrupted`，应用退出后恢复时写入）；Todo 侧由用户 / Agent 推进。状态写点可审计——只有 `stopRun` 结算 Run。
+
+**调度不变量**（本节负责，别处不再重复写）：
+
+- **同一 cwd 串行**：并发排队，原因可见（超并发 / 等待目录 / 依赖未完成）；调度器按 `run.projectId + run.cwd + run.agentId` 工作，不能因 `todoId=null` 静默跳过。
 - **排队原因必须落库**：`tick()` 改 `queueReason` 时同步广播 + persist，否则重启后界面上只剩一个没有原因的「排队」。
-- **调度是事件驱动的**：`tick()` 由 send / assign / retry / 设置变更 / run 结束触发；启动时（窗口起来 1.5s 后）补一次，并开 5s 兜底定时器——只在本进程确实有 `queued` run 时才扫。没有这层兜底，应用在「run 已入队、`startRun` 还没写 `running`」之间退出/崩溃，重启后那个 run 会永远排队且没有原因（2026-11-22 #1058 / r1924 就是这样卡住的）。
+- **调度是事件驱动的**：`tick()` 由 send / assign / retry / 设置变更 / run 结束触发；启动时（窗口起来 1.5s 后）补一次，并开 5s 兜底定时器——只在本进程确实有 `queued` run 时才扫。没有这层兜底，应用在「run 已入队、`startRun` 还没写 `running`」之间退出 / 崩溃，重启后那个 run 会永远排队且没有原因（2026-11-22 #1058 / r1924 就是这样卡住的）。
 - **启动失败的 run 要结算**：`startRun` 抛在 `status=running` 之前时按失败收尾（`failQueuedRun`），不能留在队列里让兜底 tick 每 5s 重试一次。
-- **Context 只做事件与快照**：不持久化数据实体；IDE 离线标 `stale`。
+- **回写完整性**：Run 结束必须写「结论 + artifact」，否则 Todo 标黄、不得进 `done`（artifact 落 `artifacts` 表，不在文件系统里）。
 
 ### 1.4 关键接口
 
 **ACP（执行层）**：`initialize` → `session/new(cwd)` → `session/prompt` → `session/update`* →（`session/request_permission`）→ `session/cancel` / `session/close`。协议 v2，锁 dsh 版本。
 
-**Agent CLI（回写层）**：
+**回写通道（实际）**：终端 Agent 只能通过一条**窄通道**调主进程：`harness whoami / note / report`（`electron/agent-cli.mjs`，HTTP + token，token 绑定 run）。不存在计划里的 `todo list/show/claim/...` 完整 CLI，也不存在 `run log --tail` / `artifact link` / `context get/set`——这些能力由 MCP 工具提供：
 
-```
-todo list/show/claim/status/comment/ask
-run log --tail
-artifact link <todo> <url>
-context get/set
-```
+| MCP server | 工具 |
+|---|---|
+| `electron/mcp-bridge.mjs`（`cockpit-mission`） | `mission_plan` / `task_delegate` / `task_list` / `task_get` / `task_review` / `task_steer` / `task_retry` / `mission_finish` |
+| `electron/harness-mcp-bridge.mjs`（`cockpit-harness`） | `harness_whoami` / `harness_note` / `harness_report` |
+| `electron/wiki-mcp-bridge.mjs` | `wiki_*` / `memory_*` / `run_read` / `persona_lookup` 等（只读工具） |
+| `electron/browser-mcp-bridge.mjs` / `deck-mcp-bridge.mjs` | 浏览器 / 演示插件工具 |
 
-**IDE 交接**：`yieldmind-ide://open?path=&selection=&todo=`；`POST /api/context` 接收 Envelope。
+**IDE 交接（部分未做）**：`yieldmind-ide://open?path=...` 深链**已存在**（`electron/main.mjs` 在 artifact 创建时生成）；计划里 IDE → Harness 的 `POST /api/context` **接收端不存在**，IDE 侧的 Context 回传还没做（Harness 内自己的「预览拾取 → Chat chip」是另一条已落地的链路，见 [`ARCH-ui-context.md`](ARCH-ui-context.md)）。
 
 ### 1.5 需求映射（简表）
+
+> 下表左侧的 `domain.todo` / `ui/board` / `core.*` 是 §1.1 里的**逻辑分层名**，不是目录（实际目录见 §3.3）。
 
 | 需求 | 主模块 |
 |---|---|
@@ -192,9 +203,11 @@ UI / Scheduler          Executor              dsh(ACP)            SQLite
 
 ## 3. 开发视图
 
-### 3.1 仓库结构
+### 3.1 仓库结构（实际）
 
-```
+> 下面这份是**计划里的 monorepo 分层**（`apps/desktop` + `packages/*` + `vendor/reference`），**没有实施**。代码实际是扁平结构，见 §3.3 的对照。
+
+```text
 apps/desktop/          Electron main / preload / renderer
 packages/core/         domain + scheduler + services（纯 TS）
 packages/executor/     ACP client、进程监管、事件映射
@@ -204,24 +217,39 @@ vendor/reference/      pin commit 的复用模块 + NOTICE
 docs/                  需求与架构
 ```
 
-### 3.2 构建与测试
+### 3.2 构建与测试（实际）
 
-- pnpm workspace + TS strict + Vite（renderer）+ electron-vite。
-- SQLite：`better-sqlite3`（主进程）；迁移脚本随包。
-- 测试分层：Domain 单测；ACP 契约测试（本地 mock 模型）；worktree 集成测试；UI 冒烟（Playwright）。
+- **npm**（不是 pnpm）+ TypeScript strict + Vite（renderer 走 `vite build`，没有 electron-vite）。
+- **SQLite：`node:sqlite`**（Electron 内置、零原生依赖，和 knowledge / memory / persona 同一个引擎）；没有 `better-sqlite3`。
+- 测试：`node tests/run.mjs`（`tests/` 下按 core / persona / knowledge / memory / im / bot 分组；没有 Playwright 套件，UI 用 `preview:*` 的 headless Chrome 断言 + 截图）。
+- 静态闸门：`typecheck` / `build` / `verify:design` / `verify:docs` / `verify:ipc` / `verify:plugins` / `verify:pty` / `verify:persona`。
 - 离线可跑：mock provider；不需要外部 key。
 
-### 3.3 开源实现复用策略（MIT，一次性）
+### 3.3 开源实现复用策略（计划与实际）
 
-| 复用 | 方式 | 改造 |
-|---|---|---|
-| `agent-launch/*` + `shared/agent-launch/*` | 拷入 `vendor/reference/agent-launch` | 去 Electron IPC，换成接口 |
-| `git/*worktree*`、`shared/worktree/*` | 拷入 `vendor/reference/worktree` | 去 store 依赖，保留命令与边界 |
-| `main/terminal/*` + `renderer/.../terminal/*` | 拷入 `vendor/reference/terminal` | 换成我们的通道 |
-| `main/acp/*` | 选摘会话/事件/审批 | 只保留协议与状态机 |
-| `sidebar/workspace-board/*`、`components/ui/*` | 拷 UI 组件 | 接我们的数据模型 |
+**计划**（未执行）：拷入 `vendor/reference/`，pin 一个 commit、记 NOTICE、不 merge 上游；需要安全修复时只 cherry-pick 单文件。
 
-规则：**pin 一个 commit，记录 NOTICE；不 merge 上游**。需要安全修复时只 cherry-pick 单文件。
+| 计划复用的模块 | 计划方式 |
+|---|---|
+| `agent-launch/*` | 拷入 `vendor/reference/agent-launch`，去 Electron IPC |
+| `git/*worktree*` | 拷入 `vendor/reference/worktree`，去 store 依赖 |
+| `main/terminal/*` | 拷入 `vendor/reference/terminal`，换成我们的通道 |
+| `main/acp/*` | 选摘会话 / 事件 / 审批 |
+| `sidebar/workspace-board/*` | 拷 UI 组件，接我们的数据模型 |
+
+**实际做法**：**没有 vendor 目录**。第三方源码只放在 `third-part/<repo>/`（本地只读副本、整个目录被 git 忽略、不入库），按「只读不改」的方式对照参考，然后在 `electron/` / `src/` 里自己重写。引用时标 `仓库 @ commit`（见 AGENTS.md 红线 2）。
+
+**实际仓库结构**：
+
+```text
+electron/           主进程（main.mjs / db.mjs / acp.mjs / mcp-bridge.mjs / worktree.mjs …）
+electron/{bot,im,knowledge,memory,persona,plugins,reports,requirements}/  域模块
+src/                渲染层（components/ office/ wiki/ selectors/ + App.tsx）
+plugins/            first-party 插件（notes / zhulong / pptx / panel-demo）
+tests/              node 用例（按分组）
+scripts/            构建 / 安装 / 校验 / 预览
+third-part/         第三方只读参考（不入库）
+```
 
 ### 3.4 dsh 依赖策略
 
@@ -258,16 +286,16 @@ Harness ──ssh──> host
 
 ### 4.3 数据与产物
 
-- SQLite：Todo/Run/Message/Event/Inbox/Audit；WAL。
-- 产物：`userData/artifacts/<run>/`（预览缩略 + 元数据）。
-- IDE：只存深链与 Context 快照；数据实体在 IDE 侧。
-- 备份/迁移：单文件 + 版本号；导出 JSON。
+- SQLite（WAL）：`todos` / `runs` / `messages` / `events` / `artifacts` / `delegations` / `mission_plans` 等；单文件，可备份，文件位置 = `app.getPath("userData")`。
+- 产物：**落在 `artifacts` 表**（`todo_id` / `run_id` / `kind` / `ref` / `deep_link`），**没有** `userData/artifacts/<run>/` 这样的文件目录。
+- 域模块各用独立库可删可重建：`userData/knowledge/kb.db`、`userData/memory/mem.db`、`userData/persona/persona.db`、`userData/im/sessions.json`。
+- IDE：只存深链（`yieldmind-ide://open?...`）与 Context 快照；数据实体在 IDE 侧。
 
-### 4.4 分发
+### 4.4 分发（实际状态）
 
-- 三平台安装包；macOS 公证、Windows EV、自动更新。
-- 包体 ≤ 200MB（Electron + Monaco diff + 内置 dsh 可选外置）。
-- 版本与 IDE 解耦。
+- 三平台构建产物都有（GitHub Releases：mac dmg / win exe / linux AppImage），但**没有代码签名与公证**：macOS 会被 Gatekeeper 拦、Windows 会触发 SmartScreen，安装页已写明。
+- **包体远超 200MB**：内置 dsh 单文件运行时本身约 309MB（见 [`ARCH-package-size.md`](ARCH-package-size.md) 的实测快照）；不要再用 200MB 作预算。
+- **不是「自动更新」**：产物靠 Releases 手动下载；`electron-builder` 只生成 `latest*.yml` 元数据，应用内没有升级流程。
 
 ---
 

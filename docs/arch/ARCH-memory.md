@@ -1,8 +1,8 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-15 · 覆盖：四层记忆 + 遗忘语义 + L1 索引 + Dream
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：四层记忆 + 遗忘语义 + L1 索引 + Dream
 
 # Arch · 记忆（四层 + 遗忘 + 索引 + Dream）
 
-> **状态（2026-11-15 复核，11-16 补 Dream 循环）：四层 + note（kind/置信度/存活期/去重闸门）+ 失效链 + 打分注入 + 注入台账 + L1 bigram 索引 + Dream 建议队列 + 提案 diff/版本闸门 + 证据链 + 输入指纹幂等 + 空闲触发 + `dream_runs` 台账已落地**（`electron/memory/index.mjs`、`electron/db.mjs` 的 `onTranscript` 钩子、`src/components/Memory.tsx`、MCP `memory_*`、`npm test -- memory` / `db:selftest`）；**未做**：注入归因升级（现在是标题片段匹配，只能分「从没被用过」）。本文是 [`REQ-modules-original.md`](../product/REQ-modules-original.md) 第 3 节「记忆」的实现设计。
+> **状态（2026-11-29 复核）：四层 + note（kind/置信度/存活期/去重闸门）+ 失效链 + 打分注入 + 注入台账 + L1 bigram 索引 + Dream 建议队列 + 提案 diff/版本闸门 + 证据链 + 输入指纹幂等 + 空闲触发 + `dream_runs` 台账 + `run_read` 回查已落地**（`electron/memory/index.mjs`、`electron/db.mjs` 的 `onTranscript` 钩子、`electron/main.mjs` 的 `runRead`、`src/components/Memory.tsx`、MCP `memory_*`、`npm test -- memory` / `db:selftest`）；**未做**：注入归因升级（现在是标题片段匹配，只能分「从没被用过」）。本文是 [`REQ-modules-original.md`](../product/REQ-modules-original.md) 第 3 节「记忆」的实现设计。
 > 框架来自 Anthropic《The components of agent memory》：**四层记忆 + 一个 Dream 循环**。叙事版见 [`ARTICLE-zhihu-llm-wiki.md`](../articles/ARTICLE-zhihu-llm-wiki.md)。
 > 关联：[`ARCH-knowledge.md`](ARCH-knowledge.md)（L3 的对象：资料与页面）、[`PLUGIN-notes.md`](PLUGIN-notes.md)、[`ARCH-chat-thread.md`](ARCH-chat-thread.md)。
 
@@ -46,7 +46,7 @@ L1 Transcripts  →  L2 Memory Notes  →  L3 知识（资料 + 页面）  →  
 
 | 层 | 现状 | 缺口 |
 |---|---|---|
-| L1 | `messages` / `runs` / `events` 已在 SQLite；消息与事件进 `mem.db` 的 `transcript_fts`（bigram FTS5），`memory_search` 走索引；runs 数量小，直接扫内存 | `run_read`（按 run 读关键事件）未做 |
+| L1 | `messages` / `runs` / `events` 已在 SQLite；消息与事件进 `mem.db` 的 `transcript_fts`（bigram FTS5），`memory_search` 走索引；runs 数量小，直接扫内存 | —（`run_read` 已在主进程 + IPC + MCP 接通，见 §3.3） |
 | L2 | 独立对象 `notes`：`kind` / `confidence` / `expires_at` / 来源必填（不带 `source_ref` 直接拒）/ 归一化去重（同一句话只存一行，重复写只抬置信度） | — |
 | L3 | 完整（见 `ARCH-knowledge.md`） | — |
 | L4 | 打分注入（置顶 50 / 有来源 30 / 层级 / 近两周 10 / log 被用）+ note 预留预算 + L1 排除 | — |
@@ -389,7 +389,7 @@ fix（页面引用）→ build（资料无页面）→ fill（无依据）→ pr
 
 | 阶段 | 内容 | 天 |
 |---|---|---|
-| M0 | L1 通道：`transcript_fts` + `transcript_search` / `run_read`（**索引已完成 2026-11-15**；`run_read` 未做） | — |
+| M0 | L1 通道：`transcript_fts` + `transcript_search` / `run_read`（**索引 2026-11-15、`run_read` 2026-11-29 已完成**） | — |
 | M1 | 确定性 Dream → 建议队列（含接受/拒绝、可关、去重打扰） | 1 |
 | M2 | L2 对象：`memory_notes` + `note_write/search` + 过期与生命周期 | 1.5 |
 | M3 | LLM Dreaming：校正 + 补洞（先这两步） | 1.5 |

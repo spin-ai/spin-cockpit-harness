@@ -1,11 +1,11 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-14 · 覆盖：五件关键技术的边界、现状、判据、风险与一句话应对
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：五件关键技术的边界、现状、判据、风险与一句话应对
 
 # Arch · 五件关键技术
 
 > 本文不描述实现细节（各子系统有独立 ARCH），只回答一件事：**这个产品真正的技术面是哪几块、现在到哪了、做到什么程度算做到。**
 > 生态对照（有哪些开源/闭源实现、能不能打包）→ [`ARCH-tech-landscape.md`](ARCH-tech-landscape.md)。
 > 评测基准（有没有公认数据集、本地闸门抄什么）→ [`ARCH-benchmark-landscape.md`](ARCH-benchmark-landscape.md)。
-> 模块设计：知识 → [`ARCH-knowledge.md`](ARCH-knowledge.md) · 记忆 → [`ARCH-memory.md`](ARCH-memory.md) · 人像 → [`ARCH-memory-persona-im.md`](ARCH-memory-persona-im.md) · 编排 → [`ARCH-multi-agent-workspace.md`](ARCH-multi-agent-workspace.md) / [`ARCH-super-agent.md`](ARCH-super-agent.md) · 整理 → [`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md) / [`PLUGIN-notes.md`](PLUGIN-notes.md)。
+> 模块设计：知识 → [`ARCH-knowledge.md`](ARCH-knowledge.md) · 记忆 → [`ARCH-memory.md`](ARCH-memory.md) · 人像 → [`ARCH-persona.md`](ARCH-persona.md) · 编排 → [`ARCH-multi-agent-workspace.md`](ARCH-multi-agent-workspace.md) / [`ARCH-super-agent.md`](ARCH-super-agent.md) · 整理 → [`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md) / [`PLUGIN-notes.md`](PLUGIN-notes.md)。
 
 
 
@@ -57,7 +57,7 @@
 
 | # | 关键技术 | 应对 |
 |---|---|---|
-| ① | 解析精度 | 能直抽就直抽，抽不出就渲成图让模型读，读不准就**老实标低置信度**。先量基线再补兜底——现在 OCR 兜底还是空的 |
+| ① | 解析精度 | 能直抽就直抽，抽不出就渲成图让模型读，读不准就**老实标低置信度**。先量基线再补兜底——OCR 兜底目前只有钩子，还没接上 |
 | ② | 编排与干预 | 让 Agent **主动报状态**，不靠人猜屏幕；人在一个队列里看谁卡住、点批准；子任务传产出物，不传上下文 |
 | ③ | 整理 | 后台**只提建议**，绝不自动改审过的页面；先做免费秒级的结构整理，模型只润色摘要 |
 | ④ | 记忆 | 四层，越往上越小；每次会话只喂目录（≤12k），往上爬必须**人点头**；空闲才整理，且只能建议 |
@@ -75,7 +75,7 @@
 | 目标      | 单二进制桌面环境下，把 PDF / Office / EPUB / 网页 / 扫描件转成「带页号与标题的 markdown」                                                                                                                                |
 | 现在的实现   | `electron/knowledge/parse.mjs`（unpdf / mammoth / xlsx / officeparser / epub2）、`pageimage.mjs`（pdfjs-dist + `@napi-rs/canvas`）、`engines/`（simple / builtin / mineru / paddle / custom + 路由与回退） |
 | 已实测     | PDF 文本抽取、页图渲染（980×1268 PNG）、xlsx 表格入库可检索、重复导入去重、删除后重导入正常                                                                                                                                      |
-| **硬缺口** | **VLM / OCR 兜底是空实现**：`needsVlm()` 有判据但没有任何调用方，扫描件现在出空页；解析质量**没有任何度量**                                                                                                                         |
+| **硬缺口** | **VLM / OCR 兜底未接入**：`needsVlm()` 有判据、`ingest.mjs` 也留了 `vlm(pages)` 钩子，但 `knowledge/index.mjs` 的 `ingestFile()` 不注入该参数，实际不会触发，扫描件仍出空页；解析质量**没有任何度量**                                                                                                                         |
 | 真难点     | 「各类」是无限长尾：双栏、嵌套表、跨页表、公式、手写、页眉页脚。没有单一方法全覆盖                                                                                                                                                     |
 | 关键约束    | 分层（本地直抽 → 页图 → VLM） + **每页给置信度**，低置信度要显式标出，不能假装解析成功                                                                                                                                           |
 | 判据      | 20 份真实材料：文本覆盖 ≥95%、表格单元格 ≥90%、引用页命中 ≥90%、recall@5 ≥80%                                                                                                                                        |
@@ -154,7 +154,7 @@
 ## 6. 难度与风险排序
 
 ```text
-真技术风险     ① 解析（长尾 + 零度量 + OCR 空实现）
+真技术风险     ① 解析（长尾 + 零度量 + OCR 未接入）
 语义设计风险   ④ 记忆（记什么/忘什么） ≈ ⑤ 画像（推断可信度）
 工程风险       ② 编排（状态可见 + 干预一致）
 产品风险       ③ 整理（自动改对概率低 → 只做建议）
@@ -167,7 +167,7 @@
 | 顺序 | 事项 | 工期 | 为什么先做 |
 |---|---|---|---|
 | 1 | 解析 eval 骨架 + 20 份真实材料标注 | 1 天 | 没有度量，后续「提升」都是猜 |
-| 2 | VLM 兜底 + 判据升级（密度 / 图像占比 / 乱码率）+ 按页缓存 | 0.5–1 天 | 页图已能渲，只差接 Ark；扫描件从 0 到可用 |
+| 2 | VLM 兜底 + 判据升级（密度 / 图像占比 / 乱码率）+ 按页缓存 | 0.5–1 天 | 页图已能渲、`ingest.mjs` 钩子已在，只差在 `index.mjs` 注入实现；扫描件从 0 到可用 |
 | 3 | 表格保结构（xlsx / HTML / PDF 聚类） | 0.5 天 | 引用质量的主要来源 |
 | 4 | 分块：表格不切断 + heading path 进 chunk | 0.5 天 | 精度一半死在分块 |
 | 5 | 3 Agent 并行 + 主界面状态可见性验证 | 0.5 天 | 决定 ② 是能力还是玩具 |

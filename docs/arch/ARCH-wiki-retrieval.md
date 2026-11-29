@@ -120,8 +120,8 @@
 
 交付：
 
-- `docs/eval/wiki-ask.json`：20–30 题，覆盖单跳 / 多跳 / 负样本，标注期望页面或资料 id。
-- `scripts/knowledge-selftest.mjs`：调 `wiki.ask`（现有策略）逐题跑，输出指标。
+- `docs/eval/wiki-ask.json`（**待建**）：20–30 题，覆盖单跳 / 多跳 / 负样本，标注期望页面或资料 id。
+- `scripts/knowledge-selftest.mjs`（**待建**）：调 `wiki.ask`（现有策略）逐题跑，输出指标。现有的 `tests/knowledge-index.test.mjs` 只测索引与检索，不跑标注题集。
 - 可选对照：把 `sources` 导出成 SAG2 的 `[{title,text}]`，用官方 `search_local.py` 跑同一批题。
 
 指标与门槛：
@@ -137,7 +137,7 @@
 
 ### Step 2 · SAG2-lite（纯 Node，不加依赖）
 
-- 新模块 `plugins/notes/sag2.mjs`：
+- 新模块 `plugins/notes/sag2.mjs`（**待建**；目前 `plugins/notes` 下无此文件）：
   - 复用现有搜索索引做 BM25（不引第三方库，避免打包体积）；
   - 用首轮 top 段落的证据词项做 1–2 轮查询扩展；
   - 证据打分先用现有关键词/引用覆盖启发式，等 Step 3 再换 rerank。

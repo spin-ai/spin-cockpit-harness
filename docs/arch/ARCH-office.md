@@ -1,6 +1,8 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-14 · 覆盖：办公室舞台的状态映射 / 交互 / 协作场景边界
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：办公室舞台的状态映射 / 交互 / 协作场景边界
 
 # 办公室（Agent Office）
+
+> **2026-11-29 复核**：舞台实现确实已在 `src/office/`（`OfficeStage.tsx` / `OfficeLive.tsx` / `WarRoom3D.tsx` / `Carrier3D.tsx` / `carrier-scene.ts`），three.js 只在作战室与航母；评审门 / 失败升级 / 角色提示注入仍未被派活链路消费（与文首「未做」一致）。
 
 入口：Rail → 场景 → 实况。  
 相关：[`../DESIGN-SYSTEM.md`](../DESIGN-SYSTEM.md)、[`ARCH-multi-agent-workspace.md`](ARCH-multi-agent-workspace.md)、[`ARCH-super-agent.md`](ARCH-super-agent.md)

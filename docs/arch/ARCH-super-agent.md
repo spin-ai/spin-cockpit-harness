@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-14 · 覆盖：Mission / Delegation / MCP / 迁移
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：Mission / Delegation / MCP / 迁移
 
 # Super Agent / Mission 编排（提案）
 
@@ -7,6 +7,8 @@
 > 关联：[`ARCH-multi-agent-workspace.md`](ARCH-multi-agent-workspace.md)、[`ARCH-chat-thread.md`](ARCH-chat-thread.md)、[`REQ-multi-agent-workspace.md`](../product/REQ-multi-agent-workspace.md)。
 
 ---
+
+> **2026-11-29 复核**：`mission_plans` / `delegations` 表在 `electron/db.mjs`；Mission 状态机与计划校验在 `electron/main.mjs`（计划的 `orchestrator.mjs` 未单独建）；Mission UI（Plan Card / Delegation Card）在 `src/components/TaskChat.tsx`；MCP 经 `electron/mcp-bridge.mjs`。代码落点表已按实际更正，见 §11。
 
 ## 0. 一句话
 
@@ -529,21 +531,20 @@ mission.waiting_children / mission.finished / mission.cancelled / mission.interr
 
 ---
 
-## 11. 代码落点（实现时）
+## 11. 代码落点（实际）
+
+> 下表原来写的是「实现时的计划」；2026-11-29 对代码更正为**实际位置**。计划里想单独立文件的两个 Mission UI 组件最终收进了 `TaskChat.tsx`，`orchestrator.mjs` 没有建（状态机落在 `main.mjs`）。
 
 | 文件 | 改动 |
 |---|---|
 | `electron/db.mjs` | 迁移、snapshot/persist 字段、`delegations` / `mission_plans` 读写 |
-| `electron/main.mjs` | `queueRun` / `startRun` / `tick` / `actions.send` / approval / inbox；Mission 分支 |
+| `electron/main.mjs` | `queueRun` / `startRun` / `tick` / `actions.send` / approval / inbox；**Mission 状态机、计划校验、delegation 创建与汇总、预算也在这里**（计划里想拆出的 `electron/orchestrator.mjs` 未单独建） |
 | `electron/acp.mjs` | `newSession` 传 `mcpServers`；主管多轮 prompt；`agent.instructions` |
-| `electron/orchestrator.mjs`（新） | Mission 状态机、计划校验、delegation 创建/汇总、预算 |
 | `electron/mcp-bridge.mjs`（已实现） | MCP stdio ↔ Main HTTP bridge |
 | `electron/dsh-supervisor.patch.yml`（已实现） | 关闭原生 subagent/Team/workflow，保证单一调度源 |
 | `src/types.ts` | Agent.role/instructions/maxChildren；Mission fields；Delegation；Run.kind |
 | `electron/preload.cjs` / `src/global.d.ts` | 新 actions 类型 |
-| `src/components/TaskChat.tsx` | Mission header / Plan Card / Delegation Card |
-| `src/components/MissionPlan.tsx`（新） | 计划编辑与批准 |
-| `src/components/DelegationCard.tsx`（新） | 子任务状态卡 |
+| `src/components/TaskChat.tsx` | Mission header / Plan Card / Delegation Card（计划里想拆的 `MissionPlan.tsx` / `DelegationCard.tsx` **未单独建**，都在这一个文件里） |
 | `TaskPane.tsx` / `Views.tsx` | 看板父任务、过滤、角色标记 |
 | `ApprovalDock.tsx` | Mission / child 上下文（卡上带 `childTitle`） |
 | `Settings.tsx` / Agent 详情 | 角色、instructions、max_children、开关 |

@@ -4,6 +4,52 @@
 
 ## [Unreleased]
 
+### Changed（术语定死：计划 / 任务 / 派工）
+- `docs/arch/ARCH-concepts.md` 新增 §3「三个需要先定死的词」：**计划** = 需求 + 里程碑（项目层）、**任务** = 一条被认领的活（`todos`）、**派工** = 把任务拆出去并行执行（不叫计划）。两条使用规则：批准只在需求一处；没需求也能派工，但要写一句「为什么做」
+- 同一节标了**待定项**：`mission_plans` / `delegations` / `bots.plan` 与这套词冲突，收敛方向已写、但**代码未动**——避免读者把「词已定」误读成「结构已合并」
+- 后续章节编号顺延（§3→§4、§4→§5），核对 2026-11-29
+
+### Changed（两篇总图合并：领域模型归一 + 开发/物理视图改回实际）
+- **领域模型不再两处定义**：`ARCH-multi-agent-workspace` §1.3 改成「领域模型与**调度不变量**」，对象 / 安装规则 / I1–I10 全部指向 `ARCH-workbench-execution`；旧的 `Host→Agent→Run→Todo`、`Run 必须绑定 todo+agent+host`、`Context 只做事件与快照` 已标为弃用。调度那四条（同 cwd 串行 / 排队原因落库 / 事件驱动 tick / 启动失败结算）留在本篇，别处不再重复
+- **开发视图按代码改**：原写的 monorepo（`apps/desktop` + `packages/*` + `vendor/reference`）、pnpm、`better-sqlite3`、`electron-vite`、Playwright 全部与实际不符 → 改为实际扁平结构（`electron/` + `src/` + `plugins/` + `tests/` + `scripts/` + `third-part/`）、npm + Vite + **`node:sqlite`** + `node tests/run.mjs` + `preview:*`
+- **物理视图按代码改**：artifact 落 `artifacts` 表（**不在** `userData/artifacts/<run>/`）；补域模块独立库路径；分发改为实际状态（**未签名未公证**、包体远超 200MB 因为内置 dsh 约 309MB、**没有应用内自动更新**，靠 Releases 手动下载）
+- **关键接口按代码改**：删掉计划里的完整 `todo/run/artifact/context` CLI（从未实现），改为实际的窄通道 `harness whoami / note / report` + 四张 MCP 工具表；IDE 深链 `yieldmind-ide://` 已存在，但 `POST /api/context` 接收端**没做**
+- 决策摘要里「vendor 指定模块（MIT，pin commit）」改为「只读对照 `third-part/`，代码自己重写（vendor 拷入未执行）」
+
+### Changed（文档内容纠错：11 处死引用 + 6 篇现状复核）
+- **死引用（指向不存在文件）11 处**：`TerminalView.tsx` → `TerminalPanel.tsx`（GAP-chat，2 处）、`ScenePage.tsx` → `SceneWorkspace.tsx`（实际拆成 Workspace + Gallery + ConfigModal，GAP-requirements）、`NewTodo.tsx` 标已删除（ARCH-chat-thread）、`MissionPlan.tsx` / `DelegationCard.tsx` → 实际在 `TaskChat.tsx`、`orchestrator.mjs` → 实际在 `main.mjs`（ARCH-super-agent §11 从「计划」改为「实际」）、`scripts/knowledge-selftest.mjs` → `tests/knowledge-index.test.mjs`（ARCH-knowledge）、`scripts/bot-selftest.mjs` + `scripts/bot/*.test.mjs` → `tests/bot/`（ARCH-bot）、`scripts/im-pairing-selftest.mjs` → `tests/im-pairing.test.mjs`（ARCH-im-gateway）、`scripts/zhulong-selftest.mjs` → `tests/zhulong.test.mjs`（ARCH-zhulong）、`src/electron/plugins` → `scripts/verify-plugins.mjs`（ARCH-plugin-panels）、`plugins/host.mjs` → `electron/plugins/host.mjs`（ARCH-workbench-execution）、`docs/deepseek-harness` → 「参考实现 dsh」（ARCH-multi-agent-workspace）
+- **把设计当现状**：`ARCH-wiki-retrieval` 的 `plugins/notes/sag2.mjs` 与 `docs/eval/wiki-ask.json` 标「待建」；`REQ-requirements` 里的 `ARCH-requirements.md` 标「待建」
+- **快照当现状**：`ARCH-package-size` 标题改为「实测快照 v0.2.0-alpha.2，未随版本重测」，并说明该节 MB 数不要直接引用
+- **6 篇现状复核（核对 2026-11-14 → 2026-11-29）**：knowledge / multi-agent-workspace / office / plugins / super-agent / PLUGIN-notes，每篇顶部加「2026-11-29 复核」注记，写明抽样核对了哪几项；抽样均与代码一致（解析引擎 5 类、`dsh --profile acp`、`src/office/` 的 3D 舞台、utilityProcess 与 `cancel()`、`mission_plans`/`delegations`、Notes 原生 wiki 数据）
+- **`verify:docs` 新增死引用检查**：`已落地`/`部分落地` 文档里的代码路径必须存在（提案/记录跳过，行内带「已删除 / 已迁移 / 待建 / 示例」等词的跳过，通配不查），范围只限本仓库目录；本轮 270 条代码引用已全部跑通，并用一条人为注入的错路径验证过它会失败
+- `docs/README.md` §8 写明死引用检查的边界（为什么不对 ORCA 路径报警），并加一条写作规则：只做抽样复核就在正文里写「YYYY-MM-DD 复核」，不许只改日期
+
+### Changed（文档整合：单一事实源 + 与代码对齐）
+- `docs/README.md` 新增 §5.1「单一事实源」：五件关键技术判据 / 子系统边界 / 解析与记忆语义 / 画像语义 / 需求状态 / 版本号 / 变更历史 / UI 规则 / 对外叙事，各自只认一个权威文档，其余只许链接；§6 补三条已知重复的处理线；§7 补「新增事实先查权威表」；§8 补版本号校验
+- `docs/arch/ARCH-memory.md`：`run_read` 已在主进程 + IPC + MCP 接通，改正「未做」（状态头 / L1 表 / M0 里程碑三处），核对日期 2026-11-29
+- `docs/arch/ARCH-key-tech.md`：解析①的缺口从「VLM 空实现、无调用方」改为与实际代码一致的「`needsVlm` 有判据、`ingest.mjs` 有 `vlm` 钩子，但 `knowledge/index.mjs` 不注入，实际不触发」，同步一句话应对、风险排序与落地顺序第 2 项
+- `README.md`：当前版本改为与 `package.json` 一致的 `v0.3.0`
+- `docs/articles/ARTICLE-zhihu-learn-agent.md` 补状态头（`verify:docs` 唯一失败项）
+- `scripts/verify-docs.mjs`：新增「README 当前版本 = package.json」检查
+
+### Changed（易用性一轮的残留项归档 + 删掉重复的过程文档）
+- **易用性细节**（原 `ARCH-usability-pass.md` 里 CHANGELOG 未覆盖的部分）：TODO 行 `role=button` + `tabIndex=0`（Enter/Space 选中，`:focus-within` 才显示快捷操作）；终端窄面板用 container query 隐藏低优先入口（品牌 / 打开项目 / 查找图标）；面板最大化 / 收起状态持久化（`cmh.layout.maximized` / `cmh.layout.collapsed`，双击面板标题切换、Esc 还原、与收起互斥）
+- **重型未做项**移到 [`docs/product/GAP-requirements.md`](docs/product/GAP-requirements.md) §10（附件上传 / 消息编辑 / 文件多选 / 会话虚拟化 / run 日志 / 自定义快捷键等）；ARCH 层只写当前状态，不写一轮改动的流水账
+- **删除**：`docs/arch/ARCH-usability-pass.md`（错层的流水账）、`docs/plan-round1.md`（依赖的三个评测脚本从未落地，基线已过期）、`docs/arch/ARCH-memory-persona-im.md`（半冗余；画像语义已抽成 `docs/arch/ARCH-persona.md`）
+- **本地体积**：删 `docs/assets/article/hires/`（3200 宽原图 14 个 / 11MB）与两张无人引用的渲染源 `01-cover.html` / `02-layout.html`；`docs/` 从 33MB 降到 22MB（这两处在 `.gitignore` 里，本来就不入库，删了只能重制）
+- **`verify:docs` 能过新克隆**：`docs/articles/` 也在 `.gitignore`（本地保留），以前校验会要求它们存在——别人克隆下来第一个 `verify:docs` 必红。现在跳过并单独报「本地保留：N 篇」，指向本地目录的链接也一并跳过；`REQ-modules-original.md` 里指文章的那条改成纯文本
+
+### Added（插件面板 P0/P1 + 工作台原型）
+- **P0/P1**：`electron/main.mjs` 注册 `plugin://`；`electron/plugins/host.mjs` 提供 UI asset；`PluginPanel` / `PluginWorkbench` / `PluginPage` 把插件放进工作台；DeckCraft CLI 包可安装/打开；选中元素回传 Chat context。实测：iframe 加载、选中回传 chip、整页打开、Chat/面板拖宽 420→500、两 tab 切换/关闭、关闭最后一块后终端与 Chat 恢复
+- **P2 原生 CLI 包**：`scripts/templates/deckcraft-cli` + `build-deckcraft-cli-plugin.mjs`；插件自带 `deckcraft-cli`，面板用 CLI `render` 的 PNG + `slide.inspect` box 做选中/改字；实测打开样本、选中回传 Chat、改标题写回；中文正常
+- **插件市场**：内置 / 社区分区；社区目录 `plugins/catalog.json`（DeckCraft 等）；市场内安装（URL / 本地包）、启用、打开；插件 slug `cockpit-wiki / cockpit-vision / cockpit-pptx`（ID 不变）
+- **通用元素上下文**：`PluginElementContext`（`kind=plugin-element` + pluginId/viewId/label/payload），`ui-context.mjs` 输出 `<plugin-context>`；DeckCraft / 画布 / notebook 共用
+- **P4 MCP**：`electron/deck-mcp-bridge.mjs` + `cockpit_deck` MCP server；工具 `deck_open / deck_inspect / deck_page / deck_set_text / deck_replace / deck_save`，仅在 DeckCraft 插件启用时注入；Agent 可直接改稿
+- **P3 下载安装**：`PluginHost.installFromUrl()`（HTTPS / 127.0.0.1、≤128MB、SHA256）+ Settings「从 URL 安装」；`scripts/pack-plugin.mjs` / `build-deckcraft-plugin.mjs` 可打 `.cockpit-plugin`；实测本地 HTTP 安装 / 启用 / 发现 view，DeckCraft 0.19.1 包（12.4MB）安装后可在工作台打开
+- **文档**：`docs/arch/ARCH-plugin-panels.md` —— panel/page、通用 `PluginElementContext`、Host RPC、App 托管 DeckCraft 引擎、下载签名、插件适配矩阵、P2–P4 工期
+- **原型**：`docs/prototype/deckcraft-workbench.html` —— 任务 │ Chat │ 插件面板/整页同屏；DeckCraft / Excalidraw / Jupyter 多 tab 切换，点元素进 Chat、按插件跑 MCP 改稿、安装 / 崩溃 / 空态，`?state=` / `?plugin=` / `?theme=` / `?page=&select=` 定格
+- **索引**：docs/README §5、ARCH-plugins §12、原型 README 已登记；`REQ-pptx-plugin.md` 补状态头与索引
+
 ### Added（需求管理 M0：RR → IR → SR → US）
 - **新的需求页**：`src/components/Requirements.tsx`，标准页外壳；左侧需求树（RR 根 / IR / SR / US）、右侧详情；搜索、层级 / 状态筛选、行内新建、子需求、验收判据、状态闸门、缺口提示
 - **持久化**：`requirements` 表 + `State.requirements`；写入 / 读取 / 回放校验已在 `tests/db.test.mjs`

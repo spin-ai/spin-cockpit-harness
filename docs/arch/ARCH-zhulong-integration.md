@@ -199,7 +199,7 @@ renderer  叠加图（ZhulongOverlay）+ 核对 / 区块 / JSON 三个页签
 - **没有图片落盘**：保存到项目只写结构化结果与 Markdown，原图仍在内存里。
 - **没有取消的二次确认**：点「取消」立即中断，误点要重跑。
 - **没有批量**：一次一张图。
-- **没有签名的视觉回归**：`scripts/zhulong-selftest.mjs` 只测「后端返回 → 归一化 → 核对项」的纯函数，不比对像素。
+- **没有签名的视觉回归**：`tests/zhulong.test.mjs` 只测「后端返回 → 归一化 → 核对项」的纯函数，不比对像素。
 - **插件 view 仍是白名单**：`contributes.views` 已通过 state 暴露，但 renderer 里只有 `notes` / `zhulong` 两个注册组件，第三方插件声明 view 还不会自动出现。
 
 ---

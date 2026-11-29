@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-11-22 · 覆盖：八个核心概念（Chat / Super Agent / Bot / Terminal / Knowledge / Memory / Persona / Scene）的定义与关系
+> 层：架构 · 状态：已落地 · 核对：2026-11-29 · 覆盖：八个核心概念与三个已混乱的词（计划 / 任务 / 派工）的定义与关系
 
 # 核心概念：八个词与一张关系图
 
@@ -17,7 +17,7 @@
 | **Terminal** | Agent 干活和人都能用的同一个 pty pane | **在哪执行**：一次 run / 一个 worktree 一个标签 | [`ARCH-terminal-ux.md`](ARCH-terminal-ux.md) |
 | **Knowledge** | 资料与页面本身 | 解析、索引、检索、引用（对象与检索） | [`ARCH-knowledge.md`](ARCH-knowledge.md) |
 | **Memory** | 四层记忆 + Dream 循环 | 记什么、忘什么、一次 run 注入什么 | [`ARCH-memory.md`](ARCH-memory.md) |
-| **Persona** | 给「人」建模：观察、关系、性格，带双时态证据链 | 推断一个人是谁、怎么处事（不是 Bot 自己的字段） | [`ARCH-memory-persona-im.md`](ARCH-memory-persona-im.md) |
+| **Persona** | 给「人」建模：观察、关系、性格，带双时态证据链 | 推断一个人是谁、怎么处事（不是 Bot 自己的字段） | [`ARCH-persona.md`](ARCH-persona.md) |
 | **Scene** | 真实运行状态的空间化投影（Stage Pack：办公室 / 作战室 / 航母） | 谁在哪、什么状态；**不调度** | [`ARCH-office.md`](ARCH-office.md) |
 
 ---
@@ -49,7 +49,22 @@
 
 ---
 
-## 3. 容易混淆的四对
+## 3. 三个需要先定死的词（只定词，不改结构）
+
+| 词 | 只指 | 不指 | 所在层 |
+|---|---|---|---|
+| **计划** | 需求 + 里程碑（做什么 / 何时做完 / 算不算完成） | 不指一次执行的步骤列表 | 项目层（`requirements` + `project.milestones`） |
+| **任务** | 一条被认领的活（Todo；带「做完的标准」与状态） | 不指一次 run，也不指一份被批准的文本 | 执行层（`todos`） |
+| **派工** | 把一条任务拆出去并行执行（Mission / delegation 的那层机制） | **不叫计划**，也没有「计划待批准」这个环节 | 执行层的一种形态 |
+
+两条使用规则：
+
+1. **批准只有一处**：要批准的是需求（范围与验收）；任务与派工是执行，不再设第二个「计划批准」。
+2. **没需求也能派工**，但要把「为什么做」写一句；是否强制必填尚未定（见本节待定项）。
+
+> **待定项（2026-11-29 记录，未改结构）**：`mission_plans`（被批准的 plan 对象）、`delegations`（独立表）、`bots.plan`（bot 自己的计划）三处与上面这套词冲突。收敛方向是把派工挂到任务上（`mission_plans` / `delegations` 退掉），但**代码未动**；阅读时请区分「词已定」与「结构未合并」。
+
+## 4. 容易混淆的四对
 
 **Chat ≠ Todo**
 Chat 是会话；Todo 是任务。派活 = Chat 里的一条消息同时创建 Todo + Run，原话留在会话里。
@@ -70,7 +85,7 @@ Bot 的人格是 `bots.persona` 里的结构化字段（语气 / 称呼 / 边界
 
 ---
 
-## 4. 一条目标走完全程
+## 5. 一条目标走完全程
 
 ```text
 你说一句目标

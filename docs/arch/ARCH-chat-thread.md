@@ -176,7 +176,7 @@ CHAT
 | `src/App.tsx` | todo + thread 双选择（以 thread 为主）、`selectTodo`、`newTask`、scoped 按 thread 过滤、文件预览跟随 run worktree |
 | `src/components/TaskChat.tsx` | 单态重写：thread bar、run 分隔、投递回执、可保留草稿的发送 |
 | `src/components/FilePanel.tsx` | `root` 参数，可指向 run 的 worktree |
-| `src/components/NewTodo.tsx` | 删除（单入口化） |
+| `src/components/NewTodo.tsx`（已删除） | 删除（单入口化） |
 | `src/styles.css` | `.thread-bar` / `.thread-select` / `.run-divider` / `.delivery.*` / `.composer textarea` / `.worktree-tag` |
 
 ---

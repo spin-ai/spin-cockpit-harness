@@ -3,7 +3,7 @@
 # Arch · 即时通信网关（飞书）
 
 > 需求来源：`../product/REQ-modules-original.md` §5（US-IMAgent-01 / 02）。
-> 实施流水账（记忆 / 人像 / 知识 / IM 一轮落地）在 [`ARCH-memory-persona-im.md`](ARCH-memory-persona-im.md)，那篇是历史记录，**边界以本文为准**。
+> 一轮落地的实施流水账已归档进 [`CHANGELOG.md`](../../CHANGELOG.md)；画像语义见 [`ARCH-persona.md`](ARCH-persona.md)，**边界以本文为准**。
 
 ---
 
@@ -81,7 +81,7 @@ run 结束 ──▶ imNotifyRun() ──▶ 三段式卡片回同一个 chatId
 - 二维码**只含一次性 URL**，绝不放 secret；表单也不回填任何凭据。
 - token 校验失败一律 403；字段做格式/长度校验（`cli_` 前缀、secret ≥ 8 位）。
 - 成功后立刻停监听，第二次提交返回 409；TTL 到也停。
-- 日志只记 appId，不记 secret（`scripts/im-pairing-selftest.mjs` 有一条断言）。
+- 日志只记 appId，不记 secret（`tests/im-pairing.test.mjs` 有一条断言）。
 - 页面顶部写明「仅在可信网络下使用」；不接受局域网之外的反向代理配置。
 
 **更简单的一条路（2026-11-17）**：设置页默认只留**一个粘贴框**。

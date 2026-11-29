@@ -3,7 +3,7 @@
 # Arch · Bot（人格 bot）
 
 > 目标：让 Agent 以**固定人格**长期存在——本地 Chat 和 IM 是同一个身份、同一套记忆，且**以主动开口为主**。
-> 关联：[`ARCH-bot-workspace.md`](ARCH-bot-workspace.md)（项目 / worktree / 终端交接）、[`ARCH-bot-group.md`](ARCH-bot-group.md)（群聊路由 / 共享上下文）、[`ARCH-memory.md`](ARCH-memory.md)（四层记忆与注入预算）、[`ARCH-memory-persona-im.md`](ARCH-memory-persona-im.md)（画像数据模型）、[`ARCH-im-gateway.md`](ARCH-im-gateway.md)（飞书通道）、[`ARCH-super-agent.md`](ARCH-super-agent.md)（起任务）、[`ARCH-multi-agent-workspace.md`](ARCH-multi-agent-workspace.md)（thread/todo/run）、[`REQ-bot-intelligence.md`](../product/REQ-bot-intelligence.md)（vs ORCA / Rakazo 的智能度差距与 IR/SR）、[`ARCH-bot-borrow-from-orca.md`](ARCH-bot-borrow-from-orca.md)（ORCA @ 14c614651 的盘点与 P0/P1/P2 借鉴清单）。
+> 关联：[`ARCH-bot-workspace.md`](ARCH-bot-workspace.md)（项目 / worktree / 终端交接）、[`ARCH-bot-group.md`](ARCH-bot-group.md)（群聊路由 / 共享上下文）、[`ARCH-memory.md`](ARCH-memory.md)（四层记忆与注入预算）、[`ARCH-persona.md`](ARCH-persona.md)（画像数据模型）、[`ARCH-im-gateway.md`](ARCH-im-gateway.md)（飞书通道）、[`ARCH-super-agent.md`](ARCH-super-agent.md)（起任务）、[`ARCH-multi-agent-workspace.md`](ARCH-multi-agent-workspace.md)（thread/todo/run）、[`REQ-bot-intelligence.md`](../product/REQ-bot-intelligence.md)（vs ORCA / Rakazo 的智能度差距与 IR/SR）、[`ARCH-bot-borrow-from-orca.md`](ARCH-bot-borrow-from-orca.md)（ORCA @ 14c614651 的盘点与 P0/P1/P2 借鉴清单）。
 
 ---
 
@@ -46,7 +46,7 @@
 | **候选去重按 bot 各算各的**：A 对某条任务开过口不再挡 B（此前 seen 不过滤 botId） | `collectCandidates({ botId })` |
 | **主动说过的话进上下文**：最近 3 条 `answered` 进 system prompt（不拼 history，避免破坏 user/assistant 交替），history 从 6 条提到 10 条 | `recentSaid()` / `buildSystemPrompt({ recentProactive })` |
 | **`force` 只放行静音时段与最小间隔**：暂停 / 手动静音 / 条数 / token 配额照旧生效 | `gatesFor({ force })` |
-| **self-test 修真**：`test()` 改成 `await`，此前 async 用例的断言在 Promise 里抛，等于「全绿但没测」；并按不变量拆成 11 个文件（失败时文件名就说明是哪条坏了） | `scripts/bot-selftest.mjs`（入口）+ `scripts/bot/*.test.mjs` |
+| **self-test 修真**：`test()` 改成 `await`，此前 async 用例的断言在 Promise 里抛，等于「全绿但没测」；并按不变量拆成 11 个文件（失败时文件名就说明是哪条坏了） | `tests/bot/`（`_harness.mjs` + 按不变量拆分的 `*.test.mjs`；早期入口文件 `scripts/bot-selftest.mjs` 已迁移到 `tests/`） |
 | **日程（routine）**：`daily` / `every` / `once` / `watch` 四类触发，每条带 `prompt`（到点做什么），纯函数判定 + probe 注入（文件 mtime+size / 命令输出 sha1 在主进程）；到点由 bot 自己开口，开口成功才推进 `lastFiredAt`；对话里可让 bot 提一条日程草稿，人点「建日程」才写库 | `electron/bot/routine.mjs` / `routines` 表 / Bot 页「日程」 |
 | **创建后先问用途**：新建的空白 bot（还没写 `persona.mission`）第一轮不客套，直接问「你想让我干什么」，用户第一句话落成 `persona.mission` 并进 system prompt；从模板建的已经有职责，不再问一遍 | `save()` 的 `intro` 默认值 / `tickBot()` 的 intro 分支 / `reply()` |
 | **不再预置演示 bot（2026-11-22）**：内置的 小Z / 小A / 小B / 小C 下线，新装从空态开始；老库里这四个固定 id 在 `ensureSeed()` 里一次性清掉（回合 / 日程 / 改动历史 / 会话 / 群成员一起），人自己建的 bot 不动 | `LEGACY_SEED_BOT_IDS` / `purgeLegacySeedBots()` / `ensureSeed()` |

@@ -7,7 +7,7 @@
 > 基于 `REQ-modules-original.md` 的第一轮确认，只列**当前代码还需要改什么**。
 > P0 = 阻塞主流程；P1 = 体验/效率；P2 = 后续。已实现项不重复列。
 
-**状态**：本清单已全部落地；仅「更多 Chat 执行适配器」保留为后续（按需）。Wiki 已拆为 `wiki-index.json` + `pages/` / `sources/` 正文分片 + `wiki-search.json` 搜索索引；实测 1000 页面 list 23ms、search 5ms、单页读取 1ms。问 Wiki 目前是**本地检索抽句**，未接外部模型，因此不会上传整库。
+**状态**：§1–§9 已全部落地；仅「更多 Chat 执行适配器」保留为后续（按需）；§10 是 2026-11-17 易用性一轮留下的重型未做项。Wiki 已拆为 `wiki-index.json` + `pages/` / `sources/` 正文分片 + `wiki-search.json` 搜索索引；实测 1000 页面 list 23ms、search 5ms、单页读取 1ms。问 Wiki 目前是**本地检索抽句**，未接外部模型，因此不会上传整库。
 
 ---
 
@@ -19,7 +19,7 @@
 
 - [x] **P0 场景页面与导航**
   一页管理所有项目、项目内终端、场景配置和进展；左侧加「场景」入口。
-  位置：`src/App.tsx`、`src/components/Rail.tsx`、新增 `src/components/ScenePage.tsx`
+  位置：`src/App.tsx`、`src/components/Rail.tsx`、`src/components/SceneWorkspace.tsx`（计划里叫 `ScenePage.tsx`，落地时拆成 `SceneWorkspace` + `SceneGallery` + `SceneConfigModal`）
 
 - [x] **P0 文字配置 + 校验 + AI 配置（本地建议）**
   结构化文本（YAML/JSON）可保存、保存前校验；支持让 AI 生成/修改配置。
@@ -197,6 +197,22 @@
 - [x] **P1 设置补充**
   场景入口、worktree 策略、项目级覆盖；设置搜索同步新项。
   位置：`Settings.tsx`、`electron/main.mjs`
+
+## 10. 易用性重型能力（2026-11-17 轮次遗留）
+
+> 原 `docs/arch/ARCH-usability-pass.md` 已归档：已落地项见 [`../../CHANGELOG.md`](../../CHANGELOG.md)（「易用性这一批」「视觉收口」等条目），这里只留当时**明确未做**的重型能力。
+
+| 能力 | 为什么没做 |
+|---|---|
+| 附件 / 图片粘贴 / 拖拽上传 | 需要新增上传存储、ACP prompt 附件协议和消息渲染 |
+| 消息编辑 / 重新生成 / 导出会话 | 需要新的 run 语义与消息版本 |
+| 文件树多选 / 拖拽移动 / 拖入上传 / 深层全文搜索 | 需要后端批量文件操作和索引 |
+| 会话历史未读 / 置顶 / 删除 / 虚拟化 | 需要 session 状态与虚拟列表 |
+| 统计 run 详情 / stdout / 成本 | run 未持久化完整日志；需要日志存储与查看器 |
+| 终端新建继承 shell 当前 cwd、运行中关闭确认、文件路径链接、拖放路径 | 需要前台进程 / cwd 探测与更深的 pty 集成 |
+| Markdown 相对图片、HTML 依赖限制 | 需要本地资源代理或图片内联 |
+| 自定义快捷键 / i18n / 跨平台窄屏 | 属于产品级扩展 |
+| 全量 state 广播优化 / Chat、文件树虚拟化 | 需要状态分层与虚拟滚动 |
 
 ---
 

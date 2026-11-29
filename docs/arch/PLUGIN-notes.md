@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-14 · 覆盖：first-party Notes：Source / Page / Citation / Review
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：first-party Notes：Source / Page / Citation / Review
 
 # Plugin · Native LLM Wiki
 
@@ -6,6 +6,8 @@
 > Notes 不再是 vault-first 的 Obsidian 文件浏览器；它现在是一个 **原生 LLM Wiki**：Source → Page → Citation → Review → Query。本地 Markdown 目录仍可作为可选适配器打开、编辑，并导入为 Source。
 > 插件宿主见 [`ARCH-plugins.md`](ARCH-plugins.md)。
 > 检索链路、SAG2 评估与试点方案见 [`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md)。
+
+> **2026-11-29 复核**：`plugins/notes/main.mjs` 持有 wiki 数据（`sources` / `pages` / `citations`）与 review 流程，原生 Wiki 而非 vault-first 描述仍成立；`plugins/notes` 下没有 `sag2.mjs`，SAG2 仍是 [`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md) 的提案。
 
 ---
 

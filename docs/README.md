@@ -1,4 +1,4 @@
-> 层：指南 · 状态：已落地 · 核对：2026-11-14 · 覆盖：文档地图、阅读路径、写作与校验规则
+> 层：指南 · 状态：已落地 · 核对：2026-11-29 · 覆盖：文档地图、阅读路径、单一事实源、写作与校验规则
 
 # 文档地图
 
@@ -61,16 +61,17 @@
 |---|---|---|
 | [`product/REQ-original.md`](product/REQ-original.md)（纠正版） | `ARCH-multi-agent-workspace`、`ARCH-chat-*`、`ARCH-git`、`ARCH-terminal-ux`、`ARCH-file-explorer`、`ARCH-settings` | [`product/GAP-requirements.md`](product/GAP-requirements.md) |
 | [`product/REQ-multi-agent-workspace.md`](product/REQ-multi-agent-workspace.md)（76 条） | `ARCH-multi-agent-workspace`、`ARCH-hosts-stats`、`ARCH-ui-context`、`ARCH-super-agent` | 同上 |
-| [`product/REQ-modules-original.md`](product/REQ-modules-original.md)（按模块） | `ARCH-knowledge`、`ARCH-memory`、`ARCH-wiki-retrieval`、`ARCH-memory-persona-im`、`ARCH-plugins`、`PLUGIN-notes` | 同上；用例见 [`product/TEST-REQ-modules-original.md`](product/TEST-REQ-modules-original.md) |
+| [`product/REQ-modules-original.md`](product/REQ-modules-original.md)（按模块） | `ARCH-knowledge`、`ARCH-memory`、`ARCH-persona`、`ARCH-wiki-retrieval`、`ARCH-plugins`、`PLUGIN-notes` | 同上；用例见 [`product/TEST-REQ-modules-original.md`](product/TEST-REQ-modules-original.md) |
 | 跨模块（§1/§2/§3/§4 的能力总览） | `ARCH-key-tech`（五件关键技术：解析 / 编排 / 整理 / 记忆 / 画像） | 同上 |
 | [`product/REQ-bot-workspace.md`](product/REQ-bot-workspace.md)（21 条） | `ARCH-bot-workspace`、`ARCH-agent-bridge`、`ARCH-bot`、`ARCH-workbench-execution` | 见该 REQ §5「明确不做」 |
 | [`product/REQ-bot-group.md`](product/REQ-bot-group.md)（19 条） | `ARCH-bot-group`、`ARCH-bot` | 见该 REQ §4 |
 | **（缺）Super Agent / Mission** | `ARCH-super-agent` + `USAGE-super-agent` | — |
 
-**已确认的两个编排缺口：**
+**已确认的三个编排缺口：**
 
 1. **Super Agent 没有 REQ** —— 需求只存在于 Chat 对话和 `ARCH-super-agent.md` 的第 1 节。想让「验收是人的动作」这类不变量可追溯，得补一份 `product/REQ-super-agent.md`（只写目标、范围外、不变量，不写实现）。
-2. **GAP 是快照，不是活文档** —— `GAP-*.md` 的勾选没逐条复核过。**单条状态一律以 `arch/ARCH-*.md` 的状态头为准**；改功能时顺手翻一下对应 GAP 条目。
+2. **需求管理没有 ARCH** —— `REQ-requirements.md`（801 行）已落 M0（需求树 / 追溯矩阵 / 状态闸门 / 持久化），但对应的 `arch/ARCH-requirements.md` 还没写（REQ 末尾已标「待建」）。这是目前唯一「大功能无 ARCH」的情况。
+3. **GAP 是快照，不是活文档** —— `GAP-*.md` 的勾选没逐条复核过。**单条状态一律以 `arch/ARCH-*.md` 的状态头为准**；改功能时顺手翻一下对应 GAP 条目。
 
 ## 5. 全量索引
 
@@ -95,6 +96,7 @@
 | [`product/REQ-bot-group.md`](product/REQ-bot-group.md) | 需求 | 部分落地 | **机器人群聊**：@ 解析 / 投递规则 / 成员接力 / 共享上下文 / 未读 / 话题 / 附件 / 群档案的 19 条 User Story + 7 条 IR + 16 条 SR，先纠正「ORCA 没有群聊」的前提 |
 | [`product/REQ-workbench-execution.md`](product/REQ-workbench-execution.md) | 需求 | 部分落地 | **工作台任务与执行体验**：任务派活、探索 Run、手动终端、纯聊天、五种来源授权与关闭视图语义的 8 条 User Story |
 | [`product/REQ-requirements.md`](product/REQ-requirements.md) | 需求 | 部分落地 | **项目需求管理**：RR/IR/SR/US 四层 + 项目级裁剪 + 追溯矩阵 + 六个覆盖信号 + Agent 五种用法（含 Jira / OneFlow / Multica / Spec Kit 对照与 M0–M3 验收）；已落 M0（需求树 / 详情 / 状态闸门 / 验收 / 持久化）、追溯矩阵（含补缺口）与需求关联 |
+| [`product/REQ-pptx-plugin.md`](product/REQ-pptx-plugin.md) | 需求 | 记录 | **演示文稿插件需求**：AiPy 级速度 + ppt-master 级专业性；大纲、页级并发、SVG→DrawingML、门禁、交付验收 |
 | [`product/VERIFY-bot-intelligence.md`](product/VERIFY-bot-intelligence.md) | 需求 | 记录 | **机器人智能度验收**：日期 + 命令 + 问题 + 答成什么样；含网关 function calling 探针与三问端到端，以及被推翻的自评 |
 | [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) | 架构 | 部分落地 | **五件关键技术**：解析 / 编排 / 整理 / 记忆 / 画像的边界、现状、判据、风险与一句话应对 |
 | [`arch/ARCH-workbench-execution.md`](arch/ARCH-workbench-execution.md) | 架构 | 部分落地 | **工作台任务与执行模型**：六类对象、Carrier、探索后关联、视图与进程解耦、统一授权及 M0–M4 迁移（M1/M2 核心已落地） |
@@ -112,12 +114,13 @@
 | [`arch/ARCH-hosts-stats.md`](arch/ARCH-hosts-stats.md) | 架构 | 已落地 | 主机探测与统计口径 |
 | [`arch/ARCH-settings.md`](arch/ARCH-settings.md) | 架构 | 已落地 | 设置项、持久化、生效链路 |
 | [`arch/ARCH-plugins.md`](arch/ARCH-plugins.md) | 架构 | 部分落地 | 插件宿主 / manifest / Host API |
+| [`arch/ARCH-plugin-panels.md`](arch/ARCH-plugin-panels.md) | 架构 | 部分落地 | **插件面板**：可安装插件在工作台开 panel / page；Chat 常驻、通用元素上下文、App 托管 DeckCraft 引擎、适配矩阵、下载/签名/回滚 |
 | [`arch/PLUGIN-notes.md`](arch/PLUGIN-notes.md) | 架构 | 部分落地 | first-party Notes：Source / Page / Citation / Review |
 | [`arch/ARCH-notes-ux.md`](arch/ARCH-notes-ux.md) | 架构 | 已落地 | Wiki / 笔记界面层 |
 | [`arch/ARCH-knowledge.md`](arch/ARCH-knowledge.md) | 架构 | 部分落地 | 知识库：解析 / 索引 / 检索 / 引用 |
 | [`arch/ARCH-wiki-retrieval.md`](arch/ARCH-wiki-retrieval.md) | 架构 | 提案 | 检索质量与 SAG2 评估 |
 | [`arch/ARCH-memory.md`](arch/ARCH-memory.md) | 架构 | 部分落地 | 四层记忆 + Dream |
-| [`arch/ARCH-memory-persona-im.md`](arch/ARCH-memory-persona-im.md) | 架构 | 记录 | 记忆 / 人像 / 知识 / IM 一轮落地记录 |
+| [`arch/ARCH-persona.md`](arch/ARCH-persona.md) | 架构 | 部分落地 | 人物画像：三层对象 / 证据门控 / 双时态回看 / 热衰减 / 注入预算 |
 | [`arch/ARCH-im-gateway.md`](arch/ARCH-im-gateway.md) | 架构 | 部分落地 | 即时通信网关：渠道范围只做飞书，飞书接入路径 / 现状 / 未做 |
 | [`arch/ARCH-zhulong-integration.md`](arch/ARCH-zhulong-integration.md) | 架构 | 部分落地 | 视觉解析插件：验证台 UI 改造、三种解析后端与插件设置项 |
 | [`arch/ARCH-bot.md`](arch/ARCH-bot.md) | 架构 | 部分落地 | 人格 bot：多 bot 档案、60s tick 与三道闸、回合审计；dispatch / 飞书未做 |
@@ -126,7 +129,6 @@
 | [`arch/ARCH-bot-group.md`](arch/ARCH-bot-group.md) | 架构 | 部分落地 | **群聊路由**：房间 / 成员 / 投递规则、@ 解析（代码与路径不算）、回复接力、共享上下文、未读；对照 ORCA `BotGroup` 的 rooms / remote / mail 差距 |
 | [`arch/ARCH-agent-bridge.md`](arch/ARCH-agent-bridge.md) | 架构 | 部分落地 | **为什么不照搬 ORCA CLI**：内置 bot 走主进程工具表；只给受管终端 agent 一条 whoami / note / report 的窄通道，token 绑定 run |
 | [`arch/ARCH-office.md`](arch/ARCH-office.md) | 架构 | 部分落地 | 办公室舞台：状态映射 / 交互 / 协作场景边界 |
-| [`arch/ARCH-usability-pass.md`](arch/ARCH-usability-pass.md) | 架构 | 已落地 | 易用性一轮改动 |
 | [`arch/ARCH-package-size.md`](arch/ARCH-package-size.md) | 架构 | 已落地 | 打包体积与瘦身 |
 | [`guides/USAGE-super-agent.md`](guides/USAGE-super-agent.md) | 指南 | 已落地 | Mission 用法 |
 | [`guides/USAGE-agent-desktop.md`](guides/USAGE-agent-desktop.md) | 指南 | 已落地 | 桌面操作 MCP（agent-desktop）：安装、权限、开启与隐私边界 |
@@ -138,18 +140,45 @@
 | [`articles/ARTICLE-zhihu-scenarios.md`](articles/ARTICLE-zhihu-scenarios.md) | 叙事 | 记录 | 对外文章：多智能体工作台的场景 |
 | [`articles/ARTICLE-zhihu-bot.md`](articles/ARTICLE-zhihu-bot.md) | 叙事 | 记录 | 对外文章：人格 Bot（Grok Bot / Orca / Rakazo 对照） |
 | [`articles/ARTICLE-zhihu-learn-agent.md`](articles/ARTICLE-zhihu-learn-agent.md) | 叙事 | 记录 | 对外文章：从 0 到 1 学 AI Agent 的课程与资源清单 |
-| [`plan-round1.md`](plan-round1.md) | 架构 | 提案 | 第 1 轮计划：五件关键技术的波形与验收（只定计划与口径，不写业务代码） |
 | [`prototype/README.md`](prototype/README.md) | 架构 | 记录 | 交互原型说明（静态 HTML，不是实现） |
+
+## 5.1 单一事实源（同一事实只写一处）
+
+> 这一节是「整合」的判据：任何一条事实，先在表里找到唯一权威；其余文档只能链接、不能复述。
+> 复述一旦和权威不一致，`verify:docs` 查不出来——只能靠这张表和 review。
+
+| 事实 | 唯一权威 | 只能链接 / 只读的地方 |
+|---|---|---|
+| 五件关键技术的**判据 / 缺口 / 优先级** | [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) | `ARCH-benchmark-landscape` / `ARCH-tech-landscape`（只留外部对照）、`articles/`（叙事） |
+| 各子系统的**实现边界 / 数据结构 / 未做清单** | 对应的 `arch/ARCH-*.md` | `README.md` 的功能清单、`ARCH-key-tech` 的「现在的实现」列 |
+| **解析精度现状**（分层路由 / VLM 兜底 / 每页置信度） | [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) §① 判据 + [`arch/ARCH-knowledge.md`](arch/ARCH-knowledge.md) 代码级边界 | `articles/`（叙事） |
+| **记忆四层 / 失效 / 注入 / Dream 语义** | [`arch/ARCH-memory.md`](arch/ARCH-memory.md) | `ARCH-concepts`（只写定义）、`articles/` |
+| **人物画像三层 / 双时态 / 热衰减 / 注入** | [`arch/ARCH-persona.md`](arch/ARCH-persona.md) | `ARCH-concepts` 只写定义；`ARCH-bot` 只写 bot 自身字段 |
+| **需求状态 / 做到哪了** | 各 `arch/ARCH-*.md` 的**状态头** | `product/GAP-*.md`（快照）、`product/TEST-*`（未执行） |
+| **版本号** | [`../README.md`](../README.md) 顶部「当前版本」= `package.json` | `CHANGELOG.md` 记变更，不记当前版本 |
+| **变更历史** | [`../CHANGELOG.md`](../CHANGELOG.md) | ARCH 只写「当前状态 + 为什么」，不写流水账 |
+| **UI 硬规则** | [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) | `AGENTS.md` 只列红线，细节指向它 |
+| **对外叙事** | [`articles/`](articles/) | 数字与结论回 `arch/` 核对；文章不复述实现细节 |
+
+**一致性闸门**：`verify:docs` 只查**形式**（状态头 / 词表 / 内链 / 索引 / 版本号），不查**内容是否过期**。内容过期只能靠三条纪律：
+
+1. 改了某个子系统的代码 → 同一次提交里改它的 ARCH 状态头日期与「未做」清单；
+2. 发现两处说法冲突 → 按本节的权威表只改权威那一处，另一处改成链接；
+3. `核对` 日期是信号：超过一个月没核对过的 `部分落地` 文档，改它管的东西前先重读。
+4. 复核只做了抽样就用「**YYYY-MM-DD 复核**」注明核对了哪几项、哪一项发现问题——不要不改正文只改日期。
 
 ## 6. 已知重复与冲突（改之前先看这一节）
 
 | 现象 | 处理方式 |
 |---|---|
-| `ARCH-memory.md` 与 `ARCH-memory-persona-im.md` 都讲记忆，后者是**实施流水账** | 语义以 `ARCH-memory` 为准；`ARCH-memory-persona-im` 只当历史记录读，新增内容不要再往里写 |
+| `ARCH-persona.md` 与 `ARCH-bot.md` / `ARCH-memory.md` 都提到「人」 | 画像管**观察与推断**（别人的事实、证据、双时态），`ARCH-bot.md` 管**bot 自己的字段**（职责、档位、执行体），`ARCH-memory.md` 管四层与注入预算；人像语义只在 `ARCH-persona` |
+| `ARCH-multi-agent-workspace` 与 `ARCH-workbench-execution` 都定义领域对象 | **已合并（2026-11-29）**：对象与不变量归 `ARCH-workbench-execution`（11-24 更新、带 M0–M4 迁移与 I1–I10），`ARCH-multi-agent-workspace` 只留 4+1 视图（进程 / 开发 / 物理 / 场景）与**调度运行时行为**（同 cwd 串行 / 排队原因落库 / 事件驱动 tick / 启动失败结算）。旧的「Run 必须先有 Todo」模型已弃用 |
 | `ARCH-knowledge` / `ARCH-wiki-retrieval` / `PLUGIN-notes` 三篇都涉及检索 | 分工：`ARCH-knowledge` = 资料侧（解析→索引→引用），`PLUGIN-notes` = 页面侧数据与 API，`ARCH-wiki-retrieval` = 检索质量评估。**新增检索相关内容按这三条边界归属** |
 | `docs/` 与 `resources/wiki/` 是两套语料 | `resources/wiki/*.md` 由 `npm run wiki:publish` 发布到 GitHub Wiki，**不从 `docs/` 生成**。改 `docs/` 不会自动改 Wiki；两者冲突时以 `docs/arch/` 为准 |
-| 四篇 ARTICLE 占全部文档行数的三分之一 | 刻意保留（对外资产）。不要在 `articles/` 里维护实现细节，改实现只改 `arch/` |
+| 六篇 ARTICLE 占全部文档近三成 | 刻意保留（对外资产），但**不入库**（`.gitignore` 的 `docs/articles/`，配图同理）；新克隆的仓库里没有这六篇，`verify:docs` 会跳过它们。不要在 `articles/` 里维护实现细节，改实现只改 `arch/` |
 | `GAP-*.md` 勾选与 ARCH 状态不一致 | 以 ARCH 状态头为准，见 §4 |
+| `ARCH-key-tech` 与 `ARCH-knowledge` 都讲解析 | 判据 / 缺口 / 优先级在 `ARCH-key-tech` §①，代码级实现边界（引擎、分块、引用）在 `ARCH-knowledge`；新增解析内容按这条线归属 |
+| `README.md` 的功能清单与 `arch/` 的现状 | README 是用户视角「有什么」，实现边界以 `arch/` 为准；功能下线 / 改名时两边同一次改 |
 
 ## 7. 写作规则
 
@@ -171,6 +200,7 @@
 3. **不写「待实施」当挡箭牌**。没人认领的写 `提案`，有人做了但没做完的写 `部分落地` + 未做清单。
 4. **链接用相对路径**，跨层引用写 `../product/xxx.md`，不要写绝对路径或 `docs/` 前缀（否则移动目录就断）。
 5. **新增文档先在本文件 §5 登记**，否则校验失败。
+6. **新增一条事实前先查 §5.1**：同一事实已经有权威文档的，只加链接，不复述。复述会制造两份真相，而校验脚本抓不到。
 
 ## 8. 校验
 
@@ -178,4 +208,13 @@
 npm run verify:docs
 ```
 
-检查四件事：每篇有合法状态头、状态词在词表内、文内链接都能解析、每篇都在 §5 登记。
+检查六件事：每篇（除本地保留目录）有合法状态头、状态词在词表内、文内链接都能解析、每篇都在 §5 索引表登记、`README.md` 的「当前版本」与 `package.json` 一致、**声明「已落地 / 部分落地」的文档里引用的代码路径真实存在**。
+
+> `docs/articles/` 与 `docs/assets/article/` 在 `.gitignore` 里（本地保留、不入库），校验会跳过它们并单独报告篇数——否则别人克隆下来第一个 `verify:docs` 就会红。
+
+**死引用检查的边界**（`scripts/verify-docs.mjs` 顶部的 `CODE_PREFIX` / `HISTORICAL`）：
+
+- 只认本仓库自己的目录（我们的 `src/` 是扁平的，没有 `src/main`、`src/shared`、`src/cli`）。写成 `src/main/bots/...` 这类是**对照 ORCA 源码的路径**，不在此检查（但按 AGENTS.md 要标 `仓库 @ commit`）。
+- **只看 `已落地` / `部分落地`** 的文档。`提案` / `记录` / `已取代` 可以引用「计划要建、从未建过」的文件。
+- 同一行里有 `已删除 / 已改名 / 已迁移 / 已移出 / 待建 / 拟新 / 规划 / 计划 / 未建 / 示例 / 例如 / 占位` 时跳过——写历史、写计划、写示例时路径本来就可能不存在。
+- 通配（`*` `?` `[` `{`）与 `<dlc>` 类占位不检查。

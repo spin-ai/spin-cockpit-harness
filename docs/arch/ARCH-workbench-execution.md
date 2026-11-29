@@ -393,7 +393,7 @@ P0 不做大规模 Todo 状态机重写，但收敛写入边界：
 | 删除左栏重复 Terminal 列表 | `src/components/TaskPane.tsx` |
 | 任务详情分 Run / 手动 Terminal | `src/components/TaskDetail.tsx` |
 | Chat 动作文案与纯聊天无隐藏 Todo | `src/components/TaskChat.tsx`、`electron/main.mjs` |
-| IM / Bot / 插件授权复用 | `electron/main.mjs`、`plugins/host.mjs` |
+| IM / Bot / 插件授权复用 | `electron/main.mjs`、`electron/plugins/host.mjs` |
 | 契约与回归 | `tests/` 新增 execution / terminal-view 用例；渲染层走隔离预览 |
 
 ## 11. 明确不做

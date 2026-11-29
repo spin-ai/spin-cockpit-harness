@@ -2,7 +2,7 @@
 
 # CHAT 实现现状与需求差距
 
-> 审计对象：`src/components/TaskChat.tsx`、`electron/main.mjs`（`dispatch` / `comment` / `startRun` / `handleUpdate`）、`electron/acp.mjs`、`src/components/TerminalView.tsx`、`src/components/FilePanel.tsx`
+> 审计对象：`src/components/TaskChat.tsx`、`electron/main.mjs`（`dispatch` / `comment` / `startRun` / `handleUpdate`）、`electron/acp.mjs`、`src/components/TerminalPanel.tsx`（当时叫 `TerminalView.tsx`）、`src/components/FilePanel.tsx`
 > 对照需求：`docs/product/REQ-original.md`（纠正版 v3，五列线框）、`docs/product/REQ-multi-agent-workspace.md`（43 条，D1–D5）
 > 结论速览：改造前 CHAT = **任务详情 + 单 Agent 分派表单 + ACP 消息流查看器**；需求要的是 **唯一自然语言分派入口 + 任务绑定终端内 agent 会话的控制台**。
 
@@ -103,7 +103,7 @@ TaskChat.send()
 | # | 需求 | 现状 | 差距 | 级别 |
 |---|---|---|---|---|
 | 2 | Chat 是唯一分派入口；一句话指定 project + agent + 要做的事 | 只能选 agent；project 是全局固定值且 UI 无切换入口（`harness:chooseProject` 有 IPC，但无任何调用方）；`NewTodo` 表单、`planToday` 模板、TODO 行内「派活/重试」均绕过 Chat | 多入口并存；不解析 project / agent 语义 | P0 |
-| 3 | 任务 = project → terminal → agent，agent 在该 terminal 启动登录 | Chat 分派走 ACP 子进程；Terminal 是独立登录 shell（`TerminalView.tsx:27`、`main.mjs:517`），不启动 agent、不与 ACP 会话共享 | Chat 与 Terminal 是两条互不相通的通道 | P0 |
+| 3 | 任务 = project → terminal → agent，agent 在该 terminal 启动登录 | Chat 分派走 ACP 子进程；Terminal 是独立登录 shell（`TerminalPanel.tsx`、`main.mjs:517`），不启动 agent、不与 ACP 会话共享 | Chat 与 Terminal 是两条互不相通的通道 | P0 |
 | 4 | Terminal 默认打开当前任务项目目录与 agent，多标签 | 选中任务即按 `key` 重建 shell，无标签；cwd 用 `todo.cwd`，而 ACP run 实际在 worktree（`main.mjs:94-98`） | 目录不一致；无 agent；无多标签 | P0 |
 | 5 | 状态分组即看板；行内 project / agent / 状态 / 耗时；点行同步 | 已实现 | 耗时仅 active run 有，queued 显示 `—` | 已满足（细节） |
 | 6 | 文件/产物预览可看 agent 改动 | 预览根 = 全局 `projectPath`（`main.mjs:494,505`），不是 run worktree | 验收场景 1/5 断链 | P0 |

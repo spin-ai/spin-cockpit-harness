@@ -798,4 +798,4 @@ requirementMandateGrant  requirementMandateRevoke
 8. **助手派活的权限**：**默认每次问；人可以授予本会话 / 本项目授权**（已定），随时撤销，授权范围不含批准 / 关需求。
 9. **停 run / 关需求**：**先看任务状态**（已定）；停 run 可授权，关需求永远人确认。
 
-确认后：M0 落 `docs/arch/ARCH-requirements.md`（数据结构 / 状态机 / IPC），再按 §9 开工；第一个导入样本用本仓库的 `REQ-bot-chat.md` 做 dogfood。
+确认后：M0 落 `docs/arch/ARCH-requirements.md`（**待建**；数据结构 / 状态机 / IPC），再按 §9 开工；第一个导入样本用本仓库的 `REQ-bot-chat.md` 做 dogfood。

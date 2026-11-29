@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-14 · 覆盖：插件宿主 / manifest / Host API
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：插件宿主 / manifest / Host API
 
 # Arch · Plugins / 插件宿主（提案）
 
@@ -8,6 +8,8 @@
 > first-party 插件：[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes）、[`ARCH-zhulong-integration.md`](ARCH-zhulong-integration.md)（视觉解析）。
 
 ---
+
+> **2026-11-29 复核**：`electron/plugins/host.mjs` 的 utilityProcess 加载、`cancel()` 通道、zip / folder 安装（`PluginHost.installFromUrl` 已有签名与大小上限）；`src/components/PluginMarket.tsx` 的 `VIEW_TARGETS` 仍是第三方视图的唯一登记点；Executor 注册 / Agent tools / sandbox UI / 远程市场未做。插件面板（panel / page）与工作台分栏另见 [`ARCH-plugin-panels.md`](ARCH-plugin-panels.md)。
 
 ## 1. 边界：Harness 插件 ≠ dsh 插件
 
@@ -463,7 +465,10 @@ interface ExecutorAdapter {
 
 ### P2 才做
 
-- `views` 只支持 `settings.section` / `main` / `sidebar`；
+> 面板化（`workbench.panel` / `workbench.page`）的完整方案见 [`ARCH-plugin-panels.md`](ARCH-plugin-panels.md)：第三方 UI 从整页扩成 panel/page，Chat 常驻工作台，DeckCraft 作为第一个消费者。
+> **P0/P1 已落地**：`plugin://` iframe、工作台 panel/page、插件选中 → Chat context；`installFromUrl` / 签名 / Deck 引擎 / MCP 仍待 P2–P4。
+
+- `views` 支持 `settings.section` / `main` / `sidebar` / `workbench.panel` / `workbench.page`；
 - view 是 **sandbox iframe**；
 - 不允许直接访问 renderer DOM / React / `window.harness`；
 - 通过 `postMessage` RPC 调用 Host API；
@@ -751,7 +756,7 @@ src/components/Settings.tsx     # 设置 → 插件
 
 当前限制：
 
-- 插件 UI 只实现了 first-party Notes 的原生 React 页面；第三方 iframe view 尚未开放
+- 第三方 iframe view 已开放（`workbench.panel` / `workbench.page`，P0/P1）；文件 / Deck 引擎 RPC 与 MCP 仍待
 - Executor 注册 / Agent tools / MCP 尚未接入
 - 安装支持目录与 zip；签名 / 市场未做
 - 权限是 API 层检查；utilityProcess 不是 OS 沙箱

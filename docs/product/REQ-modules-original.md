@@ -335,7 +335,7 @@
 ## 3. 记忆（四层 + Dream）
 
 > 目标：把“做过的事”分层沉淀下来，让 Agent 下一次会话能看到对的东西；**顶层永远保持小**。
-> 框架来自 Anthropic《The components of agent memory》：四层记忆 + 一个 Dream 循环。叙事版见 [`ARTICLE-zhihu-llm-wiki.md`](../articles/ARTICLE-zhihu-llm-wiki.md)，实现规格见 [`ARCH-memory.md`](../arch/ARCH-memory.md)。
+> 框架来自 Anthropic《The components of agent memory》：四层记忆 + 一个 Dream 循环。叙事版见 `ARTICLE-zhihu-llm-wiki.md`（本地保留、不入库），实现规格见 [`ARCH-memory.md`](../arch/ARCH-memory.md)。
 > 本节只规定“层次与流动”；L3 里的**资料与页面本身**属于第 2 节「知识」，不在这里重复定义。
 
 ### 3.0 四层

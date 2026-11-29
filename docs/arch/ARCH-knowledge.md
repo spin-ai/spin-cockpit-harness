@@ -1,14 +1,16 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-14 · 覆盖：知识库：解析 / 索引 / 检索 / 引用
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：知识库：解析 / 索引 / 检索 / 引用
 
 # Arch · 知识（资料 + 页面）
 
 > **状态：K0 已落地（2026-11）；K1 解析引擎注册/路由已落地（MinerU / PaddleOCR-VL / 自研 HTTP 引擎）；K1 其余与 K2–K5 待实施。** 本文是 [`REQ-modules-original.md`](../product/REQ-modules-original.md) 第 2 节「知识」的实现设计。
-> 已实现：`electron/knowledge/`（bigram + node:sqlite FTS5 + 向量 + RRF + 解析 + 摄入状态机 + Ark 客户端）、`scripts/knowledge-selftest.mjs`。
+> 已实现：`electron/knowledge/`（bigram + node:sqlite FTS5 + 向量 + RRF + 解析 + 摄入状态机 + Ark 客户端）、自检用例 `tests/knowledge-index.test.mjs` / `tests/knowledge-engines.test.mjs`。
 > 自检：`npm test -- knowledge-index`（不联网） / `npm test -- knowledge-engines`（引擎注册、路由、MinerU/Paddle 协议，全 mock） / `npm test -- knowledge-index -- --ark`（含 embedding 与问答）。
 > **分层与流动（四层记忆、Dream）见 [`ARCH-memory.md`](ARCH-memory.md)。** 本文只管 L3 里的**对象**：资料与页面本身。
 > 关联：[`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md)（检索评估与 SAG2 附录）、[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes 数据/API）、[`ARCH-plugins.md`](ARCH-plugins.md)。
 
 ---
+
+> **2026-11-29 复核**：抽样核对解析引擎 5 类（simple / builtin / mineru / paddle / custom）、bigram + FTS5 检索、摄入状态机与 citation 跳页；自检入口已迁移：`scripts/knowledge-selftest.mjs` → `tests/knowledge-index.test.mjs` / `tests/knowledge-engines.test.mjs`（见 §头部）。解析质量的度量与 VLM 兜底仍未接，判据以 [`ARCH-key-tech.md`](ARCH-key-tech.md) §① 为准。
 
 ## 0. 一句话与边界
 
