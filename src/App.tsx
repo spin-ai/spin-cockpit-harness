@@ -707,7 +707,8 @@ export default function App() {
   // 固定列只算「不是主面」的那几列：主面吃 1fr，算进 fixedSum 会把别的列挤小
   const fixedW = (id: PaneId, w: number) => (collapsed[id] || flexPane === id ? 0 : w);
   const fixedSum = fixedW("todo", todoW) + fixedW("files", filesW);
-  const usable = Math.max(420, viewportW - 64 - 300 - 18);
+  // 助手抽屉开着时窗口可用宽度变窄：固定列要更早开始收缩，否则终端会被挤到最小宽之外
+  const usable = Math.max(420, viewportW - 64 - 300 - 18 - (assistantOpen ? assistantW : 0));
   const shrink = fixedSum > usable ? usable / fixedSum : 1;
   const shrunk = (w: number) => Math.max(140, Math.round(w * shrink));
 
