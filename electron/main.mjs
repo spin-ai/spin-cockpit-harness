@@ -22,7 +22,7 @@ import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildX
 import { safeStorage } from "electron";
 import { AcpClient, dshPathEnv } from "./acp.mjs";
 import { createKnowledge } from "./knowledge/index.mjs";
-import { CHAT_MODEL_CATALOG, chat as arkChat, chatStream as arkChatStream, resolveArkKey as resolveArkKeyFor } from "./knowledge/ark.mjs";
+import { CHAT_MODEL_CATALOG, MODELS, chat as arkChat, chatStream as arkChatStream, resolveArkKey as resolveArkKeyFor } from "./knowledge/ark.mjs";
 import { BOT_INJECT_CHARS, createBots, soulMarkdown } from "./bot/index.mjs";
 import { crossTopicDigest, groupAudience, groupContextLines, groupMarkdown, replyMentions, settleGroupAsks } from "./bot/group.mjs";
 import { mailPrompt, pendingMailsFor } from "./bot/mail.mjs";
@@ -55,6 +55,7 @@ import { prepareWorktree, removeWorktree, removeStaleWorktrees, repoRoot, listWo
 import { pickElement, cancelPick, detachPreview } from "./preview.mjs";
 import { openTunnel, closeTunnel, closeAllTunnels, toRemoteUrl, onTunnelClosed } from "./preview-tunnel.mjs";
 import { formatContext, detectDevUrl } from "./ui-context.mjs";
+import { catalogEntry, destructiveChange, formatSettingsBrief, normalizeChangeValue, parseAssistantJSON, planChanges, settingsSnapshot, writableByAssistant } from "./assistant.mjs";
 import { classifyFile, PREVIEW_NATIVE_EXT } from "./file-kinds.mjs";
 import { pageImage as renderPageImage } from "./knowledge/pageimage.mjs";
 import { MAX_DOC_BYTES, officeKind, renderOffice } from "./doc-preview.mjs";
@@ -5401,6 +5402,48 @@ function arkKeyFromSettings() {
   return String(env.ARK_API_KEY || "").trim() || (resolveArkKeyFor() || "");
 }
 
+/* ── 配置助手（docs/arch/ARCH-assistant.md）────────────────────────
+ * 只读设置 + 提议变更：模型永远拿不到密钥明文，也永远不直接落盘。
+ * 应用 / 撤销都走 actions.setSettings（同一套校验与审计），撤销栈只在内存里。
+ */
+const ASSISTANT_SYSTEM = [
+  "你是 Cockpit Harness 桌面应用的配置助手，只帮用户理解和修改这个应用自己的设置。",
+  "规则：",
+  "1. 只依据下面给出的「设置清单」「当前值」和「界面上下文」回答；清单里没有的能力就说没有，不要编。",
+  "2. 先给结论，再给「在哪」：用「设置 → 分区 → 行标题」的写法；不要泛泛介绍产品。",
+  "3. 需要改设置时，在 changes 里给出精确 key 与新值，而不是让用户自己去找；值类型要和当前值一致。",
+  "4. 密钥类（标记「密钥·只读」）只显示已配置 / 未配置：你不能修改，也不要猜测或复述其内容。",
+  "5. 一次最多 4 项变更；拿不准就只解释、不给 changes。",
+  "6. 只输出 JSON，不要 markdown 代码块：",
+  '{"answer":"给用户看的回答","changes":[{"key":"设置键","value":"新值","reason":"为什么改"}]}',
+  "没有变更时 changes 为 []。",
+].join("\n");
+
+/** 当前页面 / 项目 / 面板：给助手「用户在哪儿问的」这一点上下文 */
+function assistantScreenText(screen = {}) {
+  const lines = [];
+  if (screen.view) lines.push(`当前页面：${screen.view}`);
+  if (screen.panel) lines.push(`当前面板：${screen.panel}`);
+  if (screen.projectName) lines.push(`当前项目：${screen.projectName}${screen.projectPath ? `（${screen.projectPath}）` : ""}`);
+  if (screen.todoKey || screen.todoTitle) lines.push(`当前任务：${[screen.todoKey, screen.todoTitle].filter(Boolean).join(" ")}`);
+  if (screen.threadTitle) lines.push(`当前会话：${screen.threadTitle}`);
+  return lines.join("\n");
+}
+
+/** 脱敏快照：dshEnv 先解密只为取变量名，值不出主进程 */
+function assistantBrief() {
+  const settings = { ...DEFAULT_SETTINGS, ...(store?.state?.settings || {}) };
+  const snapshot = settingsSnapshot({ ...settings, dshEnv: decSecret(settings.dshEnv || "") });
+  return { snapshot, text: formatSettingsBrief(snapshot) };
+}
+
+/** 撤销栈：只在内存里，重启即失效（不把「旧密钥值」落盘） */
+const assistantUndos = new Map();
+function rememberUndo(id, previous) {
+  assistantUndos.set(id, { previous, at: now(), used: false });
+  while (assistantUndos.size > 12) assistantUndos.delete(assistantUndos.keys().next().value);
+}
+
 /** 知识索引：懒加载，首次使用时才建 userData/knowledge/kb.db（删掉即可重建）。 */
 let knowledgeStore = null;
 function knowledge() {
@@ -5525,6 +5568,117 @@ async function deliverHandoffFromOneToOne({ from, handoff, turn, threadId = "", 
 }
 
 const actions = {
+  /** 助手状态：有没有 key、用哪个模型、清单多少项（面板空态 / 缺 key 引导用） */
+  assistantStatus: () => ({
+    hasKey: Boolean(arkKeyFromSettings()),
+    model: MODELS.fast,
+    catalog: assistantBrief().snapshot.length,
+  }),
+  /**
+   * 问答 + 变更提议。返回 { ok, answer, rows, patch, blocked, notes, destructive }。
+   * 缺 key / 模型失败都返回**结构化错误**（不 throw），面板才能给出可操作的引导。
+   */
+  assistantAsk: async ({ question, screen, context } = {}) => {
+    const text = String(question || "").trim().slice(0, 2000);
+    if (!text) return { ok: false, code: "empty", message: "先写一句要问什么" };
+    const key = arkKeyFromSettings();
+    if (!key) {
+      return {
+        ok: false,
+        code: "no-key",
+        message: "还没有配置模型密钥，助手没法回答",
+        hint: "设置 → 执行 → 模型密钥 / 环境变量里加一行 ARK_API_KEY=…",
+      };
+    }
+    const brief = assistantBrief();
+    const parts = [];
+    const where = assistantScreenText(screen);
+    if (where) parts.push(`<页面>\n${where}\n</页面>`);
+    parts.push(`<设置清单>\n${brief.text}\n</设置清单>`);
+    if (context) {
+      const block = formatContext(context, "compact");
+      if (block) parts.push(`<界面上下文>\n${block}\n</界面上下文>`);
+    }
+    parts.push(`问题：${text}`);
+    const messages = [{ role: "system", content: ASSISTANT_SYSTEM }, { role: "user", content: parts.join("\n\n") }];
+    let res;
+    try {
+      res = await arkChat(messages, { key, model: MODELS.fast, maxTokens: 900, temperature: 0.1, json: true });
+    } catch {
+      // 网关不支持 response_format 时退回普通对话：解析仍然容错
+      try {
+        res = await arkChat(messages, { key, model: MODELS.fast, maxTokens: 900, temperature: 0.1 });
+      } catch (err) {
+        return { ok: false, code: "model", message: `模型调用失败：${String(err?.message || err).slice(0, 300)}` };
+      }
+    }
+    const parsed = parseAssistantJSON(res?.text || "");
+    const current = { ...DEFAULT_SETTINGS, ...(store.state.settings || {}) };
+    const plan = planChanges({ current, changes: parsed.changes, spec: SETTINGS_SPEC });
+    store.addEvent("assistant.ask", `assistant.ask ${plan.rows.length ? `${plan.rows.length} 项建议` : "只解释"} · ${redactSecrets(text.slice(0, 60)).text}`);
+    return {
+      ok: true,
+      answer: parsed.answer,
+      rows: plan.rows,
+      patch: plan.patch,
+      blocked: plan.blocked,
+      notes: plan.notes,
+      destructive: plan.destructive,
+      snapshot: brief.snapshot,
+      model: res?.model || MODELS.fast,
+      usage: res?.usage || null,
+      at: now(),
+    };
+  },
+  /**
+   * 应用助手提议的变更：走现有 settings 写入路径（actions.setSettings）+ 审计。
+   * 密钥类 / 未知键 / 类型不合法一律拒绝；放宽边界的变更必须 confirm:true（面板已二次确认）。
+   */
+  assistantApply: ({ patch = {}, confirm = false } = {}) => {
+    const clean = {};
+    for (const [key, value] of Object.entries(patch || {})) {
+      if (!writableByAssistant(key)) {
+        const entry = catalogEntry(key);
+        throw new Error(entry?.secret ? `「${entry.label}」是密钥类设置，助手不能写入` : `「${key}」不能由助手改`);
+      }
+      const spec = SETTINGS_SPEC[key];
+      if (!spec) throw new Error(`「${key}」不是可修改的设置项`);
+      const norm = normalizeChangeValue(spec, value);
+      if (!norm.ok) throw new Error(`「${catalogEntry(key)?.label || key}」：${norm.error}`);
+      clean[key] = norm.value;
+    }
+    const keys = Object.keys(clean);
+    if (!keys.length) return { ok: true, keys, undoId: null };
+    const current = { ...DEFAULT_SETTINGS, ...(store.state.settings || {}) };
+    const previous = {};
+    for (const key of keys) previous[key] = current[key] ?? null;
+    const widened = keys.filter((key) => destructiveChange(key, clean[key], previous[key]));
+    if (widened.length && confirm !== true) {
+      return {
+        ok: false,
+        code: "confirm",
+        message: `这些变更会放宽边界，需要再确认一次：${widened.map((key) => catalogEntry(key)?.label || key).join("、")}`,
+        keys: widened,
+      };
+    }
+    actions.setSettings(clean);
+    const undoId = crypto.randomUUID();
+    rememberUndo(undoId, previous);
+    store.addEvent("assistant.apply", `assistant.apply ${keys.join(",")}`);
+    return { ok: true, keys, undoId, destructive: widened };
+  },
+  /** 撤销上一次应用：把变更前的值走同一条写入路径写回去 */
+  assistantUndo: ({ id } = {}) => {
+    const record = assistantUndos.get(String(id || ""));
+    if (!record) return { ok: false, code: "no-undo", message: "这次变更已经无法撤销（可能撤销过，或应用重启过）" };
+    if (record.used) return { ok: false, code: "no-undo", message: "这次变更已经撤销过了" };
+    const keys = Object.keys(record.previous || {});
+    if (!keys.length) return { ok: false, code: "no-undo", message: "没有可恢复的值" };
+    record.used = true;
+    actions.setSettings(record.previous);
+    store.addEvent("assistant.undo", `assistant.undo ${keys.join(",")}`);
+    return { ok: true, keys, previous: record.previous };
+  },
   /** 人接管这条终端：接管期间 Agent 的写入被拒绝（不排队），避免两边交错 */
   terminalTakeControl: ({ id } = {}) => {
     const tid = String(id || "");
