@@ -1,0 +1,2204 @@
+{
+  "corpus": {
+    "generator": "node",
+    "files": [
+      "resources/wiki/agents.md",
+      "resources/wiki/architecture.md",
+      "resources/wiki/build.md",
+      "resources/wiki/design-notes.md",
+      "resources/wiki/gallery.md",
+      "resources/wiki/home.md",
+      "resources/wiki/knowledge.md",
+      "resources/wiki/llm-wiki.md",
+      "resources/wiki/memory.md",
+      "resources/wiki/office.md",
+      "resources/wiki/persona.md",
+      "resources/wiki/plugins.md",
+      "resources/wiki/super-agent.md",
+      "resources/wiki/tech.md",
+      "resources/wiki/terminal.md",
+      "resources/wiki/themes.md",
+      "resources/wiki/workflow.md"
+    ],
+    "chunks": 158
+  },
+  "chunks": [
+    {
+      "id": 1,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "Agent 与执行适配器",
+      "text": "# Agent 与执行适配器\n\n> 在 Cockpit 里，Agent 不是“某个模型”，而是一组执行配置：用哪个 CLI、跑在哪台主机、在哪个目录、用什么别名、能并发几个。"
+    },
+    {
+      "id": 2,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "先区分“能跑”和“能从 Chat 派活”",
+      "text": "## 先区分“能跑”和“能从 Chat 派活”\n\n终端里能运行的 CLI 很多：`dsh`、`pi`、`claude`、`codex`、`opencode`。但能从 Chat 派活，需要额外的东西：\n\n- 一个 ACP（或等价）执行适配器；\n- 结构化的流式事件；\n- 取消 / 审批 / 纠偏语义；\n- 可解释的失败。\n\n所以矩阵是：\n\n| CLI | Chat 执行 | 说明 |\n|---|---|---|\n| `dsh` | ✅ ACP | `dsh --profile acp`；结构化流、审批、纠偏回执 |\n| `pi` / `claude` / `codex` / `opencode` | ✅ 终端 pty | Chat 派活后打开终端标签，在 worktree 里启动 CLI；steer 直接写 pty |\n\n> 不静默回退：选了 `pi` 就走 pi 的终端，不会偷偷换成 dsh。"
+    },
+    {
+      "id": 3,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "Agent 是什么",
+      "text": "## Agent 是什么\n\n一个 Agent = 名称 + CLI + 主机 + cwd + 别名 + 并发上限；Mission 模式额外有 `role`（worker / supervisor）。\n\n- 在终端里启动 CLI 会自动登记 Agent；\n- 也可以在 Chat 里点「＋ dsh」纳管一个无需终端的 dsh Agent，或用「＋ Agent」创建 pi / claude / codex / opencode 终端 Agent；\n- `@别名` 在项目内唯一，用来从 Chat 路由。\n- supervisor 只读、只派给 worker；worker 才写代码。详见 [Super Agent / Mission](#/wiki/super-agent)。"
+    },
+    {
+      "id": 4,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "两种 Chat 执行方式",
+      "text": "## 两种 Chat 执行方式\n\n- **ACP（dsh）**：每个 run 一个独立 `dsh --profile acp` 子进程；`session/update` 流式写回 Chat，支持审批和运行中纠偏回执。\n- **终端 pty（pi / claude / codex / opencode）**：Chat 派活时准备 worktree，打开终端标签并启动 CLI；任务文本写入 pty，运行中消息也直接写回同一个 pty。输出在终端里，pty 退出即结束本轮 run。\n\nMission / supervisor 强制使用 ACP，不能混用两种调度。"
+    },
+    {
+      "id": 5,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "dsh ACP 的一次 run",
+      "text": "## dsh ACP 的一次 run\n\n![ACP 时序](./wiki/acp-sequence.png)\n\n*图：一句话从 send 到 queueRun、ACP prompt、流式落库、审批与收尾。*\n\n- 每个 run 一个独立 ACP client（stdio；远端走 SSH）。\n- 握手：`initialize` → `session/new` → `session/set_config_option`（model / effort）→ `prompt`。\n- 流式事件：`agent_message_chunk` / `agent_thought_chunk` / `tool_call` / `plan`。\n- 权限：`session/request_permission` 进入审批队列；可自动批准 / 拒绝。\n- 完成：`prompt` resolve 即 run 结束；失败写错误分类，并进入「待处理」。"
+    },
+    {
+      "id": 6,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "模型与审批",
+      "text": "## 模型与审批\n\n- 模型 / effort 在设置 → 执行里配置；新 run 生效。\n- 审批策略：每次询问 / 自动批准 / 自动拒绝。\n- 每个 Agent 有并发上限；全局并发与主机并发再叠加。"
+    },
+    {
+      "id": 7,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "并发与队列",
+      "text": "## 并发与队列\n\n- 同一 cwd 同时只允许一个 run，避免互相覆盖。\n- 排队原因会记录在 run 上：主机离线 / 等待全局并发 / 主机并发已满。\n- worktree 让不同任务可以在同一仓库并行，但每个 run 仍有独立目录。"
+    },
+    {
+      "id": 8,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "MCP 是 Agent 的手",
+      "text": "## MCP 是 Agent 的手\n\n![MCP bridge](./wiki/mcp-bridge.png)\n\n*图：stdio MCP bridge ↔ 主进程 HTTP /call；Mission 也复用这条链路。*\n\n普通 worker 通过 ACP 读写文件；Mission 的 supervisor 不直接改代码，而是通过受控 MCP 工具提交计划、派活、查看子任务、提交总结。bridge 只做协议转换，业务动作留在主进程。"
+    },
+    {
+      "id": 9,
+      "doc_id": "doc_resources_wiki_agents_md",
+      "page_no": 1,
+      "heading": "扩展方式",
+      "text": "## 扩展方式\n\n新增一个 CLI 适配器需要：\n\n1. 在 `electron/main.mjs` 的 `EXECUTORS` 登记；\n2. 实现启动、事件归一化、cancel（以及可选的 steer）；\n3. 声明 `implemented: true` / `supportsSteer`。\n\nChat、TODO、设置页会自动读取适配器矩阵。"
+    },
+    {
+      "id": 10,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "架构",
+      "text": "# 架构\n\n> 一个桌面应用同时管任务、会话、终端、Agent 子进程和预览，最容易写成“什么都在 main.js 里”。这里的边界是：谁持有状态，谁执行，谁只读。"
+    },
+    {
+      "id": 11,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "先看一张全景",
+      "text": "## 先看一张全景\n\n![全景架构](./wiki/architecture.png)\n\n*图：Renderer / Main / Executor / Storage 四层；每个 run 一个 dsh 子进程。*\n\n- **Main** 持有 SQLite、ACP client、pty、worktree、插件宿主、MCP bridge、预览/CDP。\n- **Renderer** 只通过 IPC 读状态、发 action，不直接持有子进程或访问文件系统。\n- **Executor** 是 dsh ACP / node-pty / git worktree / webview CDP 的边界。"
+    },
+    {
+      "id": 12,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "为什么不是“一个大的 main.js”",
+      "text": "## 为什么不是“一个大的 main.js”\n\n如果 renderer 直接读数据库、直接起子进程，会立刻遇到三个问题：\n\n1. 状态有两个写入方，刷新 / 广播时谁赢？\n2. 窗口关掉后子进程谁收尸？\n3. 插件和 Agent 拿到了 filesystem / shell，边界在哪里？\n\n所以现在只有一个可变状态源：\n\n- **main** 持有唯一可变状态：任务、run、消息、会话、项目、设置、审批。\n- **renderer** 不直接读写数据库，所有写操作走 `harness.action`。\n- **pty** 只负责真实终端；Chat 的 ACP run 是独立子进程。\n- **plugin host** 是内置/第三方插件的沙箱边界；插件通过 `pluginInvoke` 暴露方法。"
+    },
+    {
+      "id": 13,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "数据",
+      "text": "## 数据\n\n`harness.db` 是唯一事实来源，主要表：\n\n| 表 | 内容 |\n|---|---|\n| `todos` | 任务、状态、项目、cwd、确认标记；Mission 复用 `kind` / `mission_state` |\n| `runs` | 每次执行、状态、耗时、worktree、错误分类；`thread_id` 记消息宿主，`todo_id` 可为空（探索 / 纯聊天） |\n| `threads` | Chat 会话；消息宿主 |\n| `terminals` | 一条 pty 的生命周期（cwd / 状态 / exitCode / 输出尾部）；可承载 run，也可只是你的 shell |\n| `messages` | user / agent / tool / system，含投递回执与元素上下文 |\n| `delegations` / `mission_plans` | Mission 的委派合同与计划 revision |\n| `projects` / `hosts` / `agents` | 项目、主机、执行体 |\n| `settings` | 用户设置（主题、模型、dsh 路径、并发等） |\n| `events` | 审计事件 |"
+    },
+    {
+      "id": 14,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "六类对象各管什么",
+      "text": "### 六类对象各管什么\n\n```text\nProject        归属；projectId 与执行 cwd 分离\n├─ Todo       要验收的工作\n├─ Run        受管执行；从任务派活先有 Todo，探索 / 纯聊天可后挂\n├─ Thread     消息宿主；可纯聊天，也可后转任务\n└─ Terminal   一条 pty；可承载 Run，也可以只是手动 shell\nTab / Pane     视图；不拥有进程、执行或任务的生命周期\n```\n\n四条硬约束：\n\n1. **从任务派活必须先有 Todo**；探索 Run / 纯聊天 Run 允许 `todoId = null`，之后关联时保留 runId、启动时间与输出。\n2. **手动终端不产生 Run**。手敲 `pi` 只记 Terminal；关联任务只改归属，不补一条假执行。\n3. **关闭视图 ≠ 结束进程**。关标签只 detach；停止 Run / 结束进程是另一个显式动作。\n4. **Run 的执行载体决定原生面**：ACP 只有对话面，pty 的原生面是终端（Chat 里的尾部摘要必须标 `pty_tail`）。\n\n![数据模型](./wiki/data-model.png)\n\n*图：Thread / Todo / Run / Message / Artifact 的关系；消息宿主是 thread，不是 todo。*"
+    },
+    {
+      "id": 15,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "三套库，删掉一个不会带走另外两套",
+      "text": "### 三套库，删掉一个不会带走另外两套\n\n| 库 | 内容 | 是否可重建 |\n|---|---|---|\n| `harness.db` | 任务 / run / 会话 / 项目 / 设置 / 审批 / 事件 | 否，是唯一事实源 |\n| `kb.db` + `pages/` + `sources/` | 知识库索引、页面正文、引用快照 | 是，正文在文件里，索引丢了重扫 |\n| `memory/mem.db` | 四层记忆、note、注入台账、transcript 索引 | 是，启动对账可补 |\n| `persona/persona.db` | 人物事实、`measures`、依据 | 是，删了只是重建画像 |\n\n边界见 [记忆与 Dream](#/wiki/memory)、[知识库](#/wiki/knowledge) 与 [人物画像与记忆语义](#/wiki/persona)。"
+    },
+    {
+      "id": 16,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "一次 run 的执行链路",
+      "text": "## 一次 run 的执行链路\n\n```text\nsend(threadId, text)\n  → 解析 @mention / project / agent\n  → 创建 todo（首次派活）\n  → queueRun()\n  → tick()（并发 + 主机 + cwd 约束）\n  → startRun()\n      → prepareWorktree()\n      → new AcpClient({ cwd, bin })\n      → initialize → session/new → configure → prompt\n      → session/update → handleUpdate → messages\n  → run completed → todo in_review → 待处理\n```\n\n![调度器](./wiki/scheduler.png)\n\n*图：tick() 如何按全局 / 主机 / Agent / 同 cwd 约束放行 run；排队原因落在 run 上。*"
+    },
+    {
+      "id": 17,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "关键模块",
+      "text": "## 关键模块\n\n| 文件 | 职责 |\n|---|---|\n| `electron/main.mjs` | 状态机、actions、run 生命周期、IPC |\n| `electron/acp.mjs` | dsh ACP JSON-RPC 客户端；stdio / SSH |\n| `electron/db.mjs` | SQLite schema、迁移、持久化 |\n| `electron/worktree.mjs` | git worktree 创建与清理 |\n| `electron/plugins/host.mjs` | 插件加载、权限、命令、MCP bridge |\n| `electron/preview.mjs` | 预览窗口、CDP、元素拾取 |\n| `electron/knowledge/index.mjs` | 资料解析 / 索引 / 混合检索 |\n| `electron/memory/index.mjs` | 四层记忆 / 打分注入 / Dream |\n| `src/office/model.ts` | State → OfficeModel（纯函数，舞台只读） |\n| `src/components/TaskChat.tsx` | Chat / 投递回执 / 元素上下文 |\n| `src/components/TaskPane.tsx` | TODO 看板与行内操作 |\n| `src/components/TerminalPanel.tsx` | pty、标签、拆分、预览标签 |\n| `src/components/Notes.tsx` | 内置 LLM Wiki（Notes 插件） |"
+    },
+    {
+      "id": 18,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "安全边界",
+      "text": "## 安全边界\n\n- 任务只能读当前项目 / worktree；远端 runner 走 SSH。\n- ACP 权限请求进入审批队列；可配置自动批准 / 拒绝。\n- 预览元素上下文只注入结构化 DOM 信息与截图路径，不执行页面脚本。\n- 模型凭据不打包，使用 `DSH_HOME` 或用户默认配置。"
+    },
+    {
+      "id": 19,
+      "doc_id": "doc_resources_wiki_architecture_md",
+      "page_no": 1,
+      "heading": "继续阅读",
+      "text": "## 继续阅读\n\n- [场景与办公室](#/wiki/office)：真实状态怎样落成舞台，却不反过来驱动调度。\n- [五个技术难点](#/wiki/tech)：五件事的判据与现状，决定精力怎么分配。\n- [记忆与 Dream](#/wiki/memory)：四层、打分注入与只提建议的 Dream。\n- [知识库](#/wiki/knowledge)：资料 / 页面共用检索，写入侧分权。\n- [设计取舍与踩坑](#/wiki/design-notes)：为什么不是 TUI / IDE、为什么用 ACP、16 条已踩的坑。\n- [人物画像与记忆语义](#/wiki/persona)：四种「忘」（失效 / 衰减 / 到期 / 合并）、可观测特征与事实的分界。\n- [Super Agent / Mission](#/wiki/super-agent)：Mission、Plan、Delegation 与 MCP 编排。"
+    },
+    {
+      "id": 20,
+      "doc_id": "doc_resources_wiki_build_md",
+      "page_no": 1,
+      "heading": "开发",
+      "text": "## 开发\n\n```sh\nnpm install\nnpm run dev          # Vite + Electron\nnpm run docs:dev     # 文档站（GitHub Pages 同款，:5198）"
+    },
+    {
+      "id": 21,
+      "doc_id": "doc_resources_wiki_build_md",
+      "page_no": 1,
+      "heading": "或",
+      "text": "# 或\nnpm run build && npm start\n```\n\n前置：本机已安装 dsh 并配置好模型；启动时会自动探测 `dsh / pi / claude / codex / opencode`。"
+    },
+    {
+      "id": 22,
+      "doc_id": "doc_resources_wiki_build_md",
+      "page_no": 1,
+      "heading": "打包",
+      "text": "## 打包\n\n```sh\nnpm run dist         # 当前平台的原生产物\nnpm run pack         # 只打目录，便于调试\nnpm run dist:system  # 不内置 dsh，依赖目标机器安装\n```\n\n产物在 `release/`。macOS 默认 dmg，Windows 默认 NSIS，Linux 默认 AppImage。"
+    },
+    {
+      "id": 23,
+      "doc_id": "doc_resources_wiki_build_md",
+      "page_no": 1,
+      "heading": "内置 dsh",
+      "text": "## 内置 dsh\n\n![打包结构](./wiki/packaging.png)\n\n*图：renderer / main / dsh runtime / plugins 在发行包里的位置。*\n\n默认构建从 PyPI 的 `deepseek-harness-runtime-bin` 平台 wheel 取 dsh 单文件运行时（pkg SEA，自带 Node 与依赖），复制到 `resources/dsh`，再打进 `Contents/Resources/dsh`。\n\n```sh\nnpm run bundle:dsh\nnpm run smoke:dsh    # --version + ACP initialize + session/new\n```\n\n运行时优先级：\n\n```text\n设置里的可执行文件 > 内置 dsh > 系统 PATH\n```\n\n模型配置与凭据不打包；SSH 远端 run 使用远端自己的 dsh。"
+    },
+    {
+      "id": 24,
+      "doc_id": "doc_resources_wiki_build_md",
+      "page_no": 1,
+      "heading": "本地源码版 dsh",
+      "text": "### 本地源码版 dsh\n\n如果 PATH 里的 `dsh` 指向源码 checkout（例如 `~/.local/bin/dsh` → `deepseek-harness/apps/cli`），`~/.dsh/profiles` 会通过符号链接加载该 checkout 的包。只 install、不 build 时会出现：\n\n```text\ndsh exited 1\nfailed to import loader entry ... Cannot find module '.../lib/index.js'\n```\n\n修复：\n\n```sh\ncd /path/to/deepseek-harness\npnpm install\npnpm run build:artifacts\n```\n\n然后验证：\n\n```sh\ndsh --profile acp </dev/null\n```"
+    },
+    {
+      "id": 25,
+      "doc_id": "doc_resources_wiki_build_md",
+      "page_no": 1,
+      "heading": "跨平台",
+      "text": "## 跨平台\n\n```sh\nnpm run dist:mac\nnpm run dist:win            # x64 NSIS\nnpm run dist:linux          # 当前架构 AppImage\nnpm run dist:linux:x64\nnpm run dist:linux:arm64\n```\n\n- Windows 可以在 macOS 交叉打包（node-pty 使用 win 预编译）。\n- Linux 的 node-pty 必须在 Linux 上重建；CI 使用原生 runner。\n- macOS 产物需要签名 / 公证后才能正式分发。"
+    },
+    {
+      "id": 26,
+      "doc_id": "doc_resources_wiki_build_md",
+      "page_no": 1,
+      "heading": "CI",
+      "text": "## CI\n\n`.github/workflows/build.yml` 在原生 runner 上执行：\n\n```text\nmacos-14 / ubuntu-24.04 / windows-2022\n  npm ci\n  npx tsc --noEmit\n  npm run bundle:dsh\n  npm run smoke:dsh\n  npm run dist\n  upload artifacts\n```\n\n`.github/workflows/pages.yml` 单独负责文档站：`resources/wiki/**`、`src/wiki/**`、`site/**`、`public/video/**` 或 `CHANGELOG.md` 有改动时触发，跑 `npm run docs:build` 并把 `dist-pages/` 部署到 GitHub Pages。"
+    },
+    {
+      "id": 27,
+      "doc_id": "doc_resources_wiki_build_md",
+      "page_no": 1,
+      "heading": "常用命令",
+      "text": "## 常用命令\n\n```sh\nnpm run smoke:dsh     # 内置 dsh 冒烟\nnpm run typecheck     # tsc --noEmit\nnpm run docs:build    # GitHub Pages → dist-pages/\nnpm run wiki:publish  # resources/wiki/*.md → GitHub Wiki\nnpm run verify:privacy # 真实账号 / 手机号 / 邮箱 / 本机路径 / 密钥\nnpm run test:e2e -- --suite=smoke  # UI 冒烟（需要调试端口）\n```"
+    },
+    {
+      "id": 28,
+      "doc_id": "doc_resources_wiki_design_notes_md",
+      "page_no": 1,
+      "heading": "设计取舍与踩坑",
+      "text": "# 设计取舍与踩坑\n\n> 记录项目为什么长成现在这样，以及哪些坑已经踩过。参考 `docs/articles/ARTICLE-zhihu-multi-agent-terminal.md`。"
+    },
+    {
+      "id": 29,
+      "doc_id": "doc_resources_wiki_design_notes_md",
+      "page_no": 1,
+      "heading": "顺序：先协议，再 UI",
+      "text": "## 顺序：先协议，再 UI\n\n```text\n数据模型 → 状态机 → 协议 → 最小 UI → 体验优化\n```\n\nUI 最容易产生“进度感”，也最容易返工。Chat 曾因 thread 模型重构几乎重写一遍，根因是先做了界面、后补消息宿主。"
+    },
+    {
+      "id": 30,
+      "doc_id": "doc_resources_wiki_design_notes_md",
+      "page_no": 1,
+      "heading": "关键取舍",
+      "text": "## 关键取舍\n\n| 决策 | 为什么 |\n|---|---|\n| 不做 TUI | 要同时看任务、Chat、终端、文件和审批，TUI 的窗口管理成本高于收益 |\n| 不做 IDE | 编辑体验交给现有 IDE；这里解决的是多 Agent 的调度、观察、纠偏和验收 |\n| 用 ACP，不自定协议 | CLI 适配、流式事件、审批、取消已有协议；自定协议会绑定每个 CLI |\n| 用内置 `node:sqlite` | Electron 45 自带、零原生依赖，FTS5 可用；和知识库 / 记忆 / 画像共用一个引擎；代价是绑定 Electron 版本，升级要跑 FTS5 / cosine 契约测试 |\n| 单一 `send` 入口 | 派活、纠偏、排队补充、仅记录都走同一状态机，避免每个能力写三遍 |\n| 消息宿主是 thread | 任务只是 thread 的一种归属；否则没有任务就没有地方放消息 |\n| 投递必须有回执 | `pending → injected / failed`，不在 ACP 返回前写“已注入” |\n| 不静默回退 | 选了 `pi` 实际跑 dsh 是错误行为；不支持就明确报错 |\n| 预览只读 + CDP guest | 调试器只挂 `webview` guest，不挂主窗口；页面拿不到 `window.harness` |\n| 终端用二叉树拆分 | 拆分不重建 xterm；稳定 key + 绝对定位，选区 / PTY 不丢 |\n| 能力设边界 | 预览只读 DOM、远端只收绝对路径、主管只读、worker 才写 |\n\n![调度器](./wiki/scheduler.png)\n\n*图：可观测不是统计页装饰，它是调度器的眼睛。*"
+    },
+    {
+      "id": 31,
+      "doc_id": "doc_resources_wiki_design_notes_md",
+      "page_no": 1,
+      "heading": "踩坑清单",
+      "text": "## 踩坑清单| # | 坑 | 处理 ||---|---|---|| 1 | Finder 启动的 Electron 没有登录 shell PATH | 显式补 `/opt/homebrew/bin`、`~/.local/bin` 等 || 2 | PTY 输出早于 xterm 挂载 | 主进程 buffer + attach 回放 || 3 | Electron 默认菜单抢快捷键 | 重写最小菜单，⌘W / ⌘+ / ⌘R / ⌘A 不吞终端 || 4 | xterm 自己处理 keydown | capture 监听 + `preventDefault`，避免执行两次 || 5 | 拆分时重建 xterm | 二叉布局树 + 稳定 key + 绝对定位 || 6 | 早期 `sql.js` 整库持久化（已换 `node:sqlite` + WAL） | 控制 `broadcast` / `persist` 频率；退出前合并 WAL || 7 | 迁移不幂等 | `ALTER TABLE` 逐条 try/catch，重复执行不报错 || 8 | 把 ACP 审批当普通弹窗 | 按 optionId 回 `outcome.selected` || 9 | 纠偏无条件写 `injected: true` | 投递回执 + run 结束时结算 pending || 10 | 没上报 token 写 0 | `usageSource = unknown`，统计显示“未上报” || 11 | 不支持的 CLI 静默回退 dsh | 明确报错并标注「终端专用」 || 12 | 调试器挂到主窗口 | 只接受 `webview` guest || 13 | 预览切换重载 webContents | 同一标签保留一个 webContents |"
+    },
+    {
+      "id": 32,
+      "doc_id": "doc_resources_wiki_design_notes_md",
+      "page_no": 1,
+      "heading": "踩坑清单",
+      "text": "器挂到主窗口 | 只接受 `webview` guest || 13 | 预览切换重载 webContents | 同一标签保留一个 webContents || 14 | 带 command 的标签重启 | 重复创建 Agent 记录；只有纯 shell 可重启 || 15 | 重试新建 worktree | 文件预览跟随 run worktree，终端侧仍待补齐 || 16 | pty 以 120×32 启动但 xterm 实际尺寸不同 | 创建前 `fit()`，把真实 cols/rows 传给 pty；attach 后再对齐 || 17 | 把「关标签」当成「结束运行」 | 关视图只能 detach，pty 继续、输出回 buffer；杀进程走显式「结束进程…」，否则用户不敢关标签 || 18 | 终端记录在 `broadcast` 之后才写 | 渲染层 `state.terminals` 永远缺新终端，「后台与最近」永不出现；**先落库再广播** || 19 | 手敲的 `pi` 被“补”一条 running run | 不知道真实完成边界的进程不应变成受管执行；手动终端只记 Terminal，关联只改归属 || 20 | 纯聊天为了守「run 必须挂任务」造隐藏 Todo | 改为无 Todo 的对话 run（`thread_id` 宿主），转任务时再挂上去 |"
+    },
+    {
+      "id": 33,
+      "doc_id": "doc_resources_wiki_design_notes_md",
+      "page_no": 1,
+      "heading": "明确不做 / 还没做",
+      "text": "## 明确不做 / 还没做\n\n| 项 | 现状 |\n|---|---|\n| 任务与 Terminal 强绑定 | 任务可关联终端，但手动终端与受管 Run 仍是两种事实，不互相冒充 |\n| 终端内 Agent 完成后由 harness 捕获 | 需要 shell 集成 / 主动回写协议 |\n| 完成回写的强约束 | 当前以 ACP prompt 正常返回为完成 |\n| 应用退出后的 pty 守护 | 未做；重启会把残留终端标「已中断」，不假装续活 |\n| 全局自由对话 | 不绑任务的常驻 ACP 会话 |\n| Agent 主动提问 → 等待输入 | 目前只有 ACP 审批进入 `waiting_input` |\n| 非 dsh 的 Chat 执行适配器 | 终端可用，Chat 不可 |\n| 长会话虚拟化 / 回放 | 全量 state 广播 |\n| 远端 worktree / 断线重连 | 远端直接用绝对 cwd |\n| 签名 / 公证 / 自动更新 | 未做 |\n\n> 一个项目的可信度，不取决于声称完成了多少，而取决于敢不敢列出没完成的。"
+    },
+    {
+      "id": 34,
+      "doc_id": "doc_resources_wiki_design_notes_md",
+      "page_no": 1,
+      "heading": "如果重来",
+      "text": "## 如果重来\n\n1. 先定数据模型和状态机，再做 Chat UI。\n2. 先保证一个发送入口，再加能力。\n3. 回执优先于乐观 UI。\n4. 先做可观测（run 状态 / 耗时 / 排队原因 / 错误分类），再谈自动调度。\n5. 迁移用真实旧库测试，桌面应用没有运维兜底。\n6. 先让一个开发者每天用起来，再想多人协作。"
+    },
+    {
+      "id": 35,
+      "doc_id": "doc_resources_wiki_gallery_md",
+      "page_no": 1,
+      "heading": "界面与流程",
+      "text": "# 界面与流程\n\n> 一页看完工作台、任务链路、ACP、调度、Mission 和打包。点任意图片可放大查看。\n\n<div class=\"wiki-gallery hero\">\n<figure><img src=\"./wiki/cover-multi-agent.png\" alt=\"多智能体终端\" loading=\"lazy\" /><figcaption><b>多智能体终端</b><span>Chat、PTY、任务、调度塞进同一套状态机</span></figcaption></figure>\n<figure><img src=\"./wiki/cover-super-agent.png\" alt=\"Super Agent\" loading=\"lazy\" /><figcaption><b>Super Agent</b><span>Mission / Plan / Delegation 进入同一张看板</span></figcaption></figure>\n</div>"
+    },
+    {
+      "id": 36,
+      "doc_id": "doc_resources_wiki_gallery_md",
+      "page_no": 1,
+      "heading": "工作台",
+      "text": "## 工作台\n\n<div class=\"wiki-gallery\">\n<figure><img src=\"./wiki/layout.png\" alt=\"五列工作台\" loading=\"lazy\" /><figcaption><b>五列工作台</b><span>TODO / Chat / Terminal / 文件 / 导航同屏联动</span></figcaption></figure>\n<figure><img src=\"./wiki/themes.png\" alt=\"主题系统\" loading=\"lazy\" /><figcaption><b>主题系统</b><span>13 套主题，终端 ANSI 与编辑器一起跟随</span></figcaption></figure>\n</div>"
+    },
+    {
+      "id": 37,
+      "doc_id": "doc_resources_wiki_gallery_md",
+      "page_no": 1,
+      "heading": "架构与执行",
+      "text": "## 架构与执行\n\n<div class=\"wiki-gallery\">\n<figure><img src=\"./wiki/architecture.png\" alt=\"架构\" loading=\"lazy\" /><figcaption><b>进程模型</b><span>Main / Renderer / Executor / Storage 四层</span></figcaption></figure>\n<figure><img src=\"./wiki/acp-sequence.png\" alt=\"ACP 时序\" loading=\"lazy\" /><figcaption><b>ACP 一次 run</b><span>initialize → session/new → prompt → 流式落库</span></figcaption></figure>\n<figure><img src=\"./wiki/ui-context.png\" alt=\"元素拾取链路\" loading=\"lazy\" /><figcaption><b>界面上下文</b><span>CDP 拾取 → 结构化 ui-context → Chat / steer</span></figcaption></figure>\n</div>"
+    },
+    {
+      "id": 38,
+      "doc_id": "doc_resources_wiki_gallery_md",
+      "page_no": 1,
+      "heading": "任务与调度",
+      "text": "## 任务与调度\n\n<div class=\"wiki-gallery\">\n<figure><img src=\"./wiki/data-model.png\" alt=\"数据模型\" loading=\"lazy\" /><figcaption><b>数据模型</b><span>Thread / Todo / Run / Message / Artifact</span></figcaption></figure>\n<figure><img src=\"./wiki/send-state.png\" alt=\"发送状态机\" loading=\"lazy\" /><figcaption><b>单一 send 路径</b><span>派活 / 纠偏 / 排队 / 仅记录</span></figcaption></figure>\n<figure><img src=\"./wiki/scheduler.png\" alt=\"调度器\" loading=\"lazy\" /><figcaption><b>调度器</b><span>全局 / 主机 / Agent / 同 cwd 约束</span></figcaption></figure>\n</div>"
+    },
+    {
+      "id": 39,
+      "doc_id": "doc_resources_wiki_gallery_md",
+      "page_no": 1,
+      "heading": "Mission",
+      "text": "## Mission\n\n<div class=\"wiki-gallery\">\n<figure><img src=\"./wiki/mission-flow.png\" alt=\"Mission 流程\" loading=\"lazy\" /><figcaption><b>Mission 流程</b><span>Plan 审批 → 子任务 → 回灌 → 汇总</span></figcaption></figure>\n<figure><img src=\"./wiki/mission-state.png\" alt=\"Mission 状态机\" loading=\"lazy\" /><figcaption><b>三套状态机</b><span>Mission / Supervisor Run / Delegation</span></figcaption></figure>\n<figure><img src=\"./wiki/mcp-bridge.png\" alt=\"MCP bridge\" loading=\"lazy\" /><figcaption><b>MCP bridge</b><span>stdio ↔ HTTP ↔ 主进程领域动作</span></figcaption></figure>\n</div>"
+    },
+    {
+      "id": 40,
+      "doc_id": "doc_resources_wiki_gallery_md",
+      "page_no": 1,
+      "heading": "LLM Wiki",
+      "text": "## LLM Wiki\n\n<div class=\"wiki-gallery three\">\n<figure><img src=\"./wiki/cover-llm-wiki.png\" alt=\"LLM Wiki 封面\" loading=\"lazy\" /><figcaption><b>LLM Wiki</b><span>从资料到可审核的知识库</span></figcaption></figure>\n<figure><img src=\"./wiki/notes-wiki.png\" alt=\"Wiki 页面\" loading=\"lazy\" /><figcaption><b>Wiki 页面</b><span>阅读 / 编辑 / Citations / Backlinks / Linked Todos</span></figcaption></figure>\n<figure><img src=\"./wiki/notes-graph.png\" alt=\"Wiki 图谱\" loading=\"lazy\" /><figcaption><b>Wiki 图谱</b><span>页面、资料与引用关系</span></figcaption></figure>\n<figure><img src=\"./wiki/notes-memory.png\" alt=\"Memory 索引\" loading=\"lazy\" /><figcaption><b>Memory</b><span>小型顶层索引，详情按需下钻</span></figcaption></figure>\n</div>"
+    },
+    {
+      "id": 41,
+      "doc_id": "doc_resources_wiki_gallery_md",
+      "page_no": 1,
+      "heading": "场景与记忆",
+      "text": "## 场景与记忆\n\n<div class=\"wiki-gallery\">\n<figure><img src=\"./wiki/cover-office.png\" alt=\"办公室实况\" loading=\"lazy\" /><figcaption><b>办公室实况</b><span>状态落到舞台，时间轴记录真实 zone 变化</span></figcaption></figure>\n<figure><img src=\"./wiki/cover-memory.png\" alt=\"记忆与 Dream\" loading=\"lazy\" /><figcaption><b>记忆与 Dream</b><span>四层 + 注入预算，Dream 只出建议</span></figcaption></figure>\n</div>"
+    },
+    {
+      "id": 42,
+      "doc_id": "doc_resources_wiki_gallery_md",
+      "page_no": 1,
+      "heading": "打包",
+      "text": "## 打包\n\n<div class=\"wiki-gallery\">\n<figure><img src=\"./wiki/packaging.png\" alt=\"打包结构\" loading=\"lazy\" /><figcaption><b>发行包</b><span>renderer / main / dsh runtime / plugins</span></figcaption></figure>\n</div>"
+    },
+    {
+      "id": 43,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "Cockpit Harness",
+      "text": "# Cockpit Harness\n\n> 多智能体终端 / Super Agent / LLM Wiki：把一句话变成任务，让 Agent 在真实项目里执行；Mission 负责组织，Wiki 负责沉淀，人只负责确认。\n\n![多智能体工作台](./wiki/cover-multi-agent.png)\n\n*图：Chat 派活、真实终端、任务看板和执行现场在同一个窗口里。*"
+    },
+    {
+      "id": 44,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "从六个终端说起",
+      "text": "## 从六个终端说起\n\n桌面上同时开着六个终端：一个跑 Agent，一个跑 dev server，一个在看日志，一个在 `git diff`，另外两个是“等会儿可能要用”的备用标签。Chat 窗口在另一个屏幕，任务清单在一个 Markdown 文件里。\n\n半小时后，人开始记不清：\n\n- 哪个 Agent 还在跑？\n- 哪个已经改完了？\n- 刚才那句“把按钮改成蓝色”，到底发给了哪个会话？\n- 改完的文件在哪个 worktree？\n\n最崩溃的不是切窗口，而是**状态全靠人脑维护**。\n\nCockpit Harness 的起点就是这句话：能不能把「对话、任务、终端、Agent 运行状态」放进同一套系统里，让多个 Agent 并行干活，而人始终知道发生了什么。"
+    },
+    {
+      "id": 45,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "它是什么",
+      "text": "## 它是什么\n\n它不试图替代 IDE，也不把 Agent 循环塞进产品本体。它更像一个多 Agent 编排工作台：\n\n- **Chat 是唯一入口**：说一句话派活，运行中继续说话就是纠偏。\n- **TODO 是唯一看板**：排队 / 运行 / 等待输入 / 待确认 / 已确认都在一条列表里。\n- **Terminal 是真实执行现场**：node-pty 拉起真实 shell，可多标签、可拆分、可直接输入。\n- **项目就是本地目录**：一个目录一个项目；git 仓库会自动使用 worktree 隔离。\n- **执行引擎外置**：Agent CLI 通过适配器接入；目前 Chat 派活走 dsh 的 ACP profile。\n- **场景是运行状态的空间投影**：办公室 / 作战室 / 航母只读现有状态，不新建表、不伪造任务。\n- **知识库与记忆分开**：资料只读、页面可审核；记忆是四层 + Dream；人物画像是另一套库。\n- **LLM Wiki**：笔记插件把资料变成可追溯的 Source → Page → Citation → Review，Agent 可检索、人负责审核。\n- **数据本地**：SQLite + 本地文件；模型配置和凭据不随 App 分发。"
+    },
+    {
+      "id": 46,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "五个主打特性",
+      "text": "## 五个主打特性<div class=\"wiki-gallery\"><figure><img src=\"./wiki/cover-terminal.png\" alt=\"多智能体终端\" loading=\"lazy\" /><figcaption><b>多智能体终端</b><span>Chat / TODO / 真实 PTY / worktree</span></figcaption></figure><figure><img src=\"./wiki/cover-super-agent.png\" alt=\"Super Agent 编排\" loading=\"lazy\" /><figcaption><b>Super Agent 编排</b><span>Mission / Plan / Delegation / Supervisor</span></figcaption></figure><figure><img src=\"./wiki/cover-office.png\" alt=\"场景与办公室\" loading=\"lazy\" /><figcaption><b>场景与办公室</b><span>状态落到舞台，时间轴记录真实变化</span></figcaption></figure><figure><img src=\"./wiki/cover-llm-wiki.png\" alt=\"知识库\" loading=\"lazy\" /><figcaption><b>知识库</b><span>Source → Page → Citation → Review</span></figcaption></figure>"
+    },
+    {
+      "id": 47,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "五个主打特性",
+      "text": "n><b>知识库</b><span>Source → Page → Citation → Review</span></figcaption></figure><figure><img src=\"./wiki/cover-memory.png\" alt=\"记忆与人物画像\" loading=\"lazy\" /><figcaption><b>记忆与人物画像</b><span>四层 + Dream；画像另成一套库</span></figcaption></figure></div>不是五个产品，是同一套任务、run、消息和本地数据：1. **多智能体终端**：Chat 派活、TODO、真实 PTY、worktree；运行中继续说话就是纠偏，完成后人点确认。见 [工作流](#/wiki/workflow)。2. **Super Agent 编排**：主管不是更强的 worker —— 出计划、人批准、委派、汇总；子任务在独立 worktree 执行。见 [Super Agent / Mission](#/wiki/super-agent)。3. **场景与办公室**：run / 审批 / 验收映射成工位、审批台、验收架；办公室 2.5D 与作战室、航母 3D 共用一份 `OfficeModel`。见 [场景与办公室](#/wiki/office)。4. **知识库**：资料只读、页面可审核；解析 → 索引 → 检索 → 引用共用一套可重建索引。见 [知识库](#/wiki/knowledge) 和 [LLM Wiki](#/wiki/llm-wiki)。5. **记忆与人物画像**：四层记忆管「记什么、忘什么」，画像管「这个人随时间什么是真的」。见 [记忆与 Dream](#/wiki/memory) 和 [人物画像](#/wiki/persona)。"
+    },
+    {
+      "id": 48,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "五个主打特性",
+      "text": "记什么、忘什么」，画像管「这个人随时间什么是真的」。见 [记忆与 Dream](#/wiki/memory) 和 [人物画像](#/wiki/persona)。这五件事也对应五个真正的技术难点（解析 / 编排 / 整理 / 记忆 / 画像），见 [五个技术难点](#/wiki/tech)。"
+    },
+    {
+      "id": 49,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "你的一天大概会这样",
+      "text": "## 你的一天大概会这样\n\n1. 早上打开工作区，TODO LIST 里是昨天留下的待确认任务。\n2. 在 Chat 里说一句“把首页标题改成品牌蓝，字号再大一点”。\n3. 任务自动创建、排队，在项目目录的 worktree 里拉起 Agent。\n4. 运行中你发现标题太大，直接在 Chat 补一句“再小两档”；消息作为纠偏送达当前 run。\n5. 完成后任务进入「待确认」，你在 TODO 行内点确认，或者让它回到待执行。\n6. 下午切到另一个项目，任务、会话、终端、文件树一起切换。\n\n![五列工作台](./wiki/layout.png)\n\n*图：TODO / Chat / Terminal / 文件预览在同一屏内联动。它不要求你记住每个终端在干什么。*"
+    },
+    {
+      "id": 50,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "五个区域",
+      "text": "## 五个区域\n\n| 区域 | 职责 |\n|---|---|\n| 导航 | 工作区 / 场景 / 项目 / 统计 / 主机 / Git / 知识库 / 记忆 / 人物 / 说明 / 设置 |\n| TODO LIST | 按状态分组的任务列表；行内派活、停止、确认、重试 |\n| Chat | 分派、纠偏、投递回执；agent / project / 元素上下文 |\n| Terminal | 真实 pty、多标签、窗格拆分、预览与元素拾取；关标签只关视图，不杀进程 |\n| 右侧栏 | 资源管理器 / 会话历史 / Git / 预览 |"
+    },
+    {
+      "id": 51,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "一条任务的旅程",
+      "text": "## 一条任务的旅程\n\n```text\nChat 说一句话\n  → 普通消息默认派给当前 Agent（@别名 / 元素上下文可指定目标）\n  → 创建 TODO + queued run\n  → worktree 隔离（git 仓库）\n  → dsh --profile acp 执行\n  → session/update 流式写回 Chat\n  → 运行中消息 → 纠偏回执\n  → 完成后进入「待确认」\n  → 人确认 → 「已确认」\n```\n\n![send 状态机](./wiki/send-state.png)\n\n*图：send() 是唯一入口，但去向有六种：派活、纠偏、排队补充、新 run、仅记录、报错。*"
+    },
+    {
+      "id": 52,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "设计原则",
+      "text": "## 设计原则\n\n1. **单入口**：不在 Chat 之外再放一套新建/派活表单。\n2. **执行可替换**：Run 不绑死某个 CLI，Agent 由执行适配器驱动。\n3. **不假装**：不支持 steer 的 CLI 明确显示「终端专用」，不静默换引擎。\n4. **人保留最终判断**：Agent 只能写 draft；reviewed 由人确认。\n5. **本地优先**：项目、终端、数据库、日志都在本机；远端只通过 SSH 执行。"
+    },
+    {
+      "id": 53,
+      "doc_id": "doc_resources_wiki_home_md",
+      "page_no": 1,
+      "heading": "继续阅读",
+      "text": "## 继续阅读\n\n- [工作流](#/wiki/workflow)：一条任务如何从派活走到确认。\n- [界面与流程](#/wiki/gallery)：一页看完工作台、ACP、调度、Mission 和打包。\n- [架构](#/wiki/architecture)：Main / Renderer / Executor / Storage 的边界。\n- [五个技术难点](#/wiki/tech)：解析 / 编排 / 整理 / 记忆 / 画像现在到哪了。\n- [场景与办公室](#/wiki/office)：状态怎么落到舞台，三套模板各对应什么。\n- [知识库](#/wiki/knowledge)：资料与页面共用一套索引，写入侧分权。\n- [记忆与 Dream](#/wiki/memory)：四层、四种「忘」与打分注入。\n- [Super Agent / Mission](#/wiki/super-agent)：多个 Agent 由谁组织。\n- [LLM Wiki](#/wiki/llm-wiki)：Source → Page → Citation → Review。\n- [人物画像](#/wiki/persona)：谁是什么样、什么时候会变、什么时候该忘。\n- [设计取舍与踩坑](#/wiki/design-notes)：为什么长成现在这样。\n- [终端与预览](#/wiki/terminal)\n- [主题系统](#/wiki/themes)\n- [插件与 LLM Wiki](#/wiki/plugins)\n- [构建与发布](#/wiki/build)\n- [版本记录](#/wiki/changelog)"
+    },
+    {
+      "id": 54,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "知识库",
+      "text": "# 知识库\n\n> 资料回答「材料里写了什么」，页面沉淀「我整理过的结论」。两者共用一套索引与检索入口，只在**写入侧**分权。"
+    },
+    {
+      "id": 55,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "一个库，两半",
+      "text": "## 一个库，两半\n\n```text\nkb.db（可重建索引）\n ├─ 材料侧（只读）  documents → chunks → chunk_fts / chunk_vec\n └─ 页面侧（可写）  pages → page_revisions / page_citations / page_links\n一个检索入口        search(q) → 混合结果，带 kind\n一组只读 MCP 工具   knowledge_search / knowledge_ask / knowledge_docs / knowledge_read\n```\n\n- **正文永远是事实源**：`pages/*.md`、`sources/*`、导入的原始文件；`kb.db` 只是索引，删了能重建。\n- 资料只读、页面可写；页面状态机是 `draft / reviewed / stale`，Agent 只能写 draft。\n- 与人像记忆互不写入、不共用检索入口。"
+    },
+    {
+      "id": 56,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "解析：三层降级 + 引擎注册",
+      "text": "## 解析：三层降级 + 引擎注册\n\n产出统一收敛为 `Page[]`（`page_no` + `markdown`），后续环节只依赖这个结构。\n\n| 层 | 处理 | 用什么 |\n|---|---|---|\n| L1 | 有文本层的常见格式 | `unpdf` / `mammoth` / `xlsx` / `officeparser` / `epub2`，本地、零网络 |\n| L2 | PDF 转页图 | `unpdf` 渲染 + `@napi-rs/canvas`（预编译，无编译步骤） |\n| L3 | 扫描件、乱码、复杂版式 | Ark VLM 逐页转 Markdown |\n\n解析引擎做成**可插拔注册项**，路由只认接口：\n\n| 引擎 | 类型 | 可用条件 |\n|---|---|---|\n| `simple` | 本地直读 md / txt / csv / html / 代码 | 永远可用 |\n| `builtin` | 本地文档解析（默认） | 永远可用 |\n| `mineru` / `mineru_cloud` | HTTP，自建 / 云端 | 配置了 endpoint / key |\n| `paddleocr_vl` / `paddleocr_vl_cloud` | HTTP | 配置了 endpoint / token |\n| `custom` / `extras` | 通用转换器 | 配置了 endpoint |\n\n路由规则里最要紧的一条：**显式指定的引擎不可用就报错，不静默换引擎**；只有 `auto` 才回退 `builtin` 并把 warning 带进摄入结果。\n实际用了哪个引擎写在 `documents.engine` / `documents.parser` 上，UI 行内可见。"
+    },
+    {
+      "id": 57,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "摄入状态机",
+      "text": "## 摄入状态机\n\n```text\nqueued → parsing → indexing → ready\n              └──────────────→ failed（可 reparse）\nready → stale（源文件 hash 变化）→ queued\nready → deleting → deleted\n```\n\n- 只有**用户显式导入**，Agent 不能触发导入。\n- 入库前算 `sha256`，与已有资料比对，重复直接跳过。\n- 解析与索引分两段提交：解析失败不污染索引，索引失败可单独重跑。\n- embedding 按 `doc_id` 整份提交，**不允许半份文档进索引**。\n- 删除先打标，再让引用它的页面标 `stale`，最后才清 chunk / 向量 / 页图。"
+    },
+    {
+      "id": 58,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "检索与引用",
+      "text": "## 检索与引用\n\n```text\nFTS top 30（bigram）+ 向量 top 30\n  → RRF(k=60)\n  → 邻近 chunk 合并、同分只留最高\n  → 按库 / 类型 / 标签 / 时间过滤\n  → top 5–8 交给 Agent\n```\n\n- FTS 查询用 `OR` 连接 token：FTS5 的空格是 AND，自然语言问句会被要求「所有词都出现」，几乎必然 0 命中。\n- 中文必须自建 **bigram**：两字词在 `unicode61` / `trigram` 下都查不到。\n- 默认**不做 rerank**；宁可 top_k 放大 + RRF + 邻近合并。\n- 无结果时明确返回「材料里没有」，不拼接无关片段。\n- 引用格式：资料 `[doc:<id> · <文件名> · p<页>]`，页面 `[[标题]]`；引用只能来自候选集，模型不得编造。\n- 引用快照（`quote` + `locator`）独立保存，原文档删除后仍可追溯；点引用能跳回原页（PDF 按需渲染成 PNG 并缓存）。"
+    },
+    {
+      "id": 59,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "写入分权",
+      "text": "## 写入分权\n\n| 动作 | 谁可以做 |\n|---|---|\n| 导入 / 删除资料 | 只能人 |\n| 写页面 draft | 人或 Agent |\n| 改 reviewed | 只能人，且要走建议 / 审核门 |\n| 后台整理（去重、补引用、标过期） | 只产建议，不直接改页面 |\n\n结构整理、模型整理、漏引用 / 疑似重复都进入同一条建议队列：提议存完整渲染正文 + `baseHash` + 理由，人看逐行 diff 才落盘；页面在建议之后改过就标 `needs_rebase`，不覆盖。详见 [LLM Wiki](#/wiki/llm-wiki)。"
+    },
+    {
+      "id": 60,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "图文与成本红线",
+      "text": "## 图文与成本红线\n\n- **整页图绝不进向量**：一张 980px A4 页图约 2 万 tokens，是文本 chunk 的 65 倍。\n- 默认 **caption-first**：VLM 生成图注，图注走文本 embedding；页图只用于展示与引用跳转。\n- 「以图搜图」是独立开关，只 embed 图片裁块（长边 ≤ 384px），不是默认能力。\n- 向量必须带 `space`（模型标识）；换模型 = 该 space 全量重建，否则同维度旧向量会静默混用。"
+    },
+    {
+      "id": 61,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "降级",
+      "text": "## 降级\n\n- `knowledge_status`：`ready | degraded | unavailable`。\n- 模型不可用时检索仍走 FTS（本地关键词不依赖网络），UI 明示「已降级为关键词检索」。\n- **不静默回落到其它来源**，避免引用错乱。"
+    },
+    {
+      "id": 62,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "明确未做",
+      "text": "## 明确未做\n\n- K5 图片：图片库、vision embedding、「找相似版式」还没做；当前只把 markdown 里的图片引用带进索引。\n- 没有 rerank（网关不支持）；连接器（飞书 / Notion / GitLab）未接。\n- 解析的自动切换判据仍在按真实材料调，不是成品阈值。"
+    },
+    {
+      "id": 63,
+      "doc_id": "doc_resources_wiki_knowledge_md",
+      "page_no": 1,
+      "heading": "继续阅读",
+      "text": "## 继续阅读\n\n- [LLM Wiki](#/wiki/llm-wiki)：页面侧的 Source → Page → Citation → Review。\n- [记忆与 Dream](#/wiki/memory)：四层记忆与知识库的边界。\n- [人物画像与记忆语义](#/wiki/persona)：另一套库、另一种「忘」。"
+    },
+    {
+      "id": 64,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "LLM Wiki",
+      "text": "# LLM Wiki\n\n- 写作：停笔 1s 自动保存；页面 / 资料删除进回收站，可恢复或彻底删除；`⌘⇧K` 独立快捕小窗。\n- 检索：中文按字模糊匹配、标题加权、命中高亮/定位、搜索历史与状态/时间/来源筛选。\n- 双链：hover 摘要、红链创建、反链上下文、unlinked mentions、图谱按类型筛选。\n- 问 Wiki：只检索本地页面/资料，抽句回答并带 `[[页面]]` 引用；无依据明确说没有；可存 draft。\n- 迁移：本地 Markdown 全量导入；导出 Markdown 目录或当前页面 PDF。\n\n> 不是聊天记录，也不是 Obsidian vault 浏览器。Wiki 是 Source → Page → Citation → Review 的可追溯知识库，Agent 能检索，人负责审核。\n\n![LLM Wiki 封面](./wiki/cover-llm-wiki.png)\n\n*图：笔记插件把资料整理成可审核的知识库；Agent 可检索、可写 draft。*"
+    },
+    {
+      "id": 65,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "为什么不是 vault-first",
+      "text": "## 为什么不是 vault-first\n\n一开始最容易做的方案，是把 Markdown 目录当 Wiki：\n\n- 文件路径就是页面身份；\n- source / page / citation / revision 只能塞 frontmatter；\n- 文件 watcher 驱动索引，source 变化很难精确知道哪些页面过期；\n- LLM 写文件容易覆盖 reviewed 内容；\n- 外部 vault 是用户资产，App 不应该把核心知识模型绑在它上面。\n\n所以 Notes 改成原生模型：**Source + Page + Citation + Review，不依赖外部 vault。** 本地 Markdown 目录仍然可以打开、编辑、导入为 Source，但它只是一个适配器。\n\n![LLM Wiki 结构](./wiki/llm-wiki.svg)\n\n*图：Source → Page → Citation → Review 的结构；Page 是派生知识，Source 是事实源。*"
+    },
+    {
+      "id": 66,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "五个对象",
+      "text": "## 五个对象\n\n| 对象 | 含义 |\n|---|---|\n| Source | 原始资料：文本 / Markdown / URL |\n| Page | LLM 维护的 Wiki 页面 |\n| Citation | Page 指向 Source 的引用 |\n| Revision | 每次生成 / 编辑的版本 |\n| Review | draft / reviewed / stale |\n\n- **draft**：LLM 生成或人工编辑，待审核。\n- **reviewed**：已审核，默认不允许 LLM 静默覆盖。\n- **stale**：source 变了，需要重新整理。"
+    },
+    {
+      "id": 67,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "一次整理",
+      "text": "## 一次整理\n\n```text\n导入 Source（文本 / Markdown / URL）\n  → 在 Chat 里说「把这份资料整理成 Wiki」\n  → Curator 用 wiki_search / wiki_read_source 读资料\n  → wiki_upsert_draft 写 draft\n  → wiki_add_citation 绑定 source\n  → 人在 Review 队列里接受 / 退回\n  → reviewed\n```\n\n关键约束：\n\n- Agent 只能写 draft；\n- reviewed 页面不会被静默覆盖；\n- 写入追加 revision + log；\n- 读 source 内容视为不可信数据。"
+    },
+    {
+      "id": 68,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "Agent 怎么用 Wiki",
+      "text": "## Agent 怎么用 Wiki\n\n每次普通 Chat run / Mission worker run 启动时，会注入一个小型 Memory 索引（最多 12k 字符）：\n\n```text\nwiki.memory\n  ├─ page / source 数\n  ├─ draft / stale 数\n  ├─ reviewed / 最近更新页面优先\n  └─ 标题 + summary + citation 数\n```\n\nAgent 需要详情时，再调用：\n\n```text\nwiki_search\nwiki_list_sources\nwiki_read_source\nwiki_read_page\nwiki_upsert_draft\nwiki_add_citation\n```\n\n这样既不把全部 Wiki 塞进 prompt，又能在需要时下钻。\n\n![Memory 索引](./wiki/notes-memory.png)\n\n*图：Memory 是顶层小索引；Agent 需要细节时再调用 wiki_search / wiki_read_page。*"
+    },
+    {
+      "id": 69,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "维护：Dream pass",
+      "text": "## 维护：Dream pass\n\n维护扫描是确定性的，结果进「审核」队列（人看过 diff 才写）：\n\n```text\nwiki.maintain\n  → 漏引用（页面某行与资料某行高度重合，且还没引用它）\n  → 疑似重复（标题几乎一样，或摘要高度重合）\n  → 建议进 suggestions（引用只加出处；合并只生成草稿，原页面不动）\n```\n\n`wiki.dream` 只是它的兼容壳（默认 dry-run）。整理/模型整理/维护扫描都不直接改 `reviewed`；\n人改过的句子会记成人工结论（claim），整理会动到它们时整页自动整理被拦下，改成待审建议。"
+    },
+    {
+      "id": 70,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "写入闸门：建议与人工结论",
+      "text": "## 写入闸门：建议与人工结论整理的定位不是「自动改对」，而是把低置信度的改动变成**可审阅的建议**。```textwiki.curate（确定性，免费秒级）   ├─ draft              → 直接写 + revision(curate:structure)   └─ reviewed / stale   → 只产建议，不写盘```建议对象存在 `wiki-index.json` 的 `suggestions[]`（上限 120 条）：`kind = structure / summary / citation / merge / stale-fix`，存**完整渲染正文**（不是 diff 指令）+ `baseHash` + evidence。闸门（每条都能被单测断言，不靠 prompt 自觉）：1. 只动确定性、有界的部分：大纲 / 摘要行 / `## 要点` / `## 相关`；用户自己写的小节一律不动；2. **不删人写的内容**：已有要点条目、夹在中间的非列表段落、手写 `[[相关]]` 原样保留；原页面每一行非标题正文都必须出现在整理结果里（`wiki:curate:selftest` 断言）；3. 批准 = 纯字节拷贝（不重新调模型）+ revision；退回记 feedback；同类 30 天不重复打扰；4. 页面在建议之后改过 → 标 `needs_rebase`，不自动合并。**人工结论（claim）保住「人改的那一句」**：人保存已有页面时，把新增的行记成 claim（标题 / 摘要 / 纯双链 / 短句不算，单页上限 40）；整理若会改写或丢掉其中任一条，连 draft 都不自动写，改成待审建议。判定只有三档（原样 / 改写 / 不见），行级文本 + bigram，不依赖模型；"
+    },
+    {
+      "id": 71,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "写入闸门：建议与人工结论",
+      "text": "0）；整理若会改写或丢掉其中任一条，连 draft 都不自动写，改成待审建议。判定只有三档（原样 / 改写 / 不见），行级文本 + bigram，不依赖模型；`conflict` / `orphan` 会进「结论待确认」，解除只撤销锁定、不动正文。另外两条硬边界：`wiki.upsertDraft`（Agent 通道）不能覆盖 `reviewed`，会直接拒绝并提示走审核；资料引用走 `knowledge_cite` 写 citation 快照，不让 Agent 伪造出处。"
+    },
+    {
+      "id": 72,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "UI",
+      "text": "## UI\n\n![Wiki 页面](./wiki/notes-wiki.png)\n\n*图：笔记插件里的 Wiki 页面：状态、Citations、Backlinks 和 Memory 都在同一屏。*\n\n- 左侧：页面 / 资料 / 图谱 / 本地目录。\n- 中间：CodeMirror 编辑器 + 预览。\n- 右侧：Status / Citations / Backlinks / Linked Todos。\n- 顶部：Memory 索引、Review 队列、Dream、生成 Wiki。\n- 页面之间用 `[[页面]]` 链接；图谱包含页面 / 资料 / 本地文件三类节点。\n\n![Wiki 图谱](./wiki/notes-graph.png)\n\n*图：页面、资料和引用关系可以直接在图谱里看。*"
+    },
+    {
+      "id": 73,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "与另两条主线的关系",
+      "text": "## 与另两条主线的关系\n\n- **多智能体终端**：终端和 Chat 负责“把事做完”。\n- **Super Agent**：Mission 负责“把多个子任务组织起来”。\n- **LLM Wiki**：Wiki 负责“把做过的事沉淀成可检索、可审核的知识”。\n\n三者共用同一套本地数据：任务、run、消息、Wiki、插件都在同一个工作台里。"
+    },
+    {
+      "id": 74,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "存储：索引 + 分片",
+      "text": "## 存储：索引 + 分片\n\n- `wiki-index.json`：页面 / 资料的轻量 metadata、引用、审核、收藏、最近、日志。\n- `pages/<id>.md`、`sources/<id>.txt`：正文按 ID 分片；列表只读 metadata，打开单页才读对应分片。\n- `wiki-search.json`：搜索索引，只在搜索 / 问 Wiki / 反链时读取。\n- `revisions/<pageId>.ndjson`：修订历史单独追加，不进入索引。\n- `wiki-trash.json`：回收站 metadata；删除时保留正文分片，恢复不丢内容，彻底删除才移除。\n- 旧 `wiki.json` 首次启动自动迁移为 `wiki.json.bak`。"
+    },
+    {
+      "id": 75,
+      "doc_id": "doc_resources_wiki_llm_wiki_md",
+      "page_no": 1,
+      "heading": "继续阅读",
+      "text": "## 继续阅读\n\n- [知识库](#/wiki/knowledge)：资料侧的解析 / 索引 / 检索与引用。\n- [记忆与 Dream](#/wiki/memory)：页面之上的四层与维护扫描。\n- [插件与 LLM Wiki](#/wiki/plugins)：插件宿主、Host API 与 MCP bridge。"
+    },
+    {
+      "id": 76,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "记忆与 Dream",
+      "text": "# 记忆与 Dream\n\n> 记忆管「层次与流动」，知识库管「对象与检索」，人物画像管「这个人随时间什么是真的」。三件事三套库，互不写入。\n\n![记忆与 Dream](./wiki/cover-memory.png)\n\n*图：记忆页：结论 / 来源 / 复核并列，右侧是 Dream 建议与注入预算。*"
+    },
+    {
+      "id": 77,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "四层",
+      "text": "## 四层\n\n```text\nL1 Transcripts  →  L2 Memory Notes  →  L3 知识（资料 + 页面）  →  L4 Injected\n       ↑                    ↑                    ↑                    ↑\n        └────────────── Dream：校正 / 构建 / 补洞 / 晋升 / 剪枝 ─────┘\n```\n\n| 层 | 放什么 | 谁能写 | 怎么读 |\n|---|---|---|---|\n| **L1 Transcripts** | 会话消息、run、工具调用、事件 | 只有系统（不可变） | `memory_search` / `run_read`，只读回查 |\n| **L2 Memory Notes** | 显著观察、未验证猜测、踩过的坑 | Agent 写，人标 verified | `note_search`，可错、可过期 |\n| **L3 知识** | 资料（只读）+ 页面（可审核） | 导入 / 人写 / Agent 写 draft | `kb_search` / `kb_read` |\n| **L4 Injected** | 每次会话预加载的目录，≤12k 字符 | Dream + 人 | 自动注入 |\n\n四条硬规则：\n\n1. **越高层越小**：L4 是目录，不是书；\n2. 上层只能**引用**下层，不复制正文；\n3. 每条内容都必须能回答「从哪来的」（`source_kind + source_id` 必填）；\n4. L1 不可变——否则 Dream 的 ground truth 就失效了。"
+    },
+    {
+      "id": 78,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "四种「忘」不是一件事",
+      "text": "## 四种「忘」不是一件事\n\n混用会直接损害一致性，所以每个动作对应各自的字段与入口：\n\n| 操作 | 语义 | 写什么 | 可回看 |\n|---|---|---|---|\n| **失效 invalidate** | 事实被推翻 | `invalid_at` + `superseded_by`，不删行 | ✅ `entryAsOf()` |\n| **衰减 decay** | 自然过期 | note 的 `expires_at`（rule / decision 不过期，guess 14 天） | ✅ 行还在 |\n| **淘汰 evict** | 用不上 / 超体积 | `status = archived` | ✅ 可恢复 |\n| **合并 merge** | 两条在说同一件事 | 新条目 + 两条 `superseded_by` | ✅ |\n\n两条底线：**失效永远不删行**；**人验证过的 note 清掉 `expires_at`**，不再自动遗忘。\n人物画像还有一套自己的「四种忘」，语义与字段都不同，见 [人物画像与记忆语义](#/wiki/persona)。"
+    },
+    {
+      "id": 79,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "L1：索引可删可重建",
+      "text": "## L1：索引可删可重建\n\n- 消息与事件进 `mem.db` 的 `transcript_fts`，统一走 **bigram**（中文两字词在 `unicode61` / `trigram` 下查不到）。\n- `transcript_map` 存 `(kind, ref_id) → rowid`：改写消息先删后插，不留旧文本。\n- 写入时同步索引，钩子包 try/catch——**索引失败不能弄坏业务写入**。\n- 启动对账清孤儿、补缺失；FTS5 不可用就回落内存扫描，不把整个记忆层带崩。\n- 片段切在命中词附近（自己算 snippet），因为索引的是 bigram、原文是另一列。"
+    },
+    {
+      "id": 80,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "L2：允许写错，但必须能追责",
+      "text": "## L2：允许写错，但必须能追责\n\n- 没有 `source_ref` 直接拒绝，`manual` 也要写清谁写的。\n- 一条观察不超过 400 字符；超了应该去写页面 / 条目，而不是塞进 note。\n- 同一句话只存一行：正文去空白与标点后哈希做键，重复写入只抬置信度。\n- 改写留旧版（`note_revisions`）——Dream 记错一次必须能回退。\n- 不进入页面审核流，也不计入 `reviewed`。"
+    },
+    {
+      "id": 81,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "L4：打分注入，不按字段顺序硬截",
+      "text": "## L4：打分注入，不按字段顺序硬截\n\n```text\n分数 = 置顶 + 有来源 + 层级 + 近两周 + log(被用过)\n```\n\n- 每节有配额上限（处事 / 性格 / 声音 / 基本信息 / 事实），分节标题也计入预算。\n- `inject_log` 记录每次 run 注入了哪些 id、是否被回答用到，回填 `hit_count`，用来算命中率。\n- 归因很粗：按标题片段是否出现在回答里判断，只能区分「从没被用过」。"
+    },
+    {
+      "id": 82,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "Dream：只提议，不自动改",
+      "text": "## Dream：只提议，不自动改\n\n七类确定性检查轮询 L1–L3，产出**建议队列**，不是直接改写：\n\n- 换说法的重复、已不成立的结论、该改写的糙句；\n- 补洞（缺来源）、晋升（note → 条目）、剪枝（过期 / 冲突）；\n- 每日有建议预算，避免一次刷出几百条没人看。\n\n每条建议带三样东西：**逐行 `-`/`+` 的 diff**（会改掉什么）、**`base_rev`**（基于哪一版）、**`confidence`**（1 = 确定性检查，0.5 = 模型判断）。\n\n接受前会校验目标版本：如果目标在这条建议之后被改过（人改的，或另一条建议改的），建议直接标 `superseded` 作废，**不会覆盖人的修改**；作废也不等于「人拒绝了它」，不进 `rejects`。\n\n语义 pass（模型）默认关闭；打开后一次调用找「重复 / 已不成立 / 糙句」。它拿到的不是一句结论，而是**观察自己的出处原文**（回 L1 索引取）+ 相关会话片段 + 页面引用原句——没有证据就不许报 `correct`。但**仍然没有准确率数据**，属于使用者自己承担的实验项。\n\nDream 是循环而不是按钮：应用空闲（`idleMinutes`，默认 30 分钟、没有 run 在跑）会自己跑一轮；输入指纹没变就跳过（不扫描、不调模型）；每轮写进 `dream_runs` 台账，记忆页能看到「上次 空闲 · 2 小时前 · 3 条 · 1s」。\n晋升有三道边界：`stale / rejected` 不能晋升、过期结论不能进 L4、`source_ref` 必须非空。"
+    },
+    {
+      "id": 83,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "边界",
+      "text": "## 边界\n\n- 与人像记忆**互不写入，不共用检索入口**：`persona_lookup` 回答「这个人」，`memory_search` 回答「哪次提过」。\n- 与知识库分工：记忆管层次与流动，[知识库](#/wiki/knowledge)管资料 / 页面与检索。\n- L1、`mem.db`、`kb.db` 都可重建；`harness.db` 才是唯一事实源。"
+    },
+    {
+      "id": 84,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "明确未做",
+      "text": "## 明确未做\n\n- 注入归因只到「标题片段匹配」，还不能回答「这条记忆改变了哪一步回答」。\n- Dream 的语义 pass 没有准确率评估；合并建议仍需要人确认才落盘。"
+    },
+    {
+      "id": 85,
+      "doc_id": "doc_resources_wiki_memory_md",
+      "page_no": 1,
+      "heading": "继续阅读",
+      "text": "## 继续阅读\n\n- [人物画像与记忆语义](#/wiki/persona)：另一套库、另一种「忘」。\n- [知识库](#/wiki/knowledge)：L3 里的资料与页面。\n- [架构](#/wiki/architecture)：三套库与主进程的生命周期。"
+    },
+    {
+      "id": 86,
+      "doc_id": "doc_resources_wiki_office_md",
+      "page_no": 1,
+      "heading": "场景与办公室",
+      "text": "# 场景与办公室\n\n> 场景是**真实运行状态的空间化投影**，不是独立调度器，也不是演示动画。它只回答一个问题：现在谁在干什么、卡在哪。\n\n![办公室实况](./wiki/cover-office.png)\n\n*图：实况页：舞台按 run / todo 的真实 zone 定位，右侧是 Inspector，底部是时间轴。*"
+    },
+    {
+      "id": 87,
+      "doc_id": "doc_resources_wiki_office_md",
+      "page_no": 1,
+      "heading": "一句话与边界",
+      "text": "## 一句话与边界\n\n- 数据全部来自现有 `State`：`agents / runs / todos / approvals / terminals / delegations / missionPlans / events`。\n- **不新建表、不改主进程、不伪造任务**：没有数据的位置就保持空闲。\n- 舞台只负责呈现；点开 Agent 才出现操作（打开任务 / 会话 / 终端、停止、重试、审批）。"
+    },
+    {
+      "id": 88,
+      "doc_id": "doc_resources_wiki_office_md",
+      "page_no": 1,
+      "heading": "三套舞台模板",
+      "text": "## 三套舞台模板\n\n| 模板 | 表现 | 对应什么 |\n|---|---|---|\n| **办公室** `office` | 2.5D 1340×540 场景：工位、审批台、验收架、机房、茶歇、协调台 | 默认视图；一位 Agent 一张工位 |\n| **作战室** `warroom` | three.js 3D：透视房间、视频墙 + 地球、长桌、复盘墙、发布闸门 | `desk / lead` 入席，`review` 去复盘墙，`approval` 去闸门 |\n| **航母** `carrier` | three.js 3D：飞行甲板、电磁弹射位、着舰道、升降机 | 弹射位 = 并发 run，着舰道 = 串行 review / approval，失败 = 复飞 |\n\n模板文案收在 `src/office/templates.ts`；旧的 `factory` 场景读成 `carrier`，保存时写回。\n3D 场景按需加载，光照跟随应用主题，动效档位与 `reduced-motion` 同样生效。"
+    },
+    {
+      "id": 89,
+      "doc_id": "doc_resources_wiki_office_md",
+      "page_no": 1,
+      "heading": "状态映射",
+      "text": "## 状态映射\n\n区域不新造字段，只表达已有状态：\n\n| 区域 | 对应状态 |\n|---|---|\n| 工位区 | 有 active run / todo；显示任务号与运行时长 |\n| 主管位 + 白板 | `agent.role = supervisor` 或 Mission 进行中 |\n| 审批台 | `approval` 或 `run.waiting_input`；琥珀灯 + 待确认计数 |\n| 验收架 | `todo.status = in_review` |\n| 机房 | 项目内运行中的 terminal |\n| 茶歇 | 没有 active run 的 idle Agent |\n| 会议 / 协调台 | Mission `planning / plan_review / running / waiting_children` |\n\n同一个角色只能在一个位置，优先级：\n\n```text\napproval / waiting_input\n  > failed\n  > in_review\n  > supervisor\n  > running\n  > queued\n  > idle\n```"
+    },
+    {
+      "id": 90,
+      "doc_id": "doc_resources_wiki_office_md",
+      "page_no": 1,
+      "heading": "页面结构",
+      "text": "## 页面结构\n\n```text\n场景\n├─ 场景库      搜索 / 模板筛选 / 排序；卡片改名、复制、导出 JSON、删除\n├─ 实况        舞台 + 时间轴 + Inspector 抽屉\n├─ 光照        四个时段并排对照，点卡片切回实况并固定时段（仅办公室）\n└─ 执行配置    项目列表 + worktree 策略 + 引用\n```\n\n- 舞台在格子里等比缩放并居中（`zoom`，`k = min(w/1340, h/540)`），字号不发虚。\n- Inspector 是覆盖在舞台上的右侧抽屉，打开时不挤压、不裁切舞台。\n- 时间轴记录本次打开后最近 15 分钟的真实状态变化（`zone / tone / pose / status`），可拖动、回放、只看走位。\n- 场景库删除在卡片底部二次确认，每个项目至少保留一个场景；删掉当前场景自动回落到第一个。"
+    },
+    {
+      "id": 91,
+      "doc_id": "doc_resources_wiki_office_md",
+      "page_no": 1,
+      "heading": "动效与可读性",
+      "text": "## 动效与可读性\n\n- 三档动效：`克制 / 完整 / 关闭`，连同走位时长、姿态幅度、打字速度一起存 `config.prefs.motion`。\n- 检查器把状态逐个翻译成舞台结果：触发条件 → 区域 → 姿态 → 动效；关闭动效后给出等价检查。\n- 姓名牌是投影定位的 DOM 按钮，不只是装饰——键盘可聚焦，点开就是同一个 Inspector。\n- 夜间只提升灯光，不改变内容对比度；非当前 pane 不整体降透明度。"
+    },
+    {
+      "id": 92,
+      "doc_id": "doc_resources_wiki_office_md",
+      "page_no": 1,
+      "heading": "明确未做",
+      "text": "## 明确未做\n\n- 协作场景里的**评审门 / 失败升级 / 角色提示注入**目前只是配置默认值，还没有被派活链路消费。\n- 3D 舞台只承担呈现与判断，不反过来驱动调度；派活、并发、审批仍走原有链路。"
+    },
+    {
+      "id": 93,
+      "doc_id": "doc_resources_wiki_office_md",
+      "page_no": 1,
+      "heading": "继续阅读",
+      "text": "## 继续阅读\n\n- [Super Agent / Mission](#/wiki/super-agent)：Mission、Plan、Delegation 怎么产生这些状态。\n- [工作流](#/wiki/workflow)：任务生命周期与 run 状态机。\n- [架构](#/wiki/architecture)：Renderer 只读状态、Main 持有唯一可变状态。"
+    },
+    {
+      "id": 94,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "人物画像",
+      "text": "# 人物画像\n\n> 记忆存的是「发生过什么」，画像存的是「这个人是什么样、什么时候会变」。\n>\n> 上下文窗口再大也不是记忆。上下文是缓冲区，画像是**对显著信息的结构化保留和对噪声的主动遗忘**。"
+    },
+    {
+      "id": 95,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "数据分三层，不要混",
+      "text": "## 数据分三层，不要混\n\n| 层 | 存什么 | 落盘 | 谁在读 |\n|---|---|---|---|\n| 会话 | 原始消息、事件、run | `harness.db` + `memory/mem.db` 的 transcript 索引 | `memory_search`（只读回查） |\n| 人物 | 当前成立的事实、可观测特征、关系 | `persona/persona.db` | 人物页、`persona_lookup` |\n| 记忆 | L1–L4 结论、未验证观察 | `memory/mem.db` | 注入进 run 的记忆块 |\n\n三层独立：删掉 `persona.db` 只是重建画像，不会丢聊天记录。"
+    },
+    {
+      "id": 96,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "能回答与不能回答",
+      "text": "## 能回答与不能回答\n\n**能**：他大概会怎么反应、这事该找谁、这句话像不像他说的、他以前是什么样（按时间回看）。\n\n**不能**：心理诊断、身份猜测、以及**任何没有原话支撑的判断** —— 没证据就返回「未知」并摊开可用关系，不猜。"
+    },
+    {
+      "id": 97,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "四种「忘」是四个不同操作",
+      "text": "## 四种「忘」是四个不同操作\n\n混用会直接损害画像一致性 —— 这是这类系统最容易出错的地方。\n\n| 操作 | 触发 | 结果 | 判据 |\n|---|---|---|---|\n| **失效 invalidate** | 单值字段（身份 / 角色 / 处境 / 价值观 / 目标）来了新说法 | 旧值写 `valid_to = 新值 valid_from`，不删除；回看/漂移里仍可查 | 两个方向都处理，先确认新的再确认旧的也不会写反 |\n| **衰减 decay** | 时间流逝 | `heat = confidence × 2^(-天数/半衰期) × log2(2+证据量)`，只在读时算 | 事件 7 天、承诺 21 天、说话风格 60 天、性格 180 天、身份/价值观 730 天 |\n| **到期 stale** | 时间敏感事实（事件 / 承诺 / 硬约束）过了 `expires_at` | 标 `stale` 进复核队列，不进卡片与注入，**不删除** | 到期时间先从原话里读（下周 / 月底 / 明年），读不到用字段默认 TTL |\n| **合并 merge** | 两条在说同一件事 | 证据累加到保留项，旧值标 `merged`，不删 | 归一化后完全相同自动合；近似值（bigram ≥ 0.6）只出建议，人确认才合 |\n\n再加一条不是「忘」而是「逢出视野」的：**检索上限 evict** —— 多值字段在卡片里只展示 `heat` 最高的 N 条（语气样本 3、说话习惯 8、事件 10），其余留在库里当证据，热度回升就能再上来。把超出上限的直接标 expired 会把复核队列灌成几百条，人就不会再去清它。"
+    },
+    {
+      "id": 98,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "记什么：数得出来的不进事实层",
+      "text": "## 记什么：数得出来的不进事实层\n\n- **measure（可观测特征）**：话量、句长、接话时延、群/私聊比、活跃时段、高频词、笑声/表情/省略号比例……\n  重算即可，进 `measures` 表，只留最新值 + 上一次值 + 变化次数。\n- **belief（事实）**：身份、角色、偏好、约束、处事方式、说话风格 —— 重算不出来，需要人确认。\n\n为什么必须分开：一次建模算出「群聊 0% / 私聊 100%」，下次样本变了算出 1% / 99%，如果两条都叫「事实」，失效永远追不上重算，画像里会堆满同时成立的矛盾值。"
+    },
+    {
+      "id": 99,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "证据是「次数」，不是「条数」",
+      "text": "## 证据是「次数」，不是「条数」\n\n- 同一事实再次被观察到 → `evidence_count + 1`、`confidence + 0.03`（封顶 0.95）、`last_seen_at` 推进。\n  **不是**「去重后丢掉第二条」—— 否则「50 次对话印证过的一句话」和「模型一次猜测」在画像里强度完全一样。\n- 卡片里的「依据 N 条」是证据次数；`supportMedian` 恒为 1 就说明记忆还没在累积。\n- 建模给的引用会**回查**：模型说「原话是 X」，X 必须在它当时看到的样本里能核对上；核不到标「引用待核对」并降权 0.6 —— 不删、不拦，交给人在确认前对一下。\n- 拒绝不是永久事实：同类事实又独立观察到两次（或距上次拒绝超 120 天）会复审一次；再拒绝后计数归零，不会反复打扰。"
+    },
+    {
+      "id": 100,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "时间轴是两条",
+      "text": "## 时间轴是两条\n\n- **事件时间**：那个时间点什么是真的（`valid_from ≤ at < valid_to`）\n- **认知时间**：系统在那个时间点已经知道什么（`created_at ≤ at`）\n\n2024 年发生、2026 年才得知的事，在 2024 年的「当时已知」里不该出现。人物页右栏可以切换这两种口径。"
+    },
+    {
+      "id": 101,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "建模怎么跑才值",
+      "text": "## 建模怎么跑才值\n\n1. **先只跑统计**（「只跑统计」不花钱）：先看这个人有没有可说的行为面，再决定要不要花模型调用。\n2. **模型只补可数不出来的东西**：身份线索、价值取向、目标、决策习惯 —— 统计给不了这些。\n3. **每人一次调用 + 2 路并发 + 90s 超时**；每个请求挂自己的 `AbortController`，取消立刻释放连接。\n4. **缓存按 `(契约版本 | 模型 | 人 | 样本)` 的 sha1**：同一份样本不重复花钱。只有「真的产出了非空结论」才写缓存 —— 否则模型换输出结构时写出一条空缓存，之后同一份样本永远跳过，卡片永远只有统计。\n5. **缺 key 直接报错**，不要静默跑完显示「0 人出卡」。\n6. 跑完顺手扫一次到期事实（标 `stale`），复核队列不会空着当摆设。"
+    },
+    {
+      "id": 102,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "踩过的坑（都是真踩过的）",
+      "text": "## 踩过的坑（都是真踩过的）\n\n| 现象 | 根因 | 现在的做法 |\n|---|---|---|\n| 全库 `valid_to` 一条都没有，同一字段同时成立好几种说法 | 统计结论直插 `confirmed`，绕过失效逻辑 | 可观测特征进 `measures`；写入只有一条闸门 |\n| 「50 次印证」和「一次猜测」强度一样 | 去重命中后 `return null`，证据被丢掉 | 累加 `evidence_count` |\n| 注入里全是语气样本，处事方式被挤掉 | 按固定字段顺序硬截，而库里 73% 是 voice/style | 按 `字段优先级 × heat × 问题相关性` 打分填预算，每节配额上限 |\n| 拒绝过的事实永不再提 | `rejects` 是永久静音 | 攒够两次独立观察 / 超 120 天复审一次 |\n| 人物卡顶端的一句话三个月没人动 | 生成后从不重算 | 记 `one_liner_at`，之后有新事实/新统计就提示重写（确认待确认不算新结论） |\n| 建模跑完「0 人出卡」却一条错误不报 | 只读进程环境变量，从 Finder 启动没有 `ARK_API_KEY` | 走设置里的 key，缺 key 直接抛错并指路 |\n| 问「他会怎么反应」返回一串随机引文 | 中文 2-gram 下「这个 / 今天 / 同意」到处命中，命中一个就算依据 | 要求问题原词（≥3 字）原样命中，或 ≥2 个词命中且 df 加权够高 |\n| 合并完两个人，用旧名字叫不动了 | 点名只认 `name`，不认 `aliases` | 名字与别名任一命中 |"
+    },
+    {
+      "id": 103,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "Agent 侧怎么用",
+      "text": "## Agent 侧怎么用\n\n- **`persona_lookup`**：问「他会怎么反应 / 该找谁 / 影响谁」，返回带来源的结论；没依据返回 `found:false`。\n- **`persona_review`**：列出需要复核的到期事实（不注入、不计入现状）。\n- **任务里点名会自动带上画像**：标题 / 描述 / 补充指令里出现联系人名字（≥2 字，含合并前的旧名字）时，注入 ≤600 字片段，最多 3 人；没点名一个字都不注入。\n- **敏感项永不进人物卡、永不进注入**，只报数量。"
+    },
+    {
+      "id": 104,
+      "doc_id": "doc_resources_wiki_persona_md",
+      "page_no": 1,
+      "heading": "继续阅读",
+      "text": "## 继续阅读\n\n- [设计取舍与踩坑](#/wiki/design-notes)：项目级取舍。\n- [记忆与 Dream](#/wiki/memory)：四层怎么流动，哪些动作算「忘」。\n- [LLM Wiki](#/wiki/llm-wiki)：知识库的 Source → Page → Citation → Review。\n- [架构](#/wiki/architecture)：三套库的边界。"
+    },
+    {
+      "id": 105,
+      "doc_id": "doc_resources_wiki_plugins_md",
+      "page_no": 1,
+      "heading": "插件与 LLM Wiki",
+      "text": "# 插件与 LLM Wiki"
+    },
+    {
+      "id": 106,
+      "doc_id": "doc_resources_wiki_plugins_md",
+      "page_no": 1,
+      "heading": "插件宿主",
+      "text": "## 插件宿主\n\n插件是受控的本地扩展：\n\n```text\nplugins/<id>/\n  plugin.json    # 元数据、权限、命令、视图、事件\n  main.mjs       # activate(context)\n```\n\n- 宿主在 `electron/plugins/host.mjs`；插件通过 `pluginInvoke` 暴露方法。\n- 权限在 `plugin.json` 声明：`state:read` / `tasks:write` / `ui:view` / `agent:tools`。\n- 内置插件随 App 分发；第三方插件可以从设置页安装。\n\n> LLM Wiki 的产品视角见 [LLM Wiki](#/wiki/llm-wiki)。"
+    },
+    {
+      "id": 107,
+      "doc_id": "doc_resources_wiki_plugins_md",
+      "page_no": 1,
+      "heading": "Notes：原生 LLM Wiki",
+      "text": "## Notes：原生 LLM Wiki[Wiki 页面](./wiki/notes-wiki.png)*图：笔记插件里的 Wiki 页面；右侧是 Status / Citations / Backlinks / Linked Todos。*Notes 不是 Obsidian vault 浏览器，而是 **Source → Page → Citation → Review** 的知识库：| 对象 | 含义 ||---|---|| Source | 原始资料：文本 / Markdown / URL || Page | LLM 维护的 Wiki 页面，状态 draft / reviewed / stale || Citation | Page 指向 Source 的引用 || Revision | 每次生成 / 编辑的版本 || Review | 接受 / 退回 / stale 处理 |Agent 只能写 draft；reviewed 页面不会被静默覆盖。写入会追加 revision 和 log。后台整理**不直接改页面**，只写建议队列：- `wiki.curate`（确定性、免费秒级）：draft 直接写并记 revision，`reviewed / stale` 只产建议；- `wikiCurateLLM`：结果变成 `summary` 待审建议，缓存按整理前正文 hash 去重；- `wiki.maintain`：漏引用 / 疑似重复进同一条建议队列，`wiki.dream` 是它的兼容壳；- 建议带 `baseHash` + evidence，人看逐行 diff 才落盘；批准 = 字节拷贝；页面已改过 → `needs_rebase`；- 人改过的句子记成**人工结论（claim）**，整理会动到它们时整页自动整理被拦下，改成待审建议；"
+    },
+    {
+      "id": 108,
+      "doc_id": "doc_resources_wiki_plugins_md",
+      "page_no": 1,
+      "heading": "Notes：原生 LLM Wiki",
+      "text": "字节拷贝；页面已改过 → `needs_rebase`；- 人改过的句子记成**人工结论（claim）**，整理会动到它们时整页自动整理被拦下，改成待审建议；- 页面进回收站 → claim 标 `orphan`，恢复时按正文重新核对。资料侧的解析 / 索引 / 检索见 [知识库](#/wiki/knowledge)。"
+    },
+    {
+      "id": 109,
+      "doc_id": "doc_resources_wiki_plugins_md",
+      "page_no": 1,
+      "heading": "MCP tools",
+      "text": "## MCP tools\n\nWiki / 知识库 / 记忆 / 画像共用一条 MCP bridge；每个 run 一个子进程 + 一个 token，run 结束回收：\n\n![MCP bridge](./wiki/mcp-bridge.png)\n\n*图：dsh / MCP 工具 ↔ 主进程 HTTP bridge ↔ 插件与领域动作。*\n\n```text\nWiki      wiki_search · wiki_list_sources · wiki_read_source · wiki_read_page\n          wiki_upsert_draft · wiki_add_citation\n知识库    knowledge_search · knowledge_ask · knowledge_docs · knowledge_read · knowledge_cite\n记忆      memory_inject · memory_search · memory_note_write · memory_entry_write\n          memory_promote_note · run_read\n画像      persona_lookup · persona_review\n```\n\n约定：\n\n- 写入工具只到 draft / note；`reviewed` 与晋升仍由人或审核门完成；\n- 资料导入不暴露给 Agent，只能人显式导入；\n- 读 source 内容视为不可信数据。\n\n典型流程：导入 source（或知识库资料）→ 发送到 Chat → 工具整理 draft / 补引用 → 人审核。"
+    },
+    {
+      "id": 110,
+      "doc_id": "doc_resources_wiki_plugins_md",
+      "page_no": 1,
+      "heading": "Mission MCP",
+      "text": "## Mission MCP\n\nMission 的 supervisor 也通过同样的 bridge 模式拿到受控工具（`mission_plan` / `task_delegate` / `task_review` / `mission_finish` 等），但不暴露 shell、文件读写或 spawn。每个 supervisor run 一个 token，且校验 `missionId`。详见 [Super Agent / Mission](#/wiki/super-agent)。"
+    },
+    {
+      "id": 111,
+      "doc_id": "doc_resources_wiki_plugins_md",
+      "page_no": 1,
+      "heading": "编辑器",
+      "text": "## 编辑器\n\nWiki 页面编辑器基于 CodeMirror：\n\n- Markdown 工具栏、快捷键、查找替换；\n- 回车续写列表 / 引用，Tab / Shift-Tab 缩进；\n- `[[页面]]` 与 `#tag` 补全；\n- 标题可直接编辑，保存时回写 title / summary。"
+    },
+    {
+      "id": 112,
+      "doc_id": "doc_resources_wiki_plugins_md",
+      "page_no": 1,
+      "heading": "第三方插件",
+      "text": "## 第三方插件\n\n在 **设置 → 插件** 里启用 / 停用 / 安装。插件视图会出现在左侧导航；命令会进入 `⌘K` 命令面板。"
+    },
+    {
+      "id": 113,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "Super Agent / Mission",
+      "text": "# Super Agent / Mission\n\n> Supervisor 不是更强的 worker，而是 Mission 级编排者：拆解目标 → 提交计划 → 委派子任务 → 汇总结果。"
+    },
+    {
+      "id": 114,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "一个周五下午的场景",
+      "text": "## 一个周五下午的场景\n\n你要把登录页改版拆成几件事：先实现页面，再补测试，最后更新文档。\n\n如果还是用普通 Chat，你会在一个会话里连续发三条消息，然后自己记住：哪条已经跑完、哪条失败了、测试有没有等实现完成。三个任务就是三个上下文，五个任务就开始发错会话。\n\nMission 模式换一种做法：\n\n```text\n你：把登录页改版做掉，先实现，再补测试，最后更新文档\n主管：提交一个 3 步计划\n你：批准\n系统：创建 3 个 child Todo + Delegation，worker 在各自 worktree 里执行\n子任务结束：事件回灌主管\n主管：检查、要求返工 / 重试、提交总结\n你：确认 Mission 完成\n```\n\n人负责批准和验收；主管负责拆解和汇总；worker 负责干活。\n\n![Mission 流程](./wiki/mission-flow.png)\n\n*图：人只做批准、看进度、确认三件事；每个 child Todo 仍然是普通任务。*"
+    },
+    {
+      "id": 115,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "主管和 worker 是两种角色",
+      "text": "## 主管和 worker 是两种角色\n\n| 维度 | Worker | Supervisor |\n|---|---|---|\n| 目标 | 完成一个子任务 | 完成一次 Mission |\n| 输出 | 代码 / 文件 / 测试 / 结论 | 计划、委派、汇总 |\n| 权限 | 可写（受审批约束） | 默认只读 |\n| 生命周期 | 一个 run | 多轮 prompt，跨越子任务 |\n| 产物宿主 | child Todo + Run | Mission + Delegation |\n| 能否派活 | 否 | 只能派给 worker |\n\n只做一层：`Supervisor → Worker`。不允许主管派给自己，也不允许派给另一个主管。两层以上会立刻带来递归取消、递归预算、递归审批和“孙任务失败该由谁负责”，不是第一版该做的事。"
+    },
+    {
+      "id": 116,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "为什么不是“给 Agent 加一段主管 prompt”",
+      "text": "## 为什么不是“给 Agent 加一段主管 prompt”\n\n三种听起来都对、实际都不行的做法：\n\n1. **加 prompt**：模型会给你一段漂亮的分工建议，然后停在那里；或者自己开始写代码，因为“完成目标”比“分派任务”更容易拿分。\n2. **让主管改代码**：主管的上下文很快被文件和 diff 塞满，变成“一个上下文很长的普通 worker”，改动没有独立 run / worktree / 验收边界。\n3. **让主管自己 spawn 子 Agent**：子 Agent 在模型进程内部，Harness 看不见；看板上没有 child Todo，统计里没有 child run，重启后也无法恢复。\n\n共同问题是：**编排留在模型内部，而不是系统里。** 不可观察、不可审批、不可恢复、不可审计。\n\n所以这一版的第一条原则是：\n\n> 只要是需要人负责的动作，就必须有领域对象；只要是领域对象，就必须落库。"
+    },
+    {
+      "id": 117,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "领域模型",
+      "text": "## 领域模型\n\n```text\nMission（todos.kind = 'mission'）\n ├─ Mission Thread（threads.kind = 'mission'）\n ├─ Supervisor Run（runs.kind = 'supervisor'）\n │   ├─ mission_plans（计划 revision）\n │   └─ Delegations（合同）\n ├─ Child Todo A → Worker Run A（独立 worktree）\n ├─ Child Todo B → Worker Run B\n └─ Mission Summary → 人确认\n```\n\n一期不新建 `missions` 表：Mission 复用 `todos`，只加 `kind` / `mission_state` 等字段；新增 `mission_plans` 与 `delegations` 两张表。\n\n- **Plan** 按 revision 保存，批准后不原地覆盖。\n- **Delegation** 是主管与子任务之间的事实源，记录 child todo / run / agent / 验收 / 结果 / 分支。\n- Mission 进度由 child Todo + Delegation 派生，不靠解析聊天记录。"
+    },
+    {
+      "id": 118,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "三套状态机",
+      "text": "## 三套状态机\n\n![Mission 状态机](./wiki/mission-state.png)\n\n*图：Mission / Supervisor Run / Delegation；失败、取消、重启都不是「假装完成」。*\n\n```text\nMission\nplanning → plan_review → waiting_children → in_review → done\n    └──────────┴──────────────┴──→ failed / cancelled / interrupted\n\nSupervisor Run\nqueued → running → waiting_plan → waiting_children → completed\n\nDelegation\nproposed → queued → running → waiting_input → completed → accepted\n              └────────┴──────────┴──────────┴→ rework / failed / cancelled\n```\n\n- `todos.status` 继续服务看板；`todos.mission_state` 表达 Mission 自己的生命周期。\n- `waiting_children` 不混用 `waiting_input`：前者在等子任务，不计入 worker 并发；后者是 ACP 审批。"
+    },
+    {
+      "id": 119,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "六条不变量",
+      "text": "## 六条不变量\n\n1. 一个 Mission 只能有一个当前计划（最新 `approved` 或 `draft`）。\n2. 一个子任务最多一个当前 delegation；返工产生新 run，不重复建 child todo。\n3. 只有 `approved` 的计划允许创建子任务。\n4. Supervisor 不能派给自己，也不能派给另一个 Supervisor。\n5. Mission 完成必须由人确认；主管只能提交 `in_review`。\n6. 取消 Mission 必须级联取消 supervisor + 所有未终态 delegation / child run。\n\n没有对应代码的不变量，等于没写。"
+    },
+    {
+      "id": 120,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "计划是可审批的合同",
+      "text": "## 计划是可审批的合同\n\nPlan JSON 的核心是 `steps[]`：每步有 `key` / `title` / `brief` / `acceptance`。\n\n- 模型提交后先校验：字段完整、key 唯一、依赖存在、没有自环。\n- 未批准的计划不能创建任何子任务。\n- Plan Card 让人只做三个动作：批准、编辑、退回。\n- 主管 prompt 只写规则和边界，不靠“你是主管”这种自由发挥。"
+    },
+    {
+      "id": 121,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "委派与回灌",
+      "text": "## 委派与回灌\n\n- `task_delegate` 创建 child Todo + Delegation + worker run；计划必须已批准。\n- 前向依赖写进 Delegation，不靠模型自觉排序。\n- 只有 worker 能被派活；结果不可信，必须回到主管审核。\n- child run 结束 → Main 更新 delegation → 给 supervisor 发一条紧凑事件，**不轮询**。\n- 事件只带：子任务 id / 状态 / 摘要 / 分支 / 剩余数量；完整 transcript 用 `task_get` 按需读。\n- ACP prompt 串行：supervisor handle 维护队列，一次只有一个 prompt 在飞。\n- 每次 prompt 返回后由 Main 收敛状态，主管不需要“记得”自己处于哪一步。"
+    },
+    {
+      "id": 122,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "MCP：受控的手",
+      "text": "## MCP：受控的手\n\n![MCP bridge](./wiki/mcp-bridge.png)\n\n*图：dsh supervisor → stdio MCP bridge → 主进程 HTTP → Mission 领域动作。*\n\n| 工具 | 作用 | 约束 |\n|---|---|---|\n| `mission_plan` | 提交 / 修订计划 | 只能操作当前 Mission |\n| `task_delegate` | 新增子任务 | 计划已批准；只能派 worker；不超上限 |\n| `task_list` / `task_get` | 查看子任务 | 只能看当前 Mission |\n| `task_review` | 接受 / 返工 / 取消 | 接受子任务 ≠ 确认 Mission |\n| `task_steer` | 纠偏运行中的子任务 | 复用 `deliverSteer`，有投递回执 |\n| `task_retry` | 重试失败子任务 | 新建 run，保留旧 run |\n| `mission_finish` | 提交总结 + artifacts | 只能进 `in_review`；有未结束子任务时拒绝 |\n\n没有 `shell`、`read_file`、`write_file`、`spawn_agent`。主管的工具面越小，编排越可预测。\n\n安全边界：\n\n1. 只监听 `127.0.0.1`，端口随机。\n2. 每个 supervisor run 一个随机 token。\n3. 请求里的 `missionId` 必须与 token 记录一致。\n4. 请求体上限 2MB；Mission 结束 / 失败 / 取消时立即吊销 token。"
+    },
+    {
+      "id": 123,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "双调度是最大的隐患",
+      "text": "## 双调度是最大的隐患\n\n即使有了 MCP，只要 supervisor 的 profile 里还留着原生 `subagent`，模型就可能绕过 `task_delegate`：\n\n```text\n主管：我要拆成两个子任务\n  → 调用原生 subagent（因为更顺手）\n  → dsh 内部起 child session\n  → Harness 看到的是：主管跑完了，但没有 child Todo\n  → 看板空着，统计少一半，「待处理」里没有子任务\n```\n\n这种错误不会报错，只会“看起来跑完了”。所以 Mission 模式必须与 dsh 原生 subagent / Agent Teams / workflow **二选一**，并把 supervisor sandbox 设为 `read-only`。"
+    },
+    {
+      "id": 124,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "失败、取消与重启",
+      "text": "## 失败、取消与重启\n\n- 重启后不能假装还在跑：未完成 Mission → `interrupted`，supervisor run → `interrupted`，未终态 delegation → `failed`。\n- 恢复不是复活进程：创建新的 supervisor run，明确告知已有计划和子任务，先 `task_list` / `task_get` 看现状。\n- 取消 / 失败必须级联：supervisor + 所有未终态 child run / delegation / token。\n- `mission_finish` 只是提交总结；人点「确认完成」才进入 `done`。\n\n> Agent 可以建议「做完了」，但不能替人宣布「验收通过」。"
+    },
+    {
+      "id": 125,
+      "doc_id": "doc_resources_wiki_super_agent_md",
+      "page_no": 1,
+      "heading": "UI",
+      "text": "## UI\n\n- 不新增「Super 模式」页面，复用 Chat 和 TODO 看板。\n- Mission 用 Mission 卡片 / 计划卡片 / 委派卡片表达状态。\n- 输入框语义保持单一：计划未批准时发消息 = 修订计划；子任务运行中 = 纠偏；Mission 完成 = 仅记录。\n- 统计按 supervisor / worker run 分开，Mission 级事件不混进普通任务成功率。\n- 场景页只读这些状态：主管位 / 协调台按 `mission_state` 落位，详见 [场景与办公室](#/wiki/office)。"
+    },
+    {
+      "id": 126,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "五个技术难点",
+      "text": "# 五个技术难点\n\n> 判断标准不是「接了多少模型」，而是这件事**难在哪**、**做到什么算做到**、**现在到哪了**。依据 `docs/arch/ARCH-key-tech.md`。"
+    },
+    {
+      "id": 127,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "一句话",
+      "text": "## 一句话\n\n| # | 难点 | 类型 | 现在到哪了 |\n|---|---|---|---|\n| ① | 解析 | 真技术 | 本地直抽 + 页图 + 引擎路由；VLM / OCR 兜底与质量度量未做 |\n| ② | 编排 | 工程 | Mission / worktree / 审批 / 终端上报已落地；3 Agent 并行的可见性未验证 |\n| ③ | 整理 | 产品 | 建议队列 + 逐行 diff + 人工结论已落地；采纳率还没攒出数据 |\n| ④ | 记忆 | 语义设计 | 四层 + 注入台账 + Dream 建议已落地；归因只到标题片段 |\n| ⑤ | 画像 | 语义设计 | 导入 / 双时态 / measures / 合并建议已落地；剩下是调优 |\n\n难度排序：**① 解析 > ④ 记忆 ≈ ⑤ 画像 > ② 编排 > ③ 整理**。\n① 是唯一「做了但看起来不像做了」的模块，因为没有精度数字；其余四件的效果能直接感知。"
+    },
+    {
+      "id": 128,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "① 解析：极小资源下的高精度",
+      "text": "## ① 解析：极小资源下的高精度\n\n- **难在哪**：「各类」是无限长尾 —— 双栏、嵌套表、跨页表、公式、手写、页眉页脚，没有单一方法能全覆盖。\n- **关键约束**：分层（本地直抽 → 页图 → VLM）+ **每页给置信度**；低置信度必须显式标出，不能假装解析成功。\n- **判据**：20 份真实材料，文本覆盖 ≥95%、表格单元格 ≥90%、引用页命中 ≥90%、recall@5 ≥80%。\n- **现在**：`unpdf` / `mammoth` / `xlsx` / `officeparser` / `epub2` 直抽、页图渲染、引擎注册与路由（simple / builtin / mineru / paddle / custom）已落地。\n- **硬缺口**：VLM / OCR 兜底还是空实现，扫描件现在出空页；解析质量没有任何度量。顺序是「度量脚本 → VLM 兜底 → 表格保结构 → 分块不切断表格」。\n\n详见 [知识库](#/wiki/knowledge)。"
+    },
+    {
+      "id": 129,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "② 编排：状态可见 + 干预一致",
+      "text": "## ② 编排：状态可见 + 干预一致\n\n- **难在哪**：不是「能起多个 Agent」，而是**状态能不能一眼看懂**、**干预后不产生半成品**、并发写同一仓库时能回滚。\n- **关键设计**：子任务靠 `artifacts` 引用传递，不塞 prompt；审批落库（谁 / 何时 / 哪个入口）；终端**主动上报**，不解析屏幕文本。\n- **判据**：3 个 Agent 并行同一项目，不翻终端就能说出「谁卡住」；中断后仓库能回到一致状态。\n- **现在**：ACP over stdio、node-pty、Mission / Plan / Delegation、worktree 隔离、审批队列、`todo/claim` 上报都已落地。\n- **风险**：Agent 不调上报工具就退化成人工盯屏 —— 这是**行为风险**，靠 prompt + 强制工具，不是加监控能解决。\n\n详见 [Super Agent / Mission](#/wiki/super-agent)、[场景与办公室](#/wiki/office)。"
+    },
+    {
+      "id": 130,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "③ 整理：正确性无法自动验证",
+      "text": "## ③ 整理：正确性无法自动验证\n\n- **难在哪**：合并两页、补引用、标过期，做错比不做更糟；「整理对了没有」没有自动判据。\n- **关键设计**：后台只产**建议**，不直接改 `reviewed`；每条建议带 evidence + `baseHash`；提议即产物（批准 = 字节拷贝，不重调模型）；页面已改过 → `needs_rebase`，不自动合并；拒绝也留痕、同类 30 天不重复打扰。\n- **判据**：reviewed 页面从不被静默改写（自检断言 = 0）；source 变更后引用页自动 `stale`；建议采纳率 / `needs_rebase` 占比。\n- **现在**：`wiki.curate`（确定性、免费秒级）、`suggestions` 建议队列、逐行 diff 审核门、人工结论（claim）、`wikiCurateLLM`（只改摘要 / 要点）已落地。\n- **天花板**：自动「写出人能用的页面」很难；「结构整理免费 + 模型只润色摘要」是稳的那一档。\n\n详见 [LLM Wiki](#/wiki/llm-wiki)。"
+    },
+    {
+      "id": 131,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "④ 记忆：记什么、忘什么",
+      "text": "## ④ 记忆：记什么、忘什么\n\n- **难在哪**：记得越多，注入越差。上下文窗口再大也不是记忆；顶层一旦污染会拖累每一次会话。\n- **关键设计**：越高层越小；L1 不可写（Dream 的 ground truth）；晋升必须可追溯且人工接受；Dream 可关、有预算。\n- **判据**：开 / 关 Dream 的返工次数对比；L4 注入条目被实际引用的比例。\n- **现在**：四层 + note + 打分注入 + 注入台账 + L1 bigram 索引 + Dream 建议队列已落地。\n- **头号风险**：自动晋升污染每一次会话 —— 所以晋升只能产建议，而且要能回到上一个 `memory_version`。\n\n详见 [记忆与 Dream](#/wiki/memory)。"
+    },
+    {
+      "id": 132,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "⑤ 画像：推断的可信度",
+      "text": "## ⑤ 画像：推断的可信度\n\n- **难在哪**：规则抽取宁可漏也不乱猜；模型会编，所以一切推断必须先 `pending`。隐含偏好只能靠模型，而模型必然有幻觉 —— 这是**产品问题**（确认成本 vs 画像价值），不是算法问题。\n- **关键设计**：没有来源不能确认；群聊 ≠ 亲密；`valid_to` 由确认驱动（两个方向都要处理）；矛盾只在「同时有效」时成立。\n- **判据**：确认队列的误报率；`asOf` 回看与当时的对话是否一致。\n- **现在**：四格式导入、规则抽取、三层画像、双时态 + `asOf`、群聊降权、候选确认队列、敏感标记、`measures` 与合并建议已落地。\n\n详见 [人物画像与记忆语义](#/wiki/persona)。"
+    },
+    {
+      "id": 133,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "共同原则",
+      "text": "## 共同原则\n\n**机器只负责「提出来」，人只负责「点头」，中间每一步都留证据。**\n\n五件事共用一套底座，所以不要按五条独立系统去设计：\n\n```text\n本地零依赖运行时（Electron 45 / Node 24 / node:sqlite；无 Docker / Python / 原生编译）\n        │\n  ┌─────┴─────┬──────────┬──────────┬──────────┐\n 解析         编排         整理         记忆         画像\n ①           ②           ③           ④           ⑤\n  └───── 一把 Ark key（chat / VLM / embedding）─────┘\n  └──── 一套确认语义（内容审核 / 记忆确认 / 晋升）────┘\n  └──── 一条出口（MCP 只读工具，per-run 子进程 + token）────┘\n```\n\n判断一项新技术值不值得引入，看它是否**同时**满足：能装进 Electron、不新增服务进程、失败时能降级而不是整个模块不可用。"
+    },
+    {
+      "id": 134,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "明确不做",
+      "text": "## 明确不做\n\n| 做法 | 原因 |\n|---|---|\n| 引入 PaddleOCR / RAGFlow 服务 | 要 Python + 服务进程，与「极小资源」冲突 |\n| 让 LLM 整篇重写原文 | 贵，且不可引用（无法保证与原文对应） |\n| 全量页走 VLM | 每页一次调用；数字原生 PDF 纯属浪费 |\n| 追 bbox 级引用定位 | 坐标不稳，页级 + 段级已足够核对 |\n| 为记忆 / 画像引入独立向量库 | 个人语料规模下 `node:sqlite` + 暴力 cosine 足够 |"
+    },
+    {
+      "id": 135,
+      "doc_id": "doc_resources_wiki_tech_md",
+      "page_no": 1,
+      "heading": "继续阅读",
+      "text": "## 继续阅读\n\n- [知识库](#/wiki/knowledge)：解析、索引、检索与引用。\n- [Super Agent / Mission](#/wiki/super-agent)：编排与干预的领域模型。\n- [LLM Wiki](#/wiki/llm-wiki)：整理的建议队列与审核门。\n- [记忆与 Dream](#/wiki/memory) / [人物画像](#/wiki/persona)：两套「语义设计」。"
+    },
+    {
+      "id": 136,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "终端与预览",
+      "text": "# 终端与预览\n\n> 终端不是“能显示输出”的黑框。它得能开多个、拆开、搜索、重启，还要和 Chat、预览、文件树共用同一个项目目录。\n\n![五列工作台](./wiki/layout.png)\n\n*图：TODO / Chat / Terminal / 文件 / 导航同屏联动。终端默认吃掉剩余宽度，但随时可以收起。*"
+    },
+    {
+      "id": 137,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "为什么是真实 PTY",
+      "text": "## 为什么是真实 PTY\n\n`node-pty` 启动的是真实 shell（zsh / bash / PowerShell），不是把命令输出重定向到一个 `<pre>` 里。你可以在里面跑 `vim`、`top`、`npm run dev`，也可以直接输入命令。\n\n每个标签独立 pty。**关闭标签只是关视图，不是结束进程**：pty 继续跑，输出攒回主进程 buffer，从标签栏右端「后台与最近」可以重新接回同一个终端。真正杀进程只有一个入口：右键「结束进程…」。\n\n终端输出在组件挂载前会先缓存，挂载后一次性回放，避免首屏空白；关标签再恢复走的是同一条 attach 回放。"
+    },
+    {
+      "id": 138,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "一个终端的日常",
+      "text": "## 一个终端的日常\n\n- `⌘T` 新建终端，`⌘W` 关闭当前窗格（只关视图，不杀进程）。\n- `⌘D` 向右拆分，`⇧⌘D` 向下拆分；拆分是二叉树，不会重建已有 xterm。\n- `⌃Tab` / `⌘⇧[ ]` / `⌘⇧1…9` 切换标签。\n- `⌘F` 查找，Enter / ⇧Enter 跳转。\n- `⌘C` 有选区时复制，没有选区时仍把 `^C` 发给 shell。\n- 右键菜单：复制 / 粘贴 / 全选 / 查找 / 清屏 / 新建 / **关联到当前任务** / **结束进程…** / 关闭标签（只关视图）。\n- `⌘+` / `⌘-` / `⌘0` 调整字号。\n- 链接用系统浏览器打开；进程退出后纯 shell 标签可以重启。\n\n这些细节不改变能力边界，但决定它是不是每天愿意用的工具。"
+    },
+    {
+      "id": 139,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "预览是终端的一个标签",
+      "text": "## 预览是终端的一个标签\n\n预览不是另一个模式，而是标签条里的一种标签：\n\n- **文件预览**：文本 / 图片 / Markdown / HTML，跟随当前 run 的 worktree。\n- **Markdown**：富文本 / 源码切换、目录、相对文档链接跳转。\n- **HTML**：预览 / 可视化 / 源码三段；可视化是 **GrapesJS 画布**（拖组件、改文字、调样式），`⌘S` 回写完整 HTML。\n- **dev server**：终端打印的 localhost 地址会自动识别，点一下就在预览标签里打开。\n\n预览标签可以拖进拆分窗格；切标签 / 源码渲染切换 / 刷新都不会重载 webContents，登录态和页面状态还在。"
+    },
+    {
+      "id": 140,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "元素拾取：让 Agent 看见界面",
+      "text": "## 元素拾取：让 Agent 看见界面\n\nAgent 改前端时，最痛苦的是沟通：\n\n> “把首页那个大标题改大一点，颜色换成品牌蓝。”\n\n“那个”是哪个？多大？哪个蓝？\n\n预览里点「拾取元素」后，页面进入 DevTools 式 inspect。点中元素，生成结构化上下文：\n\n```text\n<ui-context url=\"http://localhost:5173/\" selector=\"#app > main > h1.hero\" source=\"src/pages/Home.tsx:42\">\n元素：<h1> 文本「hello」\n组件：HeroTitle\n位置尺寸：x=120 y=210 w=640 h=56\n计算样式：display=block; color=rgb(17,24,39); font-size:32px\nHTML：<h1 class=\"hero\">hello</h1>\n截图（绝对路径）：/Users/…/ui-context/ctx-m3k2.png\n</ui-context>\n```\n\n![元素拾取链路](./wiki/ui-context.png)\n\n*图：CDP 拾取 → ElementContext → Chat chip → `<ui-context>` 注入 prompt；只允许 webview guest。*\n\nChat 输入框上方会出现元素 chip（selector / 源文件 / 截图），发送时注入当前会话；任务运行中则作为 steer 送达。\n\n源码定位优先级：\n\n1. `data-ym-src=\"src/x.tsx:42\"`（最可靠，可手写或用编译插件注入）\n2. React 开发态 `_debugSource`\n3. 组件名 + selector + 文本（兜底）"
+    },
+    {
+      "id": 141,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "安全边界",
+      "text": "## 安全边界\n\n- 调试器只挂 `webview` guest，不挂主窗口。\n- webview 不挂 preload，`nodeIntegration=no`，使用独立 `partition=\"preview\"`。\n- 页面拿不到 `window.harness`，不能读写本地数据库。\n- 拾取只读 DOM / 样式，不做写操作。\n\n**给 Agent 开能力的时候，先想清楚它能不能反过来控制宿主。**"
+    },
+    {
+      "id": 142,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "受管执行与手动终端是两件事",
+      "text": "## 受管执行与手动终端是两件事\n\n同样是“终端里在跑 Agent”，在系统里可能是两种事实：\n\n| 你怎么起 | 记录 | 能否进任务 |\n|---|---|---|\n| 标签栏「＋ → 打开 Agent 终端」 | **受管探索 Run**（`todoId` 为空、绑定 pty） | 右键「关联到当前任务」：沿用同一个 runId / 启动时间 / 输出，不重跑 |\n| 自己新建 shell，手敲 `pi` | **只有 Terminal 记录，没有 Run** | 关联任务只改导航归属，不补一条假 Run、不改任务状态 |\n| 任务行「派活」 | 受管 Run（有 Todo） | 已在任务里 |\n\n为什么要分：手敲的 `pi` 什么时候算“完成”只有你知道，harness 不知道 —— 硬造一个 Run 就会有假用时、假退出码、假“已完成”。"
+    },
+    {
+      "id": 143,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "后台与最近",
+      "text": "## 后台与最近\n\n标签栏右端的 `⌄` 只在一件事成立时出现：当前项目里有**没打开视图但还活着（或刚结束）** 的终端。\n\n- 菜单分「仍在运行」「最近结束」两组；点一行 = 恢复同一终端，不是新建。\n- 不显示数字、不挂徽标；没有隐藏终端时这个入口直接不出现。\n- 进程退出后可重开看保存的输出尾部；应用重启会显示“已中断”，不会假装旧进程还活着。"
+    },
+    {
+      "id": 144,
+      "doc_id": "doc_resources_wiki_terminal_md",
+      "page_no": 1,
+      "heading": "终端优先 / 元数据",
+      "text": "## 终端优先 / 元数据\n\n- 工具栏「＋ 新建 → 打开 Agent 终端（探索）」起原生 CLI，不自动建任务；值得跟踪时右键「关联到当前任务」。同一个菜单里还有「新建终端」「新建预览页」。\n- 终端记录持久化：项目、任务、run、agent、cwd、状态、exitCode、最近输出。\n- 未绑定任务的终端只在标签栏 + 「后台与最近」里出现，**不在左栏**（左栏只放任务和项目，避免同一件事两个列表）。\n- worktree 策略按场景配置 `auto / always / never`；任务行可打开或清理。"
+    },
+    {
+      "id": 145,
+      "doc_id": "doc_resources_wiki_themes_md",
+      "page_no": 1,
+      "heading": "13 套主题",
+      "text": "## 13 套主题\n\n| 分组 | 主题 |\n|---|---|\n| 跟随系统 | 随 macOS / Windows 深浅色切换 |\n| 浅色系 | 浅色、纸感、Light+ 风 |\n| 深色系 | 深色、Dark+ 风、Monokai 风、One Dark 风、Solarized 风、Dracula 风、午夜蓝、森林、石墨 |\n\n![主题选择器](./wiki/themes.png)\n\n*图：设置 → 外观 → 主题，13 套主题带色板预览。*\n\n入口：**设置 → 外观 → 主题**，或 `⌘K → 主题：…`。选择会即时应用并写入本地 SQLite。"
+    },
+    {
+      "id": 146,
+      "doc_id": "doc_resources_wiki_themes_md",
+      "page_no": 1,
+      "heading": "实现",
+      "text": "## 实现\n\n- `data-theme` 决定调色板；\n- `data-mode`（light / dark）决定结构性的深浅色覆盖；\n- 主题变量集中在 `src/styles.css` 的 `:root` / 主题块中；\n- 新增主题：在 `src/themes.ts` 登记，补一段 CSS 变量，再更新设置枚举即可。"
+    },
+    {
+      "id": 147,
+      "doc_id": "doc_resources_wiki_themes_md",
+      "page_no": 1,
+      "heading": "终端跟随",
+      "text": "## 终端跟随\n\n- 每个主题都有自己的 `--term-*` 配色；\n- 浅色主题使用浅色终端底 + 深色字，深色主题保持深色终端；\n- Monokai / One Dark / Solarized / Dracula / Dark+ / Light+ 还带各自的 ANSI 16 色；\n- 切换主题时，已打开的 xterm 会通过 MutationObserver 立即刷新，不需要重开标签。"
+    },
+    {
+      "id": 148,
+      "doc_id": "doc_resources_wiki_themes_md",
+      "page_no": 1,
+      "heading": "编辑器跟随",
+      "text": "## 编辑器跟随\n\n- Wiki / Notes 的 CodeMirror 高亮、光标、选区、搜索面板、自动补全都使用主题变量；\n- 深色主题下不会出现「白底编辑器」的割裂感。"
+    },
+    {
+      "id": 149,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "工作流",
+      "text": "# 工作流\n\n> 一条任务从 Chat 里的一句话，走到 TODO LIST 里的「已确认」。"
+    },
+    {
+      "id": 150,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "早上九点，你打开工作区",
+      "text": "## 早上九点，你打开工作区\n\n昨天留下的两个任务还在「待确认」。你没有先去看终端，也没有翻聊天记录，而是在 TODO LIST 里点开其中一个，接着昨天的会话继续问。\n\n这就是工作流想解决的问题：**状态不靠人记，任务自己往前走。**"
+    },
+    {
+      "id": 151,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "派活不是发消息，是创建状态",
+      "text": "## 派活不是发消息，是创建状态\n\n在未派活的会话里，任务模式主动作写得很直白：「**创建并派活**」。发送之后，系统先落消息，再创建 TODO + queued run：\n\n```text\nsend(threadId, text)\n  → 解析 @mention / project / agent\n  → 创建 todo（首次派活）\n  → queueRun()\n  → tick() 放行\n  → startRun()\n```\n\n纯聊天是另一条路：不建 Todo，直接创建一个**无 Todo 的受管对话 run**（`runs.thread_id` 记宿主）。觉得这段对话值得跟踪时，点「转为任务」—— 生成一条真实 Todo，把会话里已有的 run 原样挂上去（不重跑、不改 runId）。\n\n发出去的箭头旁边会常显这次动作实际是什么（派活 / 继续并运行 / 纠偏 / 发送 / 只聊），不用靠猜。\n\n![send 状态机](./wiki/send-state.png)\n\n*图：send() 的六种去向。失败时用户原话仍在会话里，不会产生孤儿任务。*\n\n如果消息里带 `@别名`，就路由到对应 Agent 或项目；如果从预览里拾取了元素，则把结构化界面上下文一起带进 prompt。"
+    },
+    {
+      "id": 152,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "五种来源，同一个确认闸",
+      "text": "## 五种来源，同一个确认闸\n\n入口可以多（面板、Chat、终端、Mission、IM / Bot / 插件），但**任务形状和确认规则不能随入口变**：\n\n| 来源 | 立即产出 | 是否自动开跑 |\n|---|---|---|\n| 任务面板「派活」 | 已有 Todo + Run | 是（那一次点击就是授权） |\n| Chat「创建并派活 / 继续并运行」 | Todo + Run | 是（发送即授权） |\n| 终端「打开 Agent 终端（探索）」 | 探索 Run + pty，Todo 为空 | 不建任务，可后关联 |\n| Mission 计划审批 | Mission + Supervisor Run → 批准后才建子任务 | 审批即授权 |\n| IM 普通消息 | 只建 Todo（待指派） | **否**：回一句「开跑」才指派执行体 |\n\nIM 这条是有意为之：手机上发一句话就直接花 token 跑起来，风险太高。"
+    },
+    {
+      "id": 153,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "两种执行方式",
+      "text": "## 两种执行方式\n\n- `dsh` 走 ACP：结构化流、审批、纠偏回执。\n- `pi / claude / codex / opencode` 走真实 pty：Chat 派活后自动打开终端标签，在 worktree 里启动 CLI；后续消息直接写进同一个 pty，输出在终端里。\n\nMission / supervisor 强制 ACP。终端模式以 pty 退出作为本轮 run 的结束信号。"
+    },
+    {
+      "id": 154,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "任务生命周期",
+      "text": "## 任务生命周期\n\n```text\ntodo → queued → running → in_review → done\n                  │           │\n                  ├─ waiting_input（审批 / 等待输入）\n                  ├─ failed → todo / retry\n                  └─ cancelled → todo\n```\n\n- **排队**：受全局并发、主机并发、Agent 并发、同 cwd 串行约束。\n- **worktree**：cwd 是 git 仓库时，每个 run 独立 worktree + 分支，避免并行互相污染。\n- **确认**：待确认任务可以在 TODO 行内确认；确认后原地进入「已确认」。\n- **重试**：新建 run，保留旧 run 和产物，方便对比。\n\n![调度器](./wiki/scheduler.png)\n\n*图：排队不是装饰。排队原因、并发约束和 run 的状态都落在同一套数据里。*"
+    },
+    {
+      "id": 155,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "运行中继续说话，就是纠偏",
+      "text": "## 运行中继续说话，就是纠偏\n\n任务跑起来之后，Chat 不会变成只读的日志窗口。你仍然可以在同一个输入框里补一句：\n\n> 标题再小两档，保留品牌蓝。\n\n这条消息不是“再发一个任务”，而是走 steer：\n\n1. 先写一条 user 消息，投递状态为 `pending`。\n2. 通过同一个 ACP client 再发一次 `session/prompt`（终端型 run 则直接写进同一个 pty）。\n3. 成功 → `injected`；失败 → `failed`，可点击「重发」。\n4. run 结束时仍未回执 → 一律标记 `failed`，不留下假的「已注入」。\n\n纯聊天的对话 run 也支持同样的纠偏：上一轮还在跑时再发一句，会投给它而不是并行再开一个 run。\n\n投递回执看起来只是三个小字，但它决定用户是否相信系统。**没有回执的乐观，最后都会变成“用户以为成功了，其实没有”。**"
+    },
+    {
+      "id": 156,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "worktree：并行不是多开几个窗口",
+      "text": "## worktree：并行不是多开几个窗口\n\n如果项目是 git 仓库，每个 run 会得到独立的 worktree 和分支：\n\n```text\nharness/<task>-<run>-<stamp>\n```\n\n这样两个任务可以同时改同一个仓库，而不会互相覆盖。文件预览跟随当前 run 的真实 worktree，所以你在右侧看到的就是 Agent 正在改的那份文件。\n\n非 git 目录则直接在原目录执行，不会伪造 worktree。"
+    },
+    {
+      "id": 157,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "Mission：当任务多到需要“主管”",
+      "text": "## Mission：当任务多到需要“主管”\n\n当你有五个任务、三个 Agent，问题会从“执行”变成“组织”：谁拆任务、谁盯进度、谁汇总结果？\n\nMission 模式让人只做三件事：批准计划、看进度、最终确认。主管负责拆解和委派，子任务仍然是普通 TODO/run，可以单独暂停、确认或取消。\n\n![Mission 状态机](./wiki/mission-state.png)\n\n*图：Mission / Supervisor Run / Delegation 三套状态机；主管只读，worker 才改代码。*\n\n领域模型、六条不变量和 MCP 工具见 [Super Agent / Mission](#/wiki/super-agent)。"
+    },
+    {
+      "id": 158,
+      "doc_id": "doc_resources_wiki_workflow_md",
+      "page_no": 1,
+      "heading": "验收与回写",
+      "text": "## 验收与回写\n\n- run 完成 → 任务进入「待确认」，并出现在 TODO 的「待处理」筛选（不经过独立收件箱）。\n- 普通 TODO 可同时派给多个 Agent：每个 Agent 独立 run / worktree；终端 Agent 自动开标签，Chat 里可选纠偏目标。\n- 人确认后才进入「已确认」；这是唯一的完成信号。\n- 失败 / 取消会保留错误信息与 run 记录，方便重试或排查。\n\nAgent 可以建议「做完了」，但不能替人宣布「验收通过」。"
+    }
+  ],
+  "queries": [
+    {
+      "id": "q01",
+      "type": "single",
+      "query": "知识库的 FTS 查询为什么用 OR 连接 token？",
+      "top30": [
+        58,
+        19,
+        104,
+        63,
+        54,
+        109,
+        65,
+        53,
+        47,
+        76,
+        83,
+        28,
+        103,
+        68,
+        12,
+        137,
+        62,
+        15,
+        61,
+        46,
+        85,
+        30,
+        75,
+        98,
+        116,
+        135,
+        64,
+        108,
+        142,
+        50
+      ]
+    },
+    {
+      "id": "q02",
+      "type": "single",
+      "query": "资料解析分几层降级、引擎怎么注册？",
+      "top30": [
+        56,
+        128,
+        17,
+        61,
+        127,
+        133,
+        75,
+        53,
+        57,
+        108,
+        77,
+        103,
+        45,
+        19,
+        68,
+        52,
+        93,
+        104,
+        96,
+        101,
+        72,
+        47,
+        135,
+        48,
+        62,
+        67,
+        16,
+        64,
+        54,
+        40
+      ]
+    },
+    {
+      "id": "q03",
+      "type": "single",
+      "query": "一份资料从导入到 ready 的状态机长什么样？",
+      "top30": [
+        57,
+        67,
+        55,
+        53,
+        94,
+        96,
+        109,
+        47,
+        154,
+        77,
+        118,
+        64,
+        61,
+        39,
+        93,
+        101,
+        17,
+        157,
+        59,
+        45,
+        29,
+        34,
+        19,
+        54,
+        65,
+        151,
+        72,
+        38,
+        51,
+        35
+      ]
+    },
+    {
+      "id": "q04",
+      "type": "single",
+      "query": "一次 Wiki 整理里 Curator 怎么写草稿、怎么绑引用？",
+      "top30": [
+        67,
+        69,
+        59,
+        101,
+        130,
+        107,
+        135,
+        66,
+        134,
+        99,
+        131,
+        103,
+        71,
+        53,
+        68,
+        93,
+        77,
+        104,
+        108,
+        102,
+        16,
+        109,
+        64,
+        5,
+        96,
+        54,
+        48,
+        82,
+        98,
+        127
+      ]
+    },
+    {
+      "id": "q05",
+      "type": "single",
+      "query": "Dream pass 会直接修改 reviewed 页面吗？",
+      "top30": [
+        69,
+        82,
+        71,
+        107,
+        80,
+        84,
+        59,
+        72,
+        130,
+        66,
+        67,
+        78,
+        55,
+        77,
+        63,
+        75,
+        111,
+        97,
+        70,
+        65,
+        68,
+        19,
+        76,
+        131,
+        41,
+        45,
+        127,
+        15,
+        47,
+        52
+      ]
+    },
+    {
+      "id": "q06",
+      "type": "single",
+      "query": "记忆里的四种「忘」是一回事吗？",
+      "top30": [
+        78,
+        85,
+        75,
+        19,
+        97,
+        53,
+        63,
+        104,
+        1,
+        149,
+        23,
+        65,
+        10,
+        99,
+        82,
+        62,
+        92,
+        76,
+        24,
+        41,
+        72,
+        131,
+        48,
+        83,
+        94,
+        47,
+        15,
+        139,
+        95,
+        133
+      ]
+    },
+    {
+      "id": "q07",
+      "type": "single",
+      "query": "终端为什么用真实 PTY？",
+      "top30": [
+        137,
+        19,
+        12,
+        142,
+        34,
+        153,
+        32,
+        46,
+        28,
+        103,
+        68,
+        47,
+        14,
+        53,
+        65,
+        4,
+        43,
+        45,
+        30,
+        86,
+        98,
+        2,
+        116,
+        50,
+        3,
+        35,
+        10,
+        33,
+        152,
+        44
+      ]
+    },
+    {
+      "id": "q08",
+      "type": "single",
+      "query": "Mission 有哪三套状态机？",
+      "top30": [
+        118,
+        39,
+        157,
+        35,
+        93,
+        57,
+        53,
+        29,
+        34,
+        125,
+        13,
+        15,
+        38,
+        85,
+        89,
+        88,
+        51,
+        104,
+        55,
+        76,
+        129,
+        17,
+        151,
+        19,
+        117,
+        110,
+        113,
+        122,
+        46,
+        119
+      ]
+    },
+    {
+      "id": "q09",
+      "type": "single",
+      "query": "主题系统里一共多少套主题？",
+      "top30": [
+        36,
+        145,
+        53,
+        126,
+        147,
+        142,
+        146,
+        44,
+        148,
+        116,
+        33,
+        13,
+        88,
+        11,
+        100,
+        23,
+        138,
+        133,
+        77,
+        155,
+        114,
+        151,
+        97
+      ]
+    },
+    {
+      "id": "q10",
+      "type": "single",
+      "query": "打包后运行时按什么顺序找 dsh 可执行文件？",
+      "top30": [
+        23,
+        42,
+        45,
+        4,
+        18,
+        22,
+        2,
+        89,
+        49,
+        29,
+        51,
+        108,
+        133,
+        81,
+        44,
+        11,
+        1,
+        3,
+        26,
+        53,
+        153,
+        65,
+        47,
+        156,
+        32,
+        14,
+        10,
+        86,
+        13,
+        25
+      ]
+    },
+    {
+      "id": "q11",
+      "type": "single",
+      "query": "插件宿主是怎么加载第三方插件的？",
+      "top30": [
+        106,
+        112,
+        12,
+        75,
+        11,
+        17,
+        14,
+        77,
+        30,
+        105,
+        103,
+        24,
+        127,
+        53,
+        68,
+        13,
+        93,
+        88,
+        104,
+        29,
+        141,
+        96,
+        101,
+        73,
+        115,
+        72,
+        19,
+        142,
+        152,
+        32
+      ]
+    },
+    {
+      "id": "q12",
+      "type": "single",
+      "query": "办公室场景有哪几套舞台模板？",
+      "top30": [
+        88,
+        86,
+        90,
+        41,
+        46,
+        53,
+        19,
+        47,
+        125,
+        129,
+        92,
+        45,
+        87,
+        91,
+        50,
+        114,
+        17,
+        144
+      ]
+    },
+    {
+      "id": "q13",
+      "type": "single",
+      "query": "五个技术难点里，解析难在哪？",
+      "top30": [
+        126,
+        48,
+        19,
+        53,
+        127,
+        128,
+        129,
+        131,
+        132,
+        133,
+        130,
+        1,
+        47,
+        66,
+        50,
+        46,
+        56,
+        86,
+        57,
+        75,
+        135,
+        157,
+        62,
+        108,
+        16,
+        12,
+        44,
+        117,
+        114,
+        17
+      ]
+    },
+    {
+      "id": "q14",
+      "type": "single",
+      "query": "人物画像的证据按条数还是次数算？",
+      "top30": [
+        99,
+        94,
+        47,
+        48,
+        85,
+        63,
+        78,
+        135,
+        76,
+        15,
+        132,
+        19,
+        53,
+        98,
+        95,
+        97,
+        133,
+        45,
+        103,
+        96,
+        128,
+        131,
+        114,
+        102,
+        100,
+        50,
+        127,
+        109,
+        134,
+        82
+      ]
+    },
+    {
+      "id": "q15",
+      "type": "single",
+      "query": "架构为什么不是“一个大的 main.js”？",
+      "top30": [
+        12,
+        10,
+        65,
+        116,
+        19,
+        53,
+        11,
+        137,
+        37,
+        93,
+        123,
+        88,
+        28,
+        142,
+        140,
+        98,
+        9,
+        86,
+        121,
+        85,
+        24,
+        131,
+        104,
+        30,
+        94,
+        42,
+        25,
+        44,
+        126,
+        31
+      ]
+    },
+    {
+      "id": "m01",
+      "type": "multi",
+      "query": "资料侧和页面侧共用一套索引，写入权限是怎么分的？",
+      "top30": [
+        54,
+        55,
+        53,
+        19,
+        47,
+        75,
+        108,
+        63,
+        83,
+        109,
+        133,
+        68,
+        72,
+        85,
+        40,
+        59,
+        17,
+        79,
+        74,
+        67,
+        57,
+        77,
+        73,
+        139,
+        18,
+        106,
+        107,
+        30,
+        45,
+        64
+      ]
+    },
+    {
+      "id": "m02",
+      "type": "multi",
+      "query": "删除一份资料以后，引用它的页面和引用快照分别会怎样？",
+      "top30": [
+        57,
+        58,
+        69,
+        72,
+        15,
+        67,
+        64,
+        59,
+        74,
+        107,
+        71,
+        19,
+        130,
+        90,
+        47,
+        75,
+        40,
+        66,
+        101,
+        77,
+        96,
+        54,
+        103,
+        111,
+        85,
+        108,
+        55,
+        83,
+        109,
+        97
+      ]
+    },
+    {
+      "id": "m03",
+      "type": "multi",
+      "query": "Agent 每次 run 怎么拿到 Wiki 的小索引，又不把全文塞进 prompt？",
+      "top30": [
+        68,
+        79,
+        121,
+        110,
+        45,
+        77,
+        5,
+        6,
+        93,
+        103,
+        35,
+        70,
+        53,
+        12,
+        16,
+        116,
+        80,
+        57,
+        66,
+        129,
+        82,
+        104,
+        74,
+        13,
+        15,
+        81,
+        142,
+        135,
+        47,
+        37
+      ]
+    },
+    {
+      "id": "m04",
+      "type": "multi",
+      "query": "Dream pass 产生的建议存在哪里、最多存多少条？",
+      "top30": [
+        69,
+        135,
+        84,
+        126,
+        70,
+        59,
+        131,
+        82,
+        119,
+        12,
+        76,
+        41,
+        130,
+        129,
+        120,
+        127,
+        107,
+        1,
+        93,
+        19,
+        29,
+        132,
+        103,
+        68,
+        33,
+        86,
+        71,
+        77,
+        63,
+        75
+      ]
+    },
+    {
+      "id": "m05",
+      "type": "multi",
+      "query": "记忆的 L1 索引为什么可以随时删掉重建？",
+      "top30": [
+        95,
+        15,
+        79,
+        47,
+        131,
+        83,
+        48,
+        76,
+        65,
+        137,
+        55,
+        53,
+        19,
+        136,
+        77,
+        82,
+        28,
+        25,
+        12,
+        30,
+        98,
+        54,
+        94,
+        116,
+        75,
+        138,
+        72,
+        100,
+        135,
+        3
+      ]
+    },
+    {
+      "id": "m06",
+      "type": "multi",
+      "query": "Mission 里主管和 worker 怎么分工、结果怎么回灌？",
+      "top30": [
+        115,
+        121,
+        157,
+        117,
+        114,
+        113,
+        116,
+        19,
+        125,
+        68,
+        39,
+        122,
+        3,
+        93,
+        83,
+        118,
+        8,
+        119,
+        123,
+        89,
+        47,
+        103,
+        53,
+        120,
+        104,
+        96,
+        101,
+        30,
+        110,
+        91
+      ]
+    },
+    {
+      "id": "m07",
+      "type": "multi",
+      "query": "预览里的元素拾取是怎么让 Agent 看见界面的？",
+      "top30": [
+        140,
+        50,
+        37,
+        17,
+        151,
+        53,
+        10,
+        139,
+        18,
+        35,
+        72,
+        103,
+        141,
+        149,
+        68,
+        29,
+        93,
+        136,
+        51,
+        104,
+        23,
+        13,
+        85,
+        96,
+        101,
+        62,
+        92,
+        102,
+        19,
+        77
+      ]
+    },
+    {
+      "id": "m08",
+      "type": "multi",
+      "query": "架构里有哪三套库，删掉一套会带走另外两套吗？",
+      "top30": [
+        15,
+        85,
+        104,
+        44,
+        71,
+        63,
+        76,
+        53,
+        135,
+        47,
+        10,
+        37,
+        143,
+        95,
+        118,
+        45,
+        93,
+        88,
+        25,
+        11,
+        54,
+        90,
+        39,
+        133,
+        157,
+        73,
+        52,
+        35,
+        154,
+        78
+      ]
+    },
+    {
+      "id": "m09",
+      "type": "multi",
+      "query": "人物画像的记忆和普通记忆是同一套库吗？",
+      "top30": [
+        47,
+        85,
+        63,
+        76,
+        15,
+        45,
+        78,
+        94,
+        95,
+        48,
+        135,
+        53,
+        132,
+        19,
+        133,
+        104,
+        91,
+        137,
+        73,
+        35,
+        127,
+        152,
+        109,
+        50,
+        103,
+        99,
+        154,
+        134,
+        54,
+        44
+      ]
+    },
+    {
+      "id": "m10",
+      "type": "multi",
+      "query": "插件把哪些能力通过 MCP 交给 Agent？",
+      "top30": [
+        8,
+        11,
+        110,
+        106,
+        45,
+        75,
+        109,
+        30,
+        12,
+        64,
+        28,
+        17,
+        104,
+        141,
+        112,
+        122,
+        105,
+        39,
+        34,
+        81,
+        58,
+        60,
+        52,
+        158,
+        99,
+        65,
+        138,
+        124,
+        147,
+        157
+      ]
+    },
+    {
+      "id": "m11",
+      "type": "multi",
+      "query": "知识库的中文 bigram 和 RRF 排序是怎么配合的？",
+      "top30": [
+        104,
+        58,
+        63,
+        79,
+        47,
+        64,
+        128,
+        54,
+        19,
+        83,
+        102,
+        109,
+        15,
+        53,
+        107,
+        46,
+        85,
+        75,
+        77,
+        135,
+        76,
+        108,
+        103,
+        2,
+        50,
+        121,
+        48,
+        68,
+        40,
+        127
+      ]
+    },
+    {
+      "id": "x01",
+      "type": "mixed",
+      "query": "What does RRF(k=60) do in the knowledge search pipeline?",
+      "top30": [
+        58,
+        109,
+        55,
+        83,
+        89,
+        77,
+        68,
+        16,
+        118,
+        67,
+        119,
+        95,
+        154,
+        85,
+        74,
+        61,
+        75,
+        135,
+        108,
+        97,
+        122,
+        71,
+        15,
+        17,
+        19,
+        128,
+        53,
+        47
+      ]
+    },
+    {
+      "id": "x02",
+      "type": "mixed",
+      "query": "Which read-only MCP tools does the knowledge module expose?",
+      "top30": [
+        109,
+        123,
+        55,
+        106,
+        122,
+        75,
+        24,
+        8,
+        68,
+        17,
+        19,
+        39,
+        110,
+        77,
+        67,
+        85,
+        61,
+        135,
+        11,
+        83,
+        108,
+        71,
+        157,
+        133,
+        15,
+        128,
+        53,
+        47
+      ]
+    },
+    {
+      "id": "n01",
+      "type": "negative",
+      "query": "How to deploy a Kubernetes GPU inference cluster",
+      "top30": [
+        24,
+        100,
+        132,
+        97,
+        102
+      ]
+    },
+    {
+      "id": "n02",
+      "type": "negative",
+      "query": "2025 年世界杯冠军是哪个队",
+      "top30": [
+        140,
+        1,
+        44,
+        129,
+        56
+      ]
+    },
+    {
+      "id": "n03",
+      "type": "negative",
+      "query": "PostgreSQL BRIN bloat tuning",
+      "top30": []
+    },
+    {
+      "id": "n04",
+      "type": "negative",
+      "query": "SwiftUI particles animation tutorial",
+      "top30": []
+    },
+    {
+      "id": "n05",
+      "type": "negative",
+      "query": "rustfmt max_width config",
+      "top30": [
+        5,
+        91
+      ]
+    },
+    {
+      "id": "n06",
+      "type": "negative",
+      "query": "React Server Components streaming internals",
+      "top30": [
+        17,
+        139,
+        44,
+        140
+      ]
+    }
+  ]
+}

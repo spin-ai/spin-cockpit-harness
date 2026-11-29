@@ -1,0 +1,468 @@
+//! SQLite 索引：与 Node 共用 schema，Rust 侧负责重建影子库、FTS/向量检索与 SAG 运行表。
+
+use crate::schema::{CHUNK_COLUMNS, CITATION_COLUMNS, DOCUMENT_COLUMNS, SCHEMA_V4};
+use rusqlite::types::Value;
+use rusqlite::{params_from_iter, Connection};
+use sag_core::{
+    tokenize, CandidateSource, Evidence, RankedHit, Scope, CHUNKER_VERSION, TOKENIZER_VERSION,
+};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use thiserror::Error;
+
+pub const SCHEMA_VERSION: i64 = 4;
+pub const INDEX_OWNER: &str = "sagd";
+
+#[derive(Debug, Error)]
+pub enum IndexError {
+    #[error("sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("源库不存在：{0}")]
+    MissingSource(String),
+    #[error("索引损坏：{0}")]
+    Corrupt(String),
+    #[error("schema 版本过高：{0}（本二进制支持 {SCHEMA_VERSION}）")]
+    SchemaTooNew(i64),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Stats {
+    pub documents: i64,
+    pub chunks: i64,
+    pub vectors: i64,
+    pub dim: i64,
+    pub schema_version: i64,
+    pub tokenizer: String,
+    pub chunker: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RebuildReport {
+    pub source: String,
+    pub target: String,
+    pub documents: i64,
+    pub chunks: i64,
+    pub fts_rows: i64,
+    pub vectors: i64,
+    pub bytes: u64,
+    pub elapsed_ms: u64,
+    pub integrity: String,
+    pub degraded: Option<String>,
+}
+
+pub struct IndexStore {
+    pub(crate) conn: Connection,
+    pub path: PathBuf,
+}
+
+fn get_meta(conn: &Connection, table: &str, key: &str) -> Result<Option<String>, rusqlite::Error> {
+    let sql = format!("SELECT v FROM {table} WHERE k = ?1");
+    match conn.query_row(&sql, [key], |row| row.get::<_, String>(0)) {
+        Ok(v) => Ok(Some(v)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO meta(k, v) VALUES(?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+        [key, value],
+    )?;
+    Ok(())
+}
+
+/// 打开（或新建）索引，并补上 v4 表。
+pub fn open(path: &Path) -> Result<IndexStore, IndexError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let conn = Connection::open(path)?;
+    conn.query_row("PRAGMA journal_mode = WAL", [], |row| {
+        row.get::<_, String>(0)
+    })?;
+    conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
+    conn.execute_batch(SCHEMA_V4)?;
+    if let Some(version) = get_meta(&conn, "meta", "schema_version")? {
+        let version: i64 = version.parse().unwrap_or(0);
+        if version > SCHEMA_VERSION {
+            return Err(IndexError::SchemaTooNew(version));
+        }
+    }
+    Ok(IndexStore {
+        conn,
+        path: path.to_path_buf(),
+    })
+}
+
+/// 从源库（Node 写的 `kb.db`）重建影子库：正文原样搬，FTS 用 Rust 分词重建，向量校验后复制。
+pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, IndexError> {
+    if !source.exists() {
+        return Err(IndexError::MissingSource(source.display().to_string()));
+    }
+    let started = Instant::now();
+    for suffix in ["", "-wal", "-shm"] {
+        let file = PathBuf::from(format!("{}{suffix}", target.display()));
+        if file.exists() {
+            fs::remove_file(&file)?;
+        }
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let source_str = source.display().to_string();
+    let mut degraded: Option<String> = None;
+    let store = {
+        let conn = Connection::open(target)?;
+        conn.query_row("PRAGMA journal_mode = WAL", [], |row| {
+            row.get::<_, String>(0)
+        })?;
+        conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
+        conn.execute_batch(SCHEMA_V4)?;
+        conn.execute("ATTACH DATABASE ?1 AS src", [&source_str])?;
+
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            &format!("INSERT INTO documents({DOCUMENT_COLUMNS}) SELECT {DOCUMENT_COLUMNS} FROM src.documents"),
+            [],
+        )?;
+        tx.execute(
+            &format!("INSERT INTO chunks({CHUNK_COLUMNS}) SELECT {CHUNK_COLUMNS} FROM src.chunks"),
+            [],
+        )?;
+        tx.execute(
+            &format!("INSERT INTO citations({CITATION_COLUMNS}) SELECT {CITATION_COLUMNS} FROM src.citations"),
+            [],
+        )?;
+        // meta 先整份搬，再覆盖 Rust 自己的版本字段
+        tx.execute("INSERT INTO meta(k, v) SELECT k, v FROM src.meta", [])?;
+
+        // FTS 用 Rust 分词器重建（与 Node 的 `bigramText(heading + "\n" + text)` 一致）
+        let mut rows: Vec<(i64, String, String)> = Vec::new();
+        {
+            let mut stmt =
+                tx.prepare("SELECT id, COALESCE(heading, ''), text FROM src.chunks ORDER BY id")?;
+            let mut query = stmt.query([])?;
+            while let Some(row) = query.next()? {
+                rows.push((row.get(0)?, row.get(1)?, row.get(2)?));
+            }
+        }
+        {
+            let mut insert = tx.prepare("INSERT INTO chunk_fts(rowid, bigram) VALUES(?1, ?2)")?;
+            for (id, heading, text) in &rows {
+                insert.execute((id, tokenize::bigram_text(&format!("{heading}\n{text}"))))?;
+            }
+        }
+
+        // 向量：只复制 dim 与 meta.embedding_dim 一致的；不一致就整份跳过（不静默混用）
+        let declared_dim =
+            get_meta(&tx, "src.meta", "embedding_dim")?.and_then(|v| v.parse::<i64>().ok());
+        match declared_dim {
+            Some(dim) => {
+                let mismatched: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM src.chunk_vec WHERE dim <> ?1",
+                    [dim],
+                    |row| row.get(0),
+                )?;
+                if mismatched > 0 {
+                    degraded = Some("embedding-space".to_string());
+                } else {
+                    tx.execute(
+                        "INSERT INTO chunk_vec(chunk_id, dim, vec)
+                         SELECT chunk_id, dim, vec FROM src.chunk_vec WHERE dim = ?1",
+                        [dim],
+                    )?;
+                }
+            }
+            None => {
+                let _ = tx.execute(
+                    "INSERT INTO chunk_vec(chunk_id, dim, vec) SELECT chunk_id, dim, vec FROM src.chunk_vec",
+                    [],
+                );
+            }
+        }
+
+        set_meta(&tx, "schema_version", &SCHEMA_VERSION.to_string())?;
+        set_meta(&tx, "tokenizer_version", TOKENIZER_VERSION)?;
+        set_meta(&tx, "chunker_version", CHUNKER_VERSION)?;
+        set_meta(&tx, "index_owner", INDEX_OWNER)?;
+        set_meta(&tx, "rebuilt_at", &chrono_stamp())?;
+        set_meta(&tx, "rebuilt_from", &source_str)?;
+        tx.commit()?;
+
+        let _documents: i64 = conn.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))?;
+        let chunks: i64 = conn.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?;
+        let fts_rows: i64 = conn.query_row("SELECT COUNT(*) FROM chunk_fts", [], |r| r.get(0))?;
+        if chunks != fts_rows {
+            return Err(IndexError::Corrupt(format!(
+                "chunks={chunks} 与 chunk_fts={fts_rows} 不一致"
+            )));
+        }
+        // 影子库刚灌完数据：VACUUM + checkpoint 后再报体积（与 Node 的 kb.db 同口径比较）
+        conn.execute_batch("VACUUM")?;
+        let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            r.get::<_, i64>(0)
+        })?;
+        let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        if integrity != "ok" {
+            return Err(IndexError::Corrupt(integrity));
+        }
+        conn.execute("DETACH DATABASE src", [])?;
+        IndexStore {
+            conn,
+            path: target.to_path_buf(),
+        }
+    };
+
+    let stats = store.stats()?;
+    Ok(RebuildReport {
+        source: source_str,
+        target: target.display().to_string(),
+        documents: stats.documents,
+        chunks: stats.chunks,
+        fts_rows: stats.chunks,
+        vectors: store.stats()?.vectors,
+        bytes: fs::metadata(target).map(|m| m.len()).unwrap_or(0),
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        integrity: "ok".to_string(),
+        degraded,
+    })
+}
+
+fn chrono_stamp() -> String {
+    // 不引入 chrono：run 表只要求毫秒时间戳，meta 里的 rebuilt_at 用 unix ms 字符串
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis().to_string())
+        .unwrap_or_else(|_| "0".to_string())
+}
+
+impl IndexStore {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn stats(&self) -> Result<Stats, IndexError> {
+        let one = |sql: &str| -> Result<i64, rusqlite::Error> {
+            self.conn.query_row(sql, [], |r| r.get(0))
+        };
+        Ok(Stats {
+            documents: one("SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL")?,
+            chunks: one("SELECT COUNT(*) FROM chunks")?,
+            vectors: one("SELECT COUNT(*) FROM chunk_vec")?,
+            dim: one("SELECT COALESCE(MAX(dim), 0) FROM chunk_vec")?,
+            schema_version: get_meta(&self.conn, "meta", "schema_version")?
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+            tokenizer: get_meta(&self.conn, "meta", "tokenizer_version")?.unwrap_or_default(),
+            chunker: get_meta(&self.conn, "meta", "chunker_version")?.unwrap_or_default(),
+        })
+    }
+
+    pub fn integrity_check(&self) -> Result<String, IndexError> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))?)
+    }
+
+    fn scope_clause(scope: &Scope, values: &mut Vec<Value>) {
+        if let Some(kb) = &scope.kb {
+            values.push(Value::Text(kb.clone()));
+        }
+        for doc in &scope.doc_ids {
+            values.push(Value::Text(doc.clone()));
+        }
+    }
+}
+
+fn scope_sql(scope: &Scope) -> String {
+    let mut sql = String::new();
+    if scope.kb.is_some() {
+        sql.push_str(" AND c.doc_id IN (SELECT id FROM documents WHERE kb = ?)");
+    }
+    if !scope.doc_ids.is_empty() {
+        sql.push_str(" AND c.doc_id IN (");
+        sql.push_str(&vec!["?"; scope.doc_ids.len()].join(","));
+        sql.push(')');
+    }
+    sql
+}
+
+impl CandidateSource for IndexStore {
+    fn bm25(&mut self, expr: &str, limit: usize, scope: &Scope) -> Result<Vec<RankedHit>, String> {
+        if expr.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut values: Vec<Value> = vec![Value::Text(expr.to_string())];
+        IndexStore::scope_clause(scope, &mut values);
+        values.push(Value::Integer(limit as i64));
+        let sql = format!(
+            "SELECT c.id, bm25(chunk_fts) AS rank
+             FROM chunk_fts JOIN chunks c ON c.id = chunk_fts.rowid
+             WHERE chunk_fts MATCH ? AND c.id IS NOT NULL{}
+             ORDER BY rank LIMIT ?",
+            scope_sql(scope)
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params_from_iter(values.iter()), |row| {
+                let id: i64 = row.get(0)?;
+                let rank: f64 = row.get(1)?;
+                Ok(RankedHit::new(id, -rank, "fts"))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    fn vector(
+        &mut self,
+        query_vec: &[f32],
+        limit: usize,
+        scope: &Scope,
+    ) -> Result<Vec<RankedHit>, String> {
+        if query_vec.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut values: Vec<Value> = vec![Value::Integer(query_vec.len() as i64)];
+        IndexStore::scope_clause(scope, &mut values);
+        let sql = format!(
+            "SELECT v.chunk_id, v.vec FROM chunk_vec v
+             JOIN chunks c ON c.id = v.chunk_id
+             WHERE v.dim = ?{}",
+            scope_sql(scope)
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query(params_from_iter(values.iter()))
+            .map_err(|e| e.to_string())?;
+        let mut scored: Vec<RankedHit> = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let id: i64 = row.get(0).map_err(|e| e.to_string())?;
+            let blob: Vec<u8> = row.get(1).map_err(|e| e.to_string())?;
+            if !blob.len().is_multiple_of(4) {
+                continue;
+            }
+            let vec = unpack_vector(&blob);
+            scored.push(RankedHit::new(id, cosine(query_vec, &vec), "vec"));
+        }
+        scored.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        scored.truncate(limit);
+        Ok(scored)
+    }
+
+    fn evidence(&mut self, ids: &[i64]) -> Result<Vec<Evidence>, String> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let sql = format!(
+            "SELECT id, doc_id, COALESCE(page_no, 0), COALESCE(heading, ''), text
+             FROM chunks WHERE id IN ({placeholders})"
+        );
+        let values: Vec<Value> = ids.iter().map(|id| Value::Integer(*id)).collect();
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params_from_iter(values.iter()), |row| {
+                Ok(Evidence {
+                    chunk_id: row.get(0)?,
+                    doc_id: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    page_no: row.get(2)?,
+                    heading: row.get(3)?,
+                    text: row.get(4)?,
+                    score: 0.0,
+                    sources: Vec::new(),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    fn doc_freq(&mut self, term: &str) -> Result<u32, String> {
+        let expr = format!("\"{}\"", term.replace('"', ""));
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM chunk_fts WHERE chunk_fts MATCH ?1",
+                [&expr],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(count.max(0) as u32)
+    }
+
+    fn chunk_count(&mut self) -> Result<usize, String> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chunks", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(count.max(0) as usize)
+    }
+}
+
+#[allow(clippy::chunks_exact_to_as_chunks)]
+pub fn unpack_vector(blob: &[u8]) -> Vec<f32> {
+    blob.chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect()
+}
+
+pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
+    let n = a.len().min(b.len());
+    let mut dot = 0.0f64;
+    let mut na = 0.0f64;
+    let mut nb = 0.0f64;
+    for i in 0..n {
+        dot += (a[i] as f64) * (b[i] as f64);
+        na += (a[i] as f64) * (a[i] as f64);
+        nb += (b[i] as f64) * (b[i] as f64);
+    }
+    if na == 0.0 || nb == 0.0 {
+        return 0.0;
+    }
+    dot / (na.sqrt() * nb.sqrt())
+}
+
+/// 目标平台的 SQLite 是否真的带 FTS5（方案 §11 的「启动即失败」防线）。
+pub fn fts5_available() -> bool {
+    match Connection::open_in_memory() {
+        Ok(conn) => conn
+            .execute_batch("CREATE VIRTUAL TABLE t USING fts5(x)")
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cosine_ignores_scale() {
+        let a = [1.0f32, 0.0, 0.0];
+        let b = [5.0f32, 0.0, 0.0];
+        assert!((cosine(&a, &b) - 1.0).abs() < 1e-9);
+        let c = [0.0f32, 1.0, 0.0];
+        assert!(cosine(&a, &c).abs() < 1e-9);
+    }
+
+    #[test]
+    fn vector_roundtrip() {
+        let raw: Vec<f32> = vec![0.5, -1.25, 3.0];
+        let mut blob = Vec::new();
+        for v in &raw {
+            blob.extend_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(unpack_vector(&blob), raw);
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "sagd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SAG2 检索 sidecar：stdio JSON-RPC，不监听端口"
+
+[[bin]]
+name = "sagd"
+path = "src/main.rs"
+
+[dependencies]
+sag-core = { workspace = true }
+sag-index = { workspace = true }
+sag-decision = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
