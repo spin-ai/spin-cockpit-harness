@@ -1,0 +1,49 @@
+{"id": "s01", "type": "single", "query": "SAG2 的决策缓存 key 由哪些字段拼成？", "gold": ["provider|model|prompt_version|query_hash|chunk_hash|context_hash"]}
+{"id": "s02", "type": "single", "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？", "gold": ["CREATE TABLE IF NOT EXISTS sag_runs"]}
+{"id": "s03", "type": "single", "query": "决策预算用尽时返回什么？", "gold": ["超预算返回 best-so-far"]}
+{"id": "s04", "type": "single", "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？", "gold": ["冷启动 + 打开 DB | ≤ 150ms"]}
+{"id": "s05", "type": "single", "query": "查询扩展的词只能从哪里取？", "gold": ["扩展只从已接受的证据取词"]}
+{"id": "s06", "type": "single", "query": "索引 schema 升到第几版？", "gold": ["新增（schema_version = 4）"]}
+{"id": "s07", "type": "single", "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？", "gold": ["`wiki.ask` 是单轮抽句：问题需要跨 3+ 资料时，召回不到全部证据。"]}
+{"id": "s08", "type": "single", "query": "SAG2 建库阶段有没有调用模型，成本是多少？", "gold": ["11,656 段建库 2.36s、25.87 MiB"]}
+{"id": "s09", "type": "single", "query": "WADE worktree 的 pre-push 钩子什么时候才允许推送？", "gold": ["只有当 `.wade/done@<sha>` 存在"]}
+{"id": "s10", "type": "single", "query": "Git 页为什么不提供一键 --no-verify？", "gold": ["**不提供一键 `--no-verify`**"]}
+{"id": "s11", "type": "single", "query": "pptx 几何门禁的职责边界是什么？", "gold": ["**门禁负责判死不判活**"]}
+{"id": "s12", "type": "single", "query": "主机和统计为什么不在左侧 rail 上？", "gold": ["**主机 / 统计是设置里的分区，不是顶层页**"]}
+{"id": "s13", "type": "single", "query": "打包后 app.asar 从多大降到多大？", "gold": ["11M（原 93M）"]}
+{"id": "s14", "type": "single", "query": "终端快捷命令存在哪里、怎么分组？", "gold": ["`localStorage`，按项目绝对路径分组"]}
+{"id": "s15", "type": "single", "query": "视觉解析插件会把图片落盘吗？", "gold": ["图片**不落盘**"]}
+{"id": "s16", "type": "single", "query": "Rust 二进制的体积目标是多少？", "gold": ["目标 ≤ 15MB（不含 SQLite 数据）"]}
+{"id": "m01", "type": "multi", "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？", "gold": ["默认不出网；`embed` 开关关闭时一个字节不出网", "现有 `embed` 的“开关关闭一个字节不出网”测试可以扩展到决策"]}
+{"id": "m02", "type": "multi", "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？", "gold": ["**正文永远是事实源**", "`kb.db` 只是可重建索引"]}
+{"id": "m03", "type": "multi", "query": "SAG2 写入为什么要求单写者，备份要保留多久？", "gold": ["同一时刻只有一个进程写 `kb.db`", "备份至少保留一个发布周期；不自动删除"]}
+{"id": "m04", "type": "multi", "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？", "gold": ["ECE ≤ 0.10，Brier ≤ 0.20", "熔断：连续 3 次失败或 p95 超时，5 分钟内直接走 heuristic"]}
+{"id": "m05", "type": "multi", "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？", "gold": ["不引入 Python / Docker / 独立服务", "解析是知识模块唯一的真技术风险"]}
+{"id": "m06", "type": "multi", "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？", "gold": ["手动 Terminal 可以 `todoId != null && runId == null`；它绝不自动创建 Run", "关闭标签不再取消运行"]}
+{"id": "m07", "type": "multi", "query": "记忆四层和人物画像的数据边界怎么划？", "gold": ["**越高层越小**：L4 是目录，不是书", "画像**共享 L1 语料，不共享记忆的 L2–L4**"]}
+{"id": "m08", "type": "multi", "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？", "gold": ["事件订阅支持长连接（WebSocket），桌面端不需要公网地址", "桌面进程就是网关"]}
+{"id": "m09", "type": "multi", "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？", "gold": ["给 Agent 加工具优先通过 **MCP**", "不把插件代码加载进 renderer 主 React 树"]}
+{"id": "m10", "type": "multi", "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？", "gold": ["**Chat 不放进插件**", "面板崩溃、权限被拒、插件被卸载时，工作台不受影响"]}
+{"id": "m11", "type": "multi", "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？", "gold": ["`dispatchTodo` 是任务 Run 的唯一创建入口", "取消 / 归档 Todo 不删除 Run、Thread、Terminal"]}
+{"id": "h01", "type": "hop3", "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？", "gold": ["`docs/eval/wiki-ask.json`（**待建**）：20–30 题", "多跳 R@10 相对基线 **+10%**", "训练/验证按 query 分组切分（60/40）"]}
+{"id": "h02", "type": "hop3", "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？", "gold": ["引擎注册与路由（K1，2026-11）", "复刻 `bigram.mjs` 的规则", "`chunk_fts` 由 chunk 文本重建"]}
+{"id": "h03", "type": "hop3", "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？", "gold": ["Electron 升级 | 无 ABI 问题", "目标 ≤ 15MB（不含 SQLite 数据）", "`extraResources` 增加 `resources/bin` → `bin`"]}
+{"id": "h04", "type": "hop3", "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？", "gold": ["pub trait DecisionModel: Send + Sync", "密钥不出 Node", "熔断 → heuristic；不使整个检索失败"]}
+{"id": "h05", "type": "hop3", "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？", "gold": ["新 Todo、Run、Terminal 必须有明确 `projectId`", "关闭标签不再取消运行", "`stopTerminal` 才结束手动进程"]}
+{"id": "h06", "type": "hop3", "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？", "gold": ["**记忆管“层次与流动”，知识管“对象与检索”。**", "资料（只读）+ 页面（可审核）", "**推断一律 `pending`**，人确认才生效"]}
+{"id": "h07", "type": "hop3", "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？", "gold": ["**可做**，分三层：插件包（装）/ 工作台面板（放）/ Host 桥（连）。", "UI 不能读 Node / 文件系统；所有数据走 Host RPC", "首次打开懒加载 iframe；切走用 `display:none` 保活"]}
+{"id": "h08", "type": "hop3", "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？", "gold": ["群聊 = 一个房间 + 一组可被 @ 的成员 + 一条明确的投递规则 + 一份共享上下文", "交出去（`botHandOffWorkspace`）", "三条命令，token 只覆盖**这次 run / 这条终端**"]}
+{"id": "x01", "type": "mixed", "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？", "gold": ["**先 sidecar；如果 Phase 1 的 IPC/启动实测成为瓶颈，再把 `sag-core` 编成 napi-rs"]}
+{"id": "x02", "type": "mixed", "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？", "gold": ["FTS 查询：每个 token 用双引号包裹后 `OR` 连接"]}
+{"id": "x03", "type": "mixed", "query": "MMR 的 lambda=0.7 什么时候才启用？", "gold": ["只在候选超过 `limit×2` 时启用"]}
+{"id": "x04", "type": "mixed", "query": "Ark embedding / chat 为什么留在 Node？", "gold": ["密钥、safeStorage、重试、隐私开关、成本计数都留在 Node"]}
+{"id": "x05", "type": "mixed", "query": "DeckCraft 在 pptx 管线里扮演什么角色？", "gold": ["DeckCraft 只当尺子和预览机"]}
+{"id": "x06", "type": "mixed", "query": "为什么 uv / Python sidecar 不进安装包？", "gold": ["不默认打包 Python + 模型权重"]}
+{"id": "n01", "type": "negative", "query": "How to deploy a Kubernetes GPU inference cluster", "gold": []}
+{"id": "n02", "type": "negative", "query": "2025 年世界杯冠军是哪个队", "gold": []}
+{"id": "n03", "type": "negative", "query": "rustfmt max_width 默认值是多少", "gold": []}
+{"id": "n04", "type": "negative", "query": "React Server Components streaming internals", "gold": []}
+{"id": "n05", "type": "negative", "query": "PostgreSQL 的 pgvector HNSW 参数怎么调", "gold": []}
+{"id": "n06", "type": "negative", "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别", "gold": []}
+{"id": "n07", "type": "negative", "query": "Kafka 消费组 rebalance 协议怎么实现", "gold": []}
+{"id": "n08", "type": "negative", "query": "Unity DOTS Job System 的调度开销", "gold": []}
