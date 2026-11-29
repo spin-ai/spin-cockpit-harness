@@ -19,6 +19,7 @@ Cockpit Harness 的 agent / contributor 入口。
 3. **打包 / 安装只保留一份**：`release/mac-arm64/*.app` 是构建产物，`/Applications/*.app` 才是安装；不要挂载 DMG 做验证、不要造别名或第二份（排障见末尾附录）。
 4. **调试 UI 不抢焦点**：真实应用一律后台启动（`open -g -j`），结束恢复原状态；优先用隔离预览。
 5. **插件命名：社区插件不带 `cockpit`**：内置插件才用 `ai.cockpit.*`（`notes` / `pptx` / `zhulong`）；社区插件的 id 用厂商反向域名、slug 用纯插件名 —— `com.artcraft.deckcraft` / `deckcraft`、`com.artcraft.gridcraft` / `gridcraft`。市场里显示的是 slug，不要把 App 名（`cockpit`）写进插件名或 slug；目录在 `plugins/catalog.json`，新增条目照 DeckCraft / GridCraft 的字段抄（`source: "file"` 是「选择包…」，有 `url` + `sha256` 才是「安装」）。
+6. **插件图标优先用包里的**：manifest 顶层 `icon` 写包内相对路径（`icon.svg` / `assets/logo.png`，经 `plugin://` 取），没写或还没安装时才回落到图标名（`note` / `layers` / `scan` / `table`）或按 id 猜；市场里不要写死插件图标。
 
 ---
 
@@ -62,6 +63,7 @@ Cockpit Harness 的 agent / contributor 入口。
 20. **一个区域只有一行 chrome**：标签栏 / 页头 / pane head 三选一，不在它上面再叠一条工具栏。区域头里**不写区域名**（`Terminal` / `Chat`），名字由导航和标签承担。
 21. **一个动作只有一个常驻入口**：新建、查找、快捷命令、字号复位、窗格控制只在菜单 / 右键 / 快捷键里各出现一次；发现第二处就合并，不允许并存。
 22. **进常驻前先答判据**：删掉它，用户是否要多点**两次以上**才能做完同一件事？不是 → 不许常驻（例：查找有 `⌘F`、快捷命令有右键、字号复位有 `⌘0`、打开项目在左栏）。动态信息（识别到的地址、可接入的任务）做成条件 chip，不占常驻位。
+23. **界面用结构表达，不用解释；错误给动作，不给实现；删掉任何“界面在介绍自己”的文字**。
 
 ### 2.5 简约：一处事实、一处入口
 
