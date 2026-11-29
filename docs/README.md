@@ -113,6 +113,7 @@
 | [`arch/ARCH-git.md`](arch/ARCH-git.md) | 架构 | 已落地 | Source Control |
 | [`arch/ARCH-hosts-stats.md`](arch/ARCH-hosts-stats.md) | 架构 | 已落地 | 主机探测与统计口径 |
 | [`arch/ARCH-settings.md`](arch/ARCH-settings.md) | 架构 | 已落地 | 设置项、持久化、生效链路 |
+| [`arch/ARCH-pptx-generation.md`](arch/ARCH-pptx-generation.md) | 架构 | 已落地 | **演示文稿生成**：版式 token、几何门禁与修版、DeckCraft 校验（inspect box + 双渲染对差）、before/after 指标 |
 | [`arch/ARCH-plugins.md`](arch/ARCH-plugins.md) | 架构 | 部分落地 | 插件宿主 / manifest / Host API |
 | [`arch/ARCH-plugin-panels.md`](arch/ARCH-plugin-panels.md) | 架构 | 部分落地 | **插件面板**：可安装插件在工作台开 panel / page；Chat 常驻、通用元素上下文、App 托管 DeckCraft 引擎、适配矩阵、下载/签名/回滚 |
 | [`arch/PLUGIN-notes.md`](arch/PLUGIN-notes.md) | 架构 | 部分落地 | first-party Notes：Source / Page / Citation / Review |

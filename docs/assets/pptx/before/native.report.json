@@ -1,0 +1,322 @@
+{
+  "runId": "",
+  "mode": "quick",
+  "theme": "paper",
+  "engine": "template",
+  "model": "",
+  "concurrency": 5,
+  "peakConcurrency": 5,
+  "startedAt": "2026-11-29T05:00:17.916Z",
+  "finishedAt": "2026-11-29T05:00:17.932Z",
+  "durationMs": 16,
+  "pages": [
+    {
+      "page_id": "p1",
+      "index": 0,
+      "title": "Cockpit Harness 演示文稿生成",
+      "layout_hint": "cover",
+      "state": "done",
+      "engine": "template",
+      "ms": 8,
+      "attempts": [
+        {
+          "engine": "template",
+          "attempt": 1,
+          "ms": 8,
+          "issues": 1,
+          "errors": 1
+        }
+      ],
+      "gates": {
+        "level": "warn",
+        "errors": 0,
+        "warnings": 1,
+        "issues": [
+          {
+            "level": "warn",
+            "code": "GEOMETRY_BOUNDS",
+            "message": "2 个对象超出画布（首个：x=1500, y=-210, w=760, h=760）",
+            "downgraded": true
+          }
+        ]
+      },
+      "objects": 10,
+      "texts": 5,
+      "images": 0,
+      "note": "",
+      "lastError": "",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"><rect x=\"0\" y=\"0\" width=\"1920\" height=\"1080\" fill=\"#F7F7F5\"/><circle cx=\"1880\" cy=\"170\" r=\"380\" fill=\"#2F6FED\" opacity=\"0.1\"/><circle cx=\"1880\" cy=\"170\" r=\"260\" fill=\"none\" stroke=\"#2F6FED\" stroke-width=\"1\" opacity=\"0.24\"/><rect x=\"0\" y=\"0\" width=\"14\" height=\"1080\" fill=\"#2F6FED\"/><text x=\"120\" y=\"170\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"20\" font-weight=\"600\" fill=\"#2F6FED\" letter-spacing=\"4\">PRESENTATION</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"96\" font-weight=\"700\" fill=\"#14161A\"><tspan x=\"120\" y=\"430\">Cockpit Harness 演示文稿生</tspan><tspan x=\"120\" y=\"535.6\">成</tspan></text><rect x=\"120\" y=\"677.2\" width=\"96\" height=\"8\" fill=\"#2F6FED\" rx=\"4\"/><text x=\"120\" y=\"759.2\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"28\" font-weight=\"400\" fill=\"#5B6472\">封面</text><text x=\"120\" y=\"984\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"20\" font-weight=\"400\" fill=\"#5B6472\">Cockpit Harness 演示文稿生成</text><text x=\"1800\" y=\"984\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"20\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">2026-11-29</text></svg>"
+    },
+    {
+      "page_id": "p2",
+      "index": 1,
+      "title": "概览",
+      "layout_hint": "bullets",
+      "state": "done",
+      "engine": "template",
+      "ms": 4,
+      "attempts": [
+        {
+          "engine": "template",
+          "attempt": 1,
+          "ms": 4,
+          "issues": 1,
+          "errors": 1
+        }
+      ],
+      "gates": {
+        "level": "warn",
+        "errors": 0,
+        "warnings": 1,
+        "issues": [
+          {
+            "level": "warn",
+            "code": "GEOMETRY_BOUNDS",
+            "message": "2 个对象超出画布（首个：x=-180, y=-240, w=600, h=600）",
+            "downgraded": true
+          }
+        ]
+      },
+      "objects": 24,
+      "texts": 8,
+      "images": 0,
+      "note": "",
+      "lastError": "",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"><rect x=\"0\" y=\"0\" width=\"1920\" height=\"1080\" fill=\"#F7F7F5\"/><circle cx=\"120\" cy=\"60\" r=\"300\" fill=\"#2F6FED\" opacity=\"0.07\"/><circle cx=\"120\" cy=\"60\" r=\"210\" fill=\"none\" stroke=\"#2F6FED\" stroke-width=\"1\" opacity=\"0.16\"/><line x1=\"1800\" y1=\"96\" x2=\"1800\" y2=\"260\" stroke=\"#E2E4E8\" stroke-width=\"1\"/><text x=\"120\" y=\"92\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"600\" fill=\"#2F6FED\" letter-spacing=\"2\">02 · 要点</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"60\" font-weight=\"700\" fill=\"#14161A\"><tspan x=\"120\" y=\"190\">概览</tspan></text><rect x=\"120\" y=\"282\" width=\"72\" height=\"6\" fill=\"#2F6FED\" rx=\"3\"/><circle cx=\"126\" cy=\"373\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"379.4\"># Cockpit Harness 演示文稿生成</tspan></text><circle cx=\"126\" cy=\"450.6\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"457\">同一份大纲要能同时喂给原生导出和 DeckCraft 两条路径，所以这份</tspan><tspan x=\"162\" y=\"500.5\">fixture 只放内容，不放版式指令。</tspan></text><rect x=\"1320\" y=\"340\" width=\"480\" height=\"520\" fill=\"#FFFFFF\" stroke=\"#E2E4E8\" stroke-width=\"1\" rx=\"18\"/><rect x=\"1352\" y=\"372\" width=\"6\" height=\"456\" fill=\"#2F6FED\" rx=\"3\"/><rect x=\"1396\" y=\"398\" width=\"350\" height=\"58\" fill=\"#2F6FED\" rx=\"10\" opacity=\"0.18\"/><line x1=\"1416\" y1=\"418\" x2=\"1566\" y2=\"418\" stroke=\"#2F6FED\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"482\" width=\"324\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"502\" x2=\"1596\" y2=\"502\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"566\" width=\"298\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"586\" x2=\"1626\" y2=\"586\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"21\" font-weight=\"400\" fill=\"#5B6472\"><tspan x=\"1396\" y=\"764\">开场总览</tspan></text><text x=\"1764\" y=\"380\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"16\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">02</text><line x1=\"120\" y1=\"1004\" x2=\"1800\" y2=\"1004\" stroke=\"#E2E4E8\" stroke-width=\"1\" opacity=\"0.9\"/><text x=\"120\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\">Cockpit Harness 演示文稿生成</text><text x=\"1800\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">02 / 08</text></svg>"
+    },
+    {
+      "page_id": "p3",
+      "index": 2,
+      "title": "背景与机会",
+      "layout_hint": "bullets",
+      "state": "done",
+      "engine": "template",
+      "ms": 2,
+      "attempts": [
+        {
+          "engine": "template",
+          "attempt": 1,
+          "ms": 2,
+          "issues": 1,
+          "errors": 1
+        }
+      ],
+      "gates": {
+        "level": "warn",
+        "errors": 0,
+        "warnings": 1,
+        "issues": [
+          {
+            "level": "warn",
+            "code": "GEOMETRY_BOUNDS",
+            "message": "2 个对象超出画布（首个：x=1500, y=720, w=600, h=600）",
+            "downgraded": true
+          }
+        ]
+      },
+      "objects": 28,
+      "texts": 9,
+      "images": 0,
+      "note": "",
+      "lastError": "",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"><rect x=\"0\" y=\"0\" width=\"1920\" height=\"1080\" fill=\"#F7F7F5\"/><circle cx=\"1800\" cy=\"1020\" r=\"300\" fill=\"#2F6FED\" opacity=\"0.07\"/><circle cx=\"1800\" cy=\"1020\" r=\"210\" fill=\"none\" stroke=\"#2F6FED\" stroke-width=\"1\" opacity=\"0.16\"/><line x1=\"1800\" y1=\"96\" x2=\"1800\" y2=\"260\" stroke=\"#E2E4E8\" stroke-width=\"1\"/><text x=\"120\" y=\"92\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"600\" fill=\"#2F6FED\" letter-spacing=\"2\">03 · 要点</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"60\" font-weight=\"700\" fill=\"#14161A\"><tspan x=\"120\" y=\"190\">背景与机会</tspan></text><rect x=\"120\" y=\"282\" width=\"72\" height=\"6\" fill=\"#2F6FED\" rx=\"3\"/><circle cx=\"126\" cy=\"373\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"379.4\">多 agent 工作台里，演示文稿是少数还需要「离开 IDE 才能做完」的产物</tspan></text><circle cx=\"126\" cy=\"450.6\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"457\">现有工具两条路：要么贴整页图（不可编辑），要么套模板（不专业）</tspan></text><circle cx=\"126\" cy=\"528.1\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"534.5\">我们看到的切入点：逐页并发出 SVG，再翻译成 PowerPoint 原生对象</tspan></text><rect x=\"1320\" y=\"340\" width=\"480\" height=\"520\" fill=\"#FFFFFF\" stroke=\"#E2E4E8\" stroke-width=\"1\" rx=\"18\"/><rect x=\"1352\" y=\"372\" width=\"6\" height=\"456\" fill=\"#2F6FED\" rx=\"3\"/><rect x=\"1396\" y=\"398\" width=\"350\" height=\"58\" fill=\"#2F6FED\" rx=\"10\" opacity=\"0.18\"/><line x1=\"1416\" y1=\"418\" x2=\"1566\" y2=\"418\" stroke=\"#2F6FED\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"482\" width=\"324\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"502\" x2=\"1596\" y2=\"502\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"566\" width=\"298\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"586\" x2=\"1626\" y2=\"586\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"650\" width=\"272\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"670\" x2=\"1640\" y2=\"670\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"21\" font-weight=\"400\" fill=\"#5B6472\"><tspan x=\"1396\" y=\"764\">要点页</tspan></text><text x=\"1764\" y=\"380\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"16\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">03</text><line x1=\"120\" y1=\"1004\" x2=\"1800\" y2=\"1004\" stroke=\"#E2E4E8\" stroke-width=\"1\" opacity=\"0.9\"/><text x=\"120\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\">Cockpit Harness 演示文稿生成</text><text x=\"1800\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">03 / 08</text></svg>"
+    },
+    {
+      "page_id": "p4",
+      "index": 3,
+      "title": "问题定义",
+      "layout_hint": "bullets",
+      "state": "done",
+      "engine": "template",
+      "ms": 1,
+      "attempts": [
+        {
+          "engine": "template",
+          "attempt": 1,
+          "ms": 1,
+          "issues": 1,
+          "errors": 1
+        }
+      ],
+      "gates": {
+        "level": "warn",
+        "errors": 0,
+        "warnings": 1,
+        "issues": [
+          {
+            "level": "warn",
+            "code": "GEOMETRY_BOUNDS",
+            "message": "2 个对象超出画布（首个：x=-180, y=-240, w=600, h=600）",
+            "downgraded": true
+          }
+        ]
+      },
+      "objects": 28,
+      "texts": 9,
+      "images": 0,
+      "note": "",
+      "lastError": "",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"><rect x=\"0\" y=\"0\" width=\"1920\" height=\"1080\" fill=\"#F7F7F5\"/><circle cx=\"120\" cy=\"60\" r=\"300\" fill=\"#2F6FED\" opacity=\"0.07\"/><circle cx=\"120\" cy=\"60\" r=\"210\" fill=\"none\" stroke=\"#2F6FED\" stroke-width=\"1\" opacity=\"0.16\"/><line x1=\"1800\" y1=\"96\" x2=\"1800\" y2=\"260\" stroke=\"#E2E4E8\" stroke-width=\"1\"/><text x=\"120\" y=\"92\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"600\" fill=\"#2F6FED\" letter-spacing=\"2\">04 · 要点</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"60\" font-weight=\"700\" fill=\"#14161A\"><tspan x=\"120\" y=\"190\">问题定义</tspan></text><rect x=\"120\" y=\"282\" width=\"72\" height=\"6\" fill=\"#2F6FED\" rx=\"3\"/><circle cx=\"126\" cy=\"373\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"379.4\">模型产出的稿子会越界、会压字、会把正文顶到页脚</tspan></text><circle cx=\"126\" cy=\"450.6\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"457\">原生对象的排版由我们算，字体度量一旦估错就会溢出画布</tspan></text><circle cx=\"126\" cy=\"528.1\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"534.5\">靠人工检查 12 页不现实，必须有确定性门禁</tspan></text><rect x=\"1320\" y=\"340\" width=\"480\" height=\"520\" fill=\"#FFFFFF\" stroke=\"#E2E4E8\" stroke-width=\"1\" rx=\"18\"/><rect x=\"1352\" y=\"372\" width=\"6\" height=\"456\" fill=\"#2F6FED\" rx=\"3\"/><rect x=\"1396\" y=\"398\" width=\"350\" height=\"58\" fill=\"#2F6FED\" rx=\"10\" opacity=\"0.18\"/><line x1=\"1416\" y1=\"418\" x2=\"1566\" y2=\"418\" stroke=\"#2F6FED\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"482\" width=\"324\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"502\" x2=\"1596\" y2=\"502\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"566\" width=\"298\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"586\" x2=\"1626\" y2=\"586\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"650\" width=\"272\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"670\" x2=\"1640\" y2=\"670\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"21\" font-weight=\"400\" fill=\"#5B6472\"><tspan x=\"1396\" y=\"764\">要点页</tspan></text><text x=\"1764\" y=\"380\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"16\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">04</text><line x1=\"120\" y1=\"1004\" x2=\"1800\" y2=\"1004\" stroke=\"#E2E4E8\" stroke-width=\"1\" opacity=\"0.9\"/><text x=\"120\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\">Cockpit Harness 演示文稿生成</text><text x=\"1800\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">04 / 08</text></svg>"
+    },
+    {
+      "page_id": "p5",
+      "index": 4,
+      "title": "方案与架构",
+      "layout_hint": "bullets",
+      "state": "done",
+      "engine": "template",
+      "ms": 0,
+      "attempts": [
+        {
+          "engine": "template",
+          "attempt": 1,
+          "ms": 0,
+          "issues": 1,
+          "errors": 1
+        }
+      ],
+      "gates": {
+        "level": "warn",
+        "errors": 0,
+        "warnings": 1,
+        "issues": [
+          {
+            "level": "warn",
+            "code": "GEOMETRY_BOUNDS",
+            "message": "2 个对象超出画布（首个：x=1500, y=720, w=600, h=600）",
+            "downgraded": true
+          }
+        ]
+      },
+      "objects": 28,
+      "texts": 9,
+      "images": 0,
+      "note": "",
+      "lastError": "",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"><rect x=\"0\" y=\"0\" width=\"1920\" height=\"1080\" fill=\"#F7F7F5\"/><circle cx=\"1800\" cy=\"1020\" r=\"300\" fill=\"#2F6FED\" opacity=\"0.07\"/><circle cx=\"1800\" cy=\"1020\" r=\"210\" fill=\"none\" stroke=\"#2F6FED\" stroke-width=\"1\" opacity=\"0.16\"/><line x1=\"1800\" y1=\"96\" x2=\"1800\" y2=\"260\" stroke=\"#E2E4E8\" stroke-width=\"1\"/><text x=\"120\" y=\"92\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"600\" fill=\"#2F6FED\" letter-spacing=\"2\">05 · 要点</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"60\" font-weight=\"700\" fill=\"#14161A\"><tspan x=\"120\" y=\"190\">方案与架构</tspan></text><rect x=\"120\" y=\"282\" width=\"72\" height=\"6\" fill=\"#2F6FED\" rx=\"3\"/><circle cx=\"126\" cy=\"373\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"379.4\">大纲：结构化 JSON，模型与本地骨架共用一份</tspan></text><circle cx=\"126\" cy=\"450.6\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"457\">版式：字号阶梯 + 8pt 栅格 + 安全区，全部走 token</tspan></text><circle cx=\"126\" cy=\"528.1\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"534.5\">质量：几何门禁逐页校验，修不了就回落本地版式</tspan></text><rect x=\"1320\" y=\"340\" width=\"480\" height=\"520\" fill=\"#FFFFFF\" stroke=\"#E2E4E8\" stroke-width=\"1\" rx=\"18\"/><rect x=\"1352\" y=\"372\" width=\"6\" height=\"456\" fill=\"#2F6FED\" rx=\"3\"/><rect x=\"1396\" y=\"398\" width=\"350\" height=\"58\" fill=\"#2F6FED\" rx=\"10\" opacity=\"0.18\"/><line x1=\"1416\" y1=\"418\" x2=\"1566\" y2=\"418\" stroke=\"#2F6FED\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"482\" width=\"324\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"502\" x2=\"1596\" y2=\"502\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"566\" width=\"298\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"586\" x2=\"1626\" y2=\"586\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"650\" width=\"272\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"670\" x2=\"1640\" y2=\"670\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"21\" font-weight=\"400\" fill=\"#5B6472\"><tspan x=\"1396\" y=\"764\">要点页</tspan></text><text x=\"1764\" y=\"380\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"16\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">05</text><line x1=\"120\" y1=\"1004\" x2=\"1800\" y2=\"1004\" stroke=\"#E2E4E8\" stroke-width=\"1\" opacity=\"0.9\"/><text x=\"120\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\">Cockpit Harness 演示文稿生成</text><text x=\"1800\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">05 / 08</text></svg>"
+    },
+    {
+      "page_id": "p6",
+      "index": 5,
+      "title": "落地路径",
+      "layout_hint": "bullets",
+      "state": "done",
+      "engine": "template",
+      "ms": 2,
+      "attempts": [
+        {
+          "engine": "template",
+          "attempt": 1,
+          "ms": 2,
+          "issues": 1,
+          "errors": 1
+        }
+      ],
+      "gates": {
+        "level": "warn",
+        "errors": 0,
+        "warnings": 1,
+        "issues": [
+          {
+            "level": "warn",
+            "code": "GEOMETRY_BOUNDS",
+            "message": "2 个对象超出画布（首个：x=-180, y=-240, w=600, h=600）",
+            "downgraded": true
+          }
+        ]
+      },
+      "objects": 30,
+      "texts": 10,
+      "images": 0,
+      "note": "",
+      "lastError": "",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"><rect x=\"0\" y=\"0\" width=\"1920\" height=\"1080\" fill=\"#F7F7F5\"/><circle cx=\"120\" cy=\"60\" r=\"300\" fill=\"#2F6FED\" opacity=\"0.07\"/><circle cx=\"120\" cy=\"60\" r=\"210\" fill=\"none\" stroke=\"#2F6FED\" stroke-width=\"1\" opacity=\"0.16\"/><line x1=\"1800\" y1=\"96\" x2=\"1800\" y2=\"260\" stroke=\"#E2E4E8\" stroke-width=\"1\"/><text x=\"120\" y=\"92\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"600\" fill=\"#2F6FED\" letter-spacing=\"2\">06 · 要点</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"60\" font-weight=\"700\" fill=\"#14161A\"><tspan x=\"120\" y=\"190\">落地路径</tspan></text><rect x=\"120\" y=\"282\" width=\"72\" height=\"6\" fill=\"#2F6FED\" rx=\"3\"/><circle cx=\"126\" cy=\"373\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"379.4\">第 1 阶段：版式 token 与几何度量</tspan></text><circle cx=\"126\" cy=\"450.6\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"457\">第 2 阶段：门禁规则与自动修版</tspan></text><circle cx=\"126\" cy=\"528.1\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"534.5\">第 3 阶段：接 DeckCraft 做预览与第三方复核</tspan></text><circle cx=\"126\" cy=\"605.6\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"612\">第 4 阶段：把报告作为下一轮优化依据</tspan></text><rect x=\"1320\" y=\"340\" width=\"480\" height=\"520\" fill=\"#FFFFFF\" stroke=\"#E2E4E8\" stroke-width=\"1\" rx=\"18\"/><rect x=\"1352\" y=\"372\" width=\"6\" height=\"456\" fill=\"#2F6FED\" rx=\"3\"/><rect x=\"1396\" y=\"398\" width=\"350\" height=\"58\" fill=\"#2F6FED\" rx=\"10\" opacity=\"0.18\"/><line x1=\"1416\" y1=\"418\" x2=\"1566\" y2=\"418\" stroke=\"#2F6FED\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"482\" width=\"324\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"502\" x2=\"1596\" y2=\"502\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"566\" width=\"298\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"586\" x2=\"1626\" y2=\"586\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"650\" width=\"272\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"670\" x2=\"1640\" y2=\"670\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"21\" font-weight=\"400\" fill=\"#5B6472\"><tspan x=\"1396\" y=\"764\">要点页</tspan></text><text x=\"1764\" y=\"380\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"16\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">06</text><line x1=\"120\" y1=\"1004\" x2=\"1800\" y2=\"1004\" stroke=\"#E2E4E8\" stroke-width=\"1\" opacity=\"0.9\"/><text x=\"120\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\">Cockpit Harness 演示文稿生成</text><text x=\"1800\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">06 / 08</text></svg>"
+    },
+    {
+      "page_id": "p7",
+      "index": 6,
+      "title": "指标与验收",
+      "layout_hint": "bullets",
+      "state": "done",
+      "engine": "template",
+      "ms": 1,
+      "attempts": [
+        {
+          "engine": "template",
+          "attempt": 1,
+          "ms": 1,
+          "issues": 1,
+          "errors": 1
+        }
+      ],
+      "gates": {
+        "level": "warn",
+        "errors": 0,
+        "warnings": 1,
+        "issues": [
+          {
+            "level": "warn",
+            "code": "GEOMETRY_BOUNDS",
+            "message": "2 个对象超出画布（首个：x=1500, y=720, w=600, h=600）",
+            "downgraded": true
+          }
+        ]
+      },
+      "objects": 30,
+      "texts": 10,
+      "images": 0,
+      "note": "",
+      "lastError": "",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"><rect x=\"0\" y=\"0\" width=\"1920\" height=\"1080\" fill=\"#F7F7F5\"/><circle cx=\"1800\" cy=\"1020\" r=\"300\" fill=\"#2F6FED\" opacity=\"0.07\"/><circle cx=\"1800\" cy=\"1020\" r=\"210\" fill=\"none\" stroke=\"#2F6FED\" stroke-width=\"1\" opacity=\"0.16\"/><line x1=\"1800\" y1=\"96\" x2=\"1800\" y2=\"260\" stroke=\"#E2E4E8\" stroke-width=\"1\"/><text x=\"120\" y=\"92\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"600\" fill=\"#2F6FED\" letter-spacing=\"2\">07 · 要点</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"60\" font-weight=\"700\" fill=\"#14161A\"><tspan x=\"120\" y=\"190\">指标与验收</tspan></text><rect x=\"120\" y=\"282\" width=\"72\" height=\"6\" fill=\"#2F6FED\" rx=\"3\"/><circle cx=\"126\" cy=\"373\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"379.4\">12 页 ≤ 2 分钟：页级并发的速度验收</tspan></text><circle cx=\"126\" cy=\"450.6\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"457\">100% 原生对象：可编辑率</tspan></text><circle cx=\"126\" cy=\"528.1\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"534.5\">0 破页：几何门禁必须收敛</tspan></text><circle cx=\"126\" cy=\"605.6\" r=\"5\" fill=\"#2F6FED\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"32\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"612\">每次运行留结构化报告：修了什么、没修好什么</tspan></text><rect x=\"1320\" y=\"340\" width=\"480\" height=\"520\" fill=\"#FFFFFF\" stroke=\"#E2E4E8\" stroke-width=\"1\" rx=\"18\"/><rect x=\"1352\" y=\"372\" width=\"6\" height=\"456\" fill=\"#2F6FED\" rx=\"3\"/><rect x=\"1396\" y=\"398\" width=\"350\" height=\"58\" fill=\"#2F6FED\" rx=\"10\" opacity=\"0.18\"/><line x1=\"1416\" y1=\"418\" x2=\"1566\" y2=\"418\" stroke=\"#2F6FED\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"482\" width=\"324\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"502\" x2=\"1596\" y2=\"502\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"566\" width=\"298\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"586\" x2=\"1626\" y2=\"586\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><rect x=\"1396\" y=\"650\" width=\"272\" height=\"58\" fill=\"#E2E4E8\" rx=\"10\" opacity=\"0.7\"/><line x1=\"1416\" y1=\"670\" x2=\"1640\" y2=\"670\" stroke=\"#5B6472\" stroke-width=\"3\" opacity=\"0.6\"/><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"21\" font-weight=\"400\" fill=\"#5B6472\"><tspan x=\"1396\" y=\"764\">要点页</tspan></text><text x=\"1764\" y=\"380\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"16\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">07</text><line x1=\"120\" y1=\"1004\" x2=\"1800\" y2=\"1004\" stroke=\"#E2E4E8\" stroke-width=\"1\" opacity=\"0.9\"/><text x=\"120\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\">Cockpit Harness 演示文稿生成</text><text x=\"1800\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">07 / 08</text></svg>"
+    },
+    {
+      "page_id": "p8",
+      "index": 7,
+      "title": "小结",
+      "layout_hint": "closing",
+      "state": "done",
+      "engine": "template",
+      "ms": 0,
+      "attempts": [
+        {
+          "engine": "template",
+          "attempt": 1,
+          "ms": 0,
+          "issues": 1,
+          "errors": 1
+        }
+      ],
+      "gates": {
+        "level": "warn",
+        "errors": 0,
+        "warnings": 1,
+        "issues": [
+          {
+            "level": "warn",
+            "code": "GEOMETRY_BOUNDS",
+            "message": "1 个对象超出画布（首个：x=1320, y=480, w=680, h=680）",
+            "downgraded": true
+          }
+        ]
+      },
+      "objects": 17,
+      "texts": 12,
+      "images": 0,
+      "note": "",
+      "lastError": "",
+      "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"><rect x=\"0\" y=\"0\" width=\"1920\" height=\"1080\" fill=\"#F7F7F5\"/><circle cx=\"1660\" cy=\"820\" r=\"340\" fill=\"#2F6FED\" opacity=\"0.08\"/><text x=\"120\" y=\"92\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"600\" fill=\"#2F6FED\" letter-spacing=\"2\">08 · 收尾</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"60\" font-weight=\"700\" fill=\"#14161A\"><tspan x=\"120\" y=\"190\">小结</tspan></text><rect x=\"120\" y=\"282\" width=\"72\" height=\"6\" fill=\"#2F6FED\" rx=\"3\"/><text x=\"120\" y=\"387.6\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"24\" font-weight=\"700\" fill=\"#2F6FED\">01</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"30\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"387.6\">背景与机会：多 agent 工作台里，演示文稿是少数还需要「离开 IDE 才能做完」的产</tspan><tspan x=\"162\" y=\"428.4\">物</tspan></text><text x=\"120\" y=\"497.2\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"24\" font-weight=\"700\" fill=\"#2F6FED\">02</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"30\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"497.2\">问题定义：模型产出的稿子会越界、会压字、会把正文顶到页脚</tspan></text><text x=\"120\" y=\"566\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"24\" font-weight=\"700\" fill=\"#2F6FED\">03</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"30\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"566\">方案与架构：大纲：结构化 JSON，模型与本地骨架共用一份</tspan></text><text x=\"120\" y=\"634.8\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"24\" font-weight=\"700\" fill=\"#2F6FED\">04</text><text font-family=\"Helvetica Neue, PingFang SC\" font-size=\"30\" font-weight=\"400\" fill=\"#14161A\"><tspan x=\"162\" y=\"634.8\">落地路径：第 1 阶段：版式 token 与几何度量</tspan></text><rect x=\"0\" y=\"1068\" width=\"1920\" height=\"12\" fill=\"#2F6FED\"/><line x1=\"120\" y1=\"1004\" x2=\"1800\" y2=\"1004\" stroke=\"#E2E4E8\" stroke-width=\"1\" opacity=\"0.9\"/><text x=\"120\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\">Cockpit Harness 演示文稿生成</text><text x=\"1800\" y=\"1036\" font-family=\"Helvetica Neue, PingFang SC\" font-size=\"18\" font-weight=\"400\" fill=\"#5B6472\" text-anchor=\"end\">08 / 08</text></svg>"
+    }
+  ],
+  "failedPages": [],
+  "warnings": [],
+  "totals": {
+    "slides": 8,
+    "objects": 195,
+    "texts": 72,
+    "images": 0,
+    "notes": 0,
+    "gateErrors": 0,
+    "gateWarnings": 8
+  },
+  "outlineDigest": "1. [cover] Cockpit Harness 演示文稿生成\n2. [bullets] 概览 — # Cockpit Harness 演示文稿生成 / 同一份大纲要能同时喂给原生导出和 DeckCraft 两条路径，所以这份 fixture 只放内容，不放版式指令。\n3. [bullets] 背景与机会 — 多 agent 工作台里，演示文稿是少数还需要「离开 IDE 才能做完」的产物 / 现有工具两条路：要么贴整页图（不可编辑），要么套模板（不专业） / 我们看到的切入点：逐页并发出 SVG，再翻译成 PowerPoint 原生对象\n4. [bullets] 问题定义 — 模型产出的稿子会越界、会压字、会把正文顶到页脚 / 原生对象的排版由我们算，字体度量一旦估错就会溢出画布 / 靠人工检查 12 页不现实，必须有确定性门禁\n5. [bullets] 方案与架构 — 大纲：结构化 JSON，模型与本地骨架共用一份 / 版式：字号阶梯 + 8pt 栅格 + 安全区，全部走 token / 质量：几何门禁逐页校验，修不了就回落本地版式\n6. [bullets] 落地路径 — 第 1 阶段：版式 token 与几何度量 / 第 2 阶段：门禁规则与自动修版 / 第 3 阶段：接 DeckCraft 做预览与第三方复核 / 第 4 阶段：把报告作为下一轮优化依据\n7. [bullets] 指标与验收 — 12 页 ≤ 2 分钟：页级并发的速度验收 / 100% 原生对象：可编辑率 / 0 破页：几何门禁必须收敛 / 每次运行留结构化报告：修了什么、没修好什么\n8. [closing] 小结 — 背景与机会：多 agent 工作台里，演示文稿是少数还需要「离开 IDE 才能做完」的产物 / 问题定义：模型产出的稿子会越界、会压字、会把正文顶到页脚 / 方案与架构：大纲：结构化 JSON，模型与本地骨架共用一份 / 落地路径：第 1 阶段：版式 token 与几何度量"
+}

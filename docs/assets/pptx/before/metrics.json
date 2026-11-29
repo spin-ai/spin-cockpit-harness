@@ -1,0 +1,182 @@
+{
+  "label": "before",
+  "generatedAt": "2026-11-29T05:00:17.893Z",
+  "commit": "0c45d12",
+  "outline": {
+    "title": "Cockpit Harness 演示文稿生成",
+    "pages": 8,
+    "source": "scripts/fixtures/pptx-bench.md"
+  },
+  "native": {
+    "pages": 8,
+    "written": 8,
+    "failedPages": [],
+    "failureRate": 0,
+    "ms": 17,
+    "bytes": 25363,
+    "gateErrors": 0,
+    "gateWarnings": 8,
+    "objects": 195,
+    "texts": 72,
+    "engines": [
+      "template",
+      "template",
+      "template",
+      "template",
+      "template",
+      "template",
+      "template",
+      "template"
+    ],
+    "filters": [
+      "GEOMETRY_BOUNDS"
+    ],
+    "reasons": [
+      {
+        "page": "p1",
+        "issues": [
+          "GEOMETRY_BOUNDS(warn)"
+        ]
+      },
+      {
+        "page": "p2",
+        "issues": [
+          "GEOMETRY_BOUNDS(warn)"
+        ]
+      },
+      {
+        "page": "p3",
+        "issues": [
+          "GEOMETRY_BOUNDS(warn)"
+        ]
+      },
+      {
+        "page": "p4",
+        "issues": [
+          "GEOMETRY_BOUNDS(warn)"
+        ]
+      },
+      {
+        "page": "p5",
+        "issues": [
+          "GEOMETRY_BOUNDS(warn)"
+        ]
+      },
+      {
+        "page": "p6",
+        "issues": [
+          "GEOMETRY_BOUNDS(warn)"
+        ]
+      },
+      {
+        "page": "p7",
+        "issues": [
+          "GEOMETRY_BOUNDS(warn)"
+        ]
+      },
+      {
+        "page": "p8",
+        "issues": [
+          "GEOMETRY_BOUNDS(warn)"
+        ]
+      }
+    ],
+    "fixes": 0,
+    "precise": {
+      "ok": false,
+      "error": "所有页面都失败了，没有可交付的文件"
+    }
+  },
+  "deckcraft": {
+    "ok": true,
+    "file": "/Users/spin/orca/workspaces/spin-cockpit-harness/spiderfish/docs/assets/pptx/before/deckcraft.pptx",
+    "bytes": 29422,
+    "ms": 17,
+    "commands": 9
+  },
+  "inspect": {
+    "native": {
+      "slides": 8,
+      "textBoxes": 72,
+      "outsideCanvas": 0,
+      "outsideSafe": 0,
+      "overlaps": 0,
+      "emptyText": 0,
+      "pagesWithIssues": []
+    },
+    "deckcraft": {
+      "slides": 8,
+      "textBoxes": 15,
+      "outsideCanvas": 0,
+      "outsideSafe": 0,
+      "overlaps": 0,
+      "emptyText": 0,
+      "pagesWithIssues": []
+    }
+  },
+  "renders": {
+    "native": 8,
+    "deckcraft": 8,
+    "renderMs": {
+      "native": 83,
+      "deckcraft": 62
+    },
+    "dir": "docs/assets/pptx/before"
+  },
+  "renderOverflow": {
+    "pages": [
+      {
+        "index": 0,
+        "textPixels": 28281,
+        "outsidePixels": 11556,
+        "ratio": 0.409
+      },
+      {
+        "index": 1,
+        "textPixels": 16013,
+        "outsidePixels": 7248,
+        "ratio": 0.453
+      },
+      {
+        "index": 2,
+        "textPixels": 22430,
+        "outsidePixels": 7643,
+        "ratio": 0.341
+      },
+      {
+        "index": 3,
+        "textPixels": 21377,
+        "outsidePixels": 9875,
+        "ratio": 0.462
+      },
+      {
+        "index": 4,
+        "textPixels": 20467,
+        "outsidePixels": 9671,
+        "ratio": 0.473
+      },
+      {
+        "index": 5,
+        "textPixels": 20710,
+        "outsidePixels": 9832,
+        "ratio": 0.475
+      },
+      {
+        "index": 6,
+        "textPixels": 19989,
+        "outsidePixels": 9918,
+        "ratio": 0.496
+      },
+      {
+        "index": 7,
+        "textPixels": 25618,
+        "outsidePixels": 10688,
+        "ratio": 0.417
+      }
+    ],
+    "textPixels": 174885,
+    "outsidePixels": 76431,
+    "ratio": 0.437,
+    "pagesWithOverflow": 8
+  }
+}
