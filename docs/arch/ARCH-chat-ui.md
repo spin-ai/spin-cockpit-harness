@@ -190,7 +190,10 @@
 
 | 内容 | 位置 |
 |---|---|
-| Chat 窗口（项目 / 任务会话） | `src/components/TaskChat.tsx`（`ChatMessage` / `ThoughtBlock` / `ToolGroup` / `ToolRow` / `LiveStatus` / composer） |
+| Chat 窗口（项目 / 任务会话） | `src/components/TaskChat.tsx`（转录编排 / `LiveStatus` / 运行分隔 / Mission 面板） |
+| 转录公共件（CHAT / BOT / 配置助手共用） | `src/components/chat/transcript.tsx`（`ChatMessage` / `RichText` / `ThoughtBlock` / `ToolGroup` / `ToolRow` / `ApprovalRow`） |
+| composer 外壳（CHAT / 配置助手共用） | `src/components/chat/ChatComposer.tsx`（输入 / IME / Enter 发送 / 34px 圆形发送） |
+| 滚动与流式（CHAT / 配置助手共用） | `src/components/chat/useChatScroll.ts`、`src/components/chat/useChatStream.ts` |
 | Chat 的挂载位置 | 工作台里它是**终端窗格的第一个标签**（`TerminalPanel` 的 `CHAT_TAB_ID`，内容由 `src/App.tsx` 传 `chat` 节点）：跟当前选中的任务走，⌘J 直达；左栏只剩任务 / 项目两段 |
 | 机器人的会话面（BOT 页） | `src/components/Bot.tsx`（`bot-stream` / `bot-composer`） |
 | 共用视觉 | `src/styles.css` 末尾「Chat 窗口：照搬 deepseek-harness」一节（`.ds-*`） |

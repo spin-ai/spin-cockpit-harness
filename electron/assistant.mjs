@@ -242,33 +242,6 @@ export function assistantSystemPrompt({ brief = "", where = "", contextBlock = "
   ].filter(Boolean).join("\n");
 }
 
-/** 从模型回复里取出 { answer, changes }；不是 JSON 就整段当回答（不假装有变更）。 */
-export function parseAssistantJSON(text) {
-  const raw = String(text || "").trim();
-  if (!raw) return { answer: "", changes: [] };
-  const candidates = [];
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced) candidates.push(fenced[1].trim());
-  candidates.push(raw);
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start >= 0 && end > start) candidates.push(raw.slice(start, end + 1));
-  for (const candidate of candidates) {
-    try {
-      const parsed = JSON.parse(candidate);
-      if (!parsed || typeof parsed !== "object") continue;
-      const answer = String(parsed.answer ?? parsed.text ?? "").trim();
-      const changes = Array.isArray(parsed.changes)
-        ? parsed.changes
-          .filter((change) => change && typeof change === "object" && typeof change.key === "string")
-          .map((change) => ({ key: String(change.key).trim(), value: change.value, reason: String(change.reason ?? "").trim() }))
-        : [];
-      return { answer: answer || raw, changes };
-    } catch { /* 试下一个候选 */ }
-  }
-  return { answer: raw, changes: [] };
-}
-
 /**
  * 按 SETTINGS_SPEC 的一条规则校验并归一化模型给的值。
  * 返回 { ok, value } 或 { ok:false, error }。

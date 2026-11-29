@@ -5527,34 +5527,3 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .assistant-composer-wrap{flex:none;padding:0 12px 12px;background:var(--page-canvas)}
 /* 助手 composer 的提示行：一行小字，不占第二行 chrome */
 .ds-composer-note{font-size:11px;color:var(--faint);padding:4px 4px 0}
-/* 旧实现（C3 删除）：面板自己的消息列表 / 错误卡 / composer，已由 .ds-* 公共件接管 */
-.assistant-body{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:12px}
-.assistant-empty{display:flex;flex-direction:column;align-items:center;gap:8px}
-.assistant-empty>.chat-empty-hints{justify-content:center}
-.assistant-msg{display:flex;flex-direction:column;gap:6px}
-.assistant-msg.user{align-items:flex-end}
-.assistant-msg-text{font-size:13px;line-height:1.7;color:var(--fg-2);white-space:pre-wrap;word-break:break-word}
-.assistant-msg.user .assistant-msg-text{max-width:100%;background:var(--surface-hover);border-radius:var(--radius);padding:6px 8px;color:var(--fg)}
-.assistant-change{border:1px solid var(--border);border-radius:var(--radius);background:var(--page-canvas);padding:8px;display:flex;flex-direction:column;gap:4px}
-.assistant-change-head{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--faint)}
-.assistant-diff{display:flex;flex-direction:column}
-.assistant-diff-row{display:flex;flex-direction:column;gap:2px;padding:6px 0;border-top:1px solid var(--border)}
-.assistant-diff-row:first-child{border-top:0;padding-top:0}
-.assistant-diff-label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-2)}
-.assistant-diff-label code{font-family:var(--mono);font-size:11px;color:var(--faint)}
-.assistant-diff-from{font-family:var(--mono);font-size:12px;color:var(--faint);text-decoration:line-through}
-.assistant-diff-to{font-family:var(--mono);font-size:12px;color:var(--fg);background:var(--surface-hover);border-radius:var(--radius-sm);padding:0 4px;align-self:flex-start;max-width:100%;overflow-wrap:anywhere}
-.assistant-change-actions{display:flex;align-items:center;gap:6px;margin-top:4px}
-.assistant-notes{display:flex;flex-direction:column;gap:2px}
-.assistant-note{font-size:12px;line-height:1.6;color:var(--faint)}
-.assistant-note.warn{color:var(--amber)}
-.assistant-warn{color:var(--amber)}
-.assistant-ok{font-size:12px;color:var(--green)}
-.assistant-thinking{font-size:12px;color:var(--faint)}
-.assistant-error{display:flex;flex-direction:column;gap:4px;border:1px solid var(--red-line);border-radius:var(--radius);background:var(--red-soft);padding:8px;font-size:12px;line-height:1.6;color:var(--fg-2)}
-.assistant-error b{font-size:12px;font-weight:600;color:var(--fg)}
-.assistant-composer{flex:none;display:flex;flex-direction:column;gap:6px;padding:8px 12px 12px;border-top:1px solid var(--border);background:var(--surface)}
-.assistant-ctx{font-size:11px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.assistant-composer textarea{width:100%;min-height:60px;max-height:160px;resize:vertical;border:1px solid var(--input);border-radius:var(--radius);padding:6px 8px;background:var(--surface);color:var(--fg);font-family:var(--font-sans);font-size:13px;line-height:1.6}
-.assistant-composer textarea:focus{outline:none;border-color:var(--border-strong);box-shadow:var(--shadow-1)}
-.assistant-composer-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--faint)}

@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SECRET_KEYS, SETTINGS_CATALOG, destructiveChange, displayValue, envKeyNames,
-  formatSettingsBrief, normalizeChangeValue, parseAssistantJSON, planChanges,
+  formatSettingsBrief, normalizeChangeValue, planChanges,
   settingsSnapshot, writableByAssistant,
 } from "../electron/assistant.mjs";
 
@@ -76,20 +76,6 @@ check("brief：按分区、带 key 与生效时机", () => {
   assert.ok(brief.includes("[外观]"));
   assert.ok(brief.includes("主题 · theme = dark"));
   assert.ok(brief.includes("密钥·只读"), "密钥项要标出来，模型才知道不能改");
-});
-
-check("parseAssistantJSON：纯 JSON / 代码块 / 不是 JSON", () => {
-  const plain = parseAssistantJSON('{"answer":"在哪改","changes":[{"key":"theme","value":"dark","reason":"暗一点"}]}');
-  assert.equal(plain.answer, "在哪改");
-  assert.equal(plain.changes[0].key, "theme");
-  const fenced = parseAssistantJSON('好的：\n```json\n{"answer":"改好了","changes":[]}\n```');
-  assert.equal(fenced.answer, "改好了");
-  assert.deepEqual(fenced.changes, []);
-  const prose = parseAssistantJSON("设置 → 外观 → 主题，现在是 system。");
-  assert.equal(prose.answer, "设置 → 外观 → 主题，现在是 system。");
-  assert.deepEqual(prose.changes, [], "不是 JSON 时不假装有变更");
-  const junk = parseAssistantJSON("");
-  assert.deepEqual(junk, { answer: "", changes: [] });
 });
 
 check("normalizeChangeValue：枚举 / 数字夹取 / 布尔 / 字符串", () => {
@@ -182,9 +168,8 @@ check("预览 → 应用 → 撤销（端到端语义）", () => {
   };
 
   // 1) 预览：模型的提议 → diff 行 + patch，此时一个字节都还没落盘
-  const answer = '{"answer":"主题和字号都能改。","changes":[{"key":"theme","value":"dark","reason":"夜里看"},{"key":"chatFontSize","value":15}]}';
-  const parsed = parseAssistantJSON(answer);
-  const plan = planChanges({ current: store.settings, changes: parsed.changes, spec: SPEC });
+  const changes = [{ key: "theme", value: "dark", reason: "夜里看" }, { key: "chatFontSize", value: 15 }];
+  const plan = planChanges({ current: store.settings, changes, spec: SPEC });
   assert.equal(plan.rows.length, 2);
   assert.deepEqual(store.settings, original, "预览不落盘");
   assert.equal(store.events.length, 0);
