@@ -570,7 +570,9 @@ export class PluginHost {
   /** Resolve a UI asset for plugin://; stays inside the plugin directory. */
   uiAsset(id, rel) {
     const plugin = this.record(id);
-    if (!plugin?.enabled) return null;
+    // 未启用时只允许读图片：市场要显示插件包自带的图标，但不该把它的 UI / 脚本放出来
+    const imageOnly = /\.(svg|png|jpe?g|webp|gif)$/i.test(String(rel || ""));
+    if (!plugin || (!plugin.enabled && !imageOnly)) return null;
     const base = path.resolve(plugin.path);
     const target = path.resolve(base, String(rel || ""));
     if (target !== base && !target.startsWith(base + path.sep)) return null;

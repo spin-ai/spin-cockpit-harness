@@ -27,6 +27,7 @@
       "slug": "gridcraft",
       "version": "0.1.0",
       "publisher": "ArtCraft",
+      "icon": "table",
       "description": "表格：打开 xlsx、按 sheet 出图、点单元格带进对话、改单元格写回（原生 CLI，中文正常）。需先有 gridcraft-cli，用 scripts/build-gridcraft-cli-plugin.mjs 打包后在这里选包安装。",
       "kind": "community",
       "source": "file",
