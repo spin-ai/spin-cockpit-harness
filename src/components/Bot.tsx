@@ -3031,7 +3031,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   <button className="danger" onClick={remove}>删除当前机器人</button>
                   {onBackToBots && <button onClick={onBackToBots}>回到机器人配置</button>}
                 </RowMenu>
-                <button className="btn tiny primary" disabled={Boolean(busy)} onClick={() => void tick()} title="跑一次决策">{busy === "tick" ? "…" : "决策"}</button>
+                <button className="btn tiny" disabled={Boolean(busy)} onClick={() => void tick()} title="跑一次决策">{busy === "tick" ? "…" : "决策"}</button>
               </div>
               <div className="bot-chats-tools">
                 <input
@@ -3156,14 +3156,16 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   );
                 })}
               </div>
-              <div className="bot-upnext">
-                <div className="bot-label">工作区</div>
-                {(() => {
-                  const all = (state?.botWorkspaces || []).filter((w) => w.botId === bot?.id);
-                  const mine = all.filter((w) => w.status !== "released");
-                  const released = all.filter((w) => w.status === "released");
-                  if (!mine.length && !released.length) return <p className="bot-note">还没有交到你手上的工作区。项目右键 / 终端右键可「交给机器人」。</p>;
-                  return [
+              {(() => {
+                const all = (state?.botWorkspaces || []).filter((w) => w.botId === bot?.id);
+                const mine = all.filter((w) => w.status !== "released");
+                const released = all.filter((w) => w.status === "released");
+                // 没有任何工作区时整段不渲染：空标题既占位又没有信息
+                if (!mine.length && !released.length) return null;
+                return (
+                  <div className="bot-upnext">
+                    <div className="bot-label">工作区</div>
+                    {[
                     ...(mine.length ? mine.map((w) => (
                     <div key={w.id}>
                     {wsGoalEdit?.id === w.id && (
@@ -3233,9 +3235,10 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                         </span>
                       </div>
                     )) : []),
-                  ];
-                })()}
-              </div>
+                  ]}
+                  </div>
+                );
+              })()}
               <ul className="bot-chat-list">
                 {chats.map((chat) => (
                   <li key={chat.id}>
@@ -3346,15 +3349,20 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
               <span className="spacer" />
             </div>
           )}
-          {!isGroup && openThreadId && (
+          {!isGroup && openThreadId && (() => { const threadTitle = chats.find((c) => c.id === openThreadId)?.title || "会话"; return (
             <div className="bot-chat-bar">
               <button className="btn tiny" onClick={() => setOpenThreadId(null)} title="返回会话列表" aria-label="返回会话列表">
                 <ChevronLeftIcon size={14} />
               </button>
               <span className={`bot-avatar ${bot?.avatarClass || "a"}`} aria-hidden="true">{bot?.avatar || (bot?.name || "机").slice(0, 1)}</span>
               <b className="ellipsis">{bot?.name || "机器人"}</b>
-              <span className="bot-chat-bar-sep" aria-hidden="true">·</span>
-              <span className="bot-chat-bar-thread ellipsis" title="会话名">{chats.find((c) => c.id === openThreadId)?.title || "会话"}</span>
+              {/* 会话名默认就是机器人名：相同就不再重复一遍（标题栏里出现两次同名很怪） */}
+              {threadTitle && threadTitle !== (bot?.name || "机器人") && (
+                <>
+                  <span className="bot-chat-bar-sep" aria-hidden="true">·</span>
+                  <span className="bot-chat-bar-thread ellipsis" title="会话名">{threadTitle}</span>
+                </>
+              )}
               <span className="spacer" />
               <button className="btn tiny" onClick={newChat} disabled={Boolean(busy)}><PlusIcon size={12} /> {t("bot.newChat", "新会话")}</button>
               <RowMenu title="会话操作">
@@ -3364,7 +3372,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 <button className="danger" onClick={() => { const c = chats.find((x) => x.id === openThreadId); if (c) removeChat(c); }}>删除会话</button>
               </RowMenu>
             </div>
-          )}
+          )})()}
           <div className="bot-chat-tabs">
             <button className={chatView === "chat" ? "on" : ""} onClick={() => setChatView("chat")}>{t("bot.chat", "对话")}</button>
             <button className={chatView === "trajectory" ? "on" : ""} onClick={() => setChatView("trajectory")}>{t("bot.trajectory", "轨迹")}</button>
@@ -3897,7 +3905,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
           )}
           {/* 上下文账：上一轮塞进 system 的量 + 记忆用了预算的几成；到 80% 用琥珀文字提醒（不做进度条）。
               不给模型窗口的假百分比：窗口未知就不编；点它去轨迹看这一轮的上下文构成。 */}
-          {!isGroup && lastContext && (
+          {!isGroup && lastContext && (lastContext.chars || 0) > 0 && (
             <button
               className={`ds-context${(lastContext.memoryUsedPct || 0) >= 80 ? " warn" : ""}`}
               title={[
@@ -4076,7 +4084,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 aria-checked={!bot?.model}
                 onClick={() => { setModelMenu(null); void savePatch({ model: "" }); }}
               >
-                <b>默认模型</b><span>跟随全局设置（当前 deepseek-v4-flash）</span>
+                <b>默认模型</b><span>跟随全局设置（当前 {state?.settings?.model || "deepseek-v4-flash"}）</span>
               </button>
             </div>,
             document.body,

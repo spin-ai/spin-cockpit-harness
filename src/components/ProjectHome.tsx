@@ -304,7 +304,12 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
                 {Object.entries(PROJECT_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
               {project.path.split("/").filter(Boolean).at(-1) !== project.name && <span className="mono ellipsis">{project.path}</span>}
-              {(state.bots || []).filter((b) => b.projectId === project.id).map((b) => <span key={b.id} className="ph-muted">{b.name} 接手</span>)}
+              {(() => {
+                const takers = (state.bots || []).filter((b) => b.projectId === project.id);
+                if (!takers.length) return null;
+                // 「接手」只写一次；多个 bot 用 / 分隔（原来每个名字后面都跟一遍「接手」）
+                return <span className="ph-muted ellipsis" title={takers.map((b) => b.name).join(" · ")}>{takers.map((b) => b.name).join(" / ")} 接手</span>;
+              })()}
             </div>
           </div>
           <div className="ph-head-actions">

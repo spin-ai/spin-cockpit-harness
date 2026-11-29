@@ -81,6 +81,9 @@ function fmtDate(at?: number | null) {
 }
 
 /** 人物：左列表常驻 → 中人设卡（一句话 / 基本信息 / 性格 / 处事 / 说话风格 / 关系网）→ 右复核、漂移、注入预览 */
+/** 复核队列一次取的条数：接口上限，不是总数 */
+const PERSONA_QUEUE_LIMIT = 200;
+
 export function Persona({ act }: { act: Act }) {
   const t = useT();
   const [people, setPeople] = useState<PersonRow[]>([]);
@@ -128,7 +131,7 @@ export function Persona({ act }: { act: Act }) {
       const [st, list, pd] = await Promise.all([
         act("personaStats"),
         act("personaPeople"),
-        act("personaPending", { limit: 200 }),
+        act("personaPending", { limit: PERSONA_QUEUE_LIMIT }),
       ]);
       setStats(st);
       setPeople((prev) => mergePeopleOrder(prev, list || []));
@@ -527,6 +530,8 @@ export function Persona({ act }: { act: Act }) {
     [pending, onlyMine, selected],
   );
   const minePending = pending.filter((item) => item.personId === selected);
+  // 接口一次只给 PERSONA_QUEUE_LIMIT 条：队列被截断时要说出来，否则「待确认 200」看起来像总数
+  const pendingCapped = pending.length >= PERSONA_QUEUE_LIMIT && stats?.pending && stats.pending > pending.length;
   /**
    * 「只确认这些」的选择规则（严格，可解释）：
    *  ① 引用能在聊天记录里核对上（quoteVerified !== false）
@@ -1062,6 +1067,7 @@ export function Persona({ act }: { act: Act }) {
           <div className="kv-block" ref={queueRef}>
             <div className="persona-block-title">
               待确认 <em>{visibleQueue.length}</em>
+              {pendingCapped && <span className="tiny faint" title="复核队列一次只取前 200 条：先处理完再刷新">前 200</span>}
               <button className={`link ${onlyMine ? "on" : ""}`} onClick={() => setOnlyMine((v) => !v)}>
                 {onlyMine ? "看全部" : "只看此人"}
               </button>
@@ -1095,18 +1101,14 @@ export function Persona({ act }: { act: Act }) {
                   {o.person} · <span className={`tag ${o.sensitive ? "warn" : ""}`}>{FIELD_LABEL[o.field] || o.field}</span>
                 </div>
                 {o.quote && <q>{o.quote}</q>}
-                {o.evidenceStat && (
-                  <p className="inline-empty" style={{ margin: "2px 0 4px" }}>
-                    这条的「证据」其实是统计值，不是原话 —— 统计结论已经由「可观测特征」承担，多半可以直接拒绝。
-                  </p>
-                )}
+
                 {!o.evidenceStat && o.quoteVerified === false && (
                   <p className="inline-empty" style={{ margin: "2px 0 4px" }}>
                     这条引用在建模用的样本里核对不到，可能被模型改写或概括过 —— 确认前建议回聊天记录对一下。
                   </p>
                 )}
                 <div className="qfoot">
-                  <span className="src">{o.sourceKind === "doc" ? "资料" : "聊天"} · {fmtDate(o.createdAt)}{(o.evidenceCount || 1) > 1 ? ` · 已见 ${o.evidenceCount} 次` : ""}{o.reviewAt ? " · 复审" : ""}{o.quoteVerified === false ? " · 引用待核对" : ""}</span>
+                  <span className="src">{o.sourceKind === "doc" ? "资料" : "聊天"} · {fmtDate(o.createdAt)}{(o.evidenceCount || 1) > 1 ? ` · 已见 ${o.evidenceCount} 次` : ""}{o.reviewAt ? " · 复审" : ""}{o.quoteVerified === false ? " · 引用待核对" : ""}{o.evidenceStat ? " · 统计值" : ""}</span>
                   <button className="btn tiny" onClick={() => void resolve(o.id, false)}>拒绝</button>
                   <button className="btn tiny ok" onClick={() => void resolve(o.id, true, o.sensitive)}>确认</button>
                 </div>

@@ -1616,7 +1616,7 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
                 <div className="notes-meta-title">引用来源 <em>{activeDoc.citations.length}</em></div>
                 {activeDoc.citations.length === 0 && <p className="inline-empty">还没有引用资料。用下面的选择器添加，或在正文里标注出处。</p>}
                 {activeDoc.citations.map((c) => <button key={c.id} className="notes-link" onClick={() => c.sourceId && void openSource(c.sourceId)}><b>{c.source?.title || c.sourceId}</b>{c.quote && <span>{c.quote.slice(0, 80)}</span>}</button>)}
-                {sources.length > 0 && <select className="notes-cite-select" value="" onChange={(e) => { if (e.target.value) void addCitation(e.target.value); }}><option value="">＋ 引用 source</option>{sources.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}</select>}
+                {sources.length > 0 && <select className="notes-cite-select" value="" onChange={(e) => { if (e.target.value) void addCitation(e.target.value); }}><option value="">＋ 引用资料</option>{sources.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}</select>}
               </div>
               <div className="notes-meta-block">
                 <div className="notes-meta-title">反向链接 <em>{activeDoc.backlinks?.length || 0}</em></div>
