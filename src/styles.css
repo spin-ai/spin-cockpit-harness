@@ -5188,6 +5188,10 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .ph-modal{display:flex;flex-direction:column;width:min(1040px,100%);max-height:100%;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-float);overflow:hidden}
 .ph-modal .ph-hint{padding:8px 12px 12px;border-top:1px solid var(--border);flex:none}
 
+/* 周报预览：跟邮件正文同一份 HTML */
+.ph-modal.ph-preview{width:min(880px,100%);height:min(78vh,760px)}
+.ph-preview-frame{flex:1;min-height:0;width:100%;border:0;background:#fff}
+
 /* 计划：行内改排期 */
 .ph-plan-edit{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border-bottom:1px solid var(--border);background:var(--surface-hover);flex:none}
 .ph-plan-edit-title{max-width:280px;color:var(--muted)}
@@ -5413,3 +5417,41 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 
 @media (max-width:1180px){ .ph{--ph-col:184px;padding-left:16px} }
 @media (max-width:980px){ .ph{grid-template-columns:minmax(0,1fr)} .ph-col{display:none} }
+
+/* ── 插件面板 / 整页（P0/P1） ─────────────────────────── */
+.plugin-workbench{display:flex;height:100%;min-height:0;width:100%;min-width:0;background:var(--page-canvas)}
+.plugin-workbench-chat{flex:none;min-width:320px;max-width:560px;display:flex;min-height:0;min-width:0;border-right:0}
+.plugin-workbench-chat > *{flex:1;min-width:0;min-height:0}
+.plugin-workbench-split{width:6px;flex:none;cursor:col-resize;position:relative}
+.plugin-workbench-split::after{content:"";position:absolute;left:2px;top:0;bottom:0;width:1px;background:transparent}
+.plugin-workbench-split:hover::after{background:var(--border-strong)}
+.plugin-workbench-panel{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--border)}
+.plugin-workbench-tabs{height:34px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--border);min-width:0;overflow:hidden}
+.plugin-workbench-tab{display:flex;align-items:center;min-width:0;height:26px;border-radius:var(--radius-sm);color:var(--muted)}
+.plugin-workbench-tab:hover{background:var(--surface-hover);color:var(--fg)}
+.plugin-workbench-tab.on{background:var(--surface-selected);color:var(--fg)}
+.plugin-workbench-tab-btn{height:26px;padding:0 4px 0 8px;display:flex;align-items:center;gap:4px;font-size:12px;max-width:180px;min-width:0}
+.plugin-workbench-tab.on .plugin-workbench-tab-btn{font-weight:500}
+.plugin-workbench-tab-x{width:20px;height:20px;margin-right:4px;color:var(--faint)}
+.plugin-workbench-tab-x svg{width:11px;height:11px}
+.plugin-workbench-tabs .spacer{flex:1}
+.plugin-workbench-hint{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--faint);white-space:nowrap;padding-left:8px}
+.plugin-workbench-hint svg{width:11px;height:11px}
+.plugin-workbench-body{flex:1;min-height:0;display:flex;min-width:0}
+.plugin-frame{flex:1;min-width:0;min-height:0;display:flex;background:var(--surface)}
+.plugin-frame iframe{width:100%;height:100%;border:0;background:var(--surface);display:block}
+.plugin-frame-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;font-size:12px;line-height:1.6;color:var(--muted)}
+.plugin-frame-empty b{font-size:13px;color:var(--fg);font-weight:600}
+.plugin-frame-empty .btn{margin-top:6px}
+.plugin-page{position:fixed;inset:0;z-index:var(--z-modal);background:var(--page-canvas);display:flex;flex-direction:column}
+.plugin-page-head{height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);background:var(--surface)}
+.plugin-page-head b{font-size:13px;font-weight:600;white-space:nowrap}
+.plugin-page-head .spacer{flex:1}
+.plugin-page-body{flex:1;min-height:0;display:flex}
+.plugin-page-body .plugin-frame{flex:1}
+
+.plugin-workbench-overlay{position:absolute;inset:0;z-index:var(--z-pane);display:flex;min-width:0;min-height:0;background:var(--page-canvas)}
+.terminal-slot{position:relative}
+.settings-plugin-url{display:flex;flex-direction:column;gap:8px;min-width:260px;align-items:stretch}
+.settings-plugin-url .input{height:28px;font-size:12px}
+.settings-plugin-url .btn{align-self:flex-start}

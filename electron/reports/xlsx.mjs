@@ -7,6 +7,34 @@
  */
 import AdmZip from "adm-zip";
 
+/**
+ * 文本宽度（以「默认字体的半角字符」为单位）：中文/全角算 2，ASCII 算 1。
+ * Excel 的列宽就是这个单位——不按这个算，中文会被低估一半，行高不够、字被切掉。
+ */
+export function textWidth(text) {
+  let w = 0;
+  for (const ch of String(text ?? "")) {
+    const cp = ch.codePointAt(0);
+    const wide = cp === 0x2329 || cp === 0x232a
+      || (cp >= 0x1100 && cp <= 0x115f)
+      || (cp >= 0x2e80 && cp <= 0xa4cf)
+      || (cp >= 0xac00 && cp <= 0xd7a3)
+      || (cp >= 0xf900 && cp <= 0xfaff)
+      || (cp >= 0xfe30 && cp <= 0xfe6f)
+      || (cp >= 0xff00 && cp <= 0xff60)
+      || (cp >= 0xffe0 && cp <= 0xffe6)
+      || (cp >= 0x1f300 && cp <= 0x1faff);
+    w += wide ? 2 : 1;
+  }
+  return w;
+}
+
+/** 按列宽估需要几行（10.5pt 字体，留 5% 余量） */
+export function estimateLines(text, widthChars) {
+  const per = Math.max(4, (widthChars || 8) * 0.95);
+  return Math.max(1, Math.ceil(textWidth(text) / per));
+}
+
 const esc = (v) => String(v ?? "")
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -129,9 +157,9 @@ export function createSheet({ widths = [14, 30, 10, 10, 14, 44, 12, 10], sheetNa
     /** 段落：整行合并、自动换行；高度按最长一列的字数估 */
     paragraph(text, { empty = "—" } = {}) {
       const body = String(text ?? "").trim() || empty;
-      const charsPerLine = widths.slice(0, cols).reduce((a, b) => a + b, 0) * 1.1;
-      const lines = Math.max(1, Math.ceil(body.length / Math.max(20, charsPerLine)));
-      const r = pushRow([{ v: body, s: S.body }], Math.min(120, 12 + lines * 11));
+      const totalWidth = widths.reduce((a, b) => a + b, 0);
+      const lines = estimateLines(body, totalWidth * 1.05);
+      const r = pushRow([{ v: body, s: S.body }], Math.min(240, 10 + lines * 13));
       mergeAll(r);
       return api;
     },
@@ -154,7 +182,7 @@ export function createSheet({ widths = [14, 30, 10, 10, 14, 44, 12, 10], sheetNa
       const writeRow = (cells, style) => {
         const out = Array.from({ length: cols }, () => ({ v: "", s: style }));
         for (let i = 0; i < sp.length; i += 1) out[starts[i]] = { v: cells[i] ?? "", s: style };
-        const r = pushRow(out, style === S.kpiValue ? 22 : 13);
+        const r = pushRow(out, style === S.kpiValue ? 24 : 15);
         for (let i = 0; i < sp.length; i += 1) {
           if (sp[i] > 1) { merges.push(`${colName(starts[i])}${r}:${colName(starts[i] + sp[i] - 1)}${r}`); mergeCount += 1; }
         }
@@ -213,17 +241,16 @@ export function createSheet({ widths = [14, 30, 10, 10, 14, 44, 12, 10], sheetNa
         return out;
       };
 
-      const headRow = pushRow(cellsFor(head, () => S.th), FIXED_ROW_HEIGHT[S.th]);
+      const spanWidth = (i) => widths.slice(starts[i], starts[i] + sp[i]).reduce((a, b) => a + b, 0);
+      const headLines = Math.max(1, ...head.map((h, i) => estimateLines(h, spanWidth(i))));
+      const headRow = pushRow(cellsFor(head, () => S.th), Math.max(FIXED_ROW_HEIGHT[S.th], 8 + headLines * 13));
       mergeRow(headRow);
 
       const body = data.length ? data : [head.map((_, i) => (i === 0 ? emptyText : ""))];
       for (const [rowIndex, cells] of body.entries()) {
-        // 按每列（含跨度）的宽度估行高，长说明不会被切掉
-        const lines = Math.max(1, ...cells.map((v, i) => {
-          const width = (widths[i] ?? 12) * (sp[i] ?? 1) * 1.05;
-          return Math.ceil(String(v ?? "").length / Math.max(6, width));
-        }));
-        const height = Math.min(100, Math.max(16, 8 + lines * 11));
+        // 按每列（含跨度）的宽度 + 中文双宽估行高，长说明不会被切掉
+        const lines = Math.max(1, ...cells.map((v, i) => estimateLines(v, spanWidth(i) * 1.02)));
+        const height = Math.min(260, Math.max(16, 8 + lines * 13));
         const wide = (i) => sp[i] >= 2 || (widths[i] ?? 12) >= 20;
         const alt = rowIndex % 2 === 1;
         const r = pushRow(cellsFor(cells, (i) => (wide(i) ? (alt ? S.tdAlt : S.td) : (alt ? S.tdTightAlt : S.tdTight))), height);

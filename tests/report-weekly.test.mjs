@@ -9,7 +9,7 @@ import {
   REPORT_SHEET_NAME, REPORT_TEMPLATES, REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown,
   buildXlsxBuffer, encodeHeader, reportFileName, safeName,
 } from "../electron/reports/weekly.mjs";
-import { colName, createSheet } from "../electron/reports/xlsx.mjs";
+import { colName, createSheet, estimateLines, textWidth } from "../electron/reports/xlsx.mjs";
 
 const payload = {
   projectName: "spin-cockpit-harness",
@@ -42,6 +42,14 @@ assert.equal(safeName("spin cockpit/harness"), "spin-cockpit-harness");
 assert.equal(safeName("   "), "project");
 assert.equal(reportFileName(payload, "xlsx"), "spin-cockpit-harness-周报-11-23_11-29.xlsx");
 assert.equal(reportFileName(payload, "eml"), "spin-cockpit-harness-周报-11-23_11-29.eml");
+
+/* 中文按双宽算：不这么算，行高会低估一半，字被切掉 */
+assert.equal(textWidth("US-09"), 5);
+assert.equal(textWidth("需求"), 4);
+assert.equal(textWidth("A需"), 3);
+assert.ok(textWidth("15 条已批准的需求还没派活") > String("15 条已批准的需求还没派活").length, "中文要算双宽");
+assert.equal(estimateLines("短", 20), 1);
+assert.ok(estimateLines("拖卡片改状态，列表顺序不变", 10) >= 2, "10 个字宽放不下 8 个中文（16 宽）");
 
 /* 单表：一份周报一张 sheet，分栏用行带出来 */
 assert.deepEqual(REPORT_TEMPLATES, ["standard", "brief", "delivery"]);
@@ -147,6 +155,13 @@ for (const tpl of REPORT_TEMPLATES) {
     assert.ok(!/里程碑/.test(flat), "精简版没有里程碑段");
   }
 }
+
+/* 行高：长中文说明要撑高，不能只有一行 */
+const tall = createSheet({ widths: [10, 30, 10], sheetName: "H" });
+tall.section("进展").table(["编号", "工作项", "说明"], [["US-1", "拖卡片改状态，列表顺序不变，闸门拒绝时状态不动", "这是一段挺长的中文说明，应该换行成两到三行"]]);
+const tallSheetXml = new AdmZip(tall.toBuffer()).readAsText("xl/worksheets/sheet1.xml");
+const bodyHt = Number((tallSheetXml.match(/<row r="3" ht="([\d.]+)"/) || [])[1] || 0);
+assert.ok(bodyHt >= 28, `长中文行要撑高（实际 ${bodyHt}）`);
 
 /* 空数据：只有表头，不是坏文件 */
 const emptyBuf = buildXlsxBuffer({ projectName: "p" }, "brief");

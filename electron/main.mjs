@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, dialog, clipboard, ClipboardItem, Menu, globalShortcut, screen, session, nativeImage, webContents } from "electron";
+import { app, BrowserWindow, ipcMain, shell, dialog, clipboard, ClipboardItem, Menu, globalShortcut, screen, session, nativeImage, webContents, protocol } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,11 +8,17 @@ import crypto from "node:crypto";
 import pty from "node-pty";
 import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
+
+// 插件 UI 走独立 origin：plugin://<id>/ui/...；不给 renderer 同源，只能 postMessage。
+protocol.registerSchemesAsPrivileged([{
+  scheme: "plugin",
+  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+}]);
 import { fileURLToPath } from "node:url";
 import { formatToolContent, normalizeToolStatus, toolFamily, toolOutputText } from "./tool-format.mjs";
 import { openDb, DEFAULT_SETTINGS } from "./db.mjs";
 import { normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
-import { REPORT_TEMPLATE_LABEL, buildEml, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
+import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
 import { safeStorage } from "electron";
 import { AcpClient, dshPathEnv } from "./acp.mjs";
 import { createKnowledge } from "./knowledge/index.mjs";
@@ -442,6 +448,8 @@ let mcpServer = null;
 let mcpServerUrl = "";
 let wikiMcpServer = null;
 let wikiMcpUrl = "";
+let deckMcpUrl = "";
+const deckTokens = new Map();
 const wikiTokens = new Map();
 /** 终端 Agent 窄通道：一次性 token（按 run / 终端）+ 本地 HTTP */
 let agentBridgeServer = null;
@@ -456,6 +464,9 @@ const AGENT_CLI_PATH = app.isPackaged
 const HARNESS_MCP_BRIDGE_PATH = app.isPackaged
   ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "harness-mcp-bridge.mjs")
   : path.join(__dirname, "harness-mcp-bridge.mjs");
+const DECK_MCP_BRIDGE_PATH = app.isPackaged
+  ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "deck-mcp-bridge.mjs")
+  : path.join(__dirname, "deck-mcp-bridge.mjs");
 const WIKI_MCP_BRIDGE_PATH = app.isPackaged
   ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "wiki-mcp-bridge.mjs")
   : path.join(__dirname, "wiki-mcp-bridge.mjs");
@@ -1367,7 +1378,7 @@ async function startRun(run, todo, agent) {
     model: thread.model || store.state.settings?.model || undefined,
     effort: thread.effort || store.state.settings?.effort || undefined,
     patches: process.env.COCKPIT_TEST_DSH_PATCH ? [process.env.COCKPIT_TEST_DSH_PATCH] : [],
-    mcpServers: [...wikiMcpServers(run.id), ...browserMcp, ...desktopMcpServers(), ...harnessMcp],
+    mcpServers: [...wikiMcpServers(run.id), ...deckMcpServers(run.id), ...browserMcp, ...desktopMcpServers(), ...harnessMcp],
   });
   const handle = { client, threadId: thread.id, streamId: null, thoughtId: null, tools: new Map(), toolMeta: new Map(), done: false, stderr: "" };
   active.set(run.id, handle);
@@ -1591,6 +1602,7 @@ async function startRun(run, todo, agent) {
     if (run.endedAt && run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
     settlePendingSteers(run.id);
     releaseWikiToken(run.id);
+    releaseDeckToken(run.id);
     releaseAgentTokens({ runId: run.id });
     releaseRemoteBridge({ runId: run.id });
     active.delete(run.id);
@@ -1838,6 +1850,65 @@ function wikiMcpServers(runId) {
 
 function releaseWikiToken(runId) {
   for (const [token, rec] of wikiTokens) if (rec.runId === runId) wikiTokens.delete(token);
+}
+
+function deckPluginEnabled() {
+  return Boolean(store.state.plugins?.some((p) => p.id === "ai.cockpit.deckcraft" && p.enabled));
+}
+
+function startDeckMcpServer() {
+  if (deckMcpUrl) return;
+  const server = http.createServer(async (req, res) => {
+    const send = (code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (req.method !== "POST" || !String(req.url || "").startsWith("/call")) return send(404, { ok: false, error: "not found" });
+    const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (!deckTokens.has(token)) return send(403, { ok: false, error: "forbidden" });
+    let body = "";
+    try {
+      for await (const chunk of req) body += chunk;
+      if (body.length > 2 * 1024 * 1024) return send(413, { ok: false, error: "payload too large" });
+      const { name, arguments: args = {} } = JSON.parse(body || "{}");
+      if (!pluginHost) throw new Error("插件宿主未启动");
+      if (!deckPluginEnabled()) throw new Error("DeckCraft 插件未启用");
+      const call = (method, params) => pluginHost.invoke("ai.cockpit.deckcraft", method, params);
+      let result;
+      switch (name) {
+        case "deck_open": result = await call("deck.open", { rel: String(args.rel || ""), index: Number(args.index) || 0 }); break;
+        case "deck_inspect": result = await call("deck.inspect", { index: Number(args.index) || 0 }); break;
+        case "deck_page": result = await call("deck.page", { index: Number(args.index) || 0 }); break;
+        case "deck_set_text": result = await call("deck.setText", { id: Number(args.id), text: String(args.text ?? "") }); break;
+        case "deck_replace": result = await call("deck.replace", { text: String(args.text || ""), with: String(args.with || "") }); break;
+        case "deck_save": result = await call("deck.save", {}); break;
+        default: throw new Error(`unknown deck tool: ${name}`);
+      }
+      return send(200, { ok: true, result });
+    } catch (err) {
+      return send(400, { ok: false, error: String(err?.message || err).slice(0, 1000) });
+    }
+  });
+  server.listen(0, "127.0.0.1", () => {
+    deckMcpUrl = `http://127.0.0.1:${server.address().port}/call`;
+    console.log(`[deck.mcp] listening ${deckMcpUrl}`);
+  });
+  server.on("error", (err) => console.warn(`[deck.mcp] ${String(err?.message || err)}`));
+}
+
+function deckMcpServers(runId) {
+  if (!deckMcpUrl || !pluginHost || !deckPluginEnabled()) return [];
+  const token = crypto.randomBytes(20).toString("hex");
+  deckTokens.set(token, { runId });
+  return [{
+    name: "cockpit_deck", command: process.execPath, args: [DECK_MCP_BRIDGE_PATH],
+    env: [
+      { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+      { name: "COCKPIT_DECK_URL", value: deckMcpUrl },
+      { name: "COCKPIT_DECK_TOKEN", value: token },
+    ],
+  }];
+}
+
+function releaseDeckToken(runId) {
+  for (const [token, rec] of deckTokens) if (rec.runId === runId) deckTokens.delete(token);
 }
 
 /**
@@ -2693,6 +2764,7 @@ function finishMission(mission, summary = "", artifacts = [], source = "supervis
   }
   for (const [token, record] of mcpTokens) if (record.missionId === mission.id) mcpTokens.delete(token);
   if (supervisor) releaseWikiToken(supervisor.id);
+  if (supervisor) releaseDeckToken(supervisor.id);
   store.addMessage(thread.id, supervisor?.id || null, "agent", "text", text);
   store.addMessage(thread.id, supervisor?.id || null, "system", "system", "Mission 已汇总，等待人工确认");
   for (const ref of artifacts || []) {
@@ -2745,6 +2817,7 @@ function failMission(mission, error) {
   }
   for (const [token, record] of mcpTokens) if (record.missionId === mission.id) mcpTokens.delete(token);
   if (supervisor) releaseWikiToken(supervisor.id);
+  if (supervisor) releaseDeckToken(supervisor.id);
   store.addMessage(missionThread(mission).id, supervisor?.id || null, "system", "error", `Mission 失败：${String(error || "未知错误").slice(0, 500)}`);
   store.addEvent("mission.failed", `mission.failed ${mission.key} ${String(error || "").slice(0, 200)}`);
   broadcast();
@@ -2904,7 +2977,7 @@ async function startSupervisorRun(run, mission, agent) {
     home: store.state.settings?.dshHome || undefined,
     model: thread.model || store.state.settings?.model || undefined,
     effort: thread.effort || store.state.settings?.effort || undefined,
-    mcpServers: [...mcpServers, ...wikiMcpServers(run.id), ...desktopMcpServers()],
+    mcpServers: [...mcpServers, ...wikiMcpServers(run.id), ...deckMcpServers(run.id), ...desktopMcpServers()],
     patches: [MISSION_PATCH_PATH, ...(process.env.COCKPIT_TEST_DSH_PATCH ? [process.env.COCKPIT_TEST_DSH_PATCH] : [])],
   });
   const handle = {
@@ -7254,6 +7327,11 @@ const actions = {
     const target = res.filePaths[0];
     return fs.statSync(target).isDirectory() ? pluginHost.installFromFolder(target) : pluginHost.installFromZip(target);
   },
+  pluginInstallUrl: async ({ url, sha256 } = {}) => {
+    if (!pluginHost) throw new Error("插件宿主未启动");
+    if (!url) throw new Error("插件下载地址不能为空");
+    return pluginHost.installFromUrl(String(url), { sha256: String(sha256 || "") });
+  },
   pluginInstallPath: async ({ path: target } = {}) => {
     if (!pluginHost) throw new Error("插件宿主未启动");
     if (!target) throw new Error("插件路径不能为空");
@@ -7495,6 +7573,12 @@ const actions = {
     store.persist(); broadcast();
     return { ok: true, goal: p.goal };
   },
+  /** 周报预览：跟邮件正文同一份 HTML，导出前先看（也可直接导出 PDF） */
+  reportPreview: ({ template = "standard", payload = {} } = {}) => ({
+    html: buildHtmlReport(payload, template),
+    template,
+  }),
+
   /** 复制周报（Markdown）：同样按模板走主进程格式化，再写剪贴板——不用渲染层再实现一遍 */
   reportMarkdown: ({ template = "standard", payload = {} } = {}) => {
     const md = buildMarkdown(payload, template);
@@ -8750,6 +8834,7 @@ const actions = {
     const handle = active.get(runId);
     if (handle) { handle.done = true; handle.client.cancel(); handle.client.close(); active.delete(runId); }
     releaseWikiToken(runId);
+    releaseDeckToken(runId);
     const stoppedTodo = store.state.todos.find((t) => t.id === run.todoId);
     if (run.kind === "supervisor" || stoppedTodo?.kind === "mission") {
       for (const [token, record] of mcpTokens) if (record.runId === runId || record.missionId === run.todoId) mcpTokens.delete(token);
@@ -10229,6 +10314,7 @@ app.whenReady().then(async () => {
   }
   startMissionMcpServer();
   startWikiMcpServer();
+  startDeckMcpServer();
   // 预览会话必须在使用前配好（持久分区 / 站点权限 / 证书策略）
   configurePreviewSession();
   await createWindow();
@@ -10246,6 +10332,47 @@ app.whenReady().then(async () => {
     await pluginHost.start();
   } catch (err) {
     console.warn(`[plugins] host start failed: ${String(err?.message || err)}`);
+  }
+  // 插件 UI 静态资源：plugin://<pluginId>/<entry>，只服务插件目录内的文件。
+  try {
+    protocol.handle("plugin", async (request) => {
+      try {
+        const url = new URL(request.url);
+        const pluginId = decodeURIComponent(url.hostname);
+        const rel = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+        const file = pluginHost?.uiAsset(pluginId, rel);
+        if (!file) return new Response("not found", { status: 404 });
+        const ext = path.extname(file).toLowerCase();
+        const mime = ({
+          ".html": "text/html; charset=utf-8",
+          ".js": "text/javascript; charset=utf-8",
+          ".mjs": "text/javascript; charset=utf-8",
+          ".css": "text/css; charset=utf-8",
+          ".json": "application/json; charset=utf-8",
+          ".svg": "image/svg+xml",
+          ".png": "image/png",
+          ".jpg": "image/jpeg",
+          ".jpeg": "image/jpeg",
+          ".webp": "image/webp",
+          ".gif": "image/gif",
+          ".wasm": "application/wasm",
+          ".woff2": "font/woff2",
+          ".woff": "font/woff",
+        })[ext] || "application/octet-stream";
+        const data = await fs.promises.readFile(file);
+        return new Response(data, {
+          headers: {
+            "content-type": mime,
+            "cache-control": "no-store",
+            "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:;",
+          },
+        });
+      } catch (err) {
+        return new Response(String(err?.message || "bad request"), { status: 400 });
+      }
+    });
+  } catch (err) {
+    console.warn(`[plugins] plugin:// protocol failed: ${String(err?.message || err)}`);
   }
   try { startImGateway(); } catch (err) { console.warn(`[im] start failed: ${String(err?.message || err)}`); }
   // 机器人现在是工作区左栏的一段（没有独立页面），启动时就要落种子，不能等打开 Bot 页才创建

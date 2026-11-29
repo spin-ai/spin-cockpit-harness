@@ -5,7 +5,7 @@ import { Overview } from "./Overview";
 import { RowMenu } from "./RowMenu";
 import { confirmDialog } from "./ConfirmHost";
 import { EmptyState } from "./EmptyState";
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon, ListIcon, MailIcon, PencilIcon, PlusIcon, SearchIcon, SheetIcon, TableIcon, TrashIcon, XIcon } from "./Icons";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon, EyeIcon, ListIcon, MailIcon, PencilIcon, PlusIcon, SearchIcon, SheetIcon, TableIcon, TrashIcon, XIcon } from "./Icons";
 import { Segmented } from "./Tabs";
 import { agentOf } from "../ui";
 
@@ -956,6 +956,7 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
   const [rowEdit, setRowEdit] = useState<string | null>(null);
   const [rowDraft, setRowDraft] = useState<Record<string, string>>({});
   const [addSection, setAddSection] = useState<"progress" | "asks" | null>(null);
+  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [addDraft, setAddDraft] = useState<Record<string, string>>({});
   const noteOf = (key: string) => (reportData.notes || {})[key] || "";
   const saveReport = (patch: Partial<ProjectReport>) => run("report", async () => {
@@ -1067,6 +1068,26 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
     }
   };
 
+  /** 导出前先看：预览用的就是邮件正文那份 HTML（同一份 payload） */
+  const openPreview = async () => {
+    try {
+      const res = await act("reportPreview", { template: tpl, payload: reportPayload() });
+      if (res?.html) setPreviewHtml(res.html);
+    } catch (err) {
+      notify(String((err as Error)?.message || err));
+    }
+  };
+  const exportPdf = async () => {
+    const html = previewHtml || (await act("reportPreview", { template: tpl, payload: reportPayload() }))?.html;
+    if (!html) return;
+    try {
+      const file = await window.harness.exportPdf(html, `${project.name}-周报`);
+      if (file) notify(`已导出 PDF：${String(file).split("/").pop()}`);
+    } catch (err) {
+      notify(String((err as Error)?.message || err));
+    }
+  };
+
   const copyMarkdown = async () => {
     try {
       await act("reportMarkdown", { template: tpl, payload: reportPayload() });
@@ -1141,6 +1162,9 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
             <span>本周 {dayLabel(weekStart)} → {dayLabel(weekStart + 6 * DAY)}</span>
           </div>
           <RowMenu title="导出周报" align="right" triggerClassName="btn tiny" trigger={<><DownloadIcon size={12} /> 导出周报</>}>
+            <button onClick={() => void openPreview()}>
+              <EyeIcon size={13} /> 预览周报<span className="row-menu-hint">导出前先看</span>
+            </button>
             <button onClick={() => void exportReport("xlsx")}>
               <SheetIcon size={13} /> 导出 Excel<span className="row-menu-hint">.xlsx</span>
             </button>
@@ -1410,6 +1434,22 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
             </div>
           ) : null}
         </section>
+
+        {previewHtml ? (
+          <div className="ph-modal-bg" role="dialog" aria-modal="true" aria-label="周报预览" onClick={() => setPreviewHtml(null)}>
+            <div className="ph-modal ph-preview" onClick={(e) => e.stopPropagation()}>
+              <div className="ph-tools">
+                <b className="ph-tools-title">预览 · {REPORT_TPL_LABEL[tpl]}</b>
+                <span className="ph-note">就是邮件正文的样子；XLSX / PDF 用的是同一份数据</span>
+                <span className="ph-spacer" />
+                <button className="btn tiny" onClick={() => void exportReport("xlsx")}>导出 Excel</button>
+                <button className="btn tiny" onClick={() => void exportPdf()}>导出 PDF</button>
+                <button className="icon-btn" title="关闭" aria-label="关闭" onClick={() => setPreviewHtml(null)}><XIcon size={14} /></button>
+              </div>
+              <iframe className="ph-preview-frame" title="周报预览" sandbox="" srcDoc={previewHtml} />
+            </div>
+          </div>
+        ) : null}
 
         <footer className="ph-report-foot">
           <button className="ph-link" onClick={onOpenWorkspace}>打开工作台</button>
