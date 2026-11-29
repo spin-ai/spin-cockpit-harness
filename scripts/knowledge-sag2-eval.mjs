@@ -34,7 +34,7 @@ const DEFAULT_CONFIGS = ["node-fts", "node-hybrid-sim", "rust-fts", "rust-sag2"]
 
 // ── 参数 ──────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const out = { corpus: "wiki", configs: DEFAULT_CONFIGS, reps: 3, limit: 8, shadow: false, out: null, queries: "docs/eval/knowledge-sag2.jsonl" };
+  const out = { corpus: "wiki", configs: DEFAULT_CONFIGS, reps: 3, limit: 8, shadow: false, out: null, queries: "docs/eval/knowledge-sag2.jsonl", tau: 0.5 };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--corpus") out.corpus = argv[++i];
@@ -44,6 +44,7 @@ function parseArgs(argv) {
     else if (a === "--shadow") out.shadow = true;
     else if (a === "--out") out.out = argv[++i];
     else if (a === "--queries") out.queries = argv[++i];
+    else if (a === "--tau") out.tau = Number(argv[++i]) || 0.5;
   }
   return out;
 }
@@ -246,6 +247,28 @@ async function measure(config, { knowledge, db, queries, reps, limit, queryVecs,
 
 const round = (n) => Number(n.toFixed(4));
 
+/** 落盘前脱敏：本机绝对路径不进仓库（verify:privacy 会拦）。 */
+function scrubPaths(value, context = {}) {
+  const home = os.homedir();
+  const replacements = [
+    [ROOT, "<repo>"],
+    [context.tmp, "<tmp>"],
+    [home, "~"],
+  ];
+  if (typeof value === "string") {
+    let text = value;
+    for (const [from, to] of replacements) {
+      if (from) text = text.split(from).join(to);
+    }
+    return text;
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubPaths(item, context));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubPaths(v, context)]));
+  }
+  return value;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const latencyOnly = args.queries === "none";
@@ -276,6 +299,12 @@ async function main() {
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   const rows = latencyOnly ? db.prepare("SELECT id, text FROM chunks ORDER BY id").all() : resolveGold(db, queries);
   const chunks = rows.length;
+
+  // 伪向量只在需要混合路配置时安装（默认生产是 FTS-only）
+  const needsSim = args.configs.some((c) => c.includes("sim") || c === "rust-sag2");
+  if (needsSim) installPseudoVectors(db);
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+
   const vectors = db.prepare("SELECT COUNT(*) AS n FROM chunk_vec").get()?.n ?? 0;
   const dbBytes = fileSize(dbFile);
   const wikiBytes = fileSize(`${dbFile}-wal`);
@@ -290,11 +319,6 @@ async function main() {
     walBytes: wikiBytes,
     buildMs,
   };
-
-  // 伪向量只在需要混合路配置时安装（默认生产是 FTS-only）
-  const needsSim = args.configs.some((c) => c.includes("sim") || c === "rust-sag2");
-  if (needsSim) installPseudoVectors(db);
-  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 
   const queryVecOf = (q) => (needsSim ? Array.from(pseudoVector(q.query)) : null);
 
@@ -313,10 +337,43 @@ async function main() {
           sourceDbFile: dbFile,
           binary: bin,
           logger: { warn() {}, info() {} },
-          sag: { strategy: "sag2-local", budget: { maxHops: 2, maxCandidatesPerHop: 24, maxDecisions: 32, deadlineMs: 2000, expansionTerms: 8 }, tau: 0.5 },
+          sag: {
+            strategy: "sag2-local",
+            budget: { maxHops: 2, maxCandidatesPerHop: 24, maxDecisions: 32, deadlineMs: 2000, expansionTerms: 8 },
+            tau: args.tau,
+          },
         });
-        const health = await rust.ensureIndex({ sourceChunks: chunks, sourceVectors: vectors });
-        rustStatus = { available: true, bin, health, ...(await rust.status()) };
+        // 冷启动：单独起一个 sidecar，量 spawn → hello 的时间（不含建索引）
+        const coldClient = client.createSagdClient({ binary: bin, db: path.join(tmp, "kb2.db"), logger: { warn() {} } });
+        const coldStart = Date.now();
+        await coldClient.start();
+        const coldStartMs = Date.now() - coldStart;
+        await coldClient.close();
+        const indexInfo = await rust.ensureIndex({ sourceChunks: chunks, sourceVectors: vectors });
+        const health = indexInfo.health;
+        // 常驻内存：读 sidecar 的 RSS（mac/Linux 用 ps，win 跳过）
+        let rssMb = null;
+        const pid = rust.getClient()?.pid;
+        if (pid && process.platform !== "win32") {
+          try {
+            const rss = execFileSync("ps", ["-o", "rss=", "-p", String(pid)]).toString().trim();
+            rssMb = Number((Number(rss) / 1024).toFixed(1));
+          } catch {
+            rssMb = null;
+          }
+        }
+        rustStatus = {
+          available: true,
+          bin,
+          health,
+          coldStartMs,
+          rssMb,
+          binaryBytes: fileSize(bin),
+          indexBytes: indexInfo.report?.bytes ?? indexInfo.health?.stats?.bytes ?? null,
+          rebuilt: indexInfo.rebuilt,
+          rebuildReport: indexInfo.report || null,
+          ...(await rust.status()),
+        };
       }
     } catch (error) {
       rustStatus = { available: false, reason: `Rust 引擎不可用：${error.message}` };
@@ -394,7 +451,7 @@ async function main() {
         mrr10Rust: rustRes.quality.mrr10,
         negativeNode: nodeRes.quality.negativePass,
         negativeRust: rustRes.quality.negativePass,
-        rustIndexBytes: fileSize(path.join(tmp, "kb2.db")),
+        rustIndexBytes: rustStatus.indexBytes,
       };
     }
   }
@@ -411,6 +468,7 @@ async function main() {
         ? "node-hybrid-sim / rust-sag2 的向量是离线 hashed-bigram 伪向量（dim 256），非语义 embedding"
         : "无向量",
       rust: rustStatus,
+      tau: args.tau,
     },
     configs: results.configs,
     shadow,
@@ -419,7 +477,7 @@ async function main() {
   const outFile = args.out ? path.resolve(ROOT, args.out) : null;
   if (outFile) {
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
-    fs.writeFileSync(outFile, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    fs.writeFileSync(outFile, `${JSON.stringify(scrubPaths(report, { tmp }), null, 2)}\n`, "utf8");
   }
 
   // ── 控制台摘要（markdown） ──
