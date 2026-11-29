@@ -221,7 +221,7 @@ try {
   // 5) 缺密钥
   await openState("nokey");
   await wait(async () => (await ev(`!!document.querySelector(".assistant-empty")`)), 10000, "缺 key 空态");
-  check("缺 key 时直接给「去设置」按钮", await ev(`document.querySelector(".assistant-empty").textContent.includes("去设置里配置模型密钥")`));
+  check("缺 key 时直接给「去设置」按钮", await ev(`document.querySelector(".assistant-empty").textContent.includes("去设置里填 ARK_API_KEY")`));
   await shot(path.join(OUT, "assistant-nokey.png"));
 
   // 6) 暗色（同一份面板，不另做一套样式）

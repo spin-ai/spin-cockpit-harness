@@ -18,6 +18,11 @@ const ZH: Dict = {
   "nav.guide": "说明",
   "nav.assistant": "小龙",
   "assistant.title": "小龙",
+  "assistant.placeholder": "问设置项，或直接说改什么…",
+  "assistant.empty.title": "问设置，或直接改",
+  "assistant.empty.desc": "问某项设置在哪、现在什么值；也可以直接说要改什么，我会先给预览。",
+  "assistant.empty.noKey": "小龙走火山 Ark，需要 ARK_API_KEY 才能回答。",
+  "assistant.empty.goSettings": "去设置里填 ARK_API_KEY",
   "nav.settings": "设置",
 
   "page.projects": "项目",
@@ -555,6 +560,11 @@ const EN: Dict = {
   "nav.guide": "Guide",
   "nav.assistant": "Xiaolong",
   "assistant.title": "Xiaolong",
+  "assistant.placeholder": "Ask about a setting, or say what to change…",
+  "assistant.empty.title": "Ask settings, or change directly",
+  "assistant.empty.desc": "Ask where a setting is or its current value; or say what to change and I'll preview it first.",
+  "assistant.empty.noKey": "Xiaolong uses Volcengine Ark and needs ARK_API_KEY.",
+  "assistant.empty.goSettings": "Set ARK_API_KEY in Settings",
   "nav.settings": "Settings",
 
   "page.projects": "Projects",

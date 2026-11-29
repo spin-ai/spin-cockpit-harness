@@ -79,6 +79,7 @@ export const DEFAULT_SETTINGS = {
   dshHome: "",
   model: "",
   effort: "",
+  assistantModel: "doubao-seed-2.1-turbo", // 小龙走 Ark；只影响小龙
   terminalFontSize: 12,           // 10–18
   terminalScrollback: 5000,       // 1000–50000
   shellPath: "",                  // 空 = $SHELL / powershell

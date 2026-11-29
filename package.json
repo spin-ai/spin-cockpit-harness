@@ -31,6 +31,8 @@
     "smoke:dsh": "node scripts/smoke-dsh.mjs",
     "postinstall": "electron-builder install-app-deps && node scripts/fix-pty-perms.mjs",
     "install:mac": "node scripts/install-mac.mjs",
+    "sign:setup": "node scripts/dev-signing.mjs --setup",
+    "sign:local": "node scripts/dev-signing.mjs --sign '/Applications/Cockpit Harness.app'",
     "install:renderer": "node scripts/install-renderer.mjs",
     "dist": "node scripts/bundle-dsh.mjs && vite build && electron-builder --publish never && node scripts/install-mac.mjs",
     "pack": "node scripts/bundle-dsh.mjs && vite build && electron-builder --dir",

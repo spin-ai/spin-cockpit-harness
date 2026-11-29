@@ -2143,6 +2143,7 @@ const SETTINGS_SPEC = {
   dshHome: { kind: "string", fallback: "", max: 1000 },
   model: { kind: "string", fallback: "", max: 200 },
   effort: { kind: "string", fallback: "", max: 50 },
+  assistantModel: { kind: "enum", values: ["deepseek-v4-flash", "doubao-seed-2.1-turbo"], fallback: "doubao-seed-2.1-turbo" },
   terminalFontSize: { kind: "number", min: 10, max: 18, fallback: 12 },
   terminalScrollback: { kind: "number", min: 1000, max: 50000, fallback: 5000 },
   shellPath: { kind: "string", fallback: "", max: 1000 },
@@ -5403,7 +5404,7 @@ function arkKeyFromSettings() {
   return String(env.ARK_API_KEY || "").trim() || (resolveArkKeyFor() || "");
 }
 
-/* ── 配置助手（docs/arch/ARCH-assistant.md）────────────────────────
+/* ── 小龙（全局助手；docs/arch/ARCH-assistant.md）──────────────────
  * 助手是 Chat 的一条**专用会话**（threads.kind = "assistant"、固定 id）：
  *  - 消息走 messages 表（关掉再打开还在），回合账走 bot_turns（同一张 turn 表）；
  *  - 流式走现有 harness:bot-delta / bot-tool / bot-phase（按 botId 分片，不新增频道）；
@@ -5413,7 +5414,7 @@ function arkKeyFromSettings() {
 const ASSISTANT_THREAD_ID = "th-assistant";
 /** 流式频道与回合账上的归属（不是 state.bots 里的机器人，不参与群聊 / 主动开口） */
 const ASSISTANT_BOT_ID = "assistant";
-const ASSISTANT_NAME = "配置助手";
+const ASSISTANT_NAME = "小龙";
 
 /** 当前页面 / 项目 / 面板：给助手「用户在哪儿问的」这一点上下文 */
 function assistantScreenText(screen = {}) {
@@ -5424,6 +5425,68 @@ function assistantScreenText(screen = {}) {
   if (screen.todoKey || screen.todoTitle) lines.push(`当前任务：${[screen.todoKey, screen.todoTitle].filter(Boolean).join(" ")}`);
   if (screen.threadTitle) lines.push(`当前会话：${screen.threadTitle}`);
   return lines.join("\n");
+}
+
+/** 全局入口地图：本地快答用，和 assistant.mjs 的 APP_MAP 保持同一组入口 */
+const QUICK_PAGES = [
+  { label: "机器人", path: "左侧栏 → 机器人", keywords: ["机器人", "bot"], desc: "机器人库、群聊、会话、任务监视" },
+  { label: "工作台", path: "左侧栏 → 工作台", keywords: ["工作台", "终端", "对话"], desc: "任务 / 对话 / 终端 / 文件 / 预览" },
+  { label: "项目", path: "左侧栏 → 项目", keywords: ["项目"], desc: "项目、需求、任务和交付" },
+  { label: "场景", path: "左侧栏 → 场景", keywords: ["场景"], desc: "场景编排与协调" },
+  { label: "记忆", path: "左侧栏 → 记忆", keywords: ["记忆"], desc: "长期记忆与 Dream 整理" },
+  { label: "知识库", path: "左侧栏 → 知识库", keywords: ["知识库", "wiki", "资料"], desc: "Wiki、资料导入、检索与引用" },
+  { label: "人物", path: "左侧栏 → 人物", keywords: ["人物", "画像"], desc: "人物画像、语料与人格" },
+  { label: "插件", path: "左侧栏 → 插件", keywords: ["插件", "插件市场"], desc: "插件市场、内置 / 社区插件、打开面板" },
+  { label: "说明", path: "左侧栏 → 说明", keywords: ["说明", "用法"], desc: "使用说明与 Super Agent 用法" },
+  { label: "设置", path: "左侧栏 → 设置", keywords: ["设置"], desc: "通用 / 外观 / 执行 / 主机 / 终端 / 预览 / 即时通信 / 统计 / 插件 / 数据" },
+];
+
+/** 当前应用的轻量状态：只给计数，不把项目/任务正文塞进 prompt */
+function assistantAppState() {
+  const state = store?.state || {};
+  const projects = Array.isArray(state.projects) ? state.projects.length : 0;
+  const todos = Array.isArray(state.todos) ? state.todos.filter((t) => t.status !== "done" && t.status !== "cancelled").length : 0;
+  const bots = Array.isArray(state.bots) ? state.bots.length : 0;
+  const running = Array.isArray(state.runs) ? state.runs.filter((r) => ["running", "queued", "pending"].includes(String(r.status || ""))).length : 0;
+  return `项目 ${projects} 个 · 未完成任务 ${todos} 条 · 机器人 ${bots} 个 · 运行中 / 排队 ${running} 个`;
+}
+
+/**
+ * 本地快答：只处理「在哪 / 当前值 / 入口 / 怎么用」这类只读问题。
+ * 命中就不走模型——这是小龙最明显的延迟来源（一次模型 + 一次 settings.read）。
+ * 改设置、派活、停 run 等动作一律返回 null，继续走模型 + 工具 + 确认。
+ */
+function quickAssistantAnswer(question, snapshot) {
+  const q = String(question || "").replace(/\s+/g, "").trim();
+  if (!q) return null;
+  if (/(改成|改为|设为|设置为|调成|关掉|关闭|开启|打开.*设置|派活|改派|停.*run|执行|运行|应用|撤销|删除|新建|创建)/i.test(q)) return null;
+  if (!/(在哪|哪里|哪儿|入口|怎么用|怎么配置|怎么打开|什么值|当前值|现在.*(多少|什么|是)|是什么)/.test(q)) return null;
+
+  const score = (item) => {
+    let n = 0;
+    if (q.includes(item.label)) n += 4;
+    if (q.includes(item.key)) n += 3;
+    for (let i = 0; i < q.length - 1; i += 1) {
+      const gram = q.slice(i, i + 2);
+      if (gram.length === 2 && item.label.includes(gram)) n += 1;
+      if (gram.length === 2 && item.hint.includes(gram)) n += 0.5;
+    }
+    return n;
+  };
+  const hits = (snapshot || [])
+    .map((item) => ({ item, score: score(item) }))
+    .filter((row) => row.score >= 2)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((row) => row.item);
+  if (hits.length) {
+    const lines = hits.map((item) => `- ${item.label}：设置 → ${item.section} → ${item.label}；当前值 ${item.value}${item.hint ? `（${item.hint}）` : ""}`);
+    return `${hits.length > 1 ? "涉及这几项设置：" : "在设置里："}\n${lines.join("\n")}\n${hits[0].effect ? `生效：${hits[0].effect}` : ""}`.trim();
+  }
+
+  const page = QUICK_PAGES.find((p) => q.includes(p.label) || (p.keywords || []).some((k) => q.includes(k)));
+  if (page) return `入口：${page.path}。${page.desc}。`;
+  return null;
 }
 
 /** 脱敏快照：dshEnv 先解密只为取变量名，值不出主进程 */
@@ -5457,8 +5520,8 @@ function assistantThread() {
 function assistantHistory(threadId) {
   return (store.state.messages || [])
     .filter((m) => m.threadId === threadId && (m.role === "user" || m.role === "agent") && m.content && !m.supersededBy)
-    .slice(-10)
-    .map((m) => ({ role: m.role === "agent" ? "assistant" : "user", content: String(m.content).slice(0, 2000) }));
+    .slice(-6)
+    .map((m) => ({ role: m.role === "agent" ? "assistant" : "user", content: String(m.content).slice(0, 1200) }));
 }
 
 /**
@@ -5494,7 +5557,7 @@ function assistantToolRun() {
         note: plan.rows.length ? "这只是提议：用户点「应用」才落盘，应用后能撤销。" : "没有可应用的变更。",
       };
     }
-    return { error: `工具 ${name} 不可用：配置助手只有 settings.read / settings.propose` };
+    return { error: `工具 ${name} 不可用：小龙当前只有 settings.read / settings.propose` };
   };
 }
 
@@ -5658,14 +5721,14 @@ const actions = {
     const thread = (store.state.threads || []).find((t) => t.kind === "assistant") || null;
     return {
       hasKey: Boolean(arkKeyFromSettings()),
-      model: MODELS.fast,
+      model: store.state.settings?.assistantModel || "doubao-seed-2.1-turbo",
       catalog: assistantBrief().snapshot.length,
       threadId: thread?.id || ASSISTANT_THREAD_ID,
       messages: thread ? (store.state.messages || []).filter((m) => m.threadId === thread.id && !m.supersededBy).length : 0,
     };
   },
   /**
-   * 发一句话给配置助手：落 user 消息 → 工具循环（settings.read / settings.propose）
+   * 发一句话给小龙：落 user 消息 → 本地快答 / 工具循环（settings.read / settings.propose）
    * → 落 agent 消息（提议挂在 meta 上）→ 写一条 bot_turn 审计。
    *
    * 缺 key / 模型失败都**不 throw**：问题与失败原因都进会话（关掉再打开还看得到），
@@ -5678,17 +5741,27 @@ const actions = {
     const lastUser = [...(store.state.messages || [])].reverse().find((m) => m.threadId === thread.id && m.role === "user");
     const question = retry ? String(lastUser?.content || "").slice(0, 2000) : String(text || "").trim().slice(0, 2000);
     if (!question) return { ok: false, code: "empty", message: "先写一句要问什么" };
+    const startedAt = Date.now();
     if (!retry) store.addMessage(thread.id, null, "user", "text", question);
+    const brief = assistantBrief();
+    const assistantModel = String(store.state.settings?.assistantModel || "").trim() || "doubao-seed-2.1-turbo";
+    const quick = quickAssistantAnswer(question, brief.snapshot);
+    if (quick) {
+      const msg = store.addMessage(thread.id, null, "agent", "text", quick);
+      thread.updatedAt = now();
+      store.addEvent("assistant.quick", `assistant.quick ${redactSecrets(question.slice(0, 60)).text}`);
+      store.persist();
+      return { ok: true, messageId: msg.id, answer: quick, quick: true };
+    }
     if (!key) {
       const hint = "设置 → 执行 → 模型密钥 / 环境变量里加一行 ARK_API_KEY=…";
       store.addMessage(thread.id, null, "system", "error", `还没有配置模型密钥，助手没法回答。${hint}`);
       return { ok: false, code: "no-key", message: "还没有配置模型密钥，助手没法回答", hint };
     }
-    const brief = assistantBrief();
     const where = assistantScreenText(screen);
     const contextBlock = context ? formatContext(context, "compact") : "";
     const messages = [
-      { role: "system", content: assistantSystemPrompt({ brief: brief.text, where, contextBlock }) },
+      { role: "system", content: assistantSystemPrompt({ brief: brief.text, where, contextBlock, appState: assistantAppState() }) },
       ...history,
       { role: "user", content: question },
     ];
@@ -5700,7 +5773,7 @@ const actions = {
         tools: ASSISTANT_TOOLS,
         toolMeta: ASSISTANT_TOOL_META,
         actor: null, actorId: ASSISTANT_BOT_ID,
-        model: MODELS.fast, maxTokens: 900, maxRounds: 3, effort: "quick",
+        model: assistantModel, maxTokens: 900, effort: "quick",
         chatStream: arkChatStream, key: () => arkKeyFromSettings(), now,
         runTool: assistantToolRun(),
         onDelta: (delta) => sendDelta(base, delta),
@@ -5719,8 +5792,8 @@ const actions = {
         input: question, inputRole: "user", reply: answer, decision: "replied",
         threadId: thread.id, createdAt: now(),
         cost: {
-          tokens: res?.usage?.total_tokens ?? null, ms: 0,
-          ttftMs: res?.ttft ?? null, model: res?.model || MODELS.fast,
+          tokens: res?.usage?.total_tokens ?? null, ms: Math.max(0, Date.now() - startedAt),
+          ttftMs: res?.ttft ?? null, model: res?.model || assistantModel,
           rounds: res?.rounds?.used ?? null, toolCalls: res?.rounds?.calls ?? null,
         },
         tools: (res?.toolTrace || []).slice(0, 40),
@@ -5732,6 +5805,7 @@ const actions = {
       store.state.botTurns = [...(store.state.botTurns || []), turn].slice(-300);
       thread.updatedAt = now();
       store.addEvent("assistant.ask", `assistant.ask ${proposal ? `${proposal.rows.length} 项建议` : "只解释"} · ${redactSecrets(question.slice(0, 60)).text}`);
+      console.log(`[assistant] ${question.slice(0, 32)} · model ${assistantModel} · prompt ${messages.reduce((n, m) => n + String(m.content || "").length, 0)} chars · rounds ${res?.rounds?.used ?? "?"} · ttft ${res?.ttft ?? "?"}ms · total ${Math.max(0, Date.now() - startedAt)}ms`);
       store.persist();
       return { ok: true, messageId: msg.id, answer, proposal };
     } catch (err) {

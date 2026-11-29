@@ -13,6 +13,11 @@
 - **键帽提示也来自表**：`keyHint(id)` 取代命令面板、终端右键菜单、预览保存按钮、保存提示、小龙入口、快速记录说明里手写的 `⌘D` / `⇧⌘D` / `⌘⇧K` / `⌘S` 等（Windows / Linux 上显示 `Ctrl+…`，快速记录的提示顺带变成 `⌃⌥⌘K`，不再指错）
 - **修掉 `⇧⌘K` 一键盘两义**：全局快速记录从 `⇧⌘K` 挪到 `⌃⌥⌘K`（原来那条是系统级注册，会吞掉别的应用的 `⇧⌘K`，而终端里它还是清屏）；`⇧⌘K` 只归清屏
 
+### Fixed（重装不再每次输钥匙串密码）
+- **根因**：`safeStorage` 的加密密钥存在登录钥匙串，条目 ACL 按**应用签名身份**认人；我们的 `build.mac.identity` 是 null，`install-mac.mjs` 每次装完补 ad-hoc 签名（身份 = 本次构建的 CDHash），`install-renderer.mjs` 换完 `app.asar` 甚至没重签 —— 每换一次包，钥匙串眼里都是一个新应用
+- **改法**：新增 `scripts/dev-signing.mjs`（`npm run sign:setup` 建一次本地自签证书「Cockpit Local Dev」，之后 `install:mac` / `install-renderer` 都用它重签，身份变成 `identifier "ai.cockpit.harness" and certificate leaf = H"…"`，重装多少次都不变）；渲染层更新现在也会重签
+- 允许策略：从 ad-hoc 换成证书签名时还会弹**一次**，点「始终允许」即可；`sign:local` 可以先给已装的包补签。说明见 `docs/guides/USAGE-local-signing.md`
+
 ### Changed（快捷键：匹配口径收紧）
 - 修饰键改为严格匹配：没写 shift 的组合不再被 `⌘⇧X` 顺带触发（`⌘⇧K` 以前会同时开命令面板）；`⌃⇧T` 这类「Windows / Linux 替代组合」不再在 macOS 上生效
 - 富文本编辑器里 `⌘K` 只加链接，不再同时弹出命令面板；面板的 `⌘K` 与终端的清屏 / 快速记录各归各
@@ -27,6 +32,22 @@
 - **基准可复现**：`scripts/pptx-bench.mjs` + `scripts/fixtures/pptx-bench.md`，同一份大纲跑原生导出与 DeckCraft 路径，出页数 / 耗时 / 失败 / 门禁计数 / inspect 复核 / 墨迹越界比例，样本与 `metrics.json` 落在 `docs/assets/pptx/{before,after}/`
 - **单测**：`tests/pptx.test.mjs`（`npm test -- pptx`）覆盖单位换算、宽度标定、六类门禁、四类修版、`unresolved` 回落、10 版式 × 4 主题零错误、模型稿回落、inspect / 渲染 issue 转换、PNG 解码与墨迹外接框
 - **文档**：`docs/arch/ARCH-pptx-generation.md`（管线、token、门禁规则表、DeckCraft 接入、before/after 指标、明确未做）
+### Added（小龙模型可切换，先试 Doubao）
+- 新增设置 `assistantModel`：`设置 → 执行 → 小龙模型（Ark）`，可选 `Doubao Seed 2.1 Turbo`（默认，先做对照）/ `DeepSeek V4 Flash`；只影响小龙，不影响任务 dsh
+- `assistantStatus` / `assistantSend` / 回合账的 `cost.model` 都读这个设置；日志打印实际模型、prompt 字符数、轮次、TTFT、总耗时
+
+### Changed（小龙收口为全局助手 + 本地快答）
+- 统一命名：内部的 `ASSISTANT_NAME`、文档和命令面板从「配置助手 / 小A同学」统一为**小龙**；`docs/arch/ARCH-assistant.md` 标为「部分落地」，明确设置只是当前已落地的子集，不是另一个助手
+- system prompt 增加**应用地图**（机器人 / 工作台 / 项目 / 场景 / 记忆 / 知识库 / 人物 / 插件 / 说明 / 设置）和当前应用计数（项目 / 未完成任务 / 机器人 / 运行中）
+- 新增本地快答：`在哪 / 当前值 / 入口 / 怎么用` 这类只读问题直接查设置索引和页面地图，不调用模型；改设置 / 派活 / 停 run 仍走模型 + 工具 + 确认
+- 空态示例改为「项目页怎么用？」和「把主题改成暗色」，区分「查页面」和「改设置」
+
+### Fixed（小龙抽屉：继承 Chat 气泡、去掉假计时、设置路径可跳）
+- `.assistant-dock` 补 `--ds-bubble-bg`，用户消息恢复 Chat 的 `.ds-user` / `.ds-bubble`；不再是一条裸文本
+- 抽屉里不显示 `ds-time` 相对时间，避免 `47s` / `43s` 被当成计时器
+- 回答里的 `设置 → 分区 → 行` 生成「打开 …」按钮，点击关闭抽屉并跳到设置分区 / 聚焦对应行
+- 空态示例改成「把主题改成暗色」，明确小龙能做变更预览，不只回答位置
+
 ### Added（GridCraft 面板：选中单元格 → Chat）
 - `com.artcraft.gridcraft` 改为 ZCode GridCraft MCP Apps 面板：完整编辑器在右栏，`engine/server.mjs` 做 MCP 引擎，包内 `ui/index.html` 实现 `ui/initialize` / `resources/read` / `tools/call`
 - 选中单元格 / 方向键后用一次 `inspect_workbook` 取当前选区，发 `ui.context.set` 到 Chat；不做定时轮询，避免堵住编辑器自动化队列

@@ -468,6 +468,8 @@ export interface Settings {
   dshEnv: string;
   model: string;
   effort: string;
+  /** 小龙走的 Ark 模型；只影响小龙，不影响任务 dsh */
+  assistantModel?: string;
   terminalFontSize: number;
   terminalScrollback: number;
   shellPath: string;

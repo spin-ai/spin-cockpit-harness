@@ -21,7 +21,7 @@ type SectionGroup = "基础" | "运行" | "连接" | "观察" | "维护";
 const SECTIONS: { id: Section; label: string; desc: string; group: SectionGroup }[] = [
   { id: "general", label: "通用", group: "基础", desc: "启动落到哪一屏、发送与停止、面板尺寸" },
   { id: "appearance", label: "外观", group: "基础", desc: "主题、界面缩放和字号" },
-  { id: "execution", label: "执行", group: "运行", desc: "并发与审批、dsh 运行时、模型密钥、Mission 与角色" },
+  { id: "execution", label: "执行", group: "运行", desc: "并发与审批、dsh 运行时、任务模型、Ark 密钥、Mission 与角色" },
   { id: "hosts", label: "主机", group: "运行", desc: "Agent 跑在哪台机器；本机与 SSH 共用一套并发和审批" },
   { id: "terminal", label: "终端", group: "运行", desc: "shell、字号、回滚缓冲和开发服务器地址识别" },
   { id: "preview", label: "预览", group: "运行", desc: "预览地址、元素拾取和 Agent 的浏览权限" },
@@ -38,6 +38,7 @@ const DEFAULTS: Partial<Record<keyof SettingsModel, unknown>> = {
   defaultView: "workspace", defaultAgentId: null, enterToSend: true, confirmStop: false,
   theme: "system", uiLanguage: "zh", uiScale: 0, chatFontSize: 13,
   maxConcurrentRuns: 0, approvalPolicy: "ask", dshBinary: "", dshHome: "", model: "", effort: "",
+  assistantModel: "doubao-seed-2.1-turbo",
   superAgentEnabled: true, maxSupervisorRuns: 1, maxMissionChildren: 4, missionBudgetMinutes: 30,
   shellPath: "", terminalFontSize: 12, terminalScrollback: 5000, autoDetectDevServerUrl: true,
   previewHomeUrl: "http://localhost:5173/", elementScreenshots: true, previewIgnoreCertErrors: false, previewPermissionSites: "", previewAgentControl: true, contextDetail: "standard", worktreeMode: "auto",
@@ -51,7 +52,7 @@ const DEFAULTS: Partial<Record<keyof SettingsModel, unknown>> = {
 const SECTION_KEYS: Partial<Record<Section, (keyof SettingsModel)[]>> = {
   general: ["defaultView", "defaultAgentId", "enterToSend", "confirmStop"],
   appearance: ["uiLanguage", "theme", "uiScale", "chatFontSize"],
-  execution: ["maxConcurrentRuns", "approvalPolicy", "dshBinary", "dshHome", "dshEnv", "model", "effort", "personaDatasetDir",
+  execution: ["maxConcurrentRuns", "approvalPolicy", "dshBinary", "dshHome", "dshEnv", "model", "effort", "assistantModel", "personaDatasetDir",
     "superAgentEnabled", "maxSupervisorRuns", "maxMissionChildren", "missionBudgetMinutes", "worktreeMode"],
   terminal: ["shellPath", "terminalFontSize", "terminalScrollback", "autoDetectDevServerUrl"],
   preview: ["previewHomeUrl", "elementScreenshots", "previewIgnoreCertErrors", "previewPermissionSites", "previewAgentControl", "contextDetail"],
@@ -73,7 +74,8 @@ const SEARCH_INDEX: { section: Section; title: string; hint?: string; k?: string
   { section: "execution", title: "dsh 可执行文件", k: "dshBinary", hint: "留空用 PATH 或内置 dsh" },
   { section: "execution", title: "DSH_HOME", k: "dshHome", hint: "dsh 配置目录" },
   { section: "execution", title: "模型密钥 / 环境变量", k: "dshEnv", hint: "DEEPSEEK_API_KEY 等 KEY=VALUE" },
-  { section: "execution", title: "默认模型", k: "model", hint: "ACP model option value" },
+  { section: "execution", title: "任务默认模型", k: "model", hint: "ACP model option value" },
+  { section: "execution", title: "小龙模型", k: "assistantModel", hint: "Ark：deepseek-v4-flash / doubao-seed-2.1-turbo" },
   { section: "execution", title: "Reasoning effort", k: "effort", hint: "ACP reasoning_effort" },
   { section: "execution", title: "启用 Mission 模式", k: "superAgentEnabled", hint: "Super Agent / 主管" },
   { section: "execution", title: "Supervisor 并发", k: "maxSupervisorRuns", hint: "同时几个主管会话" },
@@ -480,17 +482,33 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
               </Row>
             </Card>
 
-            <Card title="模型与密钥">
-              <Row k="model" title="默认模型" hint="推荐在 Chat 底部选择（选项来自 dsh ACP）；这里填 ACP 的 option value，纯模型 ID 可能被拒绝">
+            <Card title="任务模型（dsh）">
+              <Row k="model" title="任务默认模型" hint="Chat 底部选择只对当前会话生效；这里填默认值，用 dsh ACP 的 option value，纯模型 ID 可能被拒绝">
                 <TextSetting value={settings.model} placeholder="默认" onCommit={(v) => void set({ model: v })} />
               </Row>
               <Row k="effort" title="推理强度（effort）" hint="ACP 的 reasoning_effort，留空用模型默认">
                 <TextSetting value={settings.effort} placeholder="默认" onCommit={(v) => void set({ effort: v })} />
               </Row>
+            </Card>
+
+            <Card title="小龙模型（Ark）">
+              <Row k="assistantModel" title="模型" hint="只影响小龙，不影响任务 dsh；下一轮生效。DeepSeek 便宜快，Doubao 推理更强">
+                <select
+                  className="settings-control"
+                  value={settings.assistantModel || "doubao-seed-2.1-turbo"}
+                  onChange={(e) => void set({ assistantModel: e.target.value })}
+                >
+                  <option value="doubao-seed-2.1-turbo">Doubao Seed 2.1 Turbo</option>
+                  <option value="deepseek-v4-flash">DeepSeek V4 Flash</option>
+                </select>
+              </Row>
+            </Card>
+
+            <Card title="模型密钥">
               <Row
                 k="dshEnv"
-                title="额外环境变量"
-                hint="每行一条 KEY=VALUE，只注入本机启动的 dsh，远端主机请在目标机自己配；用来填 DEEPSEEK_API_KEY 这类密钥"
+                title="环境变量与密钥"
+                hint="每行一条 KEY=VALUE；DEEPSEEK_API_KEY 给任务 dsh，ARK_API_KEY 给小龙 / 机器人 / 知识库。远端主机请在目标机自己配"
               >
                 <textarea
                   className="settings-control settings-env"
@@ -498,13 +516,12 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
                   spellCheck={false}
                   rows={3}
                   value={settings.dshEnv ?? ""}
-                  placeholder={"DEEPSEEK_API_KEY=sk-…\n# 也支持 export FOO=bar 写法"}
+                  placeholder={"DEEPSEEK_API_KEY=sk-…\nARK_API_KEY=…\n# 也支持 export FOO=bar 写法"}
                   onChange={(e) => void set({ dshEnv: e.target.value })}
                 />
               </Row>
               <div className="settings-note">
-                改完无需重启：下一次 run 会带着这些变量启动 dsh。若报错里点名了别的变量（如 <code>OPENAI_API_KEY</code>），按同样格式加一行即可。
-                已经跑过失败 run 的，改完后在 Chat 里点「重试」。
+                任务变量在下一次 run 生效；小龙 / 机器人 / 知识库读 ARK_API_KEY，保存即生效。若报错里点名了别的变量（如 <code>OPENAI_API_KEY</code>），按同样格式加一行即可。已经跑过失败 run 的，改完后在 Chat 里点「重试」。
               </div>
             </Card>
 
@@ -823,7 +840,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
               <Row
                 k="knowledgeCloudIndex"
                 title="云端向量索引"
-                hint="关闭时资料只做本地关键词索引，正文不出网；开启后导入与检索会把正文分块和查询串发到火山方舟，需要先在「模型与密钥」里配置 ARK_API_KEY"
+                hint="关闭时资料只做本地关键词索引，正文不出网；开启后导入与检索会把正文分块和查询串发到火山方舟，需要先在「模型密钥」里配置 ARK_API_KEY"
               >
                 <Toggle
                   value={Boolean(settings.knowledgeCloudIndex)}

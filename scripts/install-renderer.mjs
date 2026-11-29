@@ -10,12 +10,14 @@
  *   node scripts/install-renderer.mjs --no-restart
  *
  * 注意：**只换 dist**。改了 electron/ 主进程代码时必须走 `npm run pack && node scripts/install-mac.mjs`。
+ * 换完会重签（`scripts/dev-signing.mjs`）：不重签的话签名失效，钥匙串每次都要重新问密码。
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { signWithFallback } from "./dev-signing.mjs";
 
 const require = createRequire(import.meta.url);
 const asar = require("@electron/asar");
@@ -53,6 +55,9 @@ try {
   console.log("[renderer] 替换 asar…");
   fs.copyFileSync(nextAsar, ASAR);
   execFileSync("xattr", ["-dr", "com.apple.quarantine", APP], { stdio: "ignore" });
+  // 换 asar 会破坏外层签名：必须重签，而且要用稳定身份，
+  // 否则钥匙串把这次改动当成「另一个应用」，又弹一次登录密码。
+  signWithFallback(APP);
 } finally {
   fs.rmSync(stage, { recursive: true, force: true });
   fs.rmSync(nextAsar, { force: true });

@@ -1,8 +1,9 @@
-> 层：架构 · 状态：已落地 · 核对：2026-11-29 · 覆盖：随时可开的配置助手（Chat 的专用会话）、两个 agent 侧工具、流式与渲染复用、脱敏与二次确认边界
+> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：小龙（全局助手；原「小A同学」）、Chat 专用会话、设置子集已落地、页面地图 / 应用计数 / 动作提案待补
 
-# 配置助手（Assistant）
+# 小龙（全局助手）
 
-> 目标：**随时能打开一个懂 cockpit 自己的助手**——问「某项设置在哪、现在是什么值、改了会怎样」，或者直接让它给出变更预览，点一次「应用」才落盘，应用后能撤销。
+> 目标：**一个懂整个 Cockpit Harness 的助手**——讲页面、用法、项目 / 任务 / 运行状态，也能改设置；凡是写操作先出提案，点「应用」才落盘，应用后能撤销。
+> 当前代码已落地的是**设置子集**：`settings.read` / `settings.propose`；其他能力按下文「未做」逐步补。
 > 它是 **Chat 的一条专用会话**，不是另做的一套聊天框：消息、回合、流式、渲染、滚动、重试全部复用 Chat 那套。
 > 关联：[`ARCH-chat-thread.md`](ARCH-chat-thread.md)（turn / message 模型）、[`ARCH-chat-ui.md`](ARCH-chat-ui.md)（转录与 composer）、[`ARCH-settings.md`](ARCH-settings.md)（设置项与写入路径）、[`ARCH-ui-context.md`](ARCH-ui-context.md)（元素上下文格式）。
 
@@ -92,6 +93,7 @@ Rail「助手」 / ⇧⌘A / 命令面板
 |---|---|
 | 设置清单 | `settingsSnapshot()` 按目录顺序（key / 分区 / 行标题 / hint / 生效时机），进 system prompt 的「设置清单」段 |
 | 当前页面 | `view` / 插件面板 / 当前项目名与路径 / 当前任务（key + 标题）/ 当前会话标题 |
+| 应用地图 / 计数 | `APP_MAP`（各页面入口）+ 当前项目 / 未完成任务 / 机器人 / 运行中计数；**只给计数，不把正文塞进 prompt** |
 | 界面上下文 | 复用 `pendingContext`（预览页拾取的元素），走 `electron/ui-context.mjs#formatContext`，与 Chat 同一套格式，**不新造一套** |
 
 `App` 把 `pendingContext` 原样传给抽屉；抽屉 composer 上方显示「元素 · selector」，用户看得见注入了什么。
@@ -109,12 +111,12 @@ Rail「助手」 / ⇧⌘A / 命令面板
 | 应用 / 撤销走 `actions.setSettings` | 与设置页同一条校验 + 加密 + 审计路径，不另写一份 `persist()` |
 | 审计只记 key / 数量 | `assistant.ask` / `assistant.apply` / `assistant.undo` / `assistant.failed`；问题文本先过 `redactSecrets` |
 
-**明确不做**：助手没有文件系统写权限，也没有「删项目 / 覆盖配置文件」的能力——这两件事不在工具表里；能改的只有设置页里的项，且都能撤销。
+**当前边界**：助手没有文件系统写权限，也没有「删项目 / 覆盖配置文件」的能力；已落地的写操作只有设置页里的项，且都能撤销。全局页面 / 项目 / 任务问答与动作提案是同一个「小龙」的下一步，不是另一个助手。
 
 ## 6. 模型与密钥
 
-- 复用现有 LLM 配置：`arkKeyFromSettings()`（设置 → 执行 → `ARK_API_KEY`，回落进程环境变量），模型 `MODELS.fast`，工具循环 `effort=quick`（最多 3 轮工具）。
-- 缺 Key：`assistantSend` **不抛错**，把问题与失败原因都写进会话（`role=system, kind=error`），返回 `{ ok:false, code:"no-key", hint }`；空态直接给「去设置里配置模型密钥」按钮，点击走 `harness:open-settings { section:"execution", focus:"dshEnv" }`。
+- 复用现有 LLM 配置：`arkKeyFromSettings()`（设置 → 执行 → `ARK_API_KEY`，回落进程环境变量）。小龙模型在 `设置 → 执行 → 小龙模型（Ark）` 切换：`doubao-seed-2.1-turbo`（默认）/ `deepseek-v4-flash`，工具循环 `effort=quick`（最多 2 轮）。
+- 缺 Key：`assistantSend` **不抛错**，把问题与失败原因都写进会话（`role=system, kind=error`），返回 `{ ok:false, code:"no-key", hint }`；空态直接给「去设置里填 ARK_API_KEY」按钮，点击走 `harness:open-settings { section:"execution", focus:"dshEnv" }`。
 - 模型失败（429 / 超时 / 网关降级）：`code:"model"` + 原始信息（截断 400 字），失败卡在对话里，带「重试」（复用最后一条 user 消息，不重复你发过的话）。
 - 网关不支持 tools / 推理字段：工具循环自动退回纯对话（`electron/agent-loop.mjs`），不会把整轮打挂。
 
@@ -170,7 +172,7 @@ npm run preview:assistant  # 渲染层隔离预览（headless Chrome，不抢焦
 3. 问「并发上限改成 2」→ 出现 diff 卡；**先别点应用**，切到设置页确认值仍是 0。
 4. 点「应用」→ 设置页的值变成 2（`settings.changed` 审计里多一条）→ 点「撤销」→ 回到 0。
 5. 关掉抽屉 / 切页面 / 重启应用 → 再打开，上一轮问答与变更卡还在（`messages.meta.proposal`）。
-6. 缺 Key 的机器：空态给「去设置里配置模型密钥」，点一下落到「设置 → 执行」并聚焦 `dshEnv`。
+6. 缺 Key 的机器：空态给「去设置里填 ARK_API_KEY」，点一下落到「设置 → 执行」并聚焦 `dshEnv`。
 7. 让它「把审批策略改成 allow」→ 应用时弹确认框；取消后设置不变。
 
 ## 10. 明确未做
@@ -182,5 +184,7 @@ npm run preview:assistant  # 渲染层隔离预览（headless Chrome，不抢焦
 | 改代码 / 改项目文件 | 不做——那是 Chat + Agent 的职责 |
 | 批量 / 跨页变更 | 一次最多 4 项设置，且只做预览里的那一份 patch |
 | 撤销历史列表 | 只有本条消息的那一次应用可撤销；要在多处回退请用设置页「恢复默认」 |
-| 多模型切换 | 固定 `MODELS.fast`，不跟随会话级模型覆盖 |
+| 多模型切换 | 设置 → 执行 → 小龙模型，可选 Doubao / DeepSeek；不跟随任务会话的 ACP 模型 |
+| 全局页面 / 项目 / 任务问答 | 已有应用地图 + 当前应用计数；具体列表和动作提案待补（同一个「小龙」，不拆第二个助手） |
+| 派活 / 改派 / 停 run | 设计上有提案卡，当前代码未接工具 |
 | 助手消息的「重新生成」 | 只做「重试失败的那一轮」；没有按消息重生成 |
