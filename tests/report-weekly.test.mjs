@@ -96,14 +96,15 @@ for (const tpl of REPORT_TEMPLATES) {
 
   // 样式：标题 / 分栏 / 表头三档底色，细框线，关掉网格线
   const { sheet, styles, wb: workbook } = parts(buf);
-  assert.ok(/<fills count="5">/.test(styles), "样式表要有 5 个 fill（标题 / 分栏 / 表头 / 默认）");
+  assert.ok(/<fills count="7">/.test(styles), "样式表要有 7 个 fill（标题 / 分栏 / 表头 / 统计块 / 斑马纹 / 默认）");
   assert.ok(/<fgColor rgb="FF1F1F1F"\/>/.test(styles), "标题带的深色底");
   assert.ok(/<fgColor rgb="FFE8E8E8"\/>/.test(styles), "分栏带的浅灰底");
   assert.ok(/<fgColor rgb="FFF1F1F1"\/>/.test(styles), "表头的底色");
   assert.ok(/<borders count="3">/.test(styles), "细框线");
   assert.ok((sheet.match(/<c [^>]*s="[1-7]"/g) || []).length > 10, "单元格要带样式（不是白板）");
   assert.ok(/showGridLines="0"/.test(sheet), "关网格线，只留自己画的框");
-  assert.ok(/fitToPage="1"/.test(sheet), "打印一页宽");
+  assert.ok(/fitToPage="1"/.test(sheet), "打印缩到一页");
+  assert.ok(/fitToHeight="1"/.test(sheet), "一页高（周报就是一页纸）");
   assert.ok(/<mergeCells count="\d+">/.test(sheet), "标题 / 段落 / 表格列跨度都要合并");
   assert.ok(/<sheet name="项目周报"/.test(workbook));
 
@@ -120,6 +121,31 @@ for (const tpl of REPORT_TEMPLATES) {
   // 数据行：手写行、问题行、空数据兜底都在
   assert.ok(flat.includes("US-09"), "进展数据");
   assert.ok(flat.includes("未派活"), "问题行");
+
+  // 统计块：数字与标签两行
+  const kpiRow = rows.find((r) => r[0] === "36" || r.includes("36"));
+  assert.ok(kpiRow, "统计块要有数字行");
+  assert.ok(/<fgColor rgb="FFFAFAFA"\/>/.test(styles), "统计块底色");
+
+  // 里程碑时间轴：作为 PNG 浮在 A..最后一列（twoCellAnchor），不是一行文字
+  const zip = new AdmZip(buf);
+  const names = zip.getEntries().map((e) => e.entryName);
+  const hasTimeline = tpl !== "brief";
+  assert.equal(names.includes("xl/media/image1.png"), hasTimeline, `${tpl} 的时间轴图片`);
+  if (hasTimeline) {
+    const png = zip.readFile("xl/media/image1.png");
+    assert.equal(png.subarray(1, 4).toString(), "PNG", "时间轴要真的是 PNG");
+    assert.ok(png.readUInt32BE(16) > 800, "时间轴图要够宽（打印清楚）");
+    const drawing = zip.readAsText("xl/drawings/drawing1.xml");
+    assert.ok(/<xdr:twoCellAnchor/.test(drawing), "锚成两格，才贴齐表格右边缘");
+    assert.ok(/r:embed="rId1"/.test(drawing));
+    assert.ok(/<drawing [^>]*r:id="rId1"\/>/.test(sheet), "worksheet 要引用 drawing");
+    const types = zip.readAsText("[Content_Types].xml");
+    assert.ok(/Extension="png"/.test(types) && /drawing\+xml/.test(types));
+  } else {
+    assert.ok(!names.some((n) => /media\/image/.test(n)), "精简版不塞时间轴");
+    assert.ok(!/里程碑/.test(flat), "精简版没有里程碑段");
+  }
 }
 
 /* 空数据：只有表头，不是坏文件 */

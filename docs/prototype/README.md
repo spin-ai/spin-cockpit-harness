@@ -154,6 +154,8 @@ rail 56 │ 左栏 232（唯一的项目列表） │ 主面：页头一行 · �
   `交付验收`（里程碑 + 验收明细 + 问题，适合评审）；选择记在 `localStorage.ph.reportTpl`。
 - XLSX：**单张 sheet**（`项目周报`），标题带深色底、分栏带浅灰底、表头单独一档、正文细框线、关网格线、打印一页宽；
   模板决定带哪些段落（精简版没有目标 / 里程碑，交付版把进展换成验收明细）；空数据也出表头，不是坏文件。
+  顶部有统计块（数字 + 标签两行），**里程碑画成时间轴图片**（`electron/reports/timeline.mjs`，canvas 画点线再作为 PNG 钉进 A..最后一列），
+  不是一行文字；表格隔行浅底、打印缩到**一页**（`fitToWidth/Height=1`）。
   样式是自己拼 OOXML（`electron/reports/xlsx.mjs` + adm-zip）——`xlsx` 社区版写文件会丢 `cell.s`，生成出来是白板。
 - Outlook：生成 `.eml`（MIME + HTML 表格 + `X-Unsent: 1`），双击即以「未发送」草稿打开；中文主题按 RFC 2047 编码。
 - 页面渲染与导出共用同一份数据（payload 由 `SummaryPane` 算），Markdown 也交给主进程生成，渲染层不再维护第二份模板。

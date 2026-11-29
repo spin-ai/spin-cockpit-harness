@@ -9,6 +9,7 @@
  * - Outlook 邮件（.eml，MIME + HTML 表格）：`X-Unsent: 1` 让它以「未发送」草稿打开
  */
 import { createSheet } from "./xlsx.mjs";
+import { renderTimelinePng } from "./timeline.mjs";
 
 /** standard = 完整周报；brief = 只要进展与问题；delivery = 交付验收，多一张验收明细 */
 export const REPORT_TEMPLATES = ["standard", "brief", "delivery"];
@@ -64,11 +65,16 @@ function acceptanceRows(payload) {
 export function buildXlsxBuffer(payload, template = "standard") {
   const t = TPL(template);
   const sheet = createSheet({ widths: [12, 26, 10, 10, 12, 38, 13], sheetName: REPORT_SHEET_NAME });
+
+  // 标题带 → 周期 / 模板 → 统计块
   sheet.title(`${s(payload?.projectName)} · 项目周报`);
   sheet.meta(`${s(payload?.periodLabel)} · ${s(payload?.generatedLabel)} · 模板：${REPORT_TEMPLATE_LABEL[t]}`);
-  const stats = (payload?.stats || []).map((st) => `${s(st.label)} ${s(st.value)}`).join(" · ");
-  if (stats) sheet.meta(stats);
-  sheet.blank();
+  const stats = (payload?.stats || []).slice(0, 4).map((st) => ({ label: s(st.label), value: s(st.value) }));
+  if (stats.length) {
+    sheet.spacer(4);
+    sheet.kpis(stats);
+  }
+  sheet.spacer(6);
 
   sheet.section("一句话进展");
   sheet.paragraph(payload?.oneLine);
@@ -77,11 +83,12 @@ export function buildXlsxBuffer(payload, template = "standard") {
     sheet.spacer();
     sheet.section("目标");
     sheet.paragraph(payload?.goal, { empty: "还没有写目标" });
+
     sheet.spacer();
     sheet.section("里程碑");
-    const ms = milestoneRows(payload);
+    const ms = (payload?.milestones || []).slice(0, 6);
     if (ms.length) {
-      sheet.paragraph(ms.map(([date, name, status]) => `${date} ${name}（${status}）`).join("　·　"));
+      sheet.image(renderTimelinePng(ms), { widthPx: sheet.contentWidthPx() });
     } else {
       sheet.paragraph("", { empty: "还没有里程碑" });
     }
