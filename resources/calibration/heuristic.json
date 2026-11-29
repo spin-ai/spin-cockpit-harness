@@ -4,12 +4,12 @@
   "promptVersion": "heuristic/v1",
   "featureVersion": "evidence-necessity/v2",
   "params": {
-    "a": 3.7368550358086217,
-    "b": -2.476415470341722
+    "a": 3.7300518169755006,
+    "b": -2.475189838722721
   },
-  "tau": 0.1497848,
+  "tau": 0.1496583,
   "n": 444,
-  "corpusChunks": 902,
+  "corpusChunks": 904,
   "idfFormula": "ln(1 + N/(1+df))",
   "split": {
     "trainPairs": 273,
@@ -19,17 +19,17 @@
     "trainPositives": 43,
     "validPositives": 25
   },
-  "ece": 0.01800235116086679,
-  "brier": 0.11977426309710704,
-  "auc": 0.7112328767123288,
+  "ece": 0.024525846453541576,
+  "brier": 0.11920416517836757,
+  "auc": 0.7167123287671233,
   "accuracy": 0.8538011695906432,
   "passed": true,
   "validation": {
-    "tau": 0.1497848,
+    "tau": 0.1496583,
     "positivePairs": 25,
     "positivePairsAccepted": 18,
     "negativePairs": 146,
-    "negativePairsAccepted": 55,
+    "negativePairsAccepted": 54,
     "negativeQueries": 3,
     "negativeQueriesRejected": 1
   },
@@ -37,6 +37,6 @@
     "ece": 0.1,
     "brier": 0.2
   },
-  "dataHash": "sha256:2211cf61e603bdc60422f69213e5600c1c03955484aca8670c1a28f98a836b68",
-  "fittedAt": "2026-11-29T06:23:17.462Z"
+  "dataHash": "sha256:ff466275d47a6e0a0d932ee4125b16fae090e84ca6831e62cc98776458767a48",
+  "fittedAt": "2026-11-29T06:25:19.172Z"
 }
