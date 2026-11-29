@@ -9,8 +9,8 @@
  *   - 指标：Recall@5 / Recall@10（锚句覆盖率）、MRR@10、负样本通过率、延迟 p50/p95、索引体积。
  *
  * 用法：
- *   node scripts/knowledge-sag2-eval.mjs                       # Node 基线（wiki 语料）
- *   node scripts/knowledge-sag2-eval.mjs --corpus arch         # 规模语料
+ *   node scripts/knowledge-sag2-eval.mjs                       # Node 基线（wiki 语料 + wiki 题集）
+ *   node scripts/knowledge-sag2-eval.mjs --corpus arch         # arch 语料，默认用 arch 49 题
  *   node scripts/knowledge-sag2-eval.mjs --configs node-fts,rust-sag2 --shadow
  *   node scripts/knowledge-sag2-eval.mjs --out docs/eval/sag2-rust-results.json
  *
@@ -42,7 +42,7 @@ function parseArgs(argv) {
     limit: 8,
     shadow: false,
     out: null,
-    queries: "docs/eval/knowledge-sag2.jsonl",
+    queries: null,
     tau: null,
     calibration: DEFAULT_CALIBRATION,
     tauSweep: [],
@@ -334,8 +334,14 @@ function scrubPaths(value, context = {}) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const latencyOnly = args.queries === "none";
-  const queryFile = latencyOnly ? path.join(ROOT, "docs/eval/knowledge-sag2.jsonl") : path.resolve(ROOT, args.queries);
+  // 题集默认跟随语料：`--corpus arch` 不该再拿 wiki 题集去解析 gold（那会报一堆「锚句找不到」）。
+  const defaultQueries =
+    args.corpus === "arch" ? "docs/eval/knowledge-sag2-arch.jsonl" : "docs/eval/knowledge-sag2.jsonl";
+  const queriesArg = args.queries ?? defaultQueries;
+  const latencyOnly = queriesArg === "none";
+  const queryFile = latencyOnly
+    ? path.join(ROOT, "docs/eval/knowledge-sag2.jsonl")
+    : path.resolve(ROOT, queriesArg);
   const queries = loadQueries(queryFile).map((q) => (latencyOnly ? { ...q, gold: [], type: "latency" } : q));
   const files = corpusFiles(args.corpus);
   if (!files.length) throw new Error(`语料为空：${args.corpus}`);

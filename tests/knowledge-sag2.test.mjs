@@ -329,6 +329,17 @@ async function main() {
     check("校准产物 dataHash 与数据集一致",
       artifact.dataHash === `sha256:${createHash("sha256").update(fs.readFileSync(datasetFile)).digest("hex")}`);
 
+    const defaultQueries = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "scripts/knowledge-sag2-eval.mjs"), "--corpus", "arch", "--configs", "node-fts", "--reps", "1"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    check(
+      "--corpus arch 默认使用 49 题（不用手写 --queries）",
+      defaultQueries.status === 0 && /49 题/.test(defaultQueries.stdout || ""),
+      (defaultQueries.stdout || defaultQueries.stderr || "").trim().split("\n").slice(-2).join(" | "),
+    );
+
     const checked = spawnSync(process.execPath, [path.join(ROOT, "scripts/knowledge-sag2-calibration.mjs"), "--check"], {
       cwd: ROOT,
       encoding: "utf8",
