@@ -4,6 +4,7 @@
 
 > **状态：K0 已落地（2026-11）；K1 解析引擎注册/路由已落地（MinerU / PaddleOCR-VL / 自研 HTTP 引擎）；K1 其余与 K2–K5 待实施。** 本文是 [`REQ-modules-original.md`](../product/REQ-modules-original.md) 第 2 节「知识」的实现设计。
 > 已实现：`electron/knowledge/`（bigram + node:sqlite FTS5 + 向量 + RRF + 解析 + 摄入状态机 + Ark 客户端）、自检用例 `tests/knowledge-index.test.mjs` / `tests/knowledge-engines.test.mjs`。
+> **检索层迁移**：SAG2 Rust 化方案（sidecar / 索引 / 决策 / 分阶段）见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md)；本文仍只描述资料侧。
 > 自检：`npm test -- knowledge-index`（不联网） / `npm test -- knowledge-engines`（引擎注册、路由、MinerU/Paddle 协议，全 mock） / `npm test -- knowledge-index -- --ark`（含 embedding 与问答）。
 > **分层与流动（四层记忆、Dream）见 [`ARCH-memory.md`](ARCH-memory.md)。** 本文只管 L3 里的**对象**：资料与页面本身。
 > 关联：[`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md)（检索评估与 SAG2 附录）、[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes 数据/API）、[`ARCH-plugins.md`](ARCH-plugins.md)。
