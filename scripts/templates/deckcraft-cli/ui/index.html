@@ -1,166 +1,45 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>DeckCraft · 原生 CLI</title>
+<title>DeckCraft</title>
 <style>
-:root{--font:"Geist Variable","Geist",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;--mono:"Geist Mono",ui-monospace,Menlo,monospace;--fg:#14161a;--fg2:#3b414b;--mut:#5b6472;--faint:#8a8a8a;--line:#e5e5e5;--surface:#fff;--selected:#ededed;--accent:#2f6fed;--bg:#f7f7f5}
-:root[data-theme="dark"]{--fg:#edf3f7;--fg2:#c9d6df;--mut:#93a6b4;--faint:#7c8a96;--line:rgba(255,255,255,.12);--surface:#16242f;--selected:#223340;--accent:#4fb3d9;--bg:#0e1a24}
-*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--surface);color:var(--fg);font:13px/1.55 var(--font);overflow:hidden}
-.wrap{height:100%;display:flex;flex-direction:column;min-height:0}
-.head{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);min-width:0}
-.head b{font-size:12.5px;font-weight:600;white-space:nowrap}
-.head .path{flex:1;min-width:0;height:26px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg2);font:11px/1 var(--mono);padding:0 8px}
-.head .btn{height:26px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg2);font-size:12px;white-space:nowrap}
-.head .btn:hover{background:var(--selected)}
-.head .btn.primary{background:var(--fg);border-color:var(--fg);color:var(--surface)}
-.head .btn:disabled{opacity:.5}
-.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:14px;overflow:auto;background:var(--surface)}
-.slide{position:relative;width:100%;max-width:900px;aspect-ratio:16/9;background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(10,10,10,.08)}
-.slide img{width:100%;height:100%;object-fit:contain;display:block}
-.sh{position:absolute;cursor:pointer;border-radius:2px}
-.sh:hover{outline:1px dashed color-mix(in srgb,var(--accent) 60%,transparent);outline-offset:2px}
-.sh.sel{outline:1.5px solid var(--accent);outline-offset:2px}
-.sel-tag{position:absolute;left:0;top:-18px;height:15px;display:inline-flex;align-items:center;padding:0 5px;border-radius:3px;background:var(--accent);color:#fff;font:9px/1 var(--mono);white-space:nowrap;pointer-events:none}
-.foot{flex:none;height:38px;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid var(--line);min-width:0}
-.foot .sel{font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.foot .right{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
-.foot input{height:26px;width:220px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font-size:12px;padding:0 8px;min-width:0}
-.error{max-width:520px;padding:24px;text-align:center;color:var(--mut);font-size:12px;line-height:1.7}
-.error b{display:block;color:var(--fg);font-size:13px;margin-bottom:4px}
-.spin{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite}
-@keyframes sp{to{transform:rotate(360deg)}}
+html,body{margin:0;height:100%;background:#fff;overflow:hidden}
+iframe{width:100%;height:100%;border:0;display:block}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="head">
-    <b>DeckCraft</b>
-    <input class="path" id="path" placeholder="样本 deck.pptx · 或输入项目内相对路径" aria-label="deck 路径" />
-    <button class="btn" id="open">打开</button>
-    <button class="btn" id="prev" title="上一页" aria-label="上一页"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m15 6-6 6 6 6"/></svg></button>
-    <span class="mono" id="page" style="font-size:11px;color:var(--mut);min-width:34px;text-align:center">1</span>
-    <button class="btn" id="next" title="下一页" aria-label="下一页"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg></button>
-  </div>
-  <div class="stage" id="stage"><div class="spin"></div></div>
-  <div class="foot">
-    <span class="sel" id="hint">点选页面里的元素，把它带进对话</span>
-    <span class="right">
-      <input id="text" placeholder="改选中元素的文字" aria-label="文字" disabled />
-      <button class="btn primary" id="apply" disabled>应用</button>
-    </span>
-  </div>
-</div>
+<iframe id="deck" src="../editor/index.html" title="DeckCraft 编辑器" allow="fullscreen; clipboard-read; clipboard-write"></iframe>
 <script>
 'use strict';
-const $ = (s) => document.querySelector(s);
-const state = { data: null, slide: 0, selected: null, busy: false };
-const pending = new Map();
-let seq = 0;
-function invoke(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = `r${++seq}`;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('插件请求超时')); }, 120000);
-    pending.set(id, { resolve, reject, timer });
-    parent.postMessage({ source: 'cockpit-plugin', type: 'plugin.invoke', id, method, params }, '*');
-  });
-}
-window.addEventListener('message', (event) => {
-  const data = event.data;
-  if (data?.type === 'cockpit:theme' && data.theme) document.documentElement.dataset.theme = data.theme;
-  if (data?.source !== 'cockpit-host' || data.type !== 'plugin.result') return;
-  const row = pending.get(data.id);
-  if (!row) return;
-  pending.delete(data.id); clearTimeout(row.timer);
-  if (data.ok) row.resolve(data.result); else row.reject(new Error(data.error || '插件调用失败'));
-});
-const postContext = (payload) => parent.postMessage({ source: 'cockpit-plugin', type: 'ui.context.set', payload }, '*');
-const setHint = (text) => { $('#hint').textContent = text; };
-function showError(err) {
-  $('#stage').innerHTML = `<div class="error"><b>面板没起来</b>${String(err?.message || err)}<br />插件包需要 bin/deckcraft-cli；在 macOS 上先验证。</div>`;
-}
-function paint(data) {
-  state.data = data;
-  state.slide = data.slide || 0;
-  $('#path').value = data.rel || '';
-  $('#page').textContent = String(state.slide + 1);
-  const stage = $('#stage');
-  stage.innerHTML = `<div class="slide"><img src="data:image/png;base64,${data.png}" alt="第 ${state.slide + 1} 页" /></div>`;
-  const slide = stage.querySelector('.slide');
-  const shapes = data.inspect?.shapes || [];
-  for (const shape of shapes) {
-    const text = String(shape.text || '').trim();
-    if (!text) continue;
-    const box = shape.box || [0, 0, 960, 540];
-    const el = document.createElement('div');
-    el.className = 'sh';
-    el.dataset.id = String(shape.id);
-    el.dataset.text = text;
-    el.style.left = `${(box[0] / 960) * 100}%`;
-    el.style.top = `${(box[1] / 540) * 100}%`;
-    el.style.width = `${(box[2] / 960) * 100}%`;
-    el.style.height = `${(box[3] / 540) * 100}%`;
-    el.title = text.slice(0, 80);
-    el.addEventListener('click', (event) => {
-      event.stopPropagation();
-      select(shape, el);
-    });
-    slide.appendChild(el);
-  }
-  state.selected = null;
-  $('#text').disabled = true;
-  $('#text').value = '';
-  $('#apply').disabled = true;
-  setHint('点选页面里的元素，把它带进对话');
-}
-function select(shape, el) {
-  document.querySelectorAll('.sh').forEach((node) => node.classList.remove('sel'));
-  document.querySelectorAll('.sel-tag').forEach((node) => node.remove());
-  el.classList.add('sel');
-  const tag = document.createElement('span'); tag.className = 'sel-tag'; tag.textContent = `第 ${state.slide + 1} 页 · ${shape.text.slice(0, 16)}`;
-  el.appendChild(tag);
-  state.selected = shape;
-  $('#text').disabled = false;
-  $('#text').value = shape.text;
-  $('#apply').disabled = false;
-  setHint(`选中 · ${shape.text.slice(0, 40)}`);
-  postContext({ label: `第 ${state.slide + 1} 页 · ${String(shape.text).slice(0, 20)}`, text: shape.text, file: state.data?.rel || 'deck.pptx', box: { x: (shape.box || [0,0])[0], y: (shape.box || [0,0,0,0])[1], width: (shape.box || [0,0,0,0])[2], height: (shape.box || [0,0,0,0])[3] } });
-}
-async function open(rel = '') {
-  if (state.busy) return;
-  state.busy = true;
-  $('#open').disabled = true;
+const frame = document.getElementById('deck');
+const post = (type, payload) => { try { parent.postMessage({ source: 'cockpit-plugin', type, payload }, '*'); } catch {} };
+let lastKey = '';
+async function poll() {
+  const win = frame.contentWindow;
+  if (!win || !win.deckcraft) return;
   try {
-    const data = await invoke('deck.open', { rel, index: 0 });
-    paint(data);
-  } catch (err) { showError(err); }
-  finally { state.busy = false; $('#open').disabled = false; }
+    const doc = await win.deckcraft.docInspect();
+    const slide = Number(doc?.selection?.slide) || 0;
+    const id = doc?.selection?.shapes?.[0];
+    if (id === undefined || id === null) {
+      if (lastKey) { lastKey = ''; post('ui.context.clear', {}); }
+      return;
+    }
+    const key = `${slide}:${id}`;
+    if (key === lastKey) return;
+    const info = await win.deckcraft.execute('slide.inspect', { index: slide });
+    const shape = (info?.shapes || []).find((item) => item.id === id);
+    if (!shape) return;
+    lastKey = key;
+    const text = String(shape.text || shape.name || '').trim();
+    const label = `第 ${slide + 1} 页 · ${text.slice(0, 24) || shape.name || `形状 ${id}`}`;
+    const box = Array.isArray(shape.box) ? { x: shape.box[0], y: shape.box[1], width: shape.box[2], height: shape.box[3] } : undefined;
+    post('ui.context.set', { label, text, file: doc?.path || 'deck.pptx', box });
+  } catch { /* editor 还没 ready */ }
 }
-async function page(index) {
-  if (state.busy) return;
-  state.busy = true;
-  try { paint(await invoke('deck.page', { index })); }
-  catch (err) { showError(err); }
-  finally { state.busy = false; }
-}
-async function apply() {
-  if (!state.selected || state.busy) return;
-  state.busy = true;
-  $('#apply').disabled = true;
-  try {
-    const data = await invoke('deck.setText', { id: Number(state.selected.id), text: $('#text').value });
-    paint(data);
-    setHint('已写回 deck.pptx（原文件已备份 .bak）');
-  } catch (err) { setHint(String(err?.message || err)); }
-  finally { state.busy = false; $('#apply').disabled = false; }
-}
-$('#open').addEventListener('click', () => open($('#path').value.trim()));
-$('#prev').addEventListener('click', () => page(Math.max(0, state.slide - 1)));
-$('#next').addEventListener('click', () => page(state.slide + 1));
-$('#apply').addEventListener('click', apply);
-window.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'text') apply(); });
-open('');
+setInterval(poll, 800);
 </script>
 </body>
 </html>

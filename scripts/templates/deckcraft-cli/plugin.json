@@ -28,5 +28,5 @@
     ]
   },
   "slug": "deckcraft",
-  "description": "预览、选中、改字写回；原生 CLI 渲染，中文正常。"
+  "description": "完整 DeckCraft 编辑器嵌在工作台右侧；选中元素回传 Chat。中文需字体补丁。"
 }

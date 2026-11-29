@@ -41,14 +41,7 @@ try {
     fs.cpSync(web, path.join(root, "editor"), { recursive: true });
     const manifestPath = path.join(root, "plugin.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    manifest.description = "DeckCraft：预览 / 轻改（原生 CLI，中文正常）+ 完整编辑器（web，中文需字体补丁）。";
-    manifest.contributes.views.push({
-      id: "deckcraft-editor",
-      title: "DeckCraft 编辑器",
-      location: "workbench.page",
-      entry: "editor/index.html",
-      icon: "layers"
-    });
+    manifest.description = "完整 DeckCraft 编辑器嵌在工作台右侧；选中元素回传 Chat。中文需字体补丁。";
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
   }
   const zip = new AdmZip();

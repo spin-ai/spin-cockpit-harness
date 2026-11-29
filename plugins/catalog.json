@@ -18,8 +18,8 @@
         "fs:project",
         "process:spawn"
       ],
-      "sha256": "7633d3122fd4a9f0cd363bcef3c1ac59df1b9a1188c60a026941e4aa15cea10b",
-      "size": 108588058
+      "sha256": "280503be4c99de30b645deb6b98729b4f8d2db8463059cb028742d7092024909",
+      "size": 108585401
     },
     {
       "id": "com.artcraft.gridcraft",

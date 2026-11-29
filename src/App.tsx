@@ -136,6 +136,11 @@ export default function App() {
     if (collapsed.terminal) togglePane("terminal");
   }, [collapsed.terminal, togglePane]);
 
+  const openPluginViewById = useCallback((viewId: string) => {
+    const view = state?.pluginViews?.find((item) => item.id === viewId);
+    if (view) openPluginView(view);
+  }, [state?.pluginViews, openPluginView]);
+
   const closePluginPanel = useCallback((key: string) => {
     const next = pluginPanels.filter((item) => `${item.pluginId}:${item.id}` !== key);
     setPluginPanels(next);
@@ -785,6 +790,8 @@ export default function App() {
                     onClose={closePluginPanel}
                     onOpenMarket={() => setView("plugins")}
                     onContext={setPendingContext}
+                    onClear={() => setPendingContext(null)}
+                    onOpenView={openPluginViewById}
                   />
                 </div>
               )}

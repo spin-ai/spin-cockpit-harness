@@ -1,10 +1,11 @@
-import { useState, type ComponentType } from "react";
+import { useState } from "react";
 import type { PluginCatalogEntry, PluginRecord, PluginView, State } from "../types";
 import { EmptyState } from "./EmptyState";
 import { PageHeader } from "./PageHeader";
 import { Tabs } from "./Tabs";
 import { useT } from "../i18n";
-import { BoardIcon, DownloadIcon, EyeIcon, FileTextIcon, SearchIcon, WrenchIcon } from "./Icons";
+import { DownloadIcon, SearchIcon } from "./Icons";
+import { PluginIcon } from "./PluginIcon";
 import { RowMenu } from "./RowMenu";
 
 /** first-party 视图 → 渲染层已注册组件；workbench.panel/page 走 plugin:// iframe。 */
@@ -28,12 +29,6 @@ const toneOf = (id: string, slug: string): Tone => {
   if (/pptx/.test(id) || slug.includes("pptx")) return "pptx";
   if (/deckcraft/.test(id) || slug.includes("deckcraft")) return "deck";
   return "default";
-};
-const IconOf = (id: string, slug: string): ComponentType<{ size?: number }> => {
-  if (/notes|wiki/.test(id) || slug.includes("wiki")) return FileTextIcon;
-  if (/zhulong|vision/.test(id) || slug.includes("vision")) return EyeIcon;
-  if (/pptx|deckcraft/.test(id) || slug.includes("pptx") || slug.includes("deckcraft")) return BoardIcon;
-  return WrenchIcon;
 };
 
 /**
@@ -91,7 +86,7 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
     const first = openable[0];
     return (
       <div className={`plugin-row tone-${tone}`} key={plugin.id}>
-        <span className="plugin-icon"><PluginIcon id={plugin.id} slug={slug} icon={plugin.manifest?.icon} installed={plugin.enabled} /></span>
+        <span className="plugin-icon"><PluginIcon id={plugin.id} slug={slug} icon={plugin.manifest?.icon} installed /></span>
         <div className="plugin-copy">
           <div className="plugin-title">
             <b>{slug}</b>

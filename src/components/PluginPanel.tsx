@@ -12,9 +12,11 @@ const viewUrl = (view: PluginView) => {
  * 插件 UI iframe。P0 只做三件事：加载 plugin://、把选中元素回传给 Chat、崩了能重载。
  * 不给 allow-same-origin：插件是独立 origin，只能通过 postMessage 跟宿主说话。
  */
-export function PluginPanel({ view, onContext, full = false }: {
+export function PluginPanel({ view, onContext, onClear, onOpenView, full = false }: {
   view: PluginView;
   onContext: (ctx: ElementContext) => void;
+  onClear?: () => void;
+  onOpenView?: (viewId: string) => void;
   full?: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -31,6 +33,15 @@ export function PluginPanel({ view, onContext, full = false }: {
       if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
       const data = event.data as { source?: string; type?: string; payload?: Record<string, unknown> } | null;
       if (!data || data.source !== "cockpit-plugin") return;
+      if (data.type === "ui.context.clear") {
+        onClear?.();
+        return;
+      }
+      if (data.type === "ui.openView") {
+        const viewId = String((data as { viewId?: string }).viewId || "");
+        if (viewId) onOpenView?.(viewId);
+        return;
+      }
       if (data.type === "plugin.invoke") {
         const reqId = String((data as { id?: string }).id || "");
         const method = String((data as { method?: string }).method || "");
@@ -67,7 +78,7 @@ export function PluginPanel({ view, onContext, full = false }: {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onContext, src, view.title]);
+  }, [onClear, onContext, onOpenView, src, view.title]);
 
   const sendTheme = () => {
     try {
@@ -96,7 +107,7 @@ export function PluginPanel({ view, onContext, full = false }: {
           ref={frameRef}
           title={view.title}
           src={src}
-          sandbox="allow-scripts allow-forms allow-downloads"
+          sandbox="allow-scripts allow-forms allow-downloads allow-same-origin"
           onLoad={sendTheme}
           onError={() => setFailed(true)}
         />

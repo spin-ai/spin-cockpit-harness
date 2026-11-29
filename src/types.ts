@@ -356,6 +356,8 @@ export interface Run {
 }
 export interface PluginManifest {
   id: string; slug?: string; name: string; description?: string; version: string; apiVersion: number;
+  /** 包内图标：相对路径（icon.svg / assets/logo.png，走 plugin://）或内置图标名（note / table / layers…） */
+  icon?: string;
   engines?: { cockpit?: string };
   main?: string;
   activation?: string[];
@@ -386,6 +388,8 @@ export interface PluginCommand { pluginId: string; id: string; title: string; de
 export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; entry?: string; }
 export interface PluginCatalogEntry {
   id: string; slug?: string; name: string; version: string; publisher?: string; description?: string;
+  /** 图标名（还没安装时用；装上之后优先用包里的 manifest.icon） */
+  icon?: string;
   kind: "community";
   source?: "file" | "url";
   url?: string; sha256?: string; size?: number; platforms?: string[];

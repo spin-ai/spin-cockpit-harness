@@ -1,12 +1,12 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { ElementContext, PluginView } from "../types";
 import { PluginPanel } from "./PluginPanel";
-import { ChevronRightIcon, PlusIcon, XIcon } from "./Icons";
+import { PlusIcon, XIcon } from "./Icons";
 
 const keyOf = (view: PluginView) => `${view.pluginId}:${view.id}`;
 
 /** P1：Chat 常驻左栏 + 插件 panel 右栏；可拖宽、多 tab、关闭/崩溃互不影响。 */
-export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, onOpenMarket, onContext }: {
+export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, onOpenMarket, onContext, onClear, onOpenView }: {
   chat: ReactNode;
   panels: PluginView[];
   activeKey: string;
@@ -14,6 +14,8 @@ export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, 
   onClose: (key: string) => void;
   onOpenMarket: () => void;
   onContext: (ctx: ElementContext) => void;
+  onClear: () => void;
+  onOpenView: (viewId: string) => void;
 }) {
   const [chatW, setChatW] = useState(420);
   const dragRef = useRef<{ startX: number; startW: number } | null>(null);
@@ -61,10 +63,9 @@ export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, 
           })}
           <button className="icon-btn" onClick={onOpenMarket} title="从插件市场打开" aria-label="从插件市场打开"><PlusIcon size={14} /></button>
           <span className="spacer" />
-          <span className="plugin-workbench-hint"><ChevronRightIcon size={11} />左侧 Chat · 右侧插件</span>
         </div>
         <div className="plugin-workbench-body">
-          {active ? <PluginPanel view={active} onContext={onContext} /> : <div className="plugin-frame-empty">没有打开的面板。</div>}
+          {active ? <PluginPanel view={active} onContext={onContext} onClear={onClear} onOpenView={onOpenView} /> : <div className="plugin-frame-empty">没有打开的面板。</div>}
         </div>
       </div>
     </div>
