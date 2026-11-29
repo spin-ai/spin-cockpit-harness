@@ -10,6 +10,7 @@
  *   3. Rust 失败 → 自动回退 Node（结果仍是 Node 的，degraded 带原因，不阻塞）
  *   4. 影子运行：返回 Node 结果 + 记录对比指标（不含问题正文）
  *   5. 真二进制集成（resources/bin 存在时）：hello / 索引重建 / 检索 / kb2.db 可删可重建
+ *   6. P3：arch 语料题集锚句、校准集/产物闸门、远程 provider 无产物时拒绝启用
  *
  * 没有 Rust 二进制时第 5 组显式跳过，不假装通过。
  */
@@ -21,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createKnowledge } from "../electron/knowledge/index.mjs";
 import { createSagdClient, resolveSagdBinary, SagdError } from "../electron/knowledge/rust-client.mjs";
-import { compareResults, resolveSagConfig } from "../electron/knowledge/sag2.mjs";
+import { compareResults, resolveCalibrationPath, resolveSagConfig } from "../electron/knowledge/sag2.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let failures = 0;
@@ -271,6 +272,108 @@ async function main() {
       encoding: "utf8",
     });
     check("rust/fixtures/*.json 未漂移", drift.status === 0, (drift.stdout || drift.stderr || "").trim().split("\n").slice(-3).join(" | "));
+  }
+
+  console.log("\n[7] P3 题集与校准");
+  {
+    const qfile = path.join(ROOT, "docs/eval/knowledge-sag2-arch.jsonl");
+    const queries = fs.readFileSync(qfile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const counts = queries.reduce((acc, q) => ({ ...acc, [q.type]: (acc[q.type] || 0) + 1 }), {});
+    check("arch 题集 30–50 题", queries.length >= 30 && queries.length <= 50, `${queries.length} 题`);
+    check("题型齐全（single/multi/hop3/mixed/negative）",
+      ["single", "multi", "hop3", "mixed", "negative"].every((type) => counts[type] > 0),
+      JSON.stringify(counts));
+    check("题集 id 唯一", new Set(queries.map((q) => q.id)).size === queries.length);
+    check("每道非负样本题都有 gold 锚句", queries.filter((q) => q.type !== "negative").every((q) => q.gold?.length > 0));
+
+    const dir = fs.mkdtempSync(path.join(tmp, "anchors-"));
+    const kb = createKnowledge({ dir, embed: false, logger: { warn() {} } });
+    const archFiles = fs.readdirSync(path.join(ROOT, "docs/arch")).filter((f) => /^ARCH-.*\.md$/.test(f)).sort();
+    for (const file of archFiles) {
+      await kb.ingestText({ id: `doc_${file.replace(/[^a-zA-Z0-9]+/g, "_")}`, title: file, markdown: fs.readFileSync(path.join(ROOT, "docs/arch", file), "utf8") });
+    }
+    const chunks = kb.db.prepare("SELECT id, text FROM chunks").all();
+    let bad = 0;
+    for (const q of queries) {
+      const ids = new Set();
+      for (const anchor of q.gold || []) {
+        const hit = chunks.filter((chunk) => chunk.text.includes(anchor));
+        if (hit.length !== 1) bad += 1;
+        else ids.add(hit[0].id);
+      }
+      if (q.gold?.length > 1 && ids.size < q.gold.length) bad += 1;
+    }
+    check("gold 锚句唯一且多跳锚句落在不同 chunk", bad === 0, `${bad} 处不合规`);
+    check("arch 语料规模 ≥ 850 chunks", chunks.length >= 850, `${chunks.length}`);
+    kb.close();
+
+    const artifactFile = path.join(ROOT, "resources/calibration/heuristic.json");
+    const datasetFile = path.join(ROOT, "docs/eval/knowledge-sag2-calibration.jsonl");
+    const artifact = JSON.parse(fs.readFileSync(artifactFile, "utf8"));
+    const dataset = fs.readFileSync(datasetFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    check("校准集 200–500 对", dataset.length >= 200 && dataset.length <= 500, `${dataset.length} 对`);
+    check("校准集每对含 query/evidence/candidate/label",
+      dataset.every((row) => row.query && Array.isArray(row.evidence) && row.candidate?.text && (row.label === 0 || row.label === 1)));
+    check("校准产物 method=logistic-2p", artifact.method === "logistic-2p", artifact.method);
+    check("校准产物 2 个参数", Number.isFinite(artifact.params?.a) && Number.isFinite(artifact.params?.b) && artifact.params.a > 0);
+    check("校准产物按 query 60/40 切分", artifact.split.trainQueries + artifact.split.validQueries > 0 && artifact.split.validPositives > 0 && artifact.split.trainPositives > 0,
+      `${artifact.split.trainQueries}+${artifact.split.validQueries} 组`);
+    check("校准产物 ECE ≤ 0.10", artifact.ece <= 0.1, String(artifact.ece));
+    check("校准产物 Brier ≤ 0.20", artifact.brier <= 0.2, String(artifact.brier));
+    check("校准产物已过闸门（passed）", artifact.passed === true);
+    check("校准产物 τ 在 (0,1)", artifact.tau > 0.05 && artifact.tau < 0.95, String(artifact.tau));
+    check("校准产物 featureVersion/语料规模与当前语料一致",
+      artifact.featureVersion === "evidence-necessity/v2" && artifact.corpusChunks === chunks.length,
+      `${artifact.featureVersion} · ${artifact.corpusChunks} vs ${chunks.length}`);
+    const { createHash } = await import("node:crypto");
+    check("校准产物 dataHash 与数据集一致",
+      artifact.dataHash === `sha256:${createHash("sha256").update(fs.readFileSync(datasetFile)).digest("hex")}`);
+
+    const checked = spawnSync(process.execPath, [path.join(ROOT, "scripts/knowledge-sag2-calibration.mjs"), "--check"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    check("校准集/产物未漂移（--check）", checked.status === 0, (checked.stdout || checked.stderr || "").trim().split("\n").slice(-2).join(" | "));
+
+    const explicit = resolveCalibrationPath({ explicit: "resources/calibration/heuristic.json" });
+    check("显式校准路径可解析", explicit === artifactFile, explicit);
+    const missing = resolveCalibrationPath({ explicit: "resources/calibration/nope.json" });
+    check("不存在的校准路径返回 null", missing === null);
+    const noCal = resolveSagConfig({ sag: { provider: "host", remote: true } });
+    check("远程 provider 仍需显式 remote", noCal.provider === "host" && noCal.remote === true);
+    check("heuristic-uncalibrated 是合法消融 provider", resolveSagConfig({ sag: { provider: "heuristic-uncalibrated" } }).provider === "heuristic-uncalibrated");
+  }
+
+  console.log("\n[8] 远程 provider 无校准产物时拒绝启用");
+  const realBin = resolveSagdBinary({ env: {} });
+  if (!realBin) {
+    skip("sagd 校准门禁", "未构建 resources/bin/<os>-<arch>/sagd（node scripts/build-sagd.mjs）");
+  } else {
+    const dir = fs.mkdtempSync(path.join(tmp, "calgate-"));
+    const client = createSagdClient({ binary: realBin, db: path.join(dir, "kb2.db"), logger: { warn() {} } });
+    await client.start();
+    let error = null;
+    try {
+      await client.request("configure", { provider: "host", allowRemote: true });
+    } catch (e) {
+      error = e;
+    }
+    check("host 无 host.json → no-calibration", error instanceof SagdError && error.code === "no-calibration", error?.code);
+    let ok = null;
+    try {
+      ok = await client.request("configure", {
+        provider: "heuristic",
+        allowRemote: false,
+        calibrationPath: path.join(ROOT, "resources/calibration/heuristic.json"),
+      });
+    } catch (e) {
+      ok = e;
+    }
+    check("heuristic 可加载已校准产物", ok?.calibration?.method === "logistic-2p" && ok?.calibration?.ece <= 0.1,
+      ok instanceof Error ? ok.message : `tau=${ok?.calibration?.tau}`);
+    const health = await client.request("health", {});
+    check("health 暴露 calibration 摘要", health?.calibration?.provider === "heuristic" && Number.isFinite(health.calibration.tau));
+    await client.close();
   }
 
   console.log(`\n${failures === 0 ? "全部通过" : `${failures} 项失败`}${skipped ? ` · ${skipped} 项跳过` : ""}`);

@@ -60,6 +60,7 @@ export function createKnowledge({
           remote: sagConfig.remote,
           budget: sagConfig.budget,
           tau: sagConfig.tau,
+          calibration: sagConfig.calibration,
           expansion: sagConfig.expansion,
           limit: sagConfig.limit,
           trace: sagConfig.trace,
