@@ -66,7 +66,7 @@ node scripts/knowledge-sag2-eval.mjs --configs node-fts,node-hybrid-sim \
 
 ## 4. 基线（P3 · 2026-11-29）
 
-904 chunks / 索引 2 785 280 bytes / 建库 53 ms / `sagd` 冷启动 4 ms / RSS 14 MB：
+904 chunks / 索引 2 785 280 bytes / 建库 53 ms / `sagd` 冷启动 4 ms / RSS 14.3 MB：
 
 | 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 3 跳 R@10 | 负样本 | p50 | p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
