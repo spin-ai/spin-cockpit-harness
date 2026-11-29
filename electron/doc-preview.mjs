@@ -102,6 +102,12 @@ async function renderDocx(file) {
  * 一个几万行的表能把渲染进程卡死。这里自己截断行 / 列并转义。
  */
 async function renderExcel(file) {
+  // 带样式：自己解 OOXML（SheetJS 读不到字体/边框），失败再退回只读值
+  try {
+    const { xlsxToHtml } = await import("./xlsx-html.mjs");
+    const styled = xlsxToHtml(fs.readFileSync(file), { maxRows: MAX_ROWS, maxCols: MAX_COLS });
+    if (styled?.html) return { html: `<div class="doc-body">${styled.html}</div>`, truncated: styled.truncated, kind: "excel" };
+  } catch { /* 落到下面的纯值表格 */ }
   const mod = await import("xlsx");
   const XLSX = mod.default ?? mod;
   /* 0.20 的 ESM 构建不带 fs：直接喂 buffer，别用 readFile */

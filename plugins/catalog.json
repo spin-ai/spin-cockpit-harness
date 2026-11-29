@@ -1,0 +1,44 @@
+{
+  "community": [
+    {
+      "id": "com.artcraft.deckcraft",
+      "name": "DeckCraft",
+      "slug": "deckcraft",
+      "version": "0.19.1",
+      "publisher": "ArtCraft",
+      "description": "演示文稿：预览 / 轻改（原生 CLI，中文正常）+ 完整编辑器（web，中文需字体补丁）。",
+      "kind": "community",
+      "source": "file",
+      "platforms": [
+        "darwin-arm64",
+        "darwin-x64"
+      ],
+      "permissions": [
+        "ui:view",
+        "fs:project",
+        "process:spawn"
+      ],
+      "sha256": "56b040f73a2917f1ac9337ab271be7236ecb9b90951ac8e54c1307999ef8e583",
+      "size": 108587946
+    },
+    {
+      "id": "com.artcraft.gridcraft",
+      "name": "GridCraft",
+      "slug": "gridcraft",
+      "version": "0.1.0",
+      "publisher": "ArtCraft",
+      "description": "表格：打开 xlsx、按 sheet 出图、点单元格带进对话、改单元格写回（原生 CLI，中文正常）。需先有 gridcraft-cli，用 scripts/build-gridcraft-cli-plugin.mjs 打包后在这里选包安装。",
+      "kind": "community",
+      "source": "file",
+      "platforms": [
+        "darwin-arm64",
+        "darwin-x64"
+      ],
+      "permissions": [
+        "ui:view",
+        "fs:project",
+        "process:spawn"
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, dialog, clipboard, ClipboardItem, Menu, globalShortcut, screen, session, nativeImage, webContents } from "electron";
+import { app, BrowserWindow, ipcMain, shell, dialog, clipboard, ClipboardItem, Menu, globalShortcut, screen, session, nativeImage, webContents, protocol } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,10 +8,17 @@ import crypto from "node:crypto";
 import pty from "node-pty";
 import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
+
+// 插件 UI 走独立 origin：plugin://<id>/ui/...；不给 renderer 同源，只能 postMessage。
+protocol.registerSchemesAsPrivileged([{
+  scheme: "plugin",
+  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+}]);
 import { fileURLToPath } from "node:url";
 import { formatToolContent, normalizeToolStatus, toolFamily, toolOutputText } from "./tool-format.mjs";
 import { openDb, DEFAULT_SETTINGS } from "./db.mjs";
 import { normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
+import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
 import { safeStorage } from "electron";
 import { AcpClient, dshPathEnv } from "./acp.mjs";
 import { createKnowledge } from "./knowledge/index.mjs";
@@ -20,6 +27,7 @@ import { BOT_INJECT_CHARS, createBots, soulMarkdown } from "./bot/index.mjs";
 import { crossTopicDigest, groupAudience, groupContextLines, groupMarkdown, replyMentions, settleGroupAsks } from "./bot/group.mjs";
 import { mailPrompt, pendingMailsFor } from "./bot/mail.mjs";
 import { handoffPrompt, peerMentionNote, resolveHandoffTarget } from "./bot/peer-note.mjs";
+import { runsToStopForCancel } from "./bot/hands.mjs";
 import { notifyAllowed, notifyDecision } from "./bot/notify.mjs";
 import { TIDY_MAX_ARCHIVE, planTidy } from "./bot/tidy.mjs";
 import { botTemplate, templateSummaries } from "./bot/templates.mjs";
@@ -440,6 +448,8 @@ let mcpServer = null;
 let mcpServerUrl = "";
 let wikiMcpServer = null;
 let wikiMcpUrl = "";
+let deckMcpUrl = "";
+const deckTokens = new Map();
 const wikiTokens = new Map();
 /** 终端 Agent 窄通道：一次性 token（按 run / 终端）+ 本地 HTTP */
 let agentBridgeServer = null;
@@ -454,6 +464,9 @@ const AGENT_CLI_PATH = app.isPackaged
 const HARNESS_MCP_BRIDGE_PATH = app.isPackaged
   ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "harness-mcp-bridge.mjs")
   : path.join(__dirname, "harness-mcp-bridge.mjs");
+const DECK_MCP_BRIDGE_PATH = app.isPackaged
+  ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "deck-mcp-bridge.mjs")
+  : path.join(__dirname, "deck-mcp-bridge.mjs");
 const WIKI_MCP_BRIDGE_PATH = app.isPackaged
   ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "wiki-mcp-bridge.mjs")
   : path.join(__dirname, "wiki-mcp-bridge.mjs");
@@ -823,6 +836,7 @@ function snapshot() {
     plugins: store.state.plugins || [],
     pluginCommands: pluginHost?.commands() || [],
     pluginViews: pluginHost?.views() || [],
+    pluginCatalog: pluginHost?.catalog() || [],
     todoLinks: store.state.todoLinks || [],
     settings: {
       ...(store.state.settings || { ...DEFAULT_SETTINGS }),
@@ -1365,7 +1379,7 @@ async function startRun(run, todo, agent) {
     model: thread.model || store.state.settings?.model || undefined,
     effort: thread.effort || store.state.settings?.effort || undefined,
     patches: process.env.COCKPIT_TEST_DSH_PATCH ? [process.env.COCKPIT_TEST_DSH_PATCH] : [],
-    mcpServers: [...wikiMcpServers(run.id), ...browserMcp, ...desktopMcpServers(), ...harnessMcp],
+    mcpServers: [...wikiMcpServers(run.id), ...deckMcpServers(run.id), ...browserMcp, ...desktopMcpServers(), ...harnessMcp],
   });
   const handle = { client, threadId: thread.id, streamId: null, thoughtId: null, tools: new Map(), toolMeta: new Map(), done: false, stderr: "" };
   active.set(run.id, handle);
@@ -1589,6 +1603,7 @@ async function startRun(run, todo, agent) {
     if (run.endedAt && run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
     settlePendingSteers(run.id);
     releaseWikiToken(run.id);
+    releaseDeckToken(run.id);
     releaseAgentTokens({ runId: run.id });
     releaseRemoteBridge({ runId: run.id });
     active.delete(run.id);
@@ -1836,6 +1851,65 @@ function wikiMcpServers(runId) {
 
 function releaseWikiToken(runId) {
   for (const [token, rec] of wikiTokens) if (rec.runId === runId) wikiTokens.delete(token);
+}
+
+function deckPluginEnabled() {
+  return Boolean(store.state.plugins?.some((p) => p.id === "ai.cockpit.deckcraft" && p.enabled));
+}
+
+function startDeckMcpServer() {
+  if (deckMcpUrl) return;
+  const server = http.createServer(async (req, res) => {
+    const send = (code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (req.method !== "POST" || !String(req.url || "").startsWith("/call")) return send(404, { ok: false, error: "not found" });
+    const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (!deckTokens.has(token)) return send(403, { ok: false, error: "forbidden" });
+    let body = "";
+    try {
+      for await (const chunk of req) body += chunk;
+      if (body.length > 2 * 1024 * 1024) return send(413, { ok: false, error: "payload too large" });
+      const { name, arguments: args = {} } = JSON.parse(body || "{}");
+      if (!pluginHost) throw new Error("插件宿主未启动");
+      if (!deckPluginEnabled()) throw new Error("DeckCraft 插件未启用");
+      const call = (method, params) => pluginHost.invoke("ai.cockpit.deckcraft", method, params);
+      let result;
+      switch (name) {
+        case "deck_open": result = await call("deck.open", { rel: String(args.rel || ""), index: Number(args.index) || 0 }); break;
+        case "deck_inspect": result = await call("deck.inspect", { index: Number(args.index) || 0 }); break;
+        case "deck_page": result = await call("deck.page", { index: Number(args.index) || 0 }); break;
+        case "deck_set_text": result = await call("deck.setText", { id: Number(args.id), text: String(args.text ?? "") }); break;
+        case "deck_replace": result = await call("deck.replace", { text: String(args.text || ""), with: String(args.with || "") }); break;
+        case "deck_save": result = await call("deck.save", {}); break;
+        default: throw new Error(`unknown deck tool: ${name}`);
+      }
+      return send(200, { ok: true, result });
+    } catch (err) {
+      return send(400, { ok: false, error: String(err?.message || err).slice(0, 1000) });
+    }
+  });
+  server.listen(0, "127.0.0.1", () => {
+    deckMcpUrl = `http://127.0.0.1:${server.address().port}/call`;
+    console.log(`[deck.mcp] listening ${deckMcpUrl}`);
+  });
+  server.on("error", (err) => console.warn(`[deck.mcp] ${String(err?.message || err)}`));
+}
+
+function deckMcpServers(runId) {
+  if (!deckMcpUrl || !pluginHost || !deckPluginEnabled()) return [];
+  const token = crypto.randomBytes(20).toString("hex");
+  deckTokens.set(token, { runId });
+  return [{
+    name: "cockpit_deck", command: process.execPath, args: [DECK_MCP_BRIDGE_PATH],
+    env: [
+      { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+      { name: "COCKPIT_DECK_URL", value: deckMcpUrl },
+      { name: "COCKPIT_DECK_TOKEN", value: token },
+    ],
+  }];
+}
+
+function releaseDeckToken(runId) {
+  for (const [token, rec] of deckTokens) if (rec.runId === runId) deckTokens.delete(token);
 }
 
 /**
@@ -2691,6 +2765,7 @@ function finishMission(mission, summary = "", artifacts = [], source = "supervis
   }
   for (const [token, record] of mcpTokens) if (record.missionId === mission.id) mcpTokens.delete(token);
   if (supervisor) releaseWikiToken(supervisor.id);
+  if (supervisor) releaseDeckToken(supervisor.id);
   store.addMessage(thread.id, supervisor?.id || null, "agent", "text", text);
   store.addMessage(thread.id, supervisor?.id || null, "system", "system", "Mission 已汇总，等待人工确认");
   for (const ref of artifacts || []) {
@@ -2743,6 +2818,7 @@ function failMission(mission, error) {
   }
   for (const [token, record] of mcpTokens) if (record.missionId === mission.id) mcpTokens.delete(token);
   if (supervisor) releaseWikiToken(supervisor.id);
+  if (supervisor) releaseDeckToken(supervisor.id);
   store.addMessage(missionThread(mission).id, supervisor?.id || null, "system", "error", `Mission 失败：${String(error || "未知错误").slice(0, 500)}`);
   store.addEvent("mission.failed", `mission.failed ${mission.key} ${String(error || "").slice(0, 200)}`);
   broadcast();
@@ -2902,7 +2978,7 @@ async function startSupervisorRun(run, mission, agent) {
     home: store.state.settings?.dshHome || undefined,
     model: thread.model || store.state.settings?.model || undefined,
     effort: thread.effort || store.state.settings?.effort || undefined,
-    mcpServers: [...mcpServers, ...wikiMcpServers(run.id), ...desktopMcpServers()],
+    mcpServers: [...mcpServers, ...wikiMcpServers(run.id), ...deckMcpServers(run.id), ...desktopMcpServers()],
     patches: [MISSION_PATCH_PATH, ...(process.env.COCKPIT_TEST_DSH_PATCH ? [process.env.COCKPIT_TEST_DSH_PATCH] : [])],
   });
   const handle = {
@@ -3755,6 +3831,22 @@ function withTimeout(promise, ms, label) {
   ]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * 把「这一轮派出去的活」当场挂到回合上（回合结束时 reply() 还会再写一遍完整版）。
+ * 不这么做的话，停止时只知道"回合跑完了才派过活"，正在跑的 run 掐不住。
+ */
+function linkTurnHand(ctx, { todoId = "", runId = "" } = {}) {
+  const id = String(ctx?.turnId || "");
+  if (!id) return;
+  const turn = (store.state.botTurns || []).find((t) => t.id === id);
+  if (!turn) return;
+  if (todoId) {
+    turn.todoIds = [...new Set([...(turn.todoIds || []), String(todoId)])];
+    turn.todoId = turn.todoId || String(todoId);
+  }
+  if (runId && !turn.runId) turn.runId = String(runId);
+}
+
 async function botReadTool(name, args = {}, ctx = {}) {
   const meta = BOT_TOOL_META[name];
   if (!meta) return { error: `未知工具 ${name}` };
@@ -3903,6 +3995,7 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
         return { error: String(err?.message || err) };
       }
       const runId = st.runs.find((r) => r.todoId === todo.id && !before.has(r.id))?.id || null;
+      linkTurnHand(ctx, { todoId: todo.id, runId: runId || "" });
       broadcast();
       return { ok: true, runId, todoId: todo.id, key: todo.key };
     }
@@ -4153,6 +4246,7 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
             }
           }
         }
+        linkTurnHand(ctx, { todoId: existed.id, runId: runId || "" });
         store.persist(); broadcast();
         return { ok: true, existed: true, key: existed.key, todoId: existed.id, agent: agent.alias || agent.name, bot: targetBot?.name || null, started: Boolean(runId), runId };
       }
@@ -4186,6 +4280,7 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
           return { ok: true, key: todo.key, todoId: todo.id, agent: agent.alias || agent.name, started: false, error: String(err?.message || err) };
         }
       }
+      linkTurnHand(ctx, { todoId: todo.id, runId: runId || "" });
       store.persist(); broadcast();
       return { ok: true, key: todo.key, todoId: todo.id, agent: agent.alias || agent.name, bot: targetBot?.name || null, started: Boolean(runId), runId };
     }
@@ -6459,9 +6554,14 @@ const actions = {
   botCancel: async ({ botId } = {}) => {
     const id = String(botId || "");
     const controller = botAborts.get(id);
-    if (!controller) return { ok: false, reason: "没有进行中的回复" };
+    // 点「停止」要连它派出去的活一起停：以前只掐 bot 自己的流，外面的 run 还在跑
+    const stopped = runsToStopForCancel(store.state.runs || [], store.state.botTurns || [], { botId: id });
+    for (const runId of stopped) {
+      try { actions.stop({ runId }); } catch (err) { console.warn(`[bot] 停 run 失败 ${runId}：${String(err?.message || err)}`); }
+    }
+    if (!controller) return { ok: true, stopped: stopped.length, reason: "没有进行中的回复" };
     controller.abort();
-    return { ok: true };
+    return { ok: true, stopped: stopped.length };
   },
   /** 接受建议：只建 todo（confirmed=false），不起 run —— 起 run 仍由人在桌面点确认 */
   /**
@@ -7228,6 +7328,11 @@ const actions = {
     const target = res.filePaths[0];
     return fs.statSync(target).isDirectory() ? pluginHost.installFromFolder(target) : pluginHost.installFromZip(target);
   },
+  pluginInstallUrl: async ({ url, sha256 } = {}) => {
+    if (!pluginHost) throw new Error("插件宿主未启动");
+    if (!url) throw new Error("插件下载地址不能为空");
+    return pluginHost.installFromUrl(String(url), { sha256: String(sha256 || "") });
+  },
   pluginInstallPath: async ({ path: target } = {}) => {
     if (!pluginHost) throw new Error("插件宿主未启动");
     if (!target) throw new Error("插件路径不能为空");
@@ -7460,6 +7565,185 @@ const actions = {
     store.addEvent("project.status", `project.status ${project.name} → ${status}`);
     return project;
   },
+  /** 项目目标：一行字，汇总顶上那段 */
+  projectSetGoal: ({ id = "", goal = "" } = {}) => {
+    const p = store.state.projects.find((x) => x.id === String(id));
+    if (!p) throw new Error("项目不存在");
+    p.goal = String(goal || "").slice(0, 400);
+    p.updatedAt = Date.now();
+    store.persist(); broadcast();
+    return { ok: true, goal: p.goal };
+  },
+  /** 周报预览：跟邮件正文同一份 HTML，导出前先看（也可直接导出 PDF） */
+  /**
+   * 预览周报：两种视图
+   * - email：邮件正文（内联 SVG 里程碑）
+   * - workbook：真把 xlsx 生成出来，再用应用自己的样式渲染器（xlsxToHtml）转 HTML —— 跟导出的文件一致
+   */
+  reportPreview: async ({ view = "email", template = "standard", payload = {} } = {}) => {
+    if (view === "workbook") {
+      const { xlsxToHtml } = await import("./xlsx-html.mjs");
+      const styled = xlsxToHtml(buildXlsxBuffer(payload, template), { maxRows: 400, maxCols: 40 });
+      return { html: `<div class="doc-body">${styled.html}</div>`, template, view: "workbook" };
+    }
+    // 邮件视图用内联 SVG：矢量、中文清楚；导出 Excel 仍是 PNG（Excel 只认位图）
+    return { html: buildHtmlReport(payload, template, { timeline: "svg" }), template, view: "email" };
+  },
+
+  /** 复制周报（Markdown）：同样按模板走主进程格式化，再写剪贴板——不用渲染层再实现一遍 */
+  reportMarkdown: ({ template = "standard", payload = {} } = {}) => {
+    const md = buildMarkdown(payload, template);
+    clipboard.writeText(md);
+    store.addEvent("report.copy", `report.copy ${REPORT_TEMPLATE_LABEL[template] || template}`);
+    return { ok: true, chars: md.length };
+  },
+  /**
+   * 导出周报：xlsx 走 `xlsx`（SheetJS），eml 是 Outlook 能直接打开的 MIME + HTML。
+   * payload 由渲染层按当前模板算好（页面渲染与导出用同一份数据）。
+   */
+  reportExport: async ({ format = "xlsx", template = "standard", payload = {}, to = "", filePath = "" } = {}) => {
+    const eml = format === "eml";
+    const ext = eml ? "eml" : "xlsx";
+    // filePath 是给测试 / 命令行留的直写通道；正常路径一律走保存对话框
+    const target = filePath
+      ? { canceled: false, filePath: String(filePath) }
+      : await dialog.showSaveDialog(win, {
+        title: eml ? "导出周报为邮件（.eml，Outlook 可直接打开）" : "导出周报为 Excel",
+        defaultPath: path.join(app.getPath("desktop"), reportFileName(payload, ext)),
+        filters: [eml ? { name: "Outlook 邮件", extensions: [ext] } : { name: "Excel 工作簿", extensions: [ext] }],
+      });
+    const res = target;
+    if (res.canceled || !res.filePath) return null;
+    const data = eml
+      ? buildEml(payload, template, { to })
+      : buildXlsxBuffer(payload, template);
+    fs.writeFileSync(res.filePath, data);
+    store.addEvent("report.export", `report.export ${ext} ${REPORT_TEMPLATE_LABEL[template] || template} ${res.filePath}`);
+    let opened = false;
+    try {
+      if (eml) opened = !(await shell.openPath(res.filePath)); // 空字符串 = 打开成功
+      else shell.showItemInFolder(res.filePath);
+    } catch { /* 打不开就只留文件 */ }
+    return { path: res.filePath, opened };
+  },
+
+  /** 里程碑：整组替换（汇总的横向时间轴） */
+  projectMilestones: ({ id = "", milestones = [] } = {}) => {
+    const p = store.state.projects.find((x) => x.id === String(id));
+    if (!p) throw new Error("项目不存在");
+    const list = (Array.isArray(milestones) ? milestones : []).slice(0, 12).map((m, i) => ({
+      id: String(m?.id || `ms-${Date.now().toString(36)}-${i}`),
+      name: String(m?.name || "").slice(0, 80) || `里程碑 ${i + 1}`,
+      date: Number(m?.date) || Date.now(),
+      status: ["done", "doing", "todo"].includes(m?.status) ? m.status : "todo",
+    }));
+    p.milestones = list;
+    p.updatedAt = Date.now();
+    store.persist(); broadcast();
+    return { ok: true, milestones: list };
+  },
+  /** 汇总页手写的部分：一句话进展覆盖、手工进展行、手工问题行、说明覆盖 */
+  projectSetReport: ({ id = "", report = null } = {}) => {
+    const p = store.state.projects.find((x) => x.id === String(id));
+    if (!p) throw new Error("项目不存在");
+    if (report == null) {
+      p.report = undefined;
+    } else {
+      const rows = (list, keys, limit) => (Array.isArray(list) ? list : []).slice(0, limit).map((row, i) => {
+        const out = { id: String(row?.id || `${i}-${Date.now().toString(36)}`) };
+        for (const k of keys) out[k] = String(row?.[k] ?? "").slice(0, k === "note" || k === "impact" ? 400 : 120);
+        return out;
+      });
+      const notes = {};
+      for (const [key, value] of Object.entries(report.notes || {})) {
+        const text = String(value ?? "").trim();
+        if (key && text) notes[String(key).slice(0, 60)] = text.slice(0, 400);
+      }
+      const lede = String(report.lede ?? "").trim().slice(0, 600);
+      p.report = {
+        lede: lede || null,
+        progress: rows(report.progress, ["key", "title", "kind", "status", "owner", "note"], 40),
+        asks: rows(report.asks, ["key", "what", "owner", "impact", "need"], 40),
+        notes,
+      };
+    }
+    p.updatedAt = Date.now();
+    store.addEvent("project.report", `project.report ${p.name}`);
+    return { ok: true, report: p.report || null };
+  },
+
+  /** 需求排期（计划 tab 的甘特条） */
+  requirementSetPlan: ({ id = "", planStart = null, planEnd = null } = {}) => {
+    const req = (store.state.requirements || []).find((r) => r.id === String(id));
+    if (!req) throw new Error("需求不存在");
+    req.planStart = planStart ? Number(planStart) : null;
+    req.planEnd = planEnd ? Number(planEnd) : null;
+    req.updatedAt = Date.now();
+    store.persist(); broadcast();
+    return { ok: true, planStart: req.planStart, planEnd: req.planEnd };
+  },
+  /** 从需求派活：建一条带 requirementId 的任务（起 run 仍由人确认） */
+  requirementDispatch: ({ id = "", agentId = null, botId = null, title = "", projectId = "" } = {}) => {
+    const req = (store.state.requirements || []).find((r) => r.id === String(id));
+    if (!req) throw new Error("需求不存在");
+    if (req.status === "draft" || req.status === "reviewing") throw new Error("先批准再派活");
+    const todo = actions.createTodo({
+      title: (String(title || "").trim() || req.title).slice(0, 120),
+      desc: `${req.key} · ${req.title}\n\n${String(req.body || "").slice(0, 800)}`,
+      agentId: agentId || null,
+      botId: botId || null,
+      projectId: projectId || req.projectId || null,
+      priority: req.priority || "P2",
+      requirementId: req.id,
+    });
+    todo.acceptance = (req.acceptance || []).map((a) => a.text).slice(0, 5);
+    if (req.status === "approved") { req.status = "in_progress"; req.updatedAt = Date.now(); }
+    store.persist(); broadcast();
+    return { ok: true, todoId: todo.id, key: todo.key };
+  },
+  /** 事项台账（遗留事项 / 任务 / 问题） */
+  issueCreate: ({ projectId = "", kind = "issue", title = "", body = "", priority = "P2", reqId = null, owner = null } = {}) => {
+    const p = store.state.projects.find((x) => x.id === String(projectId)) || activeProject();
+    if (!p) throw new Error("先添加一个项目");
+    const k = ["legacy", "task", "issue"].includes(kind) ? kind : "issue";
+    const prefix = k === "legacy" ? "LEGACY" : k === "task" ? "TASK" : "ISSUE";
+    const used = (store.state.issues || []).filter((i) => i.projectId === p.id && i.key.startsWith(prefix + "-")).length;
+    const issue = {
+      id: `is-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      projectId: p.id, key: `${prefix}-${String(used + 1).padStart(2, "0")}`,
+      kind: k, title: String(title || "").trim().slice(0, 200), body: String(body || "").slice(0, 4000),
+      status: "open", priority: ["P0", "P1", "P2", "P3"].includes(priority) ? priority : "P2",
+      owner: owner || null, reqId: reqId || null, notes: [],
+      createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    if (!issue.title) throw new Error("标题不能为空");
+    store.state.issues = [issue, ...(store.state.issues || [])];
+    store.persist(); broadcast();
+    return { ok: true, issue };
+  },
+  issueUpdate: ({ id = "", status, priority, owner, reqId, title, body } = {}) => {
+    const it = (store.state.issues || []).find((x) => x.id === String(id));
+    if (!it) throw new Error("事项不存在");
+    if (status && ["open", "doing", "blocked", "resolved", "closed"].includes(status)) it.status = status;
+    if (priority && ["P0", "P1", "P2", "P3"].includes(priority)) it.priority = priority;
+    if (owner !== undefined) it.owner = owner || null;
+    if (reqId !== undefined) it.reqId = reqId || null;
+    if (title !== undefined) it.title = String(title).slice(0, 200) || it.title;
+    if (body !== undefined) it.body = String(body).slice(0, 4000);
+    it.updatedAt = Date.now();
+    store.persist(); broadcast();
+    return { ok: true, issue: it };
+  },
+  issueNote: ({ id = "", text = "", by = "你" } = {}) => {
+    const it = (store.state.issues || []).find((x) => x.id === String(id));
+    if (!it) throw new Error("事项不存在");
+    const body = String(text || "").trim().slice(0, 2000);
+    if (!body) throw new Error("写一句再记");
+    it.notes = [...(it.notes || []), { at: Date.now(), by: String(by || "你").slice(0, 40), text: body }];
+    it.updatedAt = Date.now();
+    store.persist(); broadcast();
+    return { ok: true, issue: it };
+  },
   requirementCreate: ({ projectId = "", level = "rr", parentId = null, title = "", body = "" } = {}) => {
     const normalized = normalizeLevel(level);
     if (!normalized) throw new Error(`未知需求层级：${level}`);
@@ -7493,8 +7777,8 @@ const actions = {
       if (!next) throw new Error("标题不能为空");
       if (next !== req.title) { req.title = next; changed.push("title"); }
     }
-    for (const [key, value] of Object.entries({ body, priority, owner, source, requester, scope, outOfScope, impact, role, value })) {
-      if (typeof value === "string" && value !== req[key]) { req[key] = value; changed.push(key); }
+    for (const [field, filled] of Object.entries({ body, priority, owner, source, requester, scope, outOfScope, impact, role, value })) {
+      if (typeof filled === "string" && filled !== req[field]) { req[field] = filled; changed.push(field); }
     }
     if (acceptance !== undefined) {
       const next = normalizeAcceptance(acceptance);
@@ -7604,7 +7888,7 @@ const actions = {
     }
     store.addEvent("todo.created", `todo.created count=3 source=template`);
   },
-  createTodo: ({ title, desc = "", agentId = null, cwd = "", priority = "P2", botId = null, projectId = null }) => {
+  createTodo: ({ title, desc = "", agentId = null, cwd = "", priority = "P2", botId = null, projectId = null, requirementId = null }) => {
     if (!title) throw new Error("title required");
     const project = projectId ? (store.state.projects.find((p) => p.id === projectId) || activeProject()) : activeProject();
     const id = store.nextId("t");
@@ -7615,6 +7899,8 @@ const actions = {
       cwd: cwd || project?.path || workspaceRoot, createdAt: now(), updatedAt: now(),
       // 派单链记住是谁派的：机器人建的任务挂回机器人（没有 bot 的路径仍是 null）
       botId: botId || null,
+      // 从需求派出来的任务：看板 / 计划据此显示实现者，汇总据此算「未派活」
+      requirementId: requirementId || null,
     };
     store.state.todos.unshift(todo);
     threadForTodo(todo);
@@ -8559,6 +8845,7 @@ const actions = {
     const handle = active.get(runId);
     if (handle) { handle.done = true; handle.client.cancel(); handle.client.close(); active.delete(runId); }
     releaseWikiToken(runId);
+    releaseDeckToken(runId);
     const stoppedTodo = store.state.todos.find((t) => t.id === run.todoId);
     if (run.kind === "supervisor" || stoppedTodo?.kind === "mission") {
       for (const [token, record] of mcpTokens) if (record.runId === runId || record.missionId === run.todoId) mcpTokens.delete(token);
@@ -10038,6 +10325,7 @@ app.whenReady().then(async () => {
   }
   startMissionMcpServer();
   startWikiMcpServer();
+  startDeckMcpServer();
   // 预览会话必须在使用前配好（持久分区 / 站点权限 / 证书策略）
   configurePreviewSession();
   await createWindow();
@@ -10055,6 +10343,47 @@ app.whenReady().then(async () => {
     await pluginHost.start();
   } catch (err) {
     console.warn(`[plugins] host start failed: ${String(err?.message || err)}`);
+  }
+  // 插件 UI 静态资源：plugin://<pluginId>/<entry>，只服务插件目录内的文件。
+  try {
+    protocol.handle("plugin", async (request) => {
+      try {
+        const url = new URL(request.url);
+        const pluginId = decodeURIComponent(url.hostname);
+        const rel = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+        const file = pluginHost?.uiAsset(pluginId, rel);
+        if (!file) return new Response("not found", { status: 404 });
+        const ext = path.extname(file).toLowerCase();
+        const mime = ({
+          ".html": "text/html; charset=utf-8",
+          ".js": "text/javascript; charset=utf-8",
+          ".mjs": "text/javascript; charset=utf-8",
+          ".css": "text/css; charset=utf-8",
+          ".json": "application/json; charset=utf-8",
+          ".svg": "image/svg+xml",
+          ".png": "image/png",
+          ".jpg": "image/jpeg",
+          ".jpeg": "image/jpeg",
+          ".webp": "image/webp",
+          ".gif": "image/gif",
+          ".wasm": "application/wasm",
+          ".woff2": "font/woff2",
+          ".woff": "font/woff",
+        })[ext] || "application/octet-stream";
+        const data = await fs.promises.readFile(file);
+        return new Response(data, {
+          headers: {
+            "content-type": mime,
+            "cache-control": "no-store",
+            "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:;",
+          },
+        });
+      } catch (err) {
+        return new Response(String(err?.message || "bad request"), { status: 400 });
+      }
+    });
+  } catch (err) {
+    console.warn(`[plugins] plugin:// protocol failed: ${String(err?.message || err)}`);
   }
   try { startImGateway(); } catch (err) { console.warn(`[im] start failed: ${String(err?.message || err)}`); }
   // 机器人现在是工作区左栏的一段（没有独立页面），启动时就要落种子，不能等打开 Bot 页才创建

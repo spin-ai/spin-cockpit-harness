@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>GridCraft · 原生 CLI</title>
+<style>
+:root{--font:-apple-system,"PingFang SC","Segoe UI",sans-serif;--mono:ui-monospace,Menlo,monospace;--fg:#14161a;--fg2:#3b414b;--mut:#5b6472;--faint:#8a8a8a;--line:#e5e5e5;--surface:#fff;--selected:#ededed;--accent:#2f6fed;--bg:#f7f7f5}
+:root[data-theme="dark"]{--fg:#edf3f7;--fg2:#c9d6df;--mut:#93a6b4;--faint:#7c8a96;--line:rgba(255,255,255,.12);--surface:#16242f;--selected:#223340;--accent:#4fb3d9;--bg:#0e1a24}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--surface);color:var(--fg);font:13px/1.55 var(--font);overflow:hidden}
+.wrap{height:100%;display:flex;flex-direction:column;min-height:0}
+.head{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);min-width:0}
+.head b{font-size:12.5px;font-weight:600;white-space:nowrap}
+.head .path{flex:1;min-width:0;height:26px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg2);font:11px/1 var(--mono);padding:0 8px}
+.btn{height:26px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg2);font-size:12px;white-space:nowrap;cursor:pointer}
+.btn:hover{background:var(--selected)}
+.btn:disabled{opacity:.5;cursor:default}
+.tabs{flex:none;display:flex;align-items:center;gap:2px;padding:6px 12px;border-bottom:1px solid var(--line);overflow:auto}
+.tabs button{height:22px;padding:0 8px;border:0;border-radius:5px;background:transparent;color:var(--mut);font-size:11.5px;cursor:pointer}
+.tabs button.on{background:var(--selected);color:var(--fg)}
+.stage{flex:1;min-height:0;overflow:auto;padding:14px;background:var(--bg)}
+.sheet{position:relative;display:inline-block;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 1px 2px rgba(10,10,10,.06)}
+.sheet img{display:block;max-width:100%}
+.cell{position:absolute;cursor:cell;border-radius:2px}
+.cell:hover{outline:1px dashed color-mix(in srgb,var(--accent) 60%,transparent);outline-offset:1px}
+.cell.sel{outline:1.5px solid var(--accent);outline-offset:1px}
+.foot{flex:none;height:38px;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid var(--line);min-width:0}
+.foot .sel{font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.foot .right{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
+.foot input{height:26px;width:260px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font-size:12px;padding:0 8px;min-width:0}
+.error{max-width:560px;padding:24px;text-align:center;color:var(--mut);font-size:12px;line-height:1.7}
+.error b{display:block;color:var(--fg);font-size:13px;margin-bottom:4px}
+.spin{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;margin:24px auto}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <b>GridCraft</b>
+    <input class="path" id="path" placeholder="项目内 xlsx 路径" aria-label="工作簿路径" />
+    <button class="btn" id="open">打开</button>
+  </div>
+  <div class="tabs" id="tabs"></div>
+  <div class="stage" id="stage"><div class="spin"></div></div>
+  <div class="foot">
+    <span class="sel" id="hint">点一个格子，把它带进对话</span>
+    <span class="right">
+      <input id="value" placeholder="改选中单元格（回车写入）" aria-label="单元格内容" disabled />
+    </span>
+  </div>
+</div>
+<script>
+let seq = 0;
+const pending = new Map();
+const state = { rel: "", sheet: 1, info: null, cells: [], sel: null };
+
+function invoke(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    parent.postMessage({ source: "cockpit-plugin", type: "plugin.invoke", id, method, params }, "*");
+  });
+}
+window.addEventListener("message", (event) => {
+  const data = event.data;
+  if (data?.type === "cockpit:theme" && data.theme) document.documentElement.dataset.theme = data.theme;
+  if (data?.source !== "cockpit-host" || data.type !== "plugin.result") return;
+  const job = pending.get(data.id);
+  if (!job) return;
+  pending.delete(data.id);
+  if (data.error) job.reject(new Error(data.error.message || data.error));
+  else job.resolve(data.result);
+});
+
+const postContext = (payload) => parent.postMessage({ source: "cockpit-plugin", type: "ui.context.set", payload }, "*");
+const el = (id) => document.getElementById(id);
+
+function fail(message) {
+  el("stage").innerHTML = `<div class="error"><b>打不开这份表格</b>${message}</div>`;
+}
+
+function draw(result) {
+  state.cells = result.inspect?.cells || [];
+  state.sheet = result.sheet || 1;
+  el("stage").innerHTML = `<div class="sheet" id="sheet"><img alt="工作表" src="data:image/png;base64,${result.png}"></div>`;
+  const sheet = el("sheet");
+  for (const cell of state.cells) {
+    const box = document.createElement("div");
+    box.className = "cell";
+    box.dataset.ref = cell.ref;
+    box.style.left = `${cell.x}px`;
+    box.style.top = `${cell.y}px`;
+    box.style.width = `${cell.w}px`;
+    box.style.height = `${cell.h}px`;
+    box.title = `${cell.ref} · ${String(cell.value ?? "").slice(0, 80)}`;
+    box.addEventListener("click", () => select(cell));
+    sheet.appendChild(box);
+  }
+}
+
+function select(cell) {
+  state.sel = cell;
+  for (const box of document.querySelectorAll(".cell")) box.classList.toggle("sel", box.dataset.ref === cell.ref);
+  el("hint").textContent = `${cell.ref} · ${String(cell.value ?? "").slice(0, 60) || "（空）"}`;
+  const input = el("value");
+  input.disabled = false;
+  input.value = String(cell.value ?? "");
+  postContext({
+    kind: "plugin-element",
+    pluginId: "com.artcraft.gridcraft",
+    viewId: "gridcraft",
+    label: `${state.rel} · ${cell.ref}`,
+    payload: { rel: state.rel, sheet: state.sheet, ref: cell.ref, value: cell.value ?? "" },
+  });
+}
+
+async function openWorkbook() {
+  const rel = el("path").value.trim();
+  if (!rel) return;
+  el("stage").innerHTML = '<div class="spin"></div>';
+  try {
+    const res = await invoke("gridcraft.open", { rel, sheet: state.sheet });
+    state.rel = rel;
+    draw(res);
+    const info = await invoke("gridcraft.info", {});
+    state.info = info;
+    renderTabs();
+  } catch (err) {
+    fail(String(err.message || err));
+  }
+}
+
+function renderTabs() {
+  const tabs = el("tabs");
+  tabs.innerHTML = "";
+  const sheets = state.info?.sheets || [];
+  sheets.forEach((sheet, index) => {
+    const button = document.createElement("button");
+    button.textContent = sheet.name || `Sheet${index + 1}`;
+    button.className = index + 1 === state.sheet ? "on" : "";
+    button.addEventListener("click", async () => {
+      try {
+        const res = await invoke("gridcraft.sheet", { sheet: index + 1 });
+        draw(res);
+        renderTabs();
+      } catch (err) { fail(String(err.message || err)); }
+    });
+    tabs.appendChild(button);
+  });
+}
+
+el("open").addEventListener("click", openWorkbook);
+el("path").addEventListener("keydown", (event) => { if (event.key === "Enter") openWorkbook(); });
+el("value").addEventListener("keydown", async (event) => {
+  if (event.key !== "Enter" || !state.sel) return;
+  try {
+    const res = await invoke("gridcraft.setCell", { sheet: state.sheet, ref: state.sel.ref, value: event.target.value });
+    draw(res);
+    renderTabs();
+  } catch (err) { fail(String(err.message || err)); }
+});
+</script>
+</body>
+</html>
