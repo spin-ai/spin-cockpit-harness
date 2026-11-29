@@ -52,6 +52,7 @@
     "preview:persona": "node scripts/preview-persona.mjs",
     "preview:bot": "node scripts/preview-bot.mjs",
     "preview:memory": "node scripts/preview-memory.mjs",
+    "preview:assistant": "node scripts/preview-assistant.mjs",
     "probe:ark-tools": "node scripts/probe-ark-tools.mjs",
     "probe:bot": "node scripts/probe-bot-answers.mjs",
     "i18n:report": "node scripts/i18n-report.mjs",
