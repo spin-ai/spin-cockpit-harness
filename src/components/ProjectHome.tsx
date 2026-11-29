@@ -957,6 +957,7 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
   const [rowDraft, setRowDraft] = useState<Record<string, string>>({});
   const [addSection, setAddSection] = useState<"progress" | "asks" | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [previewView, setPreviewView] = useState<"email" | "workbook">("workbook");
   const [addDraft, setAddDraft] = useState<Record<string, string>>({});
   const noteOf = (key: string) => (reportData.notes || {})[key] || "";
   const saveReport = (patch: Partial<ProjectReport>) => run("report", async () => {
@@ -1069,14 +1070,15 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
   };
 
   /** 导出前先看：预览用的就是邮件正文那份 HTML（同一份 payload） */
-  const openPreview = async () => {
+  const loadPreview = async (view: "email" | "workbook") => {
     try {
-      const res = await act("reportPreview", { template: tpl, payload: reportPayload() });
-      if (res?.html) setPreviewHtml(res.html);
+      const res = await act("reportPreview", { view, template: tpl, payload: reportPayload() });
+      if (res?.html) { setPreviewHtml(res.html); setPreviewView(view); }
     } catch (err) {
       notify(String((err as Error)?.message || err));
     }
   };
+  const openPreview = () => loadPreview(previewView);
   const exportPdf = async () => {
     const html = previewHtml || (await act("reportPreview", { template: tpl, payload: reportPayload() }))?.html;
     if (!html) return;
@@ -1440,7 +1442,11 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
             <div className="ph-modal ph-preview" onClick={(e) => e.stopPropagation()}>
               <div className="ph-tools">
                 <b className="ph-tools-title">预览 · {REPORT_TPL_LABEL[tpl]}</b>
-                <span className="ph-note">就是邮件正文的样子；XLSX / PDF 用的是同一份数据</span>
+                <Segmented ariaLabel="预览视图" value={previewView} onChange={(id) => void loadPreview(id as "email" | "workbook")}
+                  items={[
+                    { id: "workbook", label: (<><SheetIcon size={13} /> 工作簿</>), title: "跟导出的 xlsx 同一个东西" },
+                    { id: "email", label: (<><MailIcon size={13} /> 邮件</>), title: "邮件正文（里程碑是矢量图）" },
+                  ]} />
                 <span className="ph-spacer" />
                 <button className="btn tiny" onClick={() => void exportReport("xlsx")}>导出 Excel</button>
                 <button className="btn tiny" onClick={() => void exportPdf()}>导出 PDF</button>

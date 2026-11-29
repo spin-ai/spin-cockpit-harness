@@ -62,7 +62,8 @@ cases.push(check("xlsx：转成表格并转义单元格（不会注入 HTML）",
   assert.equal(res.error, undefined, res.error);
   assert.match(res.html, /alpha/);
   assert.match(res.html, /&lt;b&gt;/, "单元格内容必须转义");
-  assert.match(res.html, /doc-table/);
+  assert.match(res.html, /xlsx-table/);
+  assert.match(res.html, /<colgroup>/, "列宽要带出来");
   assert.equal(res.truncated, false);
 }));
 

@@ -7575,11 +7575,20 @@ const actions = {
     return { ok: true, goal: p.goal };
   },
   /** 周报预览：跟邮件正文同一份 HTML，导出前先看（也可直接导出 PDF） */
-  reportPreview: ({ template = "standard", payload = {} } = {}) => ({
-    // 预览用内联 SVG：矢量、中文清楚；导出 Excel 仍是 PNG（Excel 只认位图）
-    html: buildHtmlReport(payload, template, { timeline: "svg" }),
-    template,
-  }),
+  /**
+   * 预览周报：两种视图
+   * - email：邮件正文（内联 SVG 里程碑）
+   * - workbook：真把 xlsx 生成出来，再用应用自己的样式渲染器（xlsxToHtml）转 HTML —— 跟导出的文件一致
+   */
+  reportPreview: async ({ view = "email", template = "standard", payload = {} } = {}) => {
+    if (view === "workbook") {
+      const { xlsxToHtml } = await import("./xlsx-html.mjs");
+      const styled = xlsxToHtml(buildXlsxBuffer(payload, template), { maxRows: 400, maxCols: 40 });
+      return { html: `<div class="doc-body">${styled.html}</div>`, template, view: "workbook" };
+    }
+    // 邮件视图用内联 SVG：矢量、中文清楚；导出 Excel 仍是 PNG（Excel 只认位图）
+    return { html: buildHtmlReport(payload, template, { timeline: "svg" }), template, view: "email" };
+  },
 
   /** 复制周报（Markdown）：同样按模板走主进程格式化，再写剪贴板——不用渲染层再实现一遍 */
   reportMarkdown: ({ template = "standard", payload = {} } = {}) => {

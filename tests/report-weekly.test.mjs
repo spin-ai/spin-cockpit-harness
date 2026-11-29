@@ -10,6 +10,7 @@ import {
   buildXlsxBuffer, encodeHeader, reportFileName, safeName,
 } from "../electron/reports/weekly.mjs";
 import { colName, createSheet, estimateLines, textWidth } from "../electron/reports/xlsx.mjs";
+import { xlsxToHtml } from "../electron/xlsx-html.mjs";
 
 const payload = {
   projectName: "spin-cockpit-harness",
@@ -259,3 +260,31 @@ assert.equal(encodeHeader("weekly report"), "weekly report");
 assert.equal(encodeHeader(""), "");
 
 console.log("report weekly: passed");
+
+/* 工作簿预览：xlsx → 带样式的 HTML（字体 / 底色 / 边框 / 合并 / 图片都要在） */
+const previewBuf = buildXlsxBuffer(payload, "standard");
+const preview = xlsxToHtml(previewBuf, { maxRows: 200, maxCols: 40 });
+assert.ok(preview.html.includes("spin-cockpit-harness · 项目周报"), "标题");
+assert.ok(preview.html.includes("本周 11-23 → 11-29"), "周期");
+assert.ok(preview.html.includes("拖卡片改状态"), "表格内容");
+assert.ok(/<colgroup><col style="width:\d+px">/.test(preview.html), "列宽");
+assert.ok(/background:#1F1F1F/.test(preview.html), "标题带底色");
+assert.ok(/background:#E8E8E8/.test(preview.html), "分栏带底色");
+assert.ok(/font-weight:600/.test(preview.html), "粗体");
+assert.ok(/border-(top|bottom|left|right):/.test(preview.html), "框线");
+assert.ok(/colspan="/.test(preview.html), "合并单元格");
+assert.ok(/<img src="data:image\/png;base64,/.test(preview.html), "时间轴图片要内联进来");
+assert.ok(!/<script/i.test(preview.html), "预览里不放脚本");
+
+/* 中文要按真字体渲染：样式里给字号（pt → px），别只剩默认 */
+assert.ok(/font-size:\d+px/.test(preview.html), "字号要带出来");
+
+/* Excel 自己写的文件（sharedStrings + 富文本）也能读 */
+const xlsxMod = XLSX;
+const book = xlsxMod.utils.book_new();
+xlsxMod.utils.book_append_sheet(book, xlsxMod.utils.aoa_to_sheet([["项目", "状态"], ["A", "进行中"]]), "S");
+const shared = xlsxToHtml(xlsxMod.write(book, { type: "buffer", bookType: "xlsx" }));
+assert.ok(shared.html.includes("进行中"), "sharedStrings 路径");
+assert.ok(shared.sheets >= 1);
+
+console.log("xlsx → html: passed");
