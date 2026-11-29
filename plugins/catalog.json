@@ -3,9 +3,10 @@
     {
       "id": "com.artcraft.deckcraft",
       "name": "DeckCraft",
+      "slug": "deckcraft",
       "version": "0.19.1",
       "publisher": "ArtCraft",
-      "description": "原生 CLI 演示文稿编辑器（macOS）：预览、选中、改字写回；下载安装，不进 App 包。",
+      "description": "演示文稿：预览 / 轻改（原生 CLI，中文正常）+ 完整编辑器（web，中文需字体补丁）。",
       "kind": "community",
       "source": "file",
       "platforms": [
@@ -17,16 +18,16 @@
         "fs:project",
         "process:spawn"
       ],
-      "sha256": "c533775a97f1924b946094a438c783a87a6718828f57e867b3ea2464f29098bd",
-      "size": 96134100,
-      "slug": "deckcraft"
+      "sha256": "56b040f73a2917f1ac9337ab271be7236ecb9b90951ac8e54c1307999ef8e583",
+      "size": 108587946
     },
     {
-      "id": "ai.cockpit.gridcraft",
+      "id": "com.artcraft.gridcraft",
       "name": "GridCraft",
+      "slug": "gridcraft",
       "version": "0.1.0",
       "publisher": "ArtCraft",
-      "description": "原生 CLI 表格编辑器（macOS）：打开 xlsx、按 sheet 出图、点单元格带进对话、改单元格写回。需先有 gridcraft-cli，用 scripts/build-gridcraft-cli-plugin.mjs 打包后在这里选包安装。",
+      "description": "表格：打开 xlsx、按 sheet 出图、点单元格带进对话、改单元格写回（原生 CLI，中文正常）。需先有 gridcraft-cli，用 scripts/build-gridcraft-cli-plugin.mjs 打包后在这里选包安装。",
       "kind": "community",
       "source": "file",
       "platforms": [
@@ -37,26 +38,7 @@
         "ui:view",
         "fs:project",
         "process:spawn"
-      ],
-      "slug": "cockpit-gridcraft"
-    },
-    {
-      "id": "com.artcraft.deckcraft-web",
-      "name": "DeckCraft 编辑器",
-      "slug": "deckcraft-web",
-      "version": "0.19.1",
-      "publisher": "ArtCraft",
-      "description": "完整 DeckCraft 编辑器（web）：版式 / 形状 / 图表 / 动画；中文需要字体补丁。",
-      "kind": "community",
-      "source": "file",
-      "platforms": [
-        "web"
-      ],
-      "permissions": [
-        "ui:view"
-      ],
-      "sha256": "95606e9e05d8e340e39d971139eace0aee912f9fd13670c17ab1d97c1e8321ef",
-      "size": 12454444
+      ]
     }
   ]
 }

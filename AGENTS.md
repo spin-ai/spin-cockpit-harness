@@ -18,6 +18,7 @@ Cockpit Harness 的 agent / contributor 入口。
 2. **第三方源码只读**：`third-part/` 不修改、不提交；引用时标 `仓库 @ commit`。
 3. **打包 / 安装只保留一份**：`release/mac-arm64/*.app` 是构建产物，`/Applications/*.app` 才是安装；不要挂载 DMG 做验证、不要造别名或第二份（排障见末尾附录）。
 4. **调试 UI 不抢焦点**：真实应用一律后台启动（`open -g -j`），结束恢复原状态；优先用隔离预览。
+5. **插件命名：社区插件不带 `cockpit`**：内置插件才用 `ai.cockpit.*`（`notes` / `pptx` / `zhulong`）；社区插件的 id 用厂商反向域名、slug 用纯插件名 —— `com.artcraft.deckcraft` / `deckcraft`、`com.artcraft.gridcraft` / `gridcraft`。市场里显示的是 slug，不要把 App 名（`cockpit`）写进插件名或 slug；目录在 `plugins/catalog.json`，新增条目照 DeckCraft / GridCraft 的字段抄（`source: "file"` 是「选择包…」，有 `url` + `sha256` 才是「安装」）。
 
 ---
 

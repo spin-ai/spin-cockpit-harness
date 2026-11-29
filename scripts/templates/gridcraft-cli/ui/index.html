@@ -108,7 +108,7 @@ function select(cell) {
   input.value = String(cell.value ?? "");
   postContext({
     kind: "plugin-element",
-    pluginId: "ai.cockpit.gridcraft",
+    pluginId: "com.artcraft.gridcraft",
     viewId: "gridcraft",
     label: `${state.rel} · ${cell.ref}`,
     payload: { rel: state.rel, sheet: state.sheet, ref: cell.ref, value: cell.value ?? "" },
