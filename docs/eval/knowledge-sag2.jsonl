@@ -1,0 +1,34 @@
+{"id":"q01","type":"single","query":"知识库的 FTS 查询为什么用 OR 连接 token？","gold":["FTS5 的空格是 AND"]}
+{"id":"q02","type":"single","query":"资料解析分几层降级、引擎怎么注册？","gold":["三层降级 + 引擎注册"]}
+{"id":"q03","type":"single","query":"一份资料从导入到 ready 的状态机长什么样？","gold":["queued → parsing → indexing → ready"]}
+{"id":"q04","type":"single","query":"一次 Wiki 整理里 Curator 怎么写草稿、怎么绑引用？","gold":["wiki_upsert_draft 写 draft"]}
+{"id":"q05","type":"single","query":"Dream pass 会直接修改 reviewed 页面吗？","gold":["整理/模型整理/维护扫描都不直接改"]}
+{"id":"q06","type":"single","query":"记忆里的四种「忘」是一回事吗？","gold":["四种「忘」不是一件事"]}
+{"id":"q07","type":"single","query":"终端为什么用真实 PTY？","gold":["为什么是真实 PTY"]}
+{"id":"q08","type":"single","query":"Mission 有哪三套状态机？","gold":["## 三套状态机"]}
+{"id":"q09","type":"single","query":"主题系统里一共多少套主题？","gold":["## 13 套主题"]}
+{"id":"q10","type":"single","query":"打包后运行时按什么顺序找 dsh 可执行文件？","gold":["设置里的可执行文件 > 内置 dsh > 系统 PATH"]}
+{"id":"q11","type":"single","query":"插件宿主是怎么加载第三方插件的？","gold":["## 插件宿主"]}
+{"id":"q12","type":"single","query":"办公室场景有哪几套舞台模板？","gold":["三套舞台模板"]}
+{"id":"q13","type":"single","query":"五个技术难点里，解析难在哪？","gold":["① 解析：极小资源下的高精度"]}
+{"id":"q14","type":"single","query":"人物画像的证据按条数还是次数算？","gold":["证据是「次数」，不是「条数」"]}
+{"id":"q15","type":"single","query":"架构为什么不是“一个大的 main.js”？","gold":["为什么不是“一个大的 main.js”"]}
+{"id":"m01","type":"multi","query":"资料侧和页面侧共用一套索引，写入权限是怎么分的？","gold":["一个库，两半","写入分权"]}
+{"id":"m02","type":"multi","query":"删除一份资料以后，引用它的页面和引用快照分别会怎样？","gold":["删除先打标","引用快照（`quote` + `locator`）独立保存"]}
+{"id":"m03","type":"multi","query":"Agent 每次 run 怎么拿到 Wiki 的小索引，又不把全文塞进 prompt？","gold":["wiki.memory","最多 12k 字符"]}
+{"id":"m04","type":"multi","query":"Dream pass 产生的建议存在哪里、最多存多少条？","gold":["上限 120 条"]}
+{"id":"m05","type":"multi","query":"记忆的 L1 索引为什么可以随时删掉重建？","gold":["L1：索引可删可重建"]}
+{"id":"m06","type":"multi","query":"Mission 里主管和 worker 怎么分工、结果怎么回灌？","gold":["委派与回灌","主管和 worker 是两种角色"]}
+{"id":"m07","type":"multi","query":"预览里的元素拾取是怎么让 Agent 看见界面的？","gold":["元素拾取：让 Agent 看见界面","预览是终端的一个标签"]}
+{"id":"m08","type":"multi","query":"架构里有哪三套库，删掉一套会带走另外两套吗？","gold":["三套库，删掉一个不会带走另外两套","只是索引，删了能重建"]}
+{"id":"m09","type":"multi","query":"人物画像的记忆和普通记忆是同一套库吗？","gold":["与人像记忆互不写入、不共用检索入口","另一套库、另一种「忘」"]}
+{"id":"m10","type":"multi","query":"插件把哪些能力通过 MCP 交给 Agent？","gold":["## MCP tools","MCP 是 Agent 的手"]}
+{"id":"m11","type":"multi","query":"知识库的中文 bigram 和 RRF 排序是怎么配合的？","gold":["中文必须自建 **bigram**","RRF(k=60)"]}
+{"id":"x01","type":"mixed","query":"What does RRF(k=60) do in the knowledge search pipeline?","gold":["RRF(k=60)"]}
+{"id":"x02","type":"mixed","query":"Which read-only MCP tools does the knowledge module expose?","gold":["knowledge_search / knowledge_ask / knowledge_docs / knowledge_read"]}
+{"id":"n01","type":"negative","query":"How to deploy a Kubernetes GPU inference cluster","gold":[]}
+{"id":"n02","type":"negative","query":"2025 年世界杯冠军是哪个队","gold":[]}
+{"id":"n03","type":"negative","query":"PostgreSQL BRIN bloat tuning","gold":[]}
+{"id":"n04","type":"negative","query":"SwiftUI particles animation tutorial","gold":[]}
+{"id":"n05","type":"negative","query":"rustfmt max_width config","gold":[]}
+{"id":"n06","type":"negative","query":"React Server Components streaming internals","gold":[]}
