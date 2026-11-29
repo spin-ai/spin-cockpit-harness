@@ -3,6 +3,7 @@
 # Wiki 检索架构与 SAG2 评估
 
 > **状态**：设计评估（2026-11）。SAG2 尚未接入，本文只记录判断、边界与试点方案。
+> **2026-11-29 更新**：落地形态改为 Rust sidecar（`sagd`）；本文的 Node SAG2-lite 保留为基线/回退。边界、接口与阶段见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md)。
 > **归属**：知识模块的整体设计见 [`ARCH-knowledge.md`](ARCH-knowledge.md)；本文只覆盖检索质量与 SAG2 评估。
 > 相关：`PLUGIN-notes.md`（Wiki 数据/API）、`ARCH-notes-ux.md`（界面）、issue #15 / #18。
 
@@ -107,7 +108,8 @@
 |---|---|
 | 换掉 Wiki 存储 / 改成向量库？ | 否 |
 | 把 SAG2 作为主检索？ | 否，先做可选策略 |
-| 默认引入 Python sidecar？ | 否，先做 Node 版 SAG2-lite |
+| 默认引入 Python sidecar？ | 否；改用 Rust sidecar（提案），见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md) |
+| 先做 Node 版 SAG2-lite？ | 保留为基线/回退，不再作为最终落地形态 |
 | 引入 embedding / 上传语料？ | 否（保持 local-first） |
 | 本地 reranker 默认用 Jina？ | 否（CC BY-NC，非商用）；优先 Qwen3-Reranker-0.6B（Apache-2.0） |
 | 检索结果能直接变 reviewed？ | 不能，只能写 draft 或作为答案引用 |
@@ -135,7 +137,9 @@
 
 > 如果 Step 1 赢不了，停止；把 #18 的预算放在分页/索引重建/保留策略上。
 
-### Step 2 · SAG2-lite（纯 Node，不加依赖）
+### Step 2 · SAG2-lite（纯 Node，保留为基线/回退）
+
+> Rust 落地形态见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md)；下面是 Node 回退路径，仍可作为 P1 的对照基线。
 
 - 新模块 `plugins/notes/sag2.mjs`：
   - 复用现有搜索索引做 BM25（不引第三方库，避免打包体积）；

@@ -61,7 +61,7 @@
 |---|---|---|
 | [`product/REQ-original.md`](product/REQ-original.md)（纠正版） | `ARCH-multi-agent-workspace`、`ARCH-chat-*`、`ARCH-git`、`ARCH-terminal-ux`、`ARCH-file-explorer`、`ARCH-settings` | [`product/GAP-requirements.md`](product/GAP-requirements.md) |
 | [`product/REQ-multi-agent-workspace.md`](product/REQ-multi-agent-workspace.md)（76 条） | `ARCH-multi-agent-workspace`、`ARCH-hosts-stats`、`ARCH-ui-context`、`ARCH-super-agent` | 同上 |
-| [`product/REQ-modules-original.md`](product/REQ-modules-original.md)（按模块） | `ARCH-knowledge`、`ARCH-memory`、`ARCH-wiki-retrieval`、`ARCH-memory-persona-im`、`ARCH-plugins`、`PLUGIN-notes` | 同上；用例见 [`product/TEST-REQ-modules-original.md`](product/TEST-REQ-modules-original.md) |
+| [`product/REQ-modules-original.md`](product/REQ-modules-original.md)（按模块） | `ARCH-knowledge`、`ARCH-memory`、`ARCH-wiki-retrieval`、`ARCH-sag2-rust`、`ARCH-memory-persona-im`、`ARCH-plugins`、`PLUGIN-notes` | 同上；用例见 [`product/TEST-REQ-modules-original.md`](product/TEST-REQ-modules-original.md) |
 | 跨模块（§1/§2/§3/§4 的能力总览） | `ARCH-key-tech`（五件关键技术：解析 / 编排 / 整理 / 记忆 / 画像） | 同上 |
 | [`product/REQ-bot-workspace.md`](product/REQ-bot-workspace.md)（21 条） | `ARCH-bot-workspace`、`ARCH-agent-bridge`、`ARCH-bot`、`ARCH-workbench-execution` | 见该 REQ §5「明确不做」 |
 | [`product/REQ-bot-group.md`](product/REQ-bot-group.md)（19 条） | `ARCH-bot-group`、`ARCH-bot` | 见该 REQ §4 |
@@ -116,6 +116,7 @@
 | [`arch/ARCH-notes-ux.md`](arch/ARCH-notes-ux.md) | 架构 | 已落地 | Wiki / 笔记界面层 |
 | [`arch/ARCH-knowledge.md`](arch/ARCH-knowledge.md) | 架构 | 部分落地 | 知识库：解析 / 索引 / 检索 / 引用 |
 | [`arch/ARCH-wiki-retrieval.md`](arch/ARCH-wiki-retrieval.md) | 架构 | 提案 | 检索质量与 SAG2 评估 |
+| [`arch/ARCH-sag2-rust.md`](arch/ARCH-sag2-rust.md) | 架构 | 提案 | **SAG2 Rust 化**：sidecar 边界、索引/决策接口、分阶段迁移与验收 |
 | [`arch/ARCH-memory.md`](arch/ARCH-memory.md) | 架构 | 部分落地 | 四层记忆 + Dream |
 | [`arch/ARCH-memory-persona-im.md`](arch/ARCH-memory-persona-im.md) | 架构 | 记录 | 记忆 / 人像 / 知识 / IM 一轮落地记录 |
 | [`arch/ARCH-im-gateway.md`](arch/ARCH-im-gateway.md) | 架构 | 部分落地 | 即时通信网关：渠道范围只做飞书，飞书接入路径 / 现状 / 未做 |
@@ -146,7 +147,7 @@
 | 现象 | 处理方式 |
 |---|---|
 | `ARCH-memory.md` 与 `ARCH-memory-persona-im.md` 都讲记忆，后者是**实施流水账** | 语义以 `ARCH-memory` 为准；`ARCH-memory-persona-im` 只当历史记录读，新增内容不要再往里写 |
-| `ARCH-knowledge` / `ARCH-wiki-retrieval` / `PLUGIN-notes` 三篇都涉及检索 | 分工：`ARCH-knowledge` = 资料侧（解析→索引→引用），`PLUGIN-notes` = 页面侧数据与 API，`ARCH-wiki-retrieval` = 检索质量评估。**新增检索相关内容按这三条边界归属** |
+| `ARCH-knowledge` / `ARCH-wiki-retrieval` / `ARCH-sag2-rust` / `PLUGIN-notes` 都涉及检索 | 分工：`ARCH-knowledge` = 资料侧（解析→索引→引用），`PLUGIN-notes` = 页面侧数据与 API，`ARCH-wiki-retrieval` = 检索质量评估，`ARCH-sag2-rust` = Rust 落地与迁移。**新增检索相关内容按这四条边界归属** |
 | `docs/` 与 `resources/wiki/` 是两套语料 | `resources/wiki/*.md` 由 `npm run wiki:publish` 发布到 GitHub Wiki，**不从 `docs/` 生成**。改 `docs/` 不会自动改 Wiki；两者冲突时以 `docs/arch/` 为准 |
 | 四篇 ARTICLE 占全部文档行数的三分之一 | 刻意保留（对外资产）。不要在 `articles/` 里维护实现细节，改实现只改 `arch/` |
 | `GAP-*.md` 勾选与 ARCH 状态不一致 | 以 ARCH 状态头为准，见 §4 |
