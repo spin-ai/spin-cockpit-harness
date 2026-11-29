@@ -6,6 +6,7 @@ import { FileVisual, extOf, IMAGE_EXT, VIDEO_EXT, AUDIO_EXT, DOC_EXT } from "./F
 import DOMPurify from "dompurify";
 import { slugifyHeading } from "../markdown";
 import { MarkdownEditor, type MarkdownEditorHandle } from "./MarkdownEditor";
+import { isEditingTarget, keyHint, matchShortcut } from "../shortcuts";
 // CodeMirror + legacy-modes 不小：只在第一次打开文本 / 代码文件时加载
 const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.CodeEditor })));
 import { PdfViewer } from "./PdfViewer";
@@ -461,6 +462,9 @@ export function PreviewSurface({ mode, file, url, defaultUrl = "http://localhost
     return () => window.clearTimeout(timer);
   }, [findText, findOpen]);
 
+  /** 保存按钮 / 提示里的键帽跟着表走（Windows 上是 Ctrl+S） */
+  const saveHint = `保存（${keyHint("editor.save")}）`;
+
   const reload = (hard = false) => {
     setError("");
     try {
@@ -671,22 +675,32 @@ export function PreviewSurface({ mode, file, url, defaultUrl = "http://localhost
     }
   };
 
-  // 编辑器里 ⌘S 保存（只在当前可见标签、且处在源码/编辑模式时生效）
+  // 编辑器里 ⌘S 保存、⌘⇧M 富文本⇄源码；预览里 ⌘F 查找（都在当前可见标签上生效）
   useEffect(() => {
-    if (!active || !editable) return;
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      // ⌘⇧M：富文本 ⇄ 源码（与 ORCA 一致）
-      if (mod && e.shiftKey && e.key.toLowerCase() === "m" && isMarkdown) {
+      if (editable && isMarkdown && matchShortcut(e, "editor.toggleSource")) {
         e.preventDefault();
         setFileMode((mode) => (mode === "source" ? "render" : "source"));
         return;
       }
-      if (!mod || e.key.toLowerCase() !== "s") return;
-      e.preventDefault();
-      if (fileMode === "visual") void saveVisual();
-      else if (isMarkdown && fileMode === "render") void editorRef.current?.save();
-      else void save();
+      if (editable && matchShortcut(e, "editor.save")) {
+        e.preventDefault();
+        if (fileMode === "visual") void saveVisual();
+        else if (isMarkdown && fileMode === "render") void editorRef.current?.save();
+        else void save();
+        return;
+      }
+      // ⌘F：编辑器 / 输入框自己管查找，这里只管 webview 里那层
+      if (!ready || isEditingTarget(e.target)) return;
+      if (matchShortcut(e, "preview.find")) {
+        e.preventDefault();
+        setFindOpen((v) => !v);
+        return;
+      }
+      // 网页预览的前进后退（本地文件没有历史栈，不拦）
+      if (!isFile && matchShortcut(e, "preview.back")) { e.preventDefault(); go("goBack"); return; }
+      if (!isFile && matchShortcut(e, "preview.forward")) { e.preventDefault(); go("goForward"); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -806,15 +820,15 @@ export function PreviewSurface({ mode, file, url, defaultUrl = "http://localhost
             ><ListIcon size={14} /></button>
           )}
           {fileMode === "visual" && (
-            <button className="btn tiny primary" disabled={saving} title="保存（⌘S）" onClick={() => void saveVisual()}>
+            <button className="btn tiny primary" disabled={saving} title={saveHint} onClick={() => void saveVisual()}>
               {saving ? "保存中…" : "保存修改"}
             </button>
           )}
           {isMarkdown && fileMode === "render" && richDirty && (
-            <button className="btn tiny primary" disabled={saving} title="保存（⌘S）" onClick={() => void editorRef.current?.save()}>{saving ? "保存中…" : "保存"}</button>
+            <button className="btn tiny primary" disabled={saving} title={saveHint} onClick={() => void editorRef.current?.save()}>{saving ? "保存中…" : "保存"}</button>
           )}
           {dirty && (
-            <button className="btn tiny primary" disabled={saving} title="保存（⌘S）" onClick={() => void save()}>
+            <button className="btn tiny primary" disabled={saving} title={saveHint} onClick={() => void save()}>
               {saving ? "保存中…" : "保存"}
             </button>
           )}
@@ -917,7 +931,7 @@ export function PreviewSurface({ mode, file, url, defaultUrl = "http://localhost
       )}
       {fileMode === "visual" && (
         <div className="preview-hint visual">
-          GrapesJS 画布：点文字直接改、从右侧面板拖组件、选中后调样式；⌘S 或「保存修改」写回文件{visualDirty ? "（有未保存修改）" : ""}
+          GrapesJS 画布：点文字直接改、从右侧面板拖组件、选中后调样式；{keyHint("editor.save")} 或「保存修改」写回文件{visualDirty ? "（有未保存修改）" : ""}
         </div>
       )}
       {picking && <div className="preview-hint">点击页面中的元素；Esc 或「取消拾取」退出</div>}

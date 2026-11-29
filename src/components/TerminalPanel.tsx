@@ -11,6 +11,7 @@ import { takeTerminalAdopt, takeTerminalRequests } from "../terminal-events";
 import { Splitter } from "./Splitter";
 import { ChevronDownIcon, ChevronUpIcon, EyeIcon, PanelCollapseIcon, PanelExpandIcon, PanelRestoreIcon, PlusIcon, SplitDownIcon, SplitRightIcon, XIcon } from "./Icons";
 import { QuickCommandDialog, QuickCommandMenu, useQuickCommands, type TermQuickCommand } from "./TerminalQuickCommands";
+import { keyHint, matchShortcut, matchedBinding, matchShortcutDigit } from "../shortcuts";
 
 /** 一个终端窗格 = 一个 pty（重启会新建 pty） */
 type PaneState = {
@@ -284,6 +285,8 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
   const [bgMenu, setBgMenu] = useState<MenuPoint | null>(null);
   const [qcEdit, setQcEdit] = useState<{ cmd?: TermQuickCommand } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** 关掉的标签（⌘⇧T 重开）：关标签不等于结束进程，重开只是把标签挂回同一条 pty */
+  const closedTabs = useRef<{ tab: Tab; projectId: string | null }[]>([]);
   const [zoom, setZoom] = useState(readZoom);
   const [focusToken, setFocusToken] = useState(0);
   const termToPane = useRef<Record<string, string>>({});
@@ -776,6 +779,13 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     if (idx < 0) return;
     const tab = tabs[idx];
     forgetPanes(collectPaneIds(tab.root));
+    // 任务详情标签会跟着选中的任务自己回来，不进「重开」栈（否则会和自动生成的那张打架）
+    if (tab.kind !== "task") {
+      closedTabs.current = [
+        ...closedTabs.current.filter((item) => item.tab.id !== tab.id),
+        { tab, projectId: state.activeProjectId ?? null },
+      ].slice(-12);
+    }
     const next = tabs.filter((t) => t.id !== tabId);
     setTabs(next);
     if (active === tabId) {
@@ -785,7 +795,20 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     }
     setSearchPaneId(null);
     setRenaming((cur) => (cur === tabId ? null : cur));
-  }, [tabs, active, forgetPanes]);
+  }, [tabs, active, forgetPanes, state.activeProjectId]);
+
+  /** ⌘⇧T：重开刚关掉的标签。只看当前项目，找不到就说一声（不建新终端） */
+  const reopenClosedTab = useCallback(() => {
+    const idx = closedTabs.current.map((item) => item.projectId).lastIndexOf(state.activeProjectId ?? null);
+    if (idx < 0) {
+      window.dispatchEvent(new CustomEvent("harness:toast", { detail: { message: "没有可重开的标签" } }));
+      return;
+    }
+    const [{ tab }] = closedTabs.current.splice(idx, 1);
+    setTabs((list) => (list.some((t) => t.id === tab.id) ? list : [...list, { ...tab, attention: false }]));
+    setActive(tab.id);
+    setFocusToken((n) => n + 1);
+  }, [state.activeProjectId]);
 
   // 关闭当前窗格；最后一个窗格时关闭整个标签
   const closeFocusedPane = useCallback((tabId: string) => {
@@ -969,6 +992,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
   useEffect(() => {
     const onNew = () => newTerminal();
     const onClose = () => closeActiveSurface();
+    const onReopen = () => reopenClosedTab();
     const onPreview = () => showPreview();
     const onSplit = (e: Event) => splitFocused((e as CustomEvent).detail === "col" ? "col" : "row");
     // 文件预览 / 在终端打开：消费共享队列（面板收起时由 App 先展开，挂载后再消费）
@@ -989,6 +1013,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     consumeRequests();
     window.addEventListener("harness:new-terminal", onNew);
     window.addEventListener("harness:close-terminal", onClose);
+    window.addEventListener("harness:reopen-tab", onReopen);
     window.addEventListener("harness:open-preview", onPreview);
     window.addEventListener("harness:split-terminal", onSplit);
     window.addEventListener("harness:open-file-preview", consumeRequests);
@@ -997,13 +1022,14 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     return () => {
       window.removeEventListener("harness:new-terminal", onNew);
       window.removeEventListener("harness:close-terminal", onClose);
+      window.removeEventListener("harness:reopen-tab", onReopen);
       window.removeEventListener("harness:open-preview", onPreview);
       window.removeEventListener("harness:split-terminal", onSplit);
       window.removeEventListener("harness:open-file-preview", consumeRequests);
       window.removeEventListener("harness:open-terminal-at", consumeRequests);
       window.removeEventListener("harness:adopt-terminal", consumeRequests);
     };
-  }, [newTerminal, closeActiveSurface, showPreview, splitFocused, addTab, openFilePreviewTab]);
+  }, [newTerminal, closeActiveSurface, showPreview, splitFocused, addTab, openFilePreviewTab, reopenClosedTab]);
 
   // 标签过多时：滚轮纵向滚动 → 横向滚动，激活标签自动滚进可视区
   useEffect(() => {
@@ -1927,46 +1953,39 @@ function TermTab({ projectId, pane, multi, visible, focused, focusToken, searchO
       const inSearch = !!el?.closest?.(".term-search");
       if (inSearch || tag === "INPUT" || tag === "SELECT") return;
       if (tag === "TEXTAREA" && !el?.classList.contains("xterm-helper-textarea")) return;
-      const key = e.key.toLowerCase();
-      const cmd = e.metaKey;                       // macOS ⌘
-      const ctrlShift = e.ctrlKey && e.shiftKey;   // Windows / Linux 的替代组合
-      const accel = cmd || ctrlShift;
       const stop = () => { e.preventDefault(); e.stopPropagation(); };
-      // 拆分窗格
-      if (cmd && e.shiftKey && key === "d") { stop(); onSplit("col"); return; }
-      if ((cmd && !e.shiftKey && key === "d") || (ctrlShift && key === "d")) { stop(); onSplit("row"); return; }
-      if ((cmd || e.ctrlKey) && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      // 键位表在 src/shortcuts.ts：这里只负责「哪个动作」和「先于 xterm 抢下这个键」
+      if (matchShortcut(e, "terminal.splitDown")) { stop(); onSplit("col"); return; }
+      if (matchShortcut(e, "terminal.splitRight")) { stop(); onSplit("row"); return; }
+      const dirBinding = matchedBinding(e, "terminal.focusPane");
+      if (dirBinding) {
         stop();
-        onFocusDir(e.key === "ArrowLeft" ? "left" : e.key === "ArrowRight" ? "right" : e.key === "ArrowUp" ? "up" : "down");
+        const dir = dirBinding.slice(dirBinding.lastIndexOf("arrow"));
+        onFocusDir(dir === "arrowleft" ? "left" : dir === "arrowright" ? "right" : dir === "arrowup" ? "up" : "down");
         return;
       }
-      // 查找（⌘F / ⌃⇧F；不抢 shell 的 ⌃F）
-      if ((cmd && !e.shiftKey && key === "f") || (ctrlShift && key === "f")) { stop(); onOpenSearch(); return; }
-      // 新建标签 / 关闭窗格
-      if (accel && !e.shiftKey && key === "t") { stop(); onNewTab(); return; }
-      if (accel && !e.shiftKey && key === "w") { stop(); onClosePane(); return; }
+      if (matchShortcut(e, "terminal.find")) { stop(); onOpenSearch(); return; }
+      if (matchShortcut(e, "terminal.newTab")) { stop(); onNewTab(); return; }
+      if (matchShortcut(e, "terminal.closePane")) { stop(); onClosePane(); return; }
       // 标签切换：⌃Tab / ⌘⇧[ ] / ⌘⇧1…9
-      if (e.ctrlKey && e.key === "Tab") { stop(); onCycleTab(e.shiftKey ? -1 : 1); return; }
-      if (cmd && e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight")) {
-        stop();
-        onCycleTab(e.code === "BracketRight" ? 1 : -1);
-        return;
-      }
-      if (cmd && e.shiftKey && /^Digit[1-9]$/.test(e.code)) { stop(); onGotoTab(Number(e.code.slice(-1)) - 1); return; }
+      if (matchShortcut(e, "terminal.cycleTab")) { stop(); onCycleTab(e.shiftKey ? -1 : 1); return; }
+      const bracket = matchedBinding(e, "terminal.cycleTabBracket");
+      if (bracket) { stop(); onCycleTab(bracket.endsWith("]") ? 1 : -1); return; }
+      const tabIndex = matchShortcutDigit(e, "terminal.tabByIndex");
+      if (tabIndex) { stop(); onGotoTab(tabIndex - 1); return; }
       // 字号缩放
-      if (cmd && (e.key === "=" || e.key === "+")) { stop(); onZoom(1); return; }
-      if (cmd && (e.key === "-" || e.key === "_")) { stop(); onZoom(-1); return; }
-      if (cmd && e.key === "0") { stop(); onZoom(0); return; }
+      if (matchShortcut(e, "terminal.zoomIn")) { stop(); onZoom(1); return; }
+      if (matchShortcut(e, "terminal.zoomOut")) { stop(); onZoom(-1); return; }
+      if (matchShortcut(e, "terminal.zoomReset")) { stop(); onZoom(0); return; }
       // 清屏 / 全选 / 复制 / 粘贴（⌃A、⌃C 在 shell 里有含义，不抢）
-      if ((cmd && e.shiftKey && key === "k") || (ctrlShift && key === "k")) { stop(); clearScreen(); return; }
-      if ((cmd && key === "a") || (ctrlShift && key === "a")) { stop(); selectAll(); return; }
-      if ((cmd && key === "c") || (ctrlShift && key === "c")) {
+      if (matchShortcut(e, "terminal.clear")) { stop(); clearScreen(); return; }
+      if (matchShortcut(e, "terminal.selectAll")) { stop(); selectAll(); return; }
+      if (matchShortcut(e, "terminal.copy")) {
         if (termRef.current?.hasSelection()) { stop(); void copySelection(); }
         return; // 无选区时保留 ^C 给 shell
       }
-      // ⌘V 交给 Electron 默认菜单 / xterm 原生粘贴事件，避免与菜单加速键重复粘贴
-      if (ctrlShift && key === "v") { stop(); void paste(); return; }
-      if (cmd && key === "r" && exited) { stop(); restart(); return; }
+      if (matchShortcut(e, "terminal.paste")) { stop(); void paste(); return; }
+      if (matchShortcut(e, "terminal.restart") && exited) { stop(); restart(); return; }
       if (e.key === "Escape" && searchOpen) { stop(); onCloseSearch(); }
     };
     wrap.addEventListener("keydown", onKeyDown, true);
@@ -1986,8 +2005,8 @@ function TermTab({ projectId, pane, multi, visible, focused, focusToken, searchO
 
   const menuItems: MenuItem[] = exited
     ? [
-        { label: "重新启动", hint: "⌘R", run: restart } as MenuItem,
-        { label: "复制", hint: "⌘C", run: () => void copySelection() },
+        { label: "重新启动", hint: keyHint("terminal.restart"), run: restart } as MenuItem,
+        { label: "复制", hint: keyHint("terminal.copy"), run: () => void copySelection() },
         { label: "重置终端显示", run: resetTerminal },
         "sep",
         { label: "快捷命令…", run: () => onQuickCommands({ x: menu!.x, y: menu!.y }) },
@@ -1997,20 +2016,20 @@ function TermTab({ projectId, pane, multi, visible, focused, focusToken, searchO
         } as MenuItem)) : []),
         { label: "复制终端 ID", run: copyTerminalId },
         "sep",
-        { label: "关闭窗格", hint: "⌘W", danger: true, run: onClosePane },
+        { label: "关闭窗格", hint: keyHint("terminal.closePane"), danger: true, run: onClosePane },
       ]
     : [
         { label: "复制", hint: "⌘C", disabled: !termRef.current?.hasSelection(), run: () => void copySelection() },
-        { label: "粘贴", hint: "⌘V", run: () => void paste() },
-        { label: "全选", hint: "⌘A", run: selectAll },
+        { label: "粘贴", hint: keyHint("terminal.paste") || "⌘V", run: () => void paste() },
+        { label: "全选", hint: keyHint("terminal.selectAll"), run: selectAll },
         "sep",
         { label: "快捷命令…", run: () => onQuickCommands({ x: menu!.x, y: menu!.y }) },
-        { label: "查找…", hint: "⌘F", run: onOpenSearch },
-        { label: "清屏", hint: "⇧⌘K", run: clearScreen },
+        { label: "查找…", hint: keyHint("terminal.find"), run: onOpenSearch },
+        { label: "清屏", hint: keyHint("terminal.clear"), run: clearScreen },
         { label: "重置终端显示", run: resetTerminal },
         "sep",
-        { label: "向右拆分", hint: "⌘D", run: () => onSplit("row") },
-        { label: "向下拆分", hint: "⇧⌘D", run: () => onSplit("col") },
+        { label: "向右拆分", hint: keyHint("terminal.splitRight"), run: () => onSplit("row") },
+        { label: "向下拆分", hint: keyHint("terminal.splitDown"), run: () => onSplit("col") },
         { label: "均分窗格", disabled: !multi, run: onEqualize },
         { label: "在右侧打开预览", run: onOpenPreview },
         "sep",

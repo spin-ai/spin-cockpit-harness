@@ -9399,6 +9399,54 @@ ipcMain.handle("files:list", (_e, { rel = "", root } = {}) => {
   return { root: base, rel, entries };
 });
 
+/**
+ * 文件索引：给 ⌘K 面板做「跳到文件」（对照 ORCA 的 `worktree.quickOpen` / Mod+P）。
+ * 为什么不新增 ⌘P：面板本来就是全量搜索，再加一个入口就是两套（AGENTS §2.4 #21）。
+ * - git 仓库走 `git ls-files`（快，且天然遵守 .gitignore，未跟踪文件也算）
+ * - 非仓库退化成有上限的目录遍历（跳过依赖 / 构建产物 / 隐藏目录）
+ * 结果按 root 缓存 15s：面板开着连续输入、反复开关不该每次都扫盘。缓存只在本进程内存里。
+ */
+const FILE_INDEX_TTL = 15000;
+const FILE_INDEX_LIMIT = 8000;
+const FILE_INDEX_SKIP = new Set([".git", "node_modules", "dist", "dist-pages", "release", "target", ".next", ".nuxt", "out", ".venv", "venv", "__pycache__", ".turbo", ".cache", "coverage"]);
+const fileIndexCache = new Map();
+
+function walkProjectFiles(base, limit) {
+  const out = [];
+  const stack = [""];
+  while (stack.length && out.length < limit) {
+    const rel = stack.pop();
+    let entries = [];
+    try { entries = fs.readdirSync(path.join(base, rel), { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (out.length >= limit) break;
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith(".") || FILE_INDEX_SKIP.has(entry.name)) continue;
+        stack.push(childRel);
+      } else if (entry.isFile()) {
+        out.push(childRel);
+      }
+    }
+  }
+  return out.sort();
+}
+
+ipcMain.handle("files:index", async (_e, { root } = {}) => {
+  const base = rootOf(root);
+  const hit = fileIndexCache.get(base);
+  if (hit && Date.now() - hit.at < FILE_INDEX_TTL) return { root: base, files: hit.files, cached: true };
+  let files = [];
+  if (repoRoot(base)) {
+    const res = await gitRun(base, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { timeout: 20000 });
+    if (res.ok) files = res.stdout.split("\0").filter(Boolean);
+  }
+  if (!files.length) files = walkProjectFiles(base, FILE_INDEX_LIMIT);
+  files = files.slice(0, FILE_INDEX_LIMIT);
+  fileIndexCache.set(base, { at: Date.now(), files });
+  return { root: base, files };
+});
+
 ipcMain.handle("files:read", (_e, { rel, root } = {}) => {
   const base = rootOf(root);
   const full = path.resolve(base, rel || "");
@@ -10605,9 +10653,11 @@ app.whenReady().then(async () => {
   // 预览会话必须在使用前配好（持久分区 / 站点权限 / 证书策略）
   configurePreviewSession();
   await createWindow();
-  // 全局快速记录：不切主窗口，直接把剪贴板内容变成 Wiki draft
+  // 全局快速记录（app.quickCapture，见 src/shortcuts.ts）：不切主窗口，直接把剪贴板内容变成 Wiki draft。
+  // 原来是 ⇧⌘K：既和终端「清屏」同名，又因为是系统级注册会把别的应用里的 ⇧⌘K 一起吞掉，所以挪到 ⌃⌥⌘K。
+  // 这里是主进程，拿不到渲染层的绑定表，改键时两处都要改（verify:shortcuts 会核对这条注释）。
   try {
-    globalShortcut.register("CommandOrControl+Shift+K", () => openQuickCapture());
+    globalShortcut.register(process.platform === "darwin" ? "Control+Alt+Command+K" : "Control+Alt+Shift+K", () => openQuickCapture());
   } catch { /* 快捷键被占用时不影响启动 */ }
   try {
     const { PluginHost } = await import("./plugins/host.mjs");

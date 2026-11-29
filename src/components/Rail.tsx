@@ -1,4 +1,5 @@
 import { useT } from "../i18n";
+import { keyHint } from "../shortcuts";
 
 /**
  * rail：只放「对象」和「库」，不放入口性的容器（原型 owner-workspaces.html）。
@@ -64,8 +65,8 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
           <button
             className={`rail-btn ${assistantOpen ? "on" : ""}`}
             onClick={onToggleAssistant}
-            title="配置助手 · ⇧⌘A"
-            aria-label="配置助手"
+            title={`小龙 · ${keyHint("app.assistant")}`}
+            aria-label="小龙"
             aria-pressed={assistantOpen}
           >{icon("assistant")}<span>{t("nav.assistant")}</span></button>
         )}

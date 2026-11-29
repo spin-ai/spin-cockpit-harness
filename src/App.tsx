@@ -29,8 +29,9 @@ import { Bots } from "./components/Bots";
 import { Memory } from "./components/Memory";
 import { Persona } from "./components/Persona";
 import { SceneWorkspace } from "./components/SceneWorkspace";
-import { requestTerminalAdopt, requestTerminalAt } from "./terminal-events";
+import { requestFilePreview, requestTerminalAdopt, requestTerminalAt } from "./terminal-events";
 import { THEMES, isDarkTheme, resolveTheme } from "./themes";
+import { isEditingTarget, keyHint, matchShortcut, matchShortcutDigit } from "./shortcuts";
 
 type View = "workspace" | "terminal" | "scene" | "projects" | "requirements" | "bots" | "git" | "settings" | "guide" | "notes" | "knowledge" | "memory" | "persona" | "zhulong" | "plugins" | "bot";
 type PaneId = "todo" | "terminal" | "files";
@@ -54,7 +55,7 @@ export default function App() {
   const [botUnread, setBotUnread] = useState(0);
   /** 打开设置时落到哪个分区（主机 / 统计已经从 rail 收进设置） */
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
-  /** 配置助手侧栏：任何页面都能拉开，不切页面、不打断终端 */
+  /** 小龙侧栏：任何页面都能拉开，不切页面、不打断终端 */
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantW, setAssistantW] = useStoredSize("cmh.layout.assistantW", 380, 320, 560);
   /** 从机器人页点「打开会话」进来时要落到哪个 bot */
@@ -544,18 +545,18 @@ export default function App() {
       { id: "view-persona", label: "人物（建模 / 决策辅助）", group: "导航", run: () => setView("persona") },
       { id: "view-bots", label: "机器人库（配置：人设 / 执行体 / 日程）", group: "导航", run: () => setView("bots") },
       { id: "view-plugins", label: "插件市场（本机插件 / 已注册视图）", group: "导航", run: () => setView("plugins") },
-      { id: "quick-capture", label: "快速记录到知识库", hint: "⌘⇧K", group: "任务", run: () => void act("openQuickCapture") },
-      { id: "new-thread", label: "新建会话", hint: "⌘N", group: "任务", run: () => void newThread() },
-      { id: "new-task", label: "新建任务", hint: "⌘⇧N", group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:new-task")) },
-      { id: "new-terminal", label: "新建终端标签", hint: "⌘T", group: "终端", run: () => dispatchInWorkspace(() => new Event("harness:new-terminal")) },
-      { id: "split-right", label: "向右拆分终端", hint: "⌘D", group: "终端", run: () => dispatchInWorkspace(() => new CustomEvent("harness:split-terminal", { detail: "row" })) },
-      { id: "split-down", label: "向下拆分终端", hint: "⇧⌘D", group: "终端", run: () => dispatchInWorkspace(() => new CustomEvent("harness:split-terminal", { detail: "col" })) },
+      { id: "quick-capture", label: "快速记录到知识库", hint: keyHint("global.quickCapture"), group: "任务", run: () => void act("openQuickCapture") },
+      { id: "new-thread", label: "新建会话", hint: keyHint("app.newThread"), group: "任务", run: () => void newThread() },
+      { id: "new-task", label: "新建任务", hint: keyHint("app.newTask"), group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:new-task")) },
+      { id: "new-terminal", label: "新建终端标签", hint: keyHint("app.newTerminal"), group: "终端", run: () => dispatchInWorkspace(() => new Event("harness:new-terminal")) },
+      { id: "split-right", label: "向右拆分终端", hint: keyHint("terminal.splitRight"), group: "终端", run: () => dispatchInWorkspace(() => new CustomEvent("harness:split-terminal", { detail: "row" })) },
+      { id: "split-down", label: "向下拆分终端", hint: keyHint("terminal.splitDown"), group: "终端", run: () => dispatchInWorkspace(() => new CustomEvent("harness:split-terminal", { detail: "col" })) },
       { id: "open-preview", label: "打开预览（文件 / dev server / URL）", group: "终端", run: () => dispatchInWorkspace(() => new Event("harness:open-preview")) },
-      { id: "close-terminal", label: "关闭窗格", hint: "⌘W", group: "终端", run: () => dispatchInWorkspace(() => new Event("harness:close-terminal")) },
-      { id: "edit-todo", label: "编辑任务", hint: "⌘E", group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:edit-todo")) },
-      { id: "open-project", label: "打开 / 添加项目…", hint: "⌘P", group: "项目", run: () => void addProject() },
-      { id: "open-settings", label: "打开设置", hint: "⌘,", group: "导航", run: () => setView("settings") },
-      { id: "open-assistant", label: "配置助手：解释或修改 cockpit 设置", hint: "⇧⌘A", group: "导航", run: () => setAssistantOpen(true) },
+      { id: "close-terminal", label: "关闭窗格", hint: keyHint("app.closePane"), group: "终端", run: () => dispatchInWorkspace(() => new Event("harness:close-terminal")) },
+      { id: "edit-todo", label: "编辑任务", hint: keyHint("app.editTask"), group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:edit-todo")) },
+      { id: "open-project", label: "打开 / 添加项目…", hint: keyHint("app.addProject"), group: "项目", run: () => void addProject() },
+      { id: "open-settings", label: "打开设置", hint: keyHint("app.settings"), group: "导航", run: () => setView("settings") },
+      { id: "open-assistant", label: "小龙：查设置、直接改", hint: keyHint("app.assistant"), group: "导航", run: () => setAssistantOpen(true) },
       { id: "open-model-key", label: "配置模型密钥（DEEPSEEK_API_KEY 等）", group: "导航", hint: "设置 → 执行", run: () => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "execution", focus: "dshEnv" } })) },
       { id: "open-guide", label: "使用说明 / Super Agent 怎么用", group: "导航", run: () => setView("guide") },
       ...(notesEnabled ? [{ id: "open-notes", label: "打开知识库", group: "插件", run: () => setView("notes") }] : []),
@@ -605,6 +606,40 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.projects, state?.todos, state?.threads, state?.pluginViews, state?.activeProjectId, newThread, dispatchInWorkspace, openTodoFromPalette, openThreadFromPalette, addProject, switchProject, openRequirements, act, openPluginView]);
 
+  /**
+   * ⌘K 面板里的「跳到文件」：打开面板时才拉一次索引（主进程按 root 缓存 15s）。
+   * 对照 ORCA 的 `Mod+P` quick open——我们把文件并进同一张面板，而不是再加一个全量搜索入口。
+   */
+  const [paletteIndex, setPaletteIndex] = useState<{ root: string; files: string[] }>({ root: "", files: [] });
+  const paletteRoot = state?.projectPath || "";
+  useEffect(() => {
+    if (!paletteOpen || !paletteRoot) return;
+    if (paletteIndex.root === paletteRoot && paletteIndex.files.length) return;
+    let alive = true;
+    void window.harness.filesIndex(paletteRoot)
+      .then((res) => { if (alive && res?.files?.length) setPaletteIndex({ root: paletteRoot, files: res.files }); })
+      .catch(() => { /* 索引失败不挡别的命令 */ });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paletteOpen, paletteRoot]);
+
+  const fileCommands: Command[] = useMemo(() => {
+    const root = paletteIndex.root;
+    if (!root) return [];
+    return paletteIndex.files.map((rel) => {
+      const name = rel.split("/").pop() || rel;
+      const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : root.split("/").pop() || "";
+      return {
+        id: `file-${rel}`, label: name, hint: dir, group: "文件",
+        run: () => {
+          // 先排队再切视图：TerminalPanel 挂载时会消费这条请求（面板收起也一样）
+          requestFilePreview({ rel, name, root });
+          setView("terminal");
+        },
+      };
+    });
+  }, [paletteIndex]);
+
   useEffect(() => {
     // 自定义菜单去掉了 Select All 角色（否则 ⌘A 会被应用菜单吞掉，终端无法选择缓冲区）。
     // 文本输入框仍需要 ⌘A 全选，这里补一条针对 input/textarea 的处理。
@@ -628,51 +663,58 @@ export default function App() {
       window.setTimeout(() => window.dispatchEvent(make()), 90);
     };
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
       const tag = (e.target as HTMLElement)?.tagName;
       const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
       // 终端内的 ⌘T / ⌘W 由 TerminalPanel 自己处理；也避免 Windows/Linux 的 ⌃T / ⌃W 抢 shell 按键
       const inTerminal = !!(e.target as HTMLElement)?.closest?.(".term-instance");
-      if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen((v) => !v); return; }
-      // 配置助手：任何页面都能拉开（⌘⇧A）；在输入框里也不拦，它是全局面板
-      if (mod && e.shiftKey && e.key.toLowerCase() === "a") { e.preventDefault(); setAssistantOpen((v) => !v); return; }
-      if (mod && e.key.toLowerCase() === "t" && !inTerminal) { e.preventDefault(); runInWorkspace(() => new Event("harness:new-terminal")); return; }
-      if (mod && e.key.toLowerCase() === "w" && !inTerminal) { e.preventDefault(); window.dispatchEvent(new Event("harness:close-terminal")); return; }
-      if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); void addProject(); return; }
-      if (mod && e.shiftKey && e.key.toLowerCase() === "n") { e.preventDefault(); runInWorkspace(() => new Event("harness:new-task")); return; }
-      if (mod && e.key.toLowerCase() === "n") { e.preventDefault(); void newThread(); return; }
-      if (mod && e.key.toLowerCase() === "e" && !inTerminal) { e.preventDefault(); runInWorkspace(() => new Event("harness:edit-todo")); return; }
-      if (mod && e.key === ",") { e.preventDefault(); setView("settings"); return; }
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "j" && view === "terminal") {
+      if (matchShortcut(e, "app.palette")) { e.preventDefault(); setPaletteOpen((v) => !v); return; }
+      // 小龙：任何页面都能拉开（⌘⇧A）；在输入框里也不拦，它是全局面板
+      if (matchShortcut(e, "app.assistant")) { e.preventDefault(); setAssistantOpen((v) => !v); return; }
+      if (matchShortcut(e, "app.newTerminal") && !inTerminal) { e.preventDefault(); runInWorkspace(() => new Event("harness:new-terminal")); return; }
+      if (matchShortcut(e, "app.closePane") && !inTerminal) { e.preventDefault(); window.dispatchEvent(new Event("harness:close-terminal")); return; }
+      if (matchShortcut(e, "app.addProject")) { e.preventDefault(); void addProject(); return; }
+      if (matchShortcut(e, "app.newTask")) { e.preventDefault(); runInWorkspace(() => new Event("harness:new-task")); return; }
+      if (matchShortcut(e, "app.newThread")) { e.preventDefault(); void newThread(); return; }
+      if (matchShortcut(e, "app.editTask") && !inTerminal) { e.preventDefault(); runInWorkspace(() => new Event("harness:edit-todo")); return; }
+      if (matchShortcut(e, "app.settings")) { e.preventDefault(); setView("settings"); return; }
+      if (matchShortcut(e, "app.chatTab") && view === "terminal") {
         e.preventDefault();
         // Chat 现在是终端的第一个标签：⌘J 原意不变，切到对话并把光标放进输入框
         window.dispatchEvent(new Event("harness:chat-tab"));
         window.setTimeout(() => document.querySelector<HTMLTextAreaElement>(".dispatch-input")?.focus(), 40);
         return;
       }
-      if (mod && /^[1-9]$/.test(e.key)) {
-        const p = state?.projects[Number(e.key) - 1];
+      // 窗格开合 / 最大化 / 重开标签：只在工作台，且不在输入里（富文本的 ⌘B 是加粗）
+      if (view === "terminal" && !isEditingTarget(e.target)) {
+        if (matchShortcut(e, "app.toggleTodoPane")) { e.preventDefault(); togglePane("todo"); return; }
+        if (matchShortcut(e, "app.toggleFilesPane")) { e.preventDefault(); togglePane("files"); return; }
+        if (matchShortcut(e, "app.maximizePane")) { e.preventDefault(); toggleMaximize(focusedPane ?? "terminal"); return; }
+      }
+      if (view === "terminal" && matchShortcut(e, "app.reopenTab")) { e.preventDefault(); window.dispatchEvent(new Event("harness:reopen-tab")); return; }
+      const projectIndex = matchShortcutDigit(e, "app.projectByIndex");
+      if (projectIndex) {
+        const p = state?.projects[projectIndex - 1];
         if (p) { e.preventDefault(); void switchProject(p.id); }
         return;
       }
-      if (!mod && !typing && !paletteOpen && (e.key === "j" || e.key === "k")) {
+      const nextThread = matchShortcut(e, "app.threadNext") ? 1 : matchShortcut(e, "app.threadPrev") ? -1 : 0;
+      if (nextThread && !typing && !paletteOpen) {
         e.preventDefault();
         const threads = scoped?.threads ?? [];
         if (!threads.length) return;
         const idx = Math.max(0, threads.findIndex((t) => t.id === threadId));
-        const next = e.key === "j" ? Math.min(idx + 1, threads.length - 1) : Math.max(idx - 1, 0);
+        const next = nextThread > 0 ? Math.min(idx + 1, threads.length - 1) : Math.max(idx - 1, 0);
         setThreadId(threads[next].id);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state?.projects, scoped?.threads, threadId, paletteOpen, view]);
+  }, [state?.projects, scoped?.threads, threadId, paletteOpen, view, focusedPane, togglePane, toggleMaximize]);
 
   // 整窗缩放：⌘+ / ⌘- / ⌘0。终端里这个组合是终端字号，留给 xterm
   useEffect(() => {
     const onZoomKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const inTerminal = !!(e.target as HTMLElement)?.closest?.(".term-instance, .xterm");
       if (inTerminal) return;
       // 0 = 自动（按屏幕分辨率）；手动调一下就从当前生效值开始步进
@@ -680,9 +722,9 @@ export default function App() {
       const cur = raw > 0 ? raw : Number(state?.settings?.uiScaleResolved) || 100;
       const clamp = (v: number) => Math.min(150, Math.max(80, Math.round(v / 10) * 10));
       let next: number | null = null;
-      if (e.key === "=" || e.key === "+") next = clamp(cur + 10);
-      else if (e.key === "-" || e.key === "_") next = clamp(cur - 10);
-      else if (e.key === "0") next = 0;
+      if (matchShortcut(e, "app.zoomIn")) next = clamp(cur + 10);
+      else if (matchShortcut(e, "app.zoomOut")) next = clamp(cur - 10);
+      else if (matchShortcut(e, "app.zoomReset")) next = 0;
       if (next === null) return;
       e.preventDefault();
       void act("setSettings", { uiScale: next });
@@ -886,7 +928,7 @@ export default function App() {
         {view === "zhulong" && <div className="wide"><Zhulong state={state} act={act} notify={notify} onBack={() => setView("plugins")} onOpenSettings={() => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins" } }))} /></div>}
       </div>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} lazyCommands={fileCommands} />
       <AssistantDock
         open={assistantOpen}
         width={assistantW}

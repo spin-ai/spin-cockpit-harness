@@ -11,6 +11,7 @@ import { ListContextMenu } from "./ListContextMenu";
 import { UndoBar, useDensity, type UndoAction } from "./UndoBar";
 import { PageHeader } from "./PageHeader";
 import { RowMenu } from "./RowMenu";
+import { keyHint } from "../shortcuts";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 const PLUGIN_ID = "ai.cockpit.notes";
@@ -1222,7 +1223,7 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
         <div className="modal-mask" role="dialog" aria-modal="true" aria-label="快速记录">
           <div className="modal quick-capture">
             <h3>快速记录</h3>
-            <p className="tiny muted">⌘⇧K 随时打开 · 剪贴板已预填 · 存为 draft，稍后再整理</p>
+            <p className="tiny muted">{keyHint("global.quickCapture")} 随时打开 · 剪贴板已预填 · 存为 draft，稍后再整理</p>
             <textarea
               autoFocus
               rows={7}

@@ -48,6 +48,8 @@ declare global {
       onQuickCapture(cb: () => void): () => void;
       onTerminalAdopt(cb: (p: { terminalId: string; cwd: string; title?: string; taskId?: string; branch?: string | null }) => void): () => void;
       filesList(rel?: string, root?: string): Promise<{ root: string; rel: string; entries: { name: string; dir: boolean; path: string }[] }>;
+      /** 文件索引（⌘K 面板的「跳到文件」）：git 仓库走 ls-files，非仓库退化成有上限的遍历 */
+      filesIndex(root?: string): Promise<{ root: string; files: string[]; cached?: boolean }>;
       filesRead(rel: string, root?: string): Promise<{ text?: string; size?: number; ext?: string; error?: string; native?: boolean; binary?: boolean; encoding?: string }>;
       /** 文档预览：docx / xlsx / pptx… 转成 HTML（已转义）或纯文本 */
       filesPreviewDoc(rel: string, root?: string): Promise<{ html?: string; kind?: string; truncated?: boolean; error?: string }>;

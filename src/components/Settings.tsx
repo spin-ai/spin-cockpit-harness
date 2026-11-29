@@ -7,6 +7,7 @@ import { Hosts, Stats } from "./Views";
 import { useT } from "../i18n";
 import { ChevronDownIcon, XIcon } from "./Icons";
 import { Segmented } from "./Tabs";
+import { matchShortcut, shortcutRows } from "../shortcuts";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 export type SettingsSection = "general" | "appearance" | "execution" | "terminal" | "preview" | "im" | "hosts" | "stats" | "plugins" | "data" | "shortcuts" | "about";
@@ -223,8 +224,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
   // ⌘F 聚焦搜索；Esc 清空
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); return; }
+      if (matchShortcut(e, "settings.find")) { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); return; }
       if (e.key === "Escape" && document.activeElement === searchRef.current) {
         e.preventDefault();
         setQuery("");
@@ -911,16 +911,19 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
           </>
         )}
 
-        {section === "shortcuts" && (
-          <Card title="全部快捷键">
-            {SHORTCUTS.map((s) => (
-              <div className="shortcut-row" key={s.keys + s.label}>
-                <span className="shortcut-keys">{s.keys}</span>
-                <span>{s.label}</span>
+        {section === "shortcuts" && SHORTCUT_GROUPS.map((group) => (
+          <Card key={group.scope} title={group.title}>
+            {group.rows.map((row) => (
+              <div className="shortcut-row" key={row.id}>
+                <span className="shortcut-keys">{row.keys}</span>
+                <span>
+                  {row.label}
+                  {row.note ? <span className="faint"> · {row.note}</span> : null}
+                </span>
               </div>
             ))}
           </Card>
-        )}
+        ))}
 
         {section === "about" && (
           <Card title="版本与运行环境">
@@ -940,29 +943,8 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
   );
 }
 
-const SHORTCUTS = [  { keys: "⌘ K", label: "命令面板" },
-  { keys: "⌘ N", label: "新建会话" },
-  { keys: "⌘ ⇧ N", label: "新建任务" },
-  { keys: "⌘ T", label: "新建终端标签" },
-  { keys: "⌘ W", label: "关闭窗格 / 标签" },
-  { keys: "⌘ D / ⇧⌘ D", label: "向右 / 向下拆分" },
-  { keys: "⌘ ⌥ ←/→/↑/↓", label: "切换窗格" },
-  { keys: "⌃ Tab / ⇧⌃ Tab", label: "上一个 / 下一个标签" },
-  { keys: "⌘ ⇧ 1…9", label: "切换到第 N 个标签" },
-  { keys: "⌘ ⇧ [ / ]", label: "上一个 / 下一个标签" },
-  { keys: "⌘ F", label: "终端查找" },
-  { keys: "⌘ + / - / 0", label: "界面缩放（终端聚焦时调终端字号）" },
-  { keys: "⇧ ⌘ K", label: "清屏" },
-  { keys: "⌘ C / ⌘ V", label: "复制 / 粘贴" },
-  { keys: "右键 / 双击标签", label: "菜单 / 重命名" },
-  { keys: "⌘ P", label: "添加项目" },
-  { keys: "⌘ ,", label: "设置" },
-  { keys: "⌘ 1…9", label: "切换项目" },
-  { keys: "J / K", label: "上一条 / 下一条会话" },
-  { keys: "Enter", label: "发送" },
-  { keys: "⇧ Enter", label: "换行" },
-  { keys: "Esc", label: "取消拾取 / 关闭查找" },
-];
+/** 快捷键清单由 src/shortcuts.ts 生成（键帽按平台算，双向下标见 verify:shortcuts） */
+const SHORTCUT_GROUPS = shortcutRows();
 
 function Card({ title, children }: { title?: string; children: ReactNode }) {
   return (

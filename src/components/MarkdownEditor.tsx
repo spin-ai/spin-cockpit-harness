@@ -8,6 +8,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 import { renderMarkdown } from "../markdown";
+import { matchShortcut } from "../shortcuts";
 
 export type MarkdownEditorHandle = { save: () => Promise<void>; focus: () => void };
 
@@ -143,9 +144,9 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, {
   const active = (name: string, attrs?: Record<string, unknown>) => editor.isActive(name, attrs);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); void save(); return; }
-    if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setLink(); return; }
+    if (matchShortcut(e, "editor.save")) { e.preventDefault(); e.stopPropagation(); void save(); return; }
+    // ⌘K 在编辑器里是加链接：不 stopPropagation 会同时把命令面板打开
+    if (matchShortcut(e, "app.palette")) { e.preventDefault(); e.stopPropagation(); setLink(); return; }
     if (e.key === "Escape" && slash) { e.preventDefault(); setSlash(null); return; }
     if (e.key === "/") {
       const { $from } = editor.state.selection;

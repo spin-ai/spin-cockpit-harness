@@ -19,6 +19,7 @@
     "verify:persona": "node scripts/verify-persona-wiring.mjs && node tests/run.mjs persona",
     "verify:plugins": "node scripts/verify-plugins.mjs",
     "verify:design": "node scripts/verify-design.mjs",
+    "verify:shortcuts": "node scripts/verify-shortcuts.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
     "verify:ipc": "node scripts/verify-ipc.mjs",
     "verify:pty": "node scripts/verify-pty.mjs",

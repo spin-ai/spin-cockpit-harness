@@ -214,6 +214,8 @@ const MOCK = String.raw`
       return { ok: true, result };
     },
     docsPick: async () => [{ path: "/tmp/ws/README.md", name: "README.md", text: "# 标题\n正文", size: 20 }],
+    // ⌘K 面板的「跳到文件」：给一份小索引，够断言「按文件名搜到 + 打开」
+    filesIndex: async () => ({ root: "/tmp/ws", files: ["README.md", "src/App.tsx", "src/components/TaskPane.tsx", "src/components/TerminalPanel.tsx"] }),
     docsRead: async (paths) => (paths || []).map((path) => (String(path).includes("App.tsx")
       ? { path, name: "App.tsx", text: "export default function App() {\n  return null;\n}\n" }
       : { path, name: "README.md", text: "# 标题\n正文" })),
@@ -228,6 +230,9 @@ const MOCK = String.raw`
     onBotPatch: (_cb) => () => {},
     onTerminalAdopt: () => () => {}, onQuickCapture: () => () => {},
     onTerminalData: () => () => {}, onTerminalUrl: () => () => {}, onTerminalExit: () => () => {},
+    // 预览标签（快捷键重开用例）会订阅这几个：返回真函数，否则 cleanup 直接炸
+    onPreviewPermission: () => () => {}, onPreviewConsole: () => () => {}, onPreviewTunnelClosed: () => () => {},
+    onPreviewRecordFrame: () => () => {}, onPreviewRecordEnded: () => () => {},
     onQuickCaptureSubmit: () => () => {}, onImPaired: () => () => {},
   };
   const proxy = new Proxy(api, {
@@ -1545,10 +1550,104 @@ await run(`
   await new Promise((r) => setTimeout(r, 200));
   return true;`);
 
+// ── App 级快捷键（src/shortcuts.ts）：在真渲染层里按一遍 ────────────────
+// 这套 mock 本来就把整个 App 挂起来了，顺手把「表 ↔ 处理处」在浏览器里也验一次
+// （静态双向核对在 `npm run verify:shortcuts`，匹配器单测在 `npm test -- shortcuts`）。
+{
+  const press = async (init) => {
+    await run(`window.dispatchEvent(new KeyboardEvent("keydown", ${JSON.stringify(init)})); return true;`);
+    await new Promise((r) => setTimeout(r, 160));
+  };
+  const layout = async () => JSON.parse(await ev(`localStorage.getItem("cmh.layout.collapsed.v2") || "{}"`));
+
+  await run(`window.dispatchEvent(new CustomEvent("harness:view", { detail: "terminal" })); return true;`);
+  await wait(async () => ev(`!!document.querySelector(".terminal-pane")`), 8000, "工作台");
+  const before = await layout();
+  await press({ key: "b", code: "KeyB", metaKey: true, bubbles: true });
+  const afterB = await layout();
+  check("⌘B 收起左栏（任务）", before.todo !== afterB.todo, `${before.todo} → ${afterB.todo}`);
+  await press({ key: "b", code: "KeyB", metaKey: true, bubbles: true });
+  check("⌘B 再按一次展开", (await layout()).todo === before.todo);
+
+  await press({ key: "E", code: "KeyE", metaKey: true, shiftKey: true, bubbles: true });
+  const afterE = await layout();
+  check("⌘⇧E 开合右栏（文件）", afterE.files !== before.files, `${before.files} → ${afterE.files}`);
+  await press({ key: "E", code: "KeyE", metaKey: true, shiftKey: true, bubbles: true });
+
+  await press({ key: "Enter", code: "Enter", metaKey: true, shiftKey: true, bubbles: true });
+  check("⌘⇧↵ 最大化当前窗格", ["terminal", "todo", "files"].includes(await ev(`localStorage.getItem("cmh.layout.maximized") || ""`)));
+  await press({ key: "Enter", code: "Enter", metaKey: true, shiftKey: true, bubbles: true });
+  check("⌘⇧↵ 再按一次还原", (await ev(`localStorage.getItem("cmh.layout.maximized") || ""`)) === "");
+
+  // ⌘⇧T：关掉的标签能重开（预览标签，不依赖 pty）
+  const tabCount = () => ev(`document.querySelectorAll(".term-tab:not(.add)").length`);
+  const tabsBefore = await tabCount();
+  await run(`document.querySelector(".term-tab.add")?.click(); return true;`);
+  await new Promise((r) => setTimeout(r, 150));
+  await run(`const item = [...document.querySelectorAll(".term-menu-item")].find((b) => b.textContent.includes("新建预览页")); if (!item) throw new Error("＋菜单里没有新建预览页"); item.click(); return true;`);
+  await new Promise((r) => setTimeout(r, 300));
+  const tabsOpened = await tabCount();
+  check("＋菜单新建预览页", tabsOpened === tabsBefore + 1, `${tabsBefore} → ${tabsOpened}`);
+  // 关掉刚建的那张（`.term-tab.add` 是 ＋ 按钮，别选错）
+  await run(`const tabs = [...document.querySelectorAll(".term-tab:not(.add)")]; const last = tabs[tabs.length - 1]; if (!last) throw new Error("没有可关的标签"); last.querySelector(".term-close")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true;`);
+  await new Promise((r) => setTimeout(r, 200));
+  const tabsClosed = await tabCount();
+  check("关掉刚建的标签", tabsClosed === tabsBefore, `${tabsOpened} → ${tabsClosed}`);
+  await press({ key: "T", code: "KeyT", metaKey: true, shiftKey: true, bubbles: true });
+  await new Promise((r) => setTimeout(r, 250));
+  check("⌘⇧T 重开刚关掉的标签", (await tabCount()) === tabsBefore + 1, String(await tabCount()));
+
+  // ⌘K 面板：文件并进同一张面板（不新增 ⌘P），按文件名能搜到并打开
+  await press({ key: "k", code: "KeyK", metaKey: true, bubbles: true });
+  await run(`const input = document.querySelector(".palette-input"); const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set; setter.call(input, "TaskPane"); input.dispatchEvent(new Event("input", { bubbles: true })); return true;`);
+  let fileRow = "";
+  for (let i = 0; i < 20; i += 1) {
+    fileRow = await ev(`(() => { const row = [...document.querySelectorAll(".palette-item")].find((r) => r.textContent.includes("TaskPane")); return row ? row.textContent : ""; })()`);
+    if (fileRow) break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  check("⌘K 面板：按文件名搜到文件", fileRow.includes("TaskPane"), fileRow);
+  await shot(path.join(OUT, "palette-files.png"));
+  await run(`const row = [...document.querySelectorAll(".palette-item")].find((r) => r.textContent.includes("TaskPane")); if (!row) throw new Error("没有文件行"); row.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true;`);
+  await new Promise((r) => setTimeout(r, 400));
+  // 预览标签只有一个：打开文件是「切成文件模式」，不新增标签（见 TerminalPanel 的注释）
+  const fileTabTitle = await ev(`[...document.querySelectorAll(".term-tab:not(.add)")].map((t) => t.textContent).join("|")`);
+  check("⌘K 面板：选文件后在工作台打开预览", fileTabTitle.includes("TaskPane"), fileTabTitle);
+  await run(`const closeBtn = [...document.querySelectorAll(".term-tab:not(.add)")].at(-1)?.querySelector(".term-close"); closeBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true;`);
+  await new Promise((r) => setTimeout(r, 200));
+
+  await press({ key: "K", code: "KeyK", metaKey: true, shiftKey: true, bubbles: true });
+  check("⌘⇧K 不打开命令面板（修饰键严格匹配）", (await ev(`!!document.querySelector(".modal.palette")`)) === false);
+  await press({ key: "k", code: "KeyK", metaKey: true, bubbles: true });
+  check("⌘K 打开命令面板", (await ev(`!!document.querySelector(".modal.palette")`)) === true);
+  await run(`document.querySelector(".palette-input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })); return true;`);
+  await new Promise((r) => setTimeout(r, 160));
+  check("Esc 关闭命令面板", (await ev(`!!document.querySelector(".modal.palette")`)) === false);
+
+  // 设置 → 快捷键：由表生成（分组 / 条数 / 键帽），不再手抄
+  await press({ key: ",", code: "Comma", metaKey: true, bubbles: true });
+  await wait(async () => ev(`document.querySelectorAll(".settings-nav-item").length > 0`), 5000, "设置页");
+  await run(`const b = [...document.querySelectorAll(".settings-nav-item")].find((n) => n.textContent.trim() === "快捷键"); if (!b) throw new Error("没有快捷键分区"); b.click(); return true;`);
+  await wait(async () => ev(`document.querySelectorAll(".shortcut-row").length > 0`), 5000, "快捷键分区");
+  const shortcutRows = await ev(`document.querySelectorAll(".shortcut-row").length`);
+  const shortcutHeads = await ev(`[...document.querySelectorAll(".set-card-head b")].map((b) => b.textContent).join("/")`);
+  const shortcutKeys = await ev(`[...document.querySelectorAll(".shortcut-keys")].map((k) => k.textContent).join("|")`);
+  check("设置 · 快捷键由表生成（≥40 行）", shortcutRows >= 40, String(shortcutRows));
+  check("设置 · 按区域分组", /工作区/.test(shortcutHeads) && /终端/.test(shortcutHeads), shortcutHeads);
+  check("设置 · 键帽含新增的 ⌘⇧T / ⌘B", shortcutKeys.includes("⌘ ⇧ T") && shortcutKeys.includes("⌘ B"));
+  await shot(path.join(OUT, "settings-shortcuts.png"));
+  // 亮暗同构：快捷键分区只是 set-card + shortcut-row，换主题不该变形
+  await run(`document.documentElement.dataset.theme = "dark"; document.documentElement.dataset.mode = "dark"; return true;`);
+  await new Promise((r) => setTimeout(r, 250));
+  await shot(path.join(OUT, "settings-shortcuts-dark.png"));
+  await run(`document.documentElement.dataset.theme = "light"; document.documentElement.dataset.mode = "light"; return true;`);
+  await new Promise((r) => setTimeout(r, 150));
+}
+
 check("没有控制台报错", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
 
 
-console.log(`\n${fails ? `✗ ${fails} 项失败` : "全部通过"} · 截图：${OUT}/bot-chats.png、bot-chat.png、bot-chat-peek.png、bot-chat-dark.png、bot-group-stream.png、bot-mention.png、bot-mention-dark.png、approval-dock.png、task-approval.png、settings-agents.png`);
+console.log(`\n${fails ? `✗ ${fails} 项失败` : "全部通过"} · 截图：${OUT}/bot-chats.png、bot-chat.png、bot-chat-peek.png、bot-chat-dark.png、bot-group-stream.png、bot-mention.png、bot-mention-dark.png、approval-dock.png、task-approval.png、settings-agents.png、settings-shortcuts.png、settings-shortcuts-dark.png、palette-files.png`);
 ws.close();
 cleanup();
 process.exit(fails ? 1 : 0);

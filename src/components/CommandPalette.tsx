@@ -2,18 +2,28 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 export type Command = { id: string; label: string; hint?: string; group?: string; run: () => void };
 
-export function CommandPalette({ open, onClose, commands }: { open: boolean; onClose: () => void; commands: Command[] }) {
+/** 一次最多渲染多少行：文件索引可能上万条，靠继续输入缩小范围 */
+const PALETTE_LIMIT = 60;
+
+/**
+ * `lazyCommands` = 只在输入了关键词之后才参与搜索的条目（文件索引那种「先有几千条、再按名字筛」的数据）。
+ * 空查询时只列 commands，面板一打开不会先渲染几千行。
+ */
+export function CommandPalette({ open, onClose, commands, lazyCommands = [] }: { open: boolean; onClose: () => void; commands: Command[]; lazyCommands?: Command[] }) {
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
-  const list = useMemo(() => {
+  const matched = useMemo(() => {
     const tokens = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return commands.filter((c) => {
+    const pool = tokens.length ? [...commands, ...lazyCommands] : commands;
+    return pool.filter((c) => {
       if (!tokens.length) return true;
       const hay = `${c.label} ${c.hint || ""} ${c.group || ""}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
-  }, [commands, q]);
+  }, [commands, lazyCommands, q]);
+  const list = useMemo(() => matched.slice(0, PALETTE_LIMIT), [matched]);
+  const hiddenCount = matched.length - list.length;
 
   useEffect(() => { if (open) { setQ(""); setIdx(0); } }, [open]);
   useEffect(() => { setIdx(0); }, [q]);
@@ -55,7 +65,7 @@ export function CommandPalette({ open, onClose, commands }: { open: boolean; onC
             if (e.key === "ArrowUp") { e.preventDefault(); setIdx((i) => Math.max(i - 1, 0)); }
             if (e.key === "Enter") { e.preventDefault(); exec(list[idx]); }
           }}
-          placeholder="搜索命令、任务、会话…"
+          placeholder="搜索命令、任务、会话、文件…"
         />
         <div className="palette-list" ref={listRef}>
           {list.map((c, i) => {
@@ -69,6 +79,7 @@ export function CommandPalette({ open, onClose, commands }: { open: boolean; onC
               </Fragment>
             );
           })}
+          {hiddenCount > 0 && <div className="palette-more">还有 {hiddenCount} 项，继续输入缩小范围</div>}
           {list.length === 0 && <div className="inline-empty">没有匹配的命令</div>}
         </div>
       </div>

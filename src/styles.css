@@ -565,6 +565,7 @@ button{cursor:pointer}
 .palette-list{max-height:44vh;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:4px 0}
 .palette-item{display:flex;justify-content:space-between;align-items:center;gap:12px;border:0;background:transparent;text-align:left;padding:8px 12px;border-radius:var(--radius-sm);font-size:13px;color:var(--fg-2)}
 .palette-item.on{background:var(--surface-hover);color:var(--fg)}
+.palette-more{padding:8px 12px;font-size:11px;color:var(--faint)}
 
 /* chat:single thread model */
 .thread-bar{padding:0 12px;height:30px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex:none}
@@ -5508,7 +5509,8 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .assistant-thread>.assistant-entry,.assistant-thread>.ds-user,.assistant-thread>.ds-assistant,.assistant-thread>.assistant-empty,.assistant-thread>.ds-fail{max-width:none;margin-left:0;margin-right:0}
 .assistant-entry{display:flex;flex-direction:column;gap:4px}
 .assistant-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:24px}
-.assistant-empty>.chat-empty-hints{justify-content:center}
+.assistant-empty>.chat-empty-hints{flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:6px;width:100%;max-width:340px;margin-top:2px}
+.assistant-empty>.chat-empty-hints>button:not(.link){border-radius:var(--radius-sm);padding:8px 12px;text-align:left}
 .assistant-change{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);padding:8px;display:flex;flex-direction:column;gap:4px}
 .assistant-change-head{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--faint)}
 .assistant-diff{display:flex;flex-direction:column}

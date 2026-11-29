@@ -99,6 +99,7 @@ npm run typecheck
 npm run build
 npm run verify:design     # 设计规范：token、PageHeader、标题单语、字符图标、开合控件、旧类下线
 npm run verify:docs       # 状态头 / 索引 / 内链
+npm run verify:shortcuts  # 快捷键表 ↔ 处理处（定义没处理 / 处理没定义 / 同区域撞键）
 npm run i18n:report       # 翻译进度表（只报告每个组件还剩多少硬编码中文）
 npm run verify:privacy    # 真实账号 / 手机号 / 邮箱 / 本机路径 / 密钥；不进 CI 日志
 
@@ -121,6 +122,7 @@ npm run preview:bot       # 机器人会话页（Chats 列表 / 会话 / 执行�
 npm run preview:memory
 ```
 
+- **快捷键只有一张表**：键帽、匹配、设置页清单全部来自 `src/shortcuts.ts`；组件里不许再写独立的 `e.metaKey && e.key === "x"` 分支。加键 = 表里加一条 + 处理处调 `matchShortcut(e, "<id>")`（`verify:shortcuts` 会拦「有定义没处理 / 有处理没定义 / 同区域撞键」）；系统级键（主进程 `globalShortcut`）要在 `electron/main.mjs` 上标注 id，校验会核对加速键与表一致。
 - **改 UI 只需要装渲染层**：`npm run build && node scripts/install-renderer.mjs`（约 5 秒，不重新解压 Electron）。
 - **改了 `electron/` 主进程**：必须 `npm run pack && node scripts/install-mac.mjs`。
 - 失败时先看命令自己的输出；`verify:design` 每条 ✗ 都对应 `DESIGN-SYSTEM` 的一个小节。

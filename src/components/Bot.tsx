@@ -26,6 +26,7 @@ import { InlinePreviewCard, useInlinePreview, type InlinePreviewTarget } from ".
 import { relTime } from "../ui";
 import { assignmentsForBot } from "../selectors/assignments";
 import { requestTerminalAdopt, requestTerminalAt } from "../terminal-events";
+import { matchShortcut } from "../shortcuts";
 import type { BotGroupMessage, BotItemCounts, State } from "../types";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
@@ -2231,12 +2232,12 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   // Esc = 停止当前生成；⌘F = 会话内查找；⌘⇧C = 复制最近一条回答（聊天面里最常按的三个键）
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f" && chatView === "chat") {
+      if (matchShortcut(event, "chat.find") && chatView === "chat") {
         event.preventDefault();
         setBotSearchOpen(true);
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "c") {
+      if (matchShortcut(event, "chat.copyLastAnswer")) {
         const lastReply = [...turns].reverse().find((t) => ["replied", "answered", "reported", "asked"].includes(t.decision || ""))?.reply;
         if (!lastReply) return;
         event.preventDefault();
@@ -3423,7 +3424,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
             onKeyDown={(event) => {
               // 键盘上翻也算读者意图：PgUp / ↑ / Home 立刻退出跟随
               if (["PageUp", "ArrowUp", "Home"].includes(event.key)) stickRef.current = false;
-              if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") { event.preventDefault(); if (!isGroup) setBotSearchOpen(true); }
+              if (matchShortcut(event, "chat.find")) { event.preventDefault(); if (!isGroup) setBotSearchOpen(true); }
             }}
           >
             {!isGroup && !turns.length && (

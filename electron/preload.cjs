@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld("harness", {
   clipboardReadImage: () => ipcRenderer.invoke("clipboard:readImage"),
   openExternal: (url) => ipcRenderer.invoke("shell:openExternal", { url }),
   filesList: (rel, root) => ipcRenderer.invoke("files:list", { rel, root }),
+  filesIndex: (root) => ipcRenderer.invoke("files:index", { root }),
   filesRead: (rel, root) => ipcRenderer.invoke("files:read", { rel, root }),
   filesCreate: (rel, kind, name, root) => ipcRenderer.invoke("files:create", { rel, kind, name, root }),
   filesRename: (rel, name, root) => ipcRenderer.invoke("files:rename", { rel, name, root }),

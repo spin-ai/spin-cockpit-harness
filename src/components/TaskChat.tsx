@@ -16,6 +16,7 @@ import { useChatScroll } from "./chat/useChatScroll";
 import { useChatStream } from "./chat/useChatStream";
 import { ChatComposer } from "./chat/ChatComposer";
 import { useT } from "../i18n";
+import { matchShortcut } from "../shortcuts";
 
 const toolHumanName = (t: (k: string, f?: string) => string, name: string) => {
   if (name === "memory_search") return t("tool.memory_search", "记忆");
@@ -417,8 +418,8 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     const el = bodyRef.current;
     if (!el) return;
     // ⌘F：会话内查找；⌘⇧C：复制最近一条 Agent 回答（IR-Chat-12）
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); setSearchOpen(true); return; }
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "c") {
+    if (matchShortcut(e, "chat.find")) { e.preventDefault(); setSearchOpen(true); return; }
+    if (matchShortcut(e, "chat.copyLastAnswer")) {
       const lastAgent = [...msgs].reverse().find((m) => m.role === "agent" && m.content);
       if (!lastAgent) return;
       e.preventDefault();
@@ -715,7 +716,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     return items;
   }, [msgs, showTool]);
 
-  // 跟随底部 / 未读计数 / 长会话窗口化：与配置助手共用同一份实现
+  // 跟随底部 / 未读计数 / 长会话窗口化：与小龙共用同一份实现
   const chatScroll = useChatScroll({
     count: msgs.length, contentKey: lastContent, streamKey: botDelta + (botBusy ? "1" : "0"),
     resetKey: thread?.id, total: chatItems.length,
