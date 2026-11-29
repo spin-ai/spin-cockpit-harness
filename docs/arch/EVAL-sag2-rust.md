@@ -19,16 +19,16 @@
 
 ## 2. 基线（Node 现状，2026-11-29）
 
-语料：`resources/wiki/*.md`（17 篇 / 94 697 bytes / 158 chunks / `kb.db` 671 744 bytes / 建库 24 ms）。
+语料：`resources/wiki/*.md`（17 篇 / 94 697 bytes / 158 chunks / `kb.db` 671 744 bytes / 建库 25 ms）。
 题集：34 题（单跳 15 · 多跳 11 · 中英混合 2 · 负样本 6）。
 
 | 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 负样本通过 | p50 | p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `node-fts`（生产默认） | 0.9107 | 0.9464 | 0.8417 | 0.8636 | 0.3333 | 0.36 ms | 0.47 ms |
-| `node-hybrid-sim`（伪向量，仅路径对照） | 0.8036 | 0.8214 | 0.6878 | 0.8182 | 0 | 0.80 ms | 0.91 ms |
+| `node-hybrid-sim`（伪向量，仅路径对照） | 0.8036 | 0.8214 | 0.6878 | 0.8182 | 0 | 0.80 ms | 0.96 ms |
 
-规模语料 `docs/arch/ARCH-*.md`（32 篇 / 614 438 bytes / 864 chunks / `kb.db` 3 624 960 bytes / 建库 99 ms，只测延迟与体积）：
-`node-fts` p50 0.97 ms / p95 1.60 ms。
+规模语料 `docs/arch/ARCH-*.md`（34 篇 / 641 731 bytes / 900 chunks / `kb.db` 3 719 168 bytes / 建库 109 ms，只测延迟与体积）：
+`node-fts` p50 0.69 ms / p95 1.12 ms。
 
 两个必须写下来的基线事实：
 
@@ -69,13 +69,13 @@
 | 判据 | 门槛 | 实测 | 结论 |
 |---|---|---|---|
 | Rust FTS 与 Node FTS top30 Jaccard | ≥ 0.95 | 1.0000（34 题） | 通过 |
-| 查询 p50（20k chunk） | ≤ Node 0.5× 或 ≤ 50 ms | 864 chunks：0.71 ms vs Node 0.97 ms（0.73×）；**20k 未实测** | 部分通过 |
-| 冷启动 + 打开 DB | ≤ 150 ms | 7–8 ms | 通过 |
-| 常驻内存 | ≤ 40 MB（20k chunk，不含向量） | 7.8 MB（158 chunks）/ 15.2 MB（864 chunks） | 通过（小语料） |
+| 查询 p50（20k chunk） | ≤ Node 0.5× 或 ≤ 50 ms | 900 chunks：0.74 ms vs Node 0.69 ms（1.07×，但远低于 50 ms）；**20k 未实测** | 部分通过 |
+| 冷启动 + 打开 DB | ≤ 150 ms | 8 ms（多次测量 8–40 ms，均远低于门槛） | 通过 |
+| 常驻内存 | ≤ 40 MB（20k chunk，不含向量） | 7.8 MB（158 chunks）/ 15.5 MB（900 chunks） | 通过（小语料） |
 | 打包增量 | ≤ 20 MB/平台 | 单文件 2.36 MB（strip + LTO） | 通过 |
 
 索引体积（同口径，含伪向量，Node `kb.db` vs Rust `kb2.db`）：158 chunks 671 744 → 692 224（1.03×）；
-864 chunks 3 624 960 → 3 567 616（0.98×）。建库时间：wiki 24 → 21 ms；arch 99 → 116 ms（1.17×）。
+900 chunks 3 719 168 → 3 731 456（1.003×）。建库时间：wiki 25 → 21 ms（0.84×）；arch 109 → 121 ms（1.11×）。
 
 ## 4. SAG2-local 与影子对比
 
@@ -84,14 +84,14 @@
 | 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 负样本通过 | p50 | p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `node-fts`（默认） | 0.9107 | 0.9464 | 0.8417 | 0.8636 | 0.3333 | 0.36 ms | 0.47 ms |
-| `rust-fts`（sidecar 单轮） | 0.9107 | 0.9464 | 0.8417 | 0.8636 | 0.3333 | 0.43 ms | 0.53 ms |
-| `rust-sag2`（heuristic，τ=0.5） | 0.8036 | 0.8929 | 0.7116 | **0.9091** | **0.5** | 2.69 ms | 4.94 ms |
+| `rust-fts`（sidecar 单轮） | 0.9107 | 0.9464 | 0.8417 | 0.8636 | 0.3333 | 0.44 ms | 0.54 ms |
+| `rust-sag2`（heuristic，τ=0.5） | 0.8036 | 0.8929 | 0.7116 | **0.9091** | **0.5** | 2.96 ms | 4.67 ms |
 
 读法：
 
 - `rust-fts` 与 `node-fts` **逐题同结果**（Jaccard 1.0）——sidecar 的索引与单轮检索是可对齐的。
 - `rust-sag2` 的多跳 R@10 从 0.8636 提到 0.9091（相对 +5.3%），负样本从 0.33 提到 0.50；
-  但单跳/整体回退（R@10 −5.7%），MRR 掉 13 个点，p50 是基线的 7.5×。
+  但单跳/整体回退（R@10 −5.7%），MRR 掉 13 个点，p50 是基线的 8.2×。
   原因：语料小（158 chunks），基线 top-8 本来就基本覆盖 gold；SAG2 只有在「拒绝掉弱候选、把第二跳证据换进来」时才有增益，
   而 heuristic τ=0.5 拒绝得不够准（负样本仍只过一半），反而挤掉了个别正确命中。
 - τ 敏感性（同一批题，仅改阈值）：
@@ -112,7 +112,7 @@
 | top-8 命中 Jaccard（Node vs Rust） | 0.4754 |
 | 平均仅 Node 命中 | 3.00 条 |
 | 平均仅 Rust 命中 | 2.18 条 |
-| p50 | Node 0.36 ms → Rust 2.69 ms（×7.47） |
+| p50 | Node 0.36 ms → Rust 2.96 ms（×8.22） |
 | 负样本通过 | Node 0.33 → Rust 0.50 |
 | R@10 | Node 0.9464 → Rust 0.8929 |
 
@@ -129,12 +129,12 @@
    把 heuristic 的 `p` 从「手工权重」换成 2 参数 logistic，再按 query 分组 60/40 切分拟合/验证；
    目标 ECE ≤ 0.10、Brier ≤ 0.20，然后才有资格谈「换主路径」。
 3. 评测语料要先变难：现在 wiki 语料只有 158 chunks、基线 R@10 已 0.95，天花板太低；
-   下一轮应在 `docs/arch`（864 chunks）或真实私有集上标注 30–50 题，并补 3 跳题。
+   下一轮应在 `docs/arch`（900 chunks）或真实私有集上标注 30–50 题，并补 3 跳题。
 4. 只有在「多跳 R@10 相对 +10%、单跳不回退 >2%、负样本 100%、p50 ≤ 2× 基线」同时成立时才切；
    切之前按方案 §4.3 做备份换名 + 回退演练（`kb2.db` → `kb.db`，失败换回并保留日志）。
 
 结构性结论可以现在就下：**sidecar 形态是可行的**——崩溃隔离、无端口、无 Electron ABI、2.36 MB 单文件、
-7–8 ms 冷启动、RSS < 16 MB、索引与 Node 逐字节对齐。问题只在「SAG2 的决策质量」，不在 Rust。
+8 ms 冷启动、RSS < 16 MB、索引与 Node 逐字节对齐。问题只在「SAG2 的决策质量」，不在 Rust。
 
 ## 6. 没做完的部分与原因
 
@@ -142,7 +142,7 @@
 |---|---|---|
 | 远程决策 provider（JEV / Decision-1.1 / Ark listwise） | 只有接口 | 方案要求先用本地校准集过闸门；`configure` 不显式 `allowRemote=true` 直接拒绝，`provider=remote` 返回 `decision-error` 后回落 heuristic |
 | 校准产物（`calibration/<provider>.json`） | 未做 | 缺标注数据（200–500 对）；没有校准产物时不允许启用远程 provider |
-| 20k chunk 性能 | 未实测 | 仓库内最大语料 864 chunks；建 20k 语料需要合成/真实大库，留到 P3 |
+| 20k chunk 性能 | 未实测 | 仓库内最大语料 900 chunks；建 20k 语料需要合成/真实大库，留到 P3 |
 | 真实 Ark embedding 质量 | 未测 | 环境无 Ark key；本次向量路径用离线伪向量打通，生产默认 `embed=false` |
 | P4 切主路径（Rust 写 `kb.db`、`index.ingest.*`、`doc.*` 代理） | 未开始 | 质量闸门未过，切了只会放大回退 |
 | P5 打包（`extraResources`、afterPack chmod/签名、CI 矩阵） | 部分 | 只有 `scripts/build-sagd.mjs`；未改 `package.json`/`after-pack.cjs`，未做干净机验证 |
@@ -161,5 +161,6 @@ npm run verify:design
 cd rust && cargo test --workspace   # 32 个用例（含 Node↔Rust fixture 对比）
 ```
 
-`npm run verify:privacy` 仍报 13 条失败，全部在本次改动之前就存在的 `docs/prototype/*.html`（本机路径字样）；
-本次新增的评测 JSON 已做路径脱敏（`<repo>` / `<tmp>` / `~`），不再出现在报告里。
+`npm run verify:privacy` 仍报 15 条失败，全部是本次改动之前就在主分支上的
+`docs/prototype/*.html` 与 `docs/assets/pptx/*/metrics.json`（本机路径字样）；本次新增的评测 JSON 已做路径脱敏
+（`<repo>` / `<tmp>` / `~`），不命中该项。

@@ -1,17 +1,17 @@
 {
   "meta": {
-    "generatedAt": "2026-11-29T04:53:53.494Z",
+    "generatedAt": "2026-11-29T05:06:37.491Z",
     "branch": "feat/sag2-rust",
-    "commit": "0c45d12",
+    "commit": "7d5d04f",
     "corpus": {
       "name": "wiki",
       "files": 17,
       "bytes": 94697,
       "chunks": 158,
-      "vectors": 0,
-      "dbBytes": 569344,
+      "vectors": 158,
+      "dbBytes": 671744,
       "walBytes": 0,
-      "buildMs": 24
+      "buildMs": 25
     },
     "queries": 34,
     "limit": 8,
@@ -20,7 +20,8 @@
     "rust": {
       "available": false,
       "reason": "未请求 rust 配置"
-    }
+    },
+    "tau": 0.5
   },
   "configs": {
     "node-fts": {
@@ -28,8 +29,8 @@
       "note": "现有 Node 检索，FTS5(bigram) + 相邻合并；embed=false 时的生产默认路径",
       "latency": {
         "p50": 0.36,
-        "p95": 0.46,
-        "mean": 0.32
+        "p95": 0.47,
+        "mean": 0.33
       },
       "quality": {
         "recall5": 0.9107,
@@ -89,7 +90,7 @@
           "id": "q03",
           "type": "single",
           "query": "一份资料从导入到 ready 的状态机长什么样？",
-          "latencyMs": 0.42,
+          "latencyMs": 0.44,
           "hits": 8,
           "topChunkIds": [
             57,
@@ -112,7 +113,7 @@
           "id": "q04",
           "type": "single",
           "query": "一次 Wiki 整理里 Curator 怎么写草稿、怎么绑引用？",
-          "latencyMs": 0.45,
+          "latencyMs": 0.46,
           "hits": 8,
           "topChunkIds": [
             67,
@@ -158,7 +159,7 @@
           "id": "q06",
           "type": "single",
           "query": "记忆里的四种「忘」是一回事吗？",
-          "latencyMs": 0.32,
+          "latencyMs": 0.34,
           "hits": 8,
           "topChunkIds": [
             78,
@@ -204,7 +205,7 @@
           "id": "q08",
           "type": "single",
           "query": "Mission 有哪三套状态机？",
-          "latencyMs": 0.33,
+          "latencyMs": 0.34,
           "hits": 8,
           "topChunkIds": [
             118,
@@ -227,7 +228,7 @@
           "id": "q09",
           "type": "single",
           "query": "主题系统里一共多少套主题？",
-          "latencyMs": 0.29,
+          "latencyMs": 0.25,
           "hits": 8,
           "topChunkIds": [
             36,
@@ -250,7 +251,7 @@
           "id": "q10",
           "type": "single",
           "query": "打包后运行时按什么顺序找 dsh 可执行文件？",
-          "latencyMs": 0.41,
+          "latencyMs": 0.42,
           "hits": 8,
           "topChunkIds": [
             23,
@@ -273,7 +274,7 @@
           "id": "q11",
           "type": "single",
           "query": "插件宿主是怎么加载第三方插件的？",
-          "latencyMs": 0.33,
+          "latencyMs": 0.34,
           "hits": 8,
           "topChunkIds": [
             106,
@@ -365,7 +366,7 @@
           "id": "q15",
           "type": "single",
           "query": "架构为什么不是“一个大的 main.js”？",
-          "latencyMs": 0.4,
+          "latencyMs": 0.41,
           "hits": 8,
           "topChunkIds": [
             12,
@@ -388,7 +389,7 @@
           "id": "m01",
           "type": "multi",
           "query": "资料侧和页面侧共用一套索引，写入权限是怎么分的？",
-          "latencyMs": 0.46,
+          "latencyMs": 0.47,
           "hits": 8,
           "topChunkIds": [
             54,
@@ -434,7 +435,7 @@
           "id": "m03",
           "type": "multi",
           "query": "Agent 每次 run 怎么拿到 Wiki 的小索引，又不把全文塞进 prompt？",
-          "latencyMs": 0.55,
+          "latencyMs": 0.56,
           "hits": 8,
           "topChunkIds": [
             68,
@@ -457,7 +458,7 @@
           "id": "m04",
           "type": "multi",
           "query": "Dream pass 产生的建议存在哪里、最多存多少条？",
-          "latencyMs": 0.38,
+          "latencyMs": 0.39,
           "hits": 8,
           "topChunkIds": [
             69,
@@ -480,7 +481,7 @@
           "id": "m05",
           "type": "multi",
           "query": "记忆的 L1 索引为什么可以随时删掉重建？",
-          "latencyMs": 0.42,
+          "latencyMs": 0.43,
           "hits": 8,
           "topChunkIds": [
             95,
@@ -503,7 +504,7 @@
           "id": "m06",
           "type": "multi",
           "query": "Mission 里主管和 worker 怎么分工、结果怎么回灌？",
-          "latencyMs": 0.37,
+          "latencyMs": 0.36,
           "hits": 8,
           "topChunkIds": [
             115,
@@ -526,7 +527,7 @@
           "id": "m07",
           "type": "multi",
           "query": "预览里的元素拾取是怎么让 Agent 看见界面的？",
-          "latencyMs": 0.44,
+          "latencyMs": 0.45,
           "hits": 8,
           "topChunkIds": [
             140,
@@ -549,7 +550,7 @@
           "id": "m08",
           "type": "multi",
           "query": "架构里有哪三套库，删掉一套会带走另外两套吗？",
-          "latencyMs": 0.35,
+          "latencyMs": 0.36,
           "hits": 8,
           "topChunkIds": [
             15,
@@ -595,7 +596,7 @@
           "id": "m10",
           "type": "multi",
           "query": "插件把哪些能力通过 MCP 交给 Agent？",
-          "latencyMs": 0.4,
+          "latencyMs": 0.38,
           "hits": 8,
           "topChunkIds": [
             8,
@@ -618,7 +619,7 @@
           "id": "m11",
           "type": "multi",
           "query": "知识库的中文 bigram 和 RRF 排序是怎么配合的？",
-          "latencyMs": 0.37,
+          "latencyMs": 0.36,
           "hits": 8,
           "topChunkIds": [
             104,
@@ -641,7 +642,7 @@
           "id": "x01",
           "type": "mixed",
           "query": "What does RRF(k=60) do in the knowledge search pipeline?",
-          "latencyMs": 0.28,
+          "latencyMs": 0.27,
           "hits": 8,
           "topChunkIds": [
             58,
@@ -664,7 +665,7 @@
           "id": "x02",
           "type": "mixed",
           "query": "Which read-only MCP tools does the knowledge module expose?",
-          "latencyMs": 0.26,
+          "latencyMs": 0.27,
           "hits": 8,
           "topChunkIds": [
             109,
@@ -687,7 +688,7 @@
           "id": "n01",
           "type": "negative",
           "query": "How to deploy a Kubernetes GPU inference cluster",
-          "latencyMs": 0.13,
+          "latencyMs": 0.12,
           "hits": 4,
           "topChunkIds": [
             24,
@@ -706,7 +707,7 @@
           "id": "n02",
           "type": "negative",
           "query": "2025 年世界杯冠军是哪个队",
-          "latencyMs": 0.15,
+          "latencyMs": 0.16,
           "hits": 5,
           "topChunkIds": [
             140,
@@ -792,9 +793,9 @@
       "available": true,
       "note": "现有 Node 检索，FTS + 离线伪向量 + RRF（伪向量非语义 embedding，仅打通路径）",
       "latency": {
-        "p50": 0.82,
+        "p50": 0.8,
         "p95": 0.99,
-        "mean": 0.79
+        "mean": 0.78
       },
       "quality": {
         "recall5": 0.8036,
@@ -808,7 +809,7 @@
           "id": "q01",
           "type": "single",
           "query": "知识库的 FTS 查询为什么用 OR 连接 token？",
-          "latencyMs": 0.93,
+          "latencyMs": 0.9,
           "hits": 8,
           "topChunkIds": [
             19,
@@ -831,7 +832,7 @@
           "id": "q02",
           "type": "single",
           "query": "资料解析分几层降级、引擎怎么注册？",
-          "latencyMs": 0.89,
+          "latencyMs": 0.85,
           "hits": 8,
           "topChunkIds": [
             56,
@@ -854,7 +855,7 @@
           "id": "q03",
           "type": "single",
           "query": "一份资料从导入到 ready 的状态机长什么样？",
-          "latencyMs": 0.92,
+          "latencyMs": 0.94,
           "hits": 8,
           "topChunkIds": [
             57,
@@ -877,7 +878,7 @@
           "id": "q04",
           "type": "single",
           "query": "一次 Wiki 整理里 Curator 怎么写草稿、怎么绑引用？",
-          "latencyMs": 0.99,
+          "latencyMs": 1.03,
           "hits": 8,
           "topChunkIds": [
             67,
@@ -900,7 +901,7 @@
           "id": "q05",
           "type": "single",
           "query": "Dream pass 会直接修改 reviewed 页面吗？",
-          "latencyMs": 0.82,
+          "latencyMs": 0.85,
           "hits": 8,
           "topChunkIds": [
             69,
@@ -923,7 +924,7 @@
           "id": "q06",
           "type": "single",
           "query": "记忆里的四种「忘」是一回事吗？",
-          "latencyMs": 0.8,
+          "latencyMs": 0.79,
           "hits": 8,
           "topChunkIds": [
             85,
@@ -946,7 +947,7 @@
           "id": "q07",
           "type": "single",
           "query": "终端为什么用真实 PTY？",
-          "latencyMs": 0.87,
+          "latencyMs": 0.86,
           "hits": 8,
           "topChunkIds": [
             137,
@@ -992,7 +993,7 @@
           "id": "q09",
           "type": "single",
           "query": "主题系统里一共多少套主题？",
-          "latencyMs": 0.74,
+          "latencyMs": 0.76,
           "hits": 8,
           "topChunkIds": [
             145,
@@ -1015,7 +1016,7 @@
           "id": "q10",
           "type": "single",
           "query": "打包后运行时按什么顺序找 dsh 可执行文件？",
-          "latencyMs": 0.87,
+          "latencyMs": 0.88,
           "hits": 8,
           "topChunkIds": [
             23,
@@ -1038,7 +1039,7 @@
           "id": "q11",
           "type": "single",
           "query": "插件宿主是怎么加载第三方插件的？",
-          "latencyMs": 0.79,
+          "latencyMs": 0.78,
           "hits": 8,
           "topChunkIds": [
             106,
@@ -1061,7 +1062,7 @@
           "id": "q12",
           "type": "single",
           "query": "办公室场景有哪几套舞台模板？",
-          "latencyMs": 0.67,
+          "latencyMs": 0.65,
           "hits": 8,
           "topChunkIds": [
             87,
@@ -1084,7 +1085,7 @@
           "id": "q13",
           "type": "single",
           "query": "五个技术难点里，解析难在哪？",
-          "latencyMs": 0.75,
+          "latencyMs": 0.73,
           "hits": 8,
           "topChunkIds": [
             126,
@@ -1107,7 +1108,7 @@
           "id": "q14",
           "type": "single",
           "query": "人物画像的证据按条数还是次数算？",
-          "latencyMs": 0.81,
+          "latencyMs": 0.77,
           "hits": 8,
           "topChunkIds": [
             99,
@@ -1130,7 +1131,7 @@
           "id": "q15",
           "type": "single",
           "query": "架构为什么不是“一个大的 main.js”？",
-          "latencyMs": 0.88,
+          "latencyMs": 0.84,
           "hits": 8,
           "topChunkIds": [
             12,
@@ -1153,7 +1154,7 @@
           "id": "m01",
           "type": "multi",
           "query": "资料侧和页面侧共用一套索引，写入权限是怎么分的？",
-          "latencyMs": 0.94,
+          "latencyMs": 0.92,
           "hits": 8,
           "topChunkIds": [
             108,
@@ -1176,7 +1177,7 @@
           "id": "m02",
           "type": "multi",
           "query": "删除一份资料以后，引用它的页面和引用快照分别会怎样？",
-          "latencyMs": 0.89,
+          "latencyMs": 0.87,
           "hits": 8,
           "topChunkIds": [
             72,
@@ -1199,7 +1200,7 @@
           "id": "m03",
           "type": "multi",
           "query": "Agent 每次 run 怎么拿到 Wiki 的小索引，又不把全文塞进 prompt？",
-          "latencyMs": 1.01,
+          "latencyMs": 0.99,
           "hits": 8,
           "topChunkIds": [
             68,
@@ -1222,7 +1223,7 @@
           "id": "m04",
           "type": "multi",
           "query": "Dream pass 产生的建议存在哪里、最多存多少条？",
-          "latencyMs": 0.88,
+          "latencyMs": 0.87,
           "hits": 8,
           "topChunkIds": [
             69,
@@ -1245,7 +1246,7 @@
           "id": "m05",
           "type": "multi",
           "query": "记忆的 L1 索引为什么可以随时删掉重建？",
-          "latencyMs": 0.89,
+          "latencyMs": 0.85,
           "hits": 8,
           "topChunkIds": [
             79,
@@ -1268,7 +1269,7 @@
           "id": "m06",
           "type": "multi",
           "query": "Mission 里主管和 worker 怎么分工、结果怎么回灌？",
-          "latencyMs": 0.82,
+          "latencyMs": 0.8,
           "hits": 8,
           "topChunkIds": [
             157,
@@ -1291,7 +1292,7 @@
           "id": "m07",
           "type": "multi",
           "query": "预览里的元素拾取是怎么让 Agent 看见界面的？",
-          "latencyMs": 0.92,
+          "latencyMs": 0.89,
           "hits": 8,
           "topChunkIds": [
             140,
@@ -1314,7 +1315,7 @@
           "id": "m08",
           "type": "multi",
           "query": "架构里有哪三套库，删掉一套会带走另外两套吗？",
-          "latencyMs": 0.8,
+          "latencyMs": 0.78,
           "hits": 8,
           "topChunkIds": [
             10,
@@ -1337,7 +1338,7 @@
           "id": "m09",
           "type": "multi",
           "query": "人物画像的记忆和普通记忆是同一套库吗？",
-          "latencyMs": 0.92,
+          "latencyMs": 0.89,
           "hits": 8,
           "topChunkIds": [
             76,
@@ -1360,7 +1361,7 @@
           "id": "m10",
           "type": "multi",
           "query": "插件把哪些能力通过 MCP 交给 Agent？",
-          "latencyMs": 0.83,
+          "latencyMs": 0.81,
           "hits": 8,
           "topChunkIds": [
             8,
@@ -1383,7 +1384,7 @@
           "id": "m11",
           "type": "multi",
           "query": "知识库的中文 bigram 和 RRF 排序是怎么配合的？",
-          "latencyMs": 0.82,
+          "latencyMs": 0.8,
           "hits": 8,
           "topChunkIds": [
             58,
@@ -1406,7 +1407,7 @@
           "id": "x01",
           "type": "mixed",
           "query": "What does RRF(k=60) do in the knowledge search pipeline?",
-          "latencyMs": 0.73,
+          "latencyMs": 0.75,
           "hits": 8,
           "topChunkIds": [
             109,
@@ -1452,7 +1453,7 @@
           "id": "n01",
           "type": "negative",
           "query": "How to deploy a Kubernetes GPU inference cluster",
-          "latencyMs": 0.58,
+          "latencyMs": 0.57,
           "hits": 8,
           "topChunkIds": [
             102,
@@ -1475,7 +1476,7 @@
           "id": "n02",
           "type": "negative",
           "query": "2025 年世界杯冠军是哪个队",
-          "latencyMs": 0.57,
+          "latencyMs": 0.58,
           "hits": 8,
           "topChunkIds": [
             56,
@@ -1544,7 +1545,7 @@
           "id": "n05",
           "type": "negative",
           "query": "rustfmt max_width config",
-          "latencyMs": 0.52,
+          "latencyMs": 0.5,
           "hits": 8,
           "topChunkIds": [
             5,
@@ -1567,7 +1568,7 @@
           "id": "n06",
           "type": "negative",
           "query": "React Server Components streaming internals",
-          "latencyMs": 0.55,
+          "latencyMs": 0.54,
           "hits": 8,
           "topChunkIds": [
             17,

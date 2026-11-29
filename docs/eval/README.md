@@ -15,7 +15,7 @@
 | `sag2-rust-baseline-wiki.json` | Node 基线（`resources/wiki` 语料，带质量指标） |
 | `sag2-rust-baseline-arch.json` | Node 基线（`docs/arch/ARCH-*.md` 规模语料，只测延迟/体积） |
 | `sag2-rust-results.json` | 第一阶段最终结果（wiki 语料：Node 基线 + Rust sidecar + 影子对比） |
-| `sag2-rust-results-arch.json` | 规模语料（`docs/arch`，864 chunks）的延迟/体积对照 |
+| `sag2-rust-results-arch.json` | 规模语料（`docs/arch`，900 chunks）的延迟/体积对照 |
 
 原始结果由脚本生成，不要手改数字：
 
@@ -30,7 +30,7 @@ node scripts/knowledge-sag2-eval.mjs --corpus arch --queries none \
 
 - **质量语料**：`resources/wiki/*.md`（17 篇产品 Wiki 原文，95 KB，仓库存量内容，不改写、不裁剪）。
   它同时也是 `npm run wiki:publish` 的发布源，所以题集与语料都在同一棵树里，可复现。
-- **规模语料**：`docs/arch/ARCH-*.md`（32 篇，614 KB，864 chunks）。只用来量延迟、索引体积与建库时间，
+- **规模语料**：`docs/arch/ARCH-*.md`（34 篇，642 KB，900 chunks）。只用来量延迟、索引体积与建库时间，
   不参与质量判定（题集 gold 只覆盖 wiki 语料）。
 - 私有真实资料不放进仓库：按方案 §9.1 留在 `userData/knowledge/eval/`，用同一脚本的 `--corpus <dir> --queries <file>` 跑。
 
@@ -50,19 +50,19 @@ node scripts/knowledge-sag2-eval.mjs --corpus arch --queries none \
 
 ## 4. 基线（2026-11-29 · Node 现状）
 
-质量语料（158 chunks / 索引 569 344 bytes / 建库 26 ms）：
+质量语料（158 chunks / 索引 671 744 bytes / 建库 25 ms）：
 
 | 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 负样本通过 | p50 | p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `node-fts`（生产默认） | 0.9107 | 0.9464 | 0.8417 | 0.8636 | 0.3333 | 0.36 ms | 0.46 ms |
-| `node-hybrid-sim`（伪向量，仅路径对照） | 0.8036 | 0.8214 | 0.6878 | 0.8182 | 0 | 0.82 ms | 0.99 ms |
+| `node-fts`（生产默认） | 0.9107 | 0.9464 | 0.8417 | 0.8636 | 0.3333 | 0.36 ms | 0.47 ms |
+| `node-hybrid-sim`（伪向量，仅路径对照） | 0.8036 | 0.8214 | 0.6878 | 0.8182 | 0 | 0.80 ms | 0.96 ms |
 
-规模语料（864 chunks / 索引 2 445 312 bytes / 建库 99 ms）：
+规模语料（900 chunks / 索引 3 719 168 bytes / 建库 109 ms）：
 
 | 配置 | p50 | p95 |
 |---|---:|---:|
-| `node-fts` | 0.99 ms | 1.60 ms |
-| `node-hybrid-sim` | 3.10 ms | 4.77 ms |
+| `node-fts` | 0.69 ms | 1.12 ms |
+| `node-hybrid-sim` | 2.90 ms | 3.45 ms |
 
 已知短板（与方案 §1.2 对得上）：
 
