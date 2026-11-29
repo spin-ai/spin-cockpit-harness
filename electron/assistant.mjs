@@ -1,0 +1,287 @@
+/**
+ * 配置助手：设置清单 / 脱敏快照 / 模型输出解析 / 变更预览。
+ *
+ * 这个模块是**纯函数**（不 import electron），所以主进程和 tests 都能直接用：
+ *   - 清单（SETTINGS_CATALOG）是助手知道「有哪些设置、在哪、改了会怎样」的唯一事实源；
+ *   - 快照只给脱敏后的值：密钥类只写「已配置 / 未配置」，明文永远不进 prompt；
+ *   - 模型只**提议**变更，落盘前由 planChanges 逐项校验（未知键 / 密钥 / 类型 / 范围）；
+ *   - 应用与撤销走主进程 action（actions.setSettings），这里只算 patch。
+ *
+ * 设计见 docs/arch/ARCH-assistant.md。
+ */
+
+/** 密钥类：只显示「已配置 / 未配置」，助手不能改（要改请到设置页手动填）。 */
+export const SECRET_KEYS = new Set([
+  "dshEnv",
+  "imFeishuAppId",
+  "imFeishuAppSecret",
+  "imFeishuVerificationToken",
+  "imTelegramToken",
+  "imWebhookToken",
+]);
+
+/**
+ * 破坏性 / 安全相关的变更：预览里标红，应用前要二次确认。
+ * 它们不会丢数据，但会「放宽边界」或「清掉已授权的东西」，所以不能一键过。
+ */
+export const DESTRUCTIVE_KEYS = new Set([
+  "approvalPolicy",        // allow = 不再逐条审批
+  "previewIgnoreCertErrors", // 信任自签名证书
+  "previewPermissionSites", // 清空 = 收回所有站点授权
+  "knowledgeCloudIndex",   // 正文分块出网
+  "agentDesktopEnabled",   // 桌面操作
+]);
+
+/**
+ * 设置清单：键 → 人在设置页看到的位置 + 一句话作用 + 生效时机。
+ * `internal: true` 表示由流程写入、不给人改；`writable: false` 表示助手不能改。
+ */
+export const SETTINGS_CATALOG = [
+  { key: "defaultView", section: "通用", label: "启动视图", hint: "打开应用时的首屏", effect: "下次启动生效（当前窗口不跳）" },
+  { key: "defaultAgentId", section: "通用", label: "默认 Agent", hint: "新会话默认派给谁", effect: "新会话 / 无 agent 的草稿会话立即使用" },
+  { key: "enterToSend", section: "通用", label: "Enter 发送", hint: "关闭后用 ⌘Enter 发送", effect: "立即生效（下一个输入框就是新行为）" },
+  { key: "confirmStop", section: "通用", label: "停止前确认", hint: "停止运行前弹确认", effect: "立即生效" },
+  { key: "theme", section: "外观", label: "主题", hint: "亮 / 暗 / 跟随系统或预设主题", effect: "立即换肤，不用重启" },
+  { key: "uiLanguage", section: "外观", label: "界面语言", hint: "中文 / 英文（英文只切标题与导航）", effect: "立即生效" },
+  { key: "uiScale", section: "外观", label: "界面缩放", hint: "0 = 自动跟随屏幕分辨率；80–150 手动固定", effect: "立即缩放整个窗口" },
+  { key: "chatFontSize", section: "外观", label: "Chat 字号", hint: "11–16px", effect: "立即生效" },
+  { key: "maxConcurrentRuns", section: "执行", label: "全局并发上限", hint: "同时运行的 run 数，0 = 不限", effect: "立即对排队队列生效" },
+  { key: "approvalPolicy", section: "执行", label: "审批策略", hint: "ACP 权限请求：ask 询问 / allow 自动批准 / deny 自动拒绝", effect: "下一次权限请求生效；allow 等于不再逐条问你", danger: true },
+  { key: "dshBinary", section: "执行", label: "dsh 可执行文件", hint: "留空用 PATH 或内置 dsh", effect: "下一次启动 run 生效" },
+  { key: "dshHome", section: "执行", label: "DSH_HOME", hint: "dsh 配置目录", effect: "下一次启动 run 生效" },
+  { key: "dshEnv", section: "执行", label: "模型密钥 / 环境变量", hint: "KEY=VALUE 每行一条，注入本地 dsh（DEEPSEEK_API_KEY 等）", effect: "下一次 run 生效，无需重启", secret: true },
+  { key: "model", section: "执行", label: "默认模型", hint: "ACP model option 的值", effect: "下一次 run 生效；会话级模型覆盖它" },
+  { key: "effort", section: "执行", label: "推理强度（effort）", hint: "ACP reasoning_effort", effect: "下一次 run 生效" },
+  { key: "superAgentEnabled", section: "执行", label: "启用 Mission 模式", hint: "Super Agent 主管：计划 → 子任务 → 汇总", effect: "立即影响新任务能否走 Mission" },
+  { key: "maxSupervisorRuns", section: "执行", label: "Supervisor 并发", hint: "同时几个主管会话", effect: "下一次调度生效" },
+  { key: "maxMissionChildren", section: "执行", label: "Mission 子任务上限", hint: "每个 Mission 最多几个子任务", effect: "下一次计划拆解生效" },
+  { key: "missionBudgetMinutes", section: "执行", label: "Mission 时长预算", hint: "主管的预算提示（分钟）", effect: "下一次 Mission 生效" },
+  { key: "worktreeMode", section: "执行", label: "worktree 模式", hint: "auto 只在 git 仓库建 / always 强制 / never 不建", effect: "下一次启动 run 生效" },
+  { key: "worktreeKeepDays", section: "执行", label: "worktree 保留天数", hint: "启动时清理超过 N 天的；0 = 不清", effect: "下次启动清理" },
+  { key: "personaDatasetDir", section: "执行", label: "人物语料目录", hint: "datasets/wechat；留空按默认位置找", effect: "下一次建模生效" },
+  { key: "shellPath", section: "终端", label: "Shell 路径", hint: "留空用 $SHELL", effect: "新开的终端标签生效" },
+  { key: "terminalFontSize", section: "终端", label: "终端字号", hint: "10–18px", effect: "立即刷新现有终端" },
+  { key: "terminalScrollback", section: "终端", label: "回滚缓冲", hint: "历史行数（1000–50000）", effect: "立即更新 xterm 选项" },
+  { key: "autoDetectDevServerUrl", section: "终端", label: "识别 dev server 地址", hint: "从终端输出里抓 localhost 地址", effect: "下一次输出即可识别" },
+  { key: "previewHomeUrl", section: "预览", label: "默认地址", hint: "新建预览标签默认打开的 URL", effect: "下一个预览标签生效" },
+  { key: "elementScreenshots", section: "预览", label: "保存截图", hint: "拾取元素时一起截图给 Agent", effect: "下一次拾取生效" },
+  { key: "previewIgnoreCertErrors", section: "预览", label: "忽略证书校验", hint: "自签名 https 的 dev server", effect: "下一次加载预览页生效", danger: true },
+  { key: "previewPermissionSites", section: "预览", label: "站点权限", hint: "按站点授权的摄像头 / 麦克风 / 剪贴板（JSON）", effect: "下一次页面申请权限生效；清空 = 收回全部授权", danger: true },
+  { key: "previewAgentControl", section: "预览", label: "Agent 可操作预览", hint: "给 run 挂 browser_* 工具：导航 / 点击 / 输入 / 截图", effect: "下一次 run 生效" },
+  { key: "agentDesktopEnabled", section: "预览", label: "桌面操作", hint: "给 run 挂 desktop_* 工具，可读/点桌面窗口", effect: "下一次 run 生效", danger: true },
+  { key: "contextDetail", section: "预览", label: "上下文详细度", hint: "compact 去掉组件 / 盒模型 / 样式 / HTML", effect: "下一次注入 UI 上下文生效" },
+  { key: "knowledgeCloudIndex", section: "数据", label: "云端向量索引", hint: "开启后资料正文分块发往 Ark embedding", effect: "下一次检索生效", danger: true },
+  { key: "imEnabled", section: "即时通信", label: "启用即时通信", hint: "手机继续处理：消息进同一套会话", effect: "立即重启网关" },
+  { key: "imFeishuMode", section: "即时通信", label: "飞书接入方式", hint: "ws 长连 / http 回调", effect: "立即重启网关" },
+  { key: "imFeishuAppId", section: "即时通信", label: "飞书 App ID", hint: "扫码配置写入", effect: "重启网关后生效", secret: true },
+  { key: "imFeishuAppSecret", section: "即时通信", label: "飞书 App Secret", hint: "扫码配置写入", effect: "重启网关后生效", secret: true },
+  { key: "imFeishuVerificationToken", section: "即时通信", label: "飞书 Verification Token", hint: "http 回调校验用", effect: "重启网关后生效", secret: true },
+  { key: "imTelegramToken", section: "即时通信", label: "Telegram Token", hint: "BotFather 给的 token", effect: "重启网关后生效", secret: true },
+  { key: "imTelegramAllow", section: "即时通信", label: "Telegram 白名单", hint: "允许的 chat id，逗号分隔", effect: "重启网关后生效" },
+  { key: "imWebhookUrl", section: "即时通信", label: "Webhook 地址", hint: "出站通知投递地址", effect: "立即生效" },
+  { key: "imWebhookToken", section: "即时通信", label: "Webhook Token", hint: "出站请求的 Bearer", effect: "立即生效", secret: true },
+  { key: "imInboundPort", section: "即时通信", label: "入站端口", hint: "http 回调监听端口，0 = 不监听", effect: "重启网关后生效" },
+  { key: "imAllowIds", section: "即时通信", label: "入站白名单", hint: "允许触发的用户 / 群 id", effect: "立即生效" },
+  { key: "imFeishuBoundAt", section: "即时通信", label: "飞书绑定时间", hint: "扫码绑定时写入", effect: "只读", internal: true },
+  { key: "imFeishuLastChat", section: "即时通信", label: "飞书最近会话", hint: "网关内部记录", effect: "只读", internal: true },
+];
+
+const BY_KEY = new Map(SETTINGS_CATALOG.map((entry) => [entry.key, entry]));
+
+export function catalogEntry(key) {
+  return BY_KEY.get(String(key || "")) || null;
+}
+
+/** 目录顺序输出（设置页顺序），方便 prompt 里按分区读 */
+export function catalogKeys() {
+  return SETTINGS_CATALOG.map((entry) => entry.key);
+}
+
+/** 一条设置能不能被助手改：未知键 / 密钥 / 只读内部字段都不行 */
+export function writableByAssistant(key) {
+  const entry = BY_KEY.get(String(key || ""));
+  if (!entry) return false;
+  if (entry.secret || entry.internal) return false;
+  return true;
+}
+
+/** 显示值：密钥只给「已配置 / 未配置」；其余原样（长文本截断） */
+export function displayValue(key, value, max = 160) {
+  const entry = BY_KEY.get(String(key || ""));
+  if (entry?.secret) return String(value ?? "").trim() ? "已配置" : "未配置";
+  if (value === null || value === undefined) return "（空）";
+  if (typeof value === "boolean") return value ? "开" : "关";
+  if (typeof value === "number") return String(value);
+  const text = String(value);
+  if (!text.trim()) return "（空）";
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/**
+ * dshEnv 这类 KEY=VALUE 长文本：只给变量名，不给值。
+ * 「哪项配置在哪」需要知道有没有配、配了哪几个 key，但值本身不出主进程。
+ */
+export function envKeyNames(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .map((line) => (line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/) || [])[1])
+    .filter(Boolean);
+}
+
+/** 当前设置 → 给模型看的快照（已脱敏）。 */
+export function settingsSnapshot(settings = {}) {
+  return SETTINGS_CATALOG.map((entry) => {
+    const raw = settings[entry.key];
+    const item = {
+      key: entry.key,
+      section: entry.section,
+      label: entry.label,
+      hint: entry.hint,
+      effect: entry.effect,
+      secret: Boolean(entry.secret),
+      internal: Boolean(entry.internal),
+      value: displayValue(entry.key, raw),
+    };
+    if (entry.secret && entry.key === "dshEnv") {
+      // 只列变量名：能回答「密钥配了没有、配了哪几个」，但值永不回显
+      const names = envKeyNames(raw);
+      item.value = names.length ? `已配置（${names.join(" / ")}）` : "未配置";
+    }
+    return item;
+  });
+}
+
+/** 快照 → prompt 段落。一行一项，便于模型照抄 key。 */
+export function formatSettingsBrief(snapshot = []) {
+  const lines = [];
+  let section = "";
+  for (const item of snapshot) {
+    if (item.section !== section) {
+      section = item.section;
+      lines.push(`\n[${section}]`);
+    }
+    const flags = [item.secret ? "密钥·只读" : "", item.internal ? "内部·只读" : ""].filter(Boolean);
+    lines.push(`- ${item.label} · ${item.key} = ${item.value}${flags.length ? `（${flags.join("，")}）` : ""}｜${item.hint}｜${item.effect}`);
+  }
+  return lines.join("\n").trim();
+}
+
+/** 从模型回复里取出 { answer, changes }；不是 JSON 就整段当回答（不假装有变更）。 */
+export function parseAssistantJSON(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return { answer: "", changes: [] };
+  const candidates = [];
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) candidates.push(fenced[1].trim());
+  candidates.push(raw);
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start >= 0 && end > start) candidates.push(raw.slice(start, end + 1));
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (!parsed || typeof parsed !== "object") continue;
+      const answer = String(parsed.answer ?? parsed.text ?? "").trim();
+      const changes = Array.isArray(parsed.changes)
+        ? parsed.changes
+          .filter((change) => change && typeof change === "object" && typeof change.key === "string")
+          .map((change) => ({ key: String(change.key).trim(), value: change.value, reason: String(change.reason ?? "").trim() }))
+        : [];
+      return { answer: answer || raw, changes };
+    } catch { /* 试下一个候选 */ }
+  }
+  return { answer: raw, changes: [] };
+}
+
+/**
+ * 按 SETTINGS_SPEC 的一条规则校验并归一化模型给的值。
+ * 返回 { ok, value } 或 { ok:false, error }。
+ */
+export function normalizeChangeValue(spec, raw) {
+  if (!spec) return { ok: false, error: "这一项没有校验规则，不能改" };
+  if (spec.kind === "boolean") {
+    if (typeof raw === "boolean") return { ok: true, value: raw };
+    const text = String(raw ?? "").trim().toLowerCase();
+    if (["true", "1", "on", "开", "是"].includes(text)) return { ok: true, value: true };
+    if (["false", "0", "off", "关", "否"].includes(text)) return { ok: true, value: false };
+    return { ok: false, error: "要一个开关值（true / false）" };
+  }
+  if (spec.kind === "number") {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return { ok: false, error: "要一个数字" };
+    const rounded = Math.round(n);
+    const value = Math.min(spec.max ?? Number.MAX_SAFE_INTEGER, Math.max(spec.min ?? Number.MIN_SAFE_INTEGER, rounded));
+    if (value !== n) return { ok: true, value, note: `已夹到允许范围 ${spec.min}–${spec.max}` };
+    return { ok: true, value };
+  }
+  if (spec.kind === "enum") {
+    const text = String(raw ?? "").trim();
+    if (!spec.values.includes(text)) return { ok: false, error: `只能是 ${spec.values.join(" / ")}` };
+    return { ok: true, value: text };
+  }
+  if (raw === null && spec.nullable) return { ok: true, value: null };
+  const text = String(raw ?? "").slice(0, spec.max || 500);
+  return { ok: true, value: text };
+}
+
+/**
+ * 模型提议的变更 → 可预览的行 + 可落盘的 patch。
+ *
+ * 拒绝的三类：未知键、密钥类 / 只读字段、类型不合法。
+ * 与当前值相同的项不算变更（不生成 patch，也不显示 diff 行）。
+ */
+export function planChanges({ current = {}, changes = [], spec = {} } = {}) {
+  const rows = [];
+  const patch = {};
+  const blocked = [];
+  const notes = [];
+  const seen = new Set();
+  for (const change of changes.slice(0, 8)) {
+    const key = String(change?.key || "").trim();
+    if (!key) continue;
+    if (seen.has(key)) { notes.push(`${key}：重复出现，只保留第一条`); continue; }
+    seen.add(key);
+    const entry = catalogEntry(key);
+    if (!entry) { blocked.push(`${key}：不认识的设置项（助手只能改设置页里的项）`); continue; }
+    if (entry.secret) { blocked.push(`${entry.label}（${key}）：密钥类设置不能由助手写入，请到设置 → ${entry.section} 手动填`); continue; }
+    if (entry.internal) { blocked.push(`${entry.label}（${key}）：由流程写入，不能手改`); continue; }
+    const result = normalizeChangeValue(spec[key], change.value);
+    if (!result.ok) { blocked.push(`${entry.label}（${key}）：${result.error}`); continue; }
+    const next = result.value;
+    if (result.note) notes.push(`${entry.label}：${result.note}`);
+    const before = current[key];
+    if (JSON.stringify(before ?? null) === JSON.stringify(next ?? null)) {
+      notes.push(`${entry.label}：已经是这个值了`);
+      continue;
+    }
+    patch[key] = next;
+    rows.push({
+      key,
+      section: entry.section,
+      label: entry.label,
+      from: displayValue(key, before),
+      to: displayValue(key, next),
+      reason: String(change.reason || "").slice(0, 200),
+      danger: destructiveChange(key, next, before),
+    });
+  }
+  return { rows, patch, blocked, notes, destructive: rows.some((row) => row.danger) };
+}
+
+/** 这条变更要不要二次确认（标记了 danger 的键，或把站点权限清空） */
+export function destructiveChange(key, next, previous) {
+  if (!DESTRUCTIVE_KEYS.has(key)) return false;
+  if (key === "previewPermissionSites") return Boolean(String(previous || "").trim()) && !String(next || "").trim();
+  if (typeof next === "boolean") return next === true;
+  if (key === "approvalPolicy") return next === "allow";
+  return false;
+}
+
+/** 应用变更的纯函数版本（测试与主进程共用同一套语义） */
+export function applyChanges(current = {}, patch = {}) {
+  return { ...current, ...patch };
+}
+
+export { BY_KEY };
