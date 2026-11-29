@@ -1,0 +1,7264 @@
+{
+  "meta": {
+    "generatedAt": "2026-11-29T06:23:19.473Z",
+    "branch": "feat/sag2-p3",
+    "commit": "e8d34e0",
+    "corpus": {
+      "name": "arch",
+      "files": 34,
+      "bytes": 643975,
+      "chunks": 902,
+      "vectors": 0,
+      "dbBytes": 2772992,
+      "walBytes": 0,
+      "buildMs": 52
+    },
+    "queries": 49,
+    "limit": 8,
+    "reps": 3,
+    "vectorNote": "无向量",
+    "rust": {
+      "available": true,
+      "bin": "<repo>/resources/bin/darwin-arm64/sagd",
+      "health": {
+        "calibration": null,
+        "db": "<tmp>/rust-base/kb2.db",
+        "fts5": true,
+        "ok": true,
+        "provider": "heuristic-uncalibrated",
+        "stats": {
+          "chunker": "chunk/1",
+          "chunks": 902,
+          "dim": 0,
+          "documents": 34,
+          "schema": 4,
+          "tokenizer": "bigram/1",
+          "vectors": 0
+        },
+        "strategy": "sag2-local",
+        "uptime_ms": 55,
+        "version": "0.1.0"
+      },
+      "rssMb": 14.3,
+      "binaryBytes": 2562400,
+      "indexBytes": 2523136,
+      "rebuilt": true,
+      "rebuildReport": {
+        "bytes": 2523136,
+        "chunks": 902,
+        "degraded": null,
+        "documents": 34,
+        "elapsed_ms": 53,
+        "fts_rows": 902,
+        "integrity": "ok",
+        "source": "<tmp>/kb.db",
+        "target": "<tmp>/rust-base/kb2.db",
+        "vectors": 0
+      },
+      "calibration": null,
+      "binary": "<repo>/resources/bin/darwin-arm64/sagd",
+      "db": "<tmp>/rust-base/kb2.db",
+      "engine": "rust",
+      "strategy": "sag2-local",
+      "provider": "heuristic-uncalibrated",
+      "remote": false,
+      "state": "ready",
+      "pid": 86783,
+      "restarts": 1,
+      "lastError": null,
+      "stderrTail": [
+        "[sagd] listening on stdio (protocol sagd/1)"
+      ],
+      "hello": {
+        "chunker": "chunk/1",
+        "features": [
+          "index.rebuild",
+          "search.query",
+          "sag2-local",
+          "decision.heuristic",
+          "decision.calibrated",
+          "decision.host"
+        ],
+        "fts5": true,
+        "protocol": "sagd/1",
+        "schema": 4,
+        "tokenizer": "bigram/1",
+        "version": "0.1.0"
+      },
+      "coldStartMs": 4
+    },
+    "rustCalibrated": {
+      "available": true,
+      "bin": "<repo>/resources/bin/darwin-arm64/sagd",
+      "health": {
+        "calibration": {
+          "auc": 0.7112328767123288,
+          "brier": 0.11977426309710704,
+          "dataHash": "sha256:2211cf61e603bdc60422f69213e5600c1c03955484aca8670c1a28f98a836b68",
+          "ece": 0.01800235116086679,
+          "fittedAt": "2026-11-29T06:23:17.462Z",
+          "method": "logistic-2p",
+          "n": 444,
+          "params": {
+            "a": 3.7368550358086217,
+            "b": -2.476415470341722
+          },
+          "provider": "heuristic",
+          "tau": 0.14978480339050293
+        },
+        "db": "<tmp>/rust-cal/kb2.db",
+        "fts5": true,
+        "ok": true,
+        "provider": "heuristic",
+        "stats": {
+          "chunker": "chunk/1",
+          "chunks": 902,
+          "dim": 0,
+          "documents": 34,
+          "schema": 4,
+          "tokenizer": "bigram/1",
+          "vectors": 0
+        },
+        "strategy": "sag2-local",
+        "uptime_ms": 55,
+        "version": "0.1.0"
+      },
+      "rssMb": 14.4,
+      "binaryBytes": 2562400,
+      "indexBytes": 2523136,
+      "rebuilt": true,
+      "rebuildReport": {
+        "bytes": 2523136,
+        "chunks": 902,
+        "degraded": null,
+        "documents": 34,
+        "elapsed_ms": 52,
+        "fts_rows": 902,
+        "integrity": "ok",
+        "source": "<tmp>/kb.db",
+        "target": "<tmp>/rust-cal/kb2.db",
+        "vectors": 0
+      },
+      "calibration": "<repo>/resources/calibration/heuristic.json",
+      "binary": "<repo>/resources/bin/darwin-arm64/sagd",
+      "db": "<tmp>/rust-cal/kb2.db",
+      "engine": "rust",
+      "strategy": "sag2-local",
+      "provider": "heuristic",
+      "remote": false,
+      "state": "ready",
+      "pid": 86795,
+      "restarts": 1,
+      "lastError": null,
+      "stderrTail": [
+        "[sagd] listening on stdio (protocol sagd/1)"
+      ],
+      "hello": {
+        "chunker": "chunk/1",
+        "features": [
+          "index.rebuild",
+          "search.query",
+          "sag2-local",
+          "decision.heuristic",
+          "decision.calibrated",
+          "decision.host"
+        ],
+        "fts5": true,
+        "protocol": "sagd/1",
+        "schema": 4,
+        "tokenizer": "bigram/1",
+        "version": "0.1.0"
+      },
+      "coldStartMs": 4
+    },
+    "calibration": "resources/calibration/heuristic.json",
+    "tau": 0.14978480339050293,
+    "calibrationArtifact": {
+      "auc": 0.7112328767123288,
+      "brier": 0.11977426309710704,
+      "dataHash": "sha256:2211cf61e603bdc60422f69213e5600c1c03955484aca8670c1a28f98a836b68",
+      "ece": 0.01800235116086679,
+      "fittedAt": "2026-11-29T06:23:17.462Z",
+      "method": "logistic-2p",
+      "n": 444,
+      "params": {
+        "a": 3.7368550358086217,
+        "b": -2.476415470341722
+      },
+      "provider": "heuristic",
+      "tau": 0.14978480339050293
+    },
+    "tauSweep": [
+      {
+        "tau": 0.1,
+        "quality": {
+          "recall5": 0.6667,
+          "recall10": 0.7358,
+          "mrr10": 0.6596,
+          "multiRecall10": 0.7727,
+          "multiHopRecall10": 0.5877,
+          "negativePass": 0,
+          "byType": {
+            "single": {
+              "n": 16,
+              "recall5": 0.75,
+              "recall10": 0.875,
+              "mrr10": 0.5079
+            },
+            "multi": {
+              "n": 11,
+              "recall5": 0.7273,
+              "recall10": 0.7727,
+              "mrr10": 0.9394
+            },
+            "hop3": {
+              "n": 8,
+              "recall5": 0.2917,
+              "recall10": 0.3333,
+              "mrr10": 0.5938
+            },
+            "mixed": {
+              "n": 6,
+              "recall5": 0.8333,
+              "recall10": 0.8333,
+              "mrr10": 0.6389
+            }
+          }
+        },
+        "latency": {
+          "p50": 1.79,
+          "p95": 2.14,
+          "mean": 1.74
+        },
+        "gate": {
+          "applicable": true,
+          "passed": false,
+          "baseline": "node-fts",
+          "checks": {
+            "multiHopRecall10": {
+              "value": 0.5877,
+              "baseline": 0.5877,
+              "relative": 0,
+              "threshold": 0.1,
+              "pass": false
+            },
+            "singleRecall10": {
+              "value": 0.875,
+              "baseline": 0.875,
+              "relative": 0,
+              "threshold": -0.02,
+              "pass": true
+            },
+            "negativePass": {
+              "value": 0,
+              "threshold": 1,
+              "pass": false
+            },
+            "latencyP50": {
+              "value": 1.79,
+              "baseline": 0.39,
+              "ratio": 4.5897,
+              "threshold": 2,
+              "pass": false
+            }
+          }
+        }
+      },
+      {
+        "tau": 0.15,
+        "quality": {
+          "recall5": 0.6545,
+          "recall10": 0.687,
+          "mrr10": 0.6561,
+          "multiRecall10": 0.6818,
+          "multiHopRecall10": 0.5351,
+          "negativePass": 0.25,
+          "byType": {
+            "single": {
+              "n": 16,
+              "recall5": 0.75,
+              "recall10": 0.8125,
+              "mrr10": 0.499
+            },
+            "multi": {
+              "n": 11,
+              "recall5": 0.6818,
+              "recall10": 0.6818,
+              "mrr10": 0.9394
+            },
+            "hop3": {
+              "n": 8,
+              "recall5": 0.2917,
+              "recall10": 0.3333,
+              "mrr10": 0.5938
+            },
+            "mixed": {
+              "n": 6,
+              "recall5": 0.8333,
+              "recall10": 0.8333,
+              "mrr10": 0.6389
+            }
+          }
+        },
+        "latency": {
+          "p50": 1.37,
+          "p95": 1.79,
+          "mean": 1.34
+        },
+        "gate": {
+          "applicable": true,
+          "passed": false,
+          "baseline": "node-fts",
+          "checks": {
+            "multiHopRecall10": {
+              "value": 0.5351,
+              "baseline": 0.5877,
+              "relative": -0.0895,
+              "threshold": 0.1,
+              "pass": false
+            },
+            "singleRecall10": {
+              "value": 0.8125,
+              "baseline": 0.875,
+              "relative": -0.0714,
+              "threshold": -0.02,
+              "pass": false
+            },
+            "negativePass": {
+              "value": 0.25,
+              "threshold": 1,
+              "pass": false
+            },
+            "latencyP50": {
+              "value": 1.37,
+              "baseline": 0.39,
+              "ratio": 3.5128,
+              "threshold": 2,
+              "pass": false
+            }
+          }
+        }
+      },
+      {
+        "tau": 0.2,
+        "quality": {
+          "recall5": 0.2073,
+          "recall10": 0.2073,
+          "mrr10": 0.2154,
+          "multiRecall10": 0.1364,
+          "multiHopRecall10": 0.0789,
+          "negativePass": 0.75,
+          "byType": {
+            "single": {
+              "n": 16,
+              "recall5": 0.25,
+              "recall10": 0.25,
+              "mrr10": 0.25
+            },
+            "multi": {
+              "n": 11,
+              "recall5": 0.1364,
+              "recall10": 0.1364,
+              "mrr10": 0.2727
+            },
+            "hop3": {
+              "n": 8,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "mixed": {
+              "n": 6,
+              "recall5": 0.5,
+              "recall10": 0.5,
+              "mrr10": 0.3056
+            }
+          }
+        },
+        "latency": {
+          "p50": 0.57,
+          "p95": 1.22,
+          "mean": 0.66
+        },
+        "gate": {
+          "applicable": true,
+          "passed": false,
+          "baseline": "node-fts",
+          "checks": {
+            "multiHopRecall10": {
+              "value": 0.0789,
+              "baseline": 0.5877,
+              "relative": -0.8657,
+              "threshold": 0.1,
+              "pass": false
+            },
+            "singleRecall10": {
+              "value": 0.25,
+              "baseline": 0.875,
+              "relative": -0.7143,
+              "threshold": -0.02,
+              "pass": false
+            },
+            "negativePass": {
+              "value": 0.75,
+              "threshold": 1,
+              "pass": false
+            },
+            "latencyP50": {
+              "value": 0.57,
+              "baseline": 0.39,
+              "ratio": 1.4615,
+              "threshold": 2,
+              "pass": true
+            }
+          }
+        }
+      },
+      {
+        "tau": 0.25,
+        "quality": {
+          "recall5": 0.1341,
+          "recall10": 0.1341,
+          "mrr10": 0.1301,
+          "multiRecall10": 0.0455,
+          "multiHopRecall10": 0.0263,
+          "negativePass": 0.875,
+          "byType": {
+            "single": {
+              "n": 16,
+              "recall5": 0.125,
+              "recall10": 0.125,
+              "mrr10": 0.125
+            },
+            "multi": {
+              "n": 11,
+              "recall5": 0.0455,
+              "recall10": 0.0455,
+              "mrr10": 0.0909
+            },
+            "hop3": {
+              "n": 8,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "mixed": {
+              "n": 6,
+              "recall5": 0.5,
+              "recall10": 0.5,
+              "mrr10": 0.3889
+            }
+          }
+        },
+        "latency": {
+          "p50": 0.55,
+          "p95": 1.16,
+          "mean": 0.58
+        },
+        "gate": {
+          "applicable": true,
+          "passed": false,
+          "baseline": "node-fts",
+          "checks": {
+            "multiHopRecall10": {
+              "value": 0.0263,
+              "baseline": 0.5877,
+              "relative": -0.9552,
+              "threshold": 0.1,
+              "pass": false
+            },
+            "singleRecall10": {
+              "value": 0.125,
+              "baseline": 0.875,
+              "relative": -0.8571,
+              "threshold": -0.02,
+              "pass": false
+            },
+            "negativePass": {
+              "value": 0.875,
+              "threshold": 1,
+              "pass": false
+            },
+            "latencyP50": {
+              "value": 0.55,
+              "baseline": 0.39,
+              "ratio": 1.4103,
+              "threshold": 2,
+              "pass": true
+            }
+          }
+        }
+      },
+      {
+        "tau": 0.3,
+        "quality": {
+          "recall5": 0.0976,
+          "recall10": 0.0976,
+          "mrr10": 0.0813,
+          "multiRecall10": 0,
+          "multiHopRecall10": 0,
+          "negativePass": 0.875,
+          "byType": {
+            "single": {
+              "n": 16,
+              "recall5": 0.125,
+              "recall10": 0.125,
+              "mrr10": 0.125
+            },
+            "multi": {
+              "n": 11,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "hop3": {
+              "n": 8,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "mixed": {
+              "n": 6,
+              "recall5": 0.3333,
+              "recall10": 0.3333,
+              "mrr10": 0.2222
+            }
+          }
+        },
+        "latency": {
+          "p50": 0.53,
+          "p95": 0.67,
+          "mean": 0.55
+        },
+        "gate": {
+          "applicable": true,
+          "passed": false,
+          "baseline": "node-fts",
+          "checks": {
+            "multiHopRecall10": {
+              "value": 0,
+              "baseline": 0.5877,
+              "relative": -1,
+              "threshold": 0.1,
+              "pass": false
+            },
+            "singleRecall10": {
+              "value": 0.125,
+              "baseline": 0.875,
+              "relative": -0.8571,
+              "threshold": -0.02,
+              "pass": false
+            },
+            "negativePass": {
+              "value": 0.875,
+              "threshold": 1,
+              "pass": false
+            },
+            "latencyP50": {
+              "value": 0.53,
+              "baseline": 0.39,
+              "ratio": 1.359,
+              "threshold": 2,
+              "pass": true
+            }
+          }
+        }
+      },
+      {
+        "tau": 0.4,
+        "quality": {
+          "recall5": 0.0488,
+          "recall10": 0.0488,
+          "mrr10": 0.0325,
+          "multiRecall10": 0,
+          "multiHopRecall10": 0,
+          "negativePass": 1,
+          "byType": {
+            "single": {
+              "n": 16,
+              "recall5": 0.0625,
+              "recall10": 0.0625,
+              "mrr10": 0.0625
+            },
+            "multi": {
+              "n": 11,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "hop3": {
+              "n": 8,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "mixed": {
+              "n": 6,
+              "recall5": 0.1667,
+              "recall10": 0.1667,
+              "mrr10": 0.0556
+            }
+          }
+        },
+        "latency": {
+          "p50": 0.53,
+          "p95": 0.69,
+          "mean": 0.54
+        },
+        "gate": {
+          "applicable": true,
+          "passed": false,
+          "baseline": "node-fts",
+          "checks": {
+            "multiHopRecall10": {
+              "value": 0,
+              "baseline": 0.5877,
+              "relative": -1,
+              "threshold": 0.1,
+              "pass": false
+            },
+            "singleRecall10": {
+              "value": 0.0625,
+              "baseline": 0.875,
+              "relative": -0.9286,
+              "threshold": -0.02,
+              "pass": false
+            },
+            "negativePass": {
+              "value": 1,
+              "threshold": 1,
+              "pass": true
+            },
+            "latencyP50": {
+              "value": 0.53,
+              "baseline": 0.39,
+              "ratio": 1.359,
+              "threshold": 2,
+              "pass": true
+            }
+          }
+        }
+      },
+      {
+        "tau": 0.5,
+        "quality": {
+          "recall5": 0,
+          "recall10": 0,
+          "mrr10": 0,
+          "multiRecall10": 0,
+          "multiHopRecall10": 0,
+          "negativePass": 1,
+          "byType": {
+            "single": {
+              "n": 16,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "multi": {
+              "n": 11,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "hop3": {
+              "n": 8,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            },
+            "mixed": {
+              "n": 6,
+              "recall5": 0,
+              "recall10": 0,
+              "mrr10": 0
+            }
+          }
+        },
+        "latency": {
+          "p50": 0.51,
+          "p95": 0.68,
+          "mean": 0.52
+        },
+        "gate": {
+          "applicable": true,
+          "passed": false,
+          "baseline": "node-fts",
+          "checks": {
+            "multiHopRecall10": {
+              "value": 0,
+              "baseline": 0.5877,
+              "relative": -1,
+              "threshold": 0.1,
+              "pass": false
+            },
+            "singleRecall10": {
+              "value": 0,
+              "baseline": 0.875,
+              "relative": -1,
+              "threshold": -0.02,
+              "pass": false
+            },
+            "negativePass": {
+              "value": 1,
+              "threshold": 1,
+              "pass": true
+            },
+            "latencyP50": {
+              "value": 0.51,
+              "baseline": 0.39,
+              "ratio": 1.3077,
+              "threshold": 2,
+              "pass": true
+            }
+          }
+        }
+      }
+    ],
+    "gates": {
+      "rust-fts": {
+        "applicable": true,
+        "passed": false,
+        "baseline": "node-fts",
+        "checks": {
+          "multiHopRecall10": {
+            "value": 0.5877,
+            "baseline": 0.5877,
+            "relative": 0,
+            "threshold": 0.1,
+            "pass": false
+          },
+          "singleRecall10": {
+            "value": 0.875,
+            "baseline": 0.875,
+            "relative": 0,
+            "threshold": -0.02,
+            "pass": true
+          },
+          "negativePass": {
+            "value": 0,
+            "threshold": 1,
+            "pass": false
+          },
+          "latencyP50": {
+            "value": 0.42,
+            "baseline": 0.39,
+            "ratio": 1.0769,
+            "threshold": 2,
+            "pass": true
+          }
+        }
+      },
+      "rust-sag2": {
+        "applicable": true,
+        "passed": false,
+        "baseline": "node-fts",
+        "checks": {
+          "multiHopRecall10": {
+            "value": 0.5789,
+            "baseline": 0.5877,
+            "relative": -0.015,
+            "threshold": 0.1,
+            "pass": false
+          },
+          "singleRecall10": {
+            "value": 0.875,
+            "baseline": 0.875,
+            "relative": 0,
+            "threshold": -0.02,
+            "pass": true
+          },
+          "negativePass": {
+            "value": 0.125,
+            "threshold": 1,
+            "pass": false
+          },
+          "latencyP50": {
+            "value": 1.48,
+            "baseline": 0.39,
+            "ratio": 3.7949,
+            "threshold": 2,
+            "pass": false
+          }
+        }
+      },
+      "rust-sag2-cal": {
+        "applicable": true,
+        "passed": false,
+        "baseline": "node-fts",
+        "checks": {
+          "multiHopRecall10": {
+            "value": 0.5351,
+            "baseline": 0.5877,
+            "relative": -0.0895,
+            "threshold": 0.1,
+            "pass": false
+          },
+          "singleRecall10": {
+            "value": 0.875,
+            "baseline": 0.875,
+            "relative": 0,
+            "threshold": -0.02,
+            "pass": true
+          },
+          "negativePass": {
+            "value": 0.25,
+            "threshold": 1,
+            "pass": false
+          },
+          "latencyP50": {
+            "value": 1.37,
+            "baseline": 0.39,
+            "ratio": 3.5128,
+            "threshold": 2,
+            "pass": false
+          }
+        }
+      }
+    }
+  },
+  "configs": {
+    "node-fts": {
+      "available": true,
+      "note": "现有 Node 检索，FTS5(bigram) + 相邻合并；embed=false 时的生产默认路径",
+      "latency": {
+        "p50": 0.39,
+        "p95": 0.56,
+        "mean": 0.39
+      },
+      "quality": {
+        "recall5": 0.6667,
+        "recall10": 0.7358,
+        "mrr10": 0.6596,
+        "multiRecall10": 0.7727,
+        "multiHopRecall10": 0.5877,
+        "negativePass": 0,
+        "byType": {
+          "single": {
+            "n": 16,
+            "recall5": 0.75,
+            "recall10": 0.875,
+            "mrr10": 0.5079
+          },
+          "multi": {
+            "n": 11,
+            "recall5": 0.7273,
+            "recall10": 0.7727,
+            "mrr10": 0.9394
+          },
+          "hop3": {
+            "n": 8,
+            "recall5": 0.2917,
+            "recall10": 0.3333,
+            "mrr10": 0.5938
+          },
+          "mixed": {
+            "n": 6,
+            "recall5": 0.8333,
+            "recall10": 0.8333,
+            "mrr10": 0.6389
+          }
+        }
+      },
+      "perQuery": [
+        {
+          "id": "s01",
+          "type": "single",
+          "query": "SAG2 的决策缓存 key 由哪些字段拼成？",
+          "latencyMs": 0.32,
+          "hits": 8,
+          "topChunkIds": [
+            689,
+            528,
+            687,
+            835,
+            561,
+            23,
+            636,
+            89
+          ],
+          "recall5": 0,
+          "recall10": 1,
+          "rr": 0.14285714285714285,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s02",
+          "type": "single",
+          "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？",
+          "latencyMs": 0.39,
+          "hits": 8,
+          "topChunkIds": [
+            659,
+            694,
+            656,
+            835,
+            665,
+            837,
+            95,
+            359
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s03",
+          "type": "single",
+          "query": "决策预算用尽时返回什么？",
+          "latencyMs": 0.36,
+          "hits": 8,
+          "topChunkIds": [
+            422,
+            665,
+            529,
+            424,
+            666,
+            145,
+            590,
+            664
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s04",
+          "type": "single",
+          "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？",
+          "latencyMs": 0.41,
+          "hits": 8,
+          "topChunkIds": [
+            677,
+            704,
+            673,
+            524,
+            681,
+            821,
+            120,
+            448
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s05",
+          "type": "single",
+          "query": "查询扩展的词只能从哪里取？",
+          "latencyMs": 0.27,
+          "hits": 8,
+          "topChunkIds": [
+            657,
+            831,
+            641,
+            834,
+            656,
+            608,
+            397,
+            253
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s06",
+          "type": "single",
+          "query": "索引 schema 升到第几版？",
+          "latencyMs": 0.23,
+          "hits": 8,
+          "topChunkIds": [
+            236,
+            640,
+            142,
+            365,
+            687,
+            579,
+            670,
+            344
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s07",
+          "type": "single",
+          "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？",
+          "latencyMs": 0.38,
+          "hits": 8,
+          "topChunkIds": [
+            641,
+            377,
+            829,
+            481,
+            842,
+            379,
+            826,
+            663
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s08",
+          "type": "single",
+          "query": "SAG2 建库阶段有没有调用模型，成本是多少？",
+          "latencyMs": 0.47,
+          "hits": 8,
+          "topChunkIds": [
+            831,
+            761,
+            677,
+            572,
+            691,
+            826,
+            636,
+            825
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s09",
+          "type": "single",
+          "query": "WADE worktree 的 pre-push 钩子什么时候才允许推送？",
+          "latencyMs": 0.45,
+          "hits": 8,
+          "topChunkIds": [
+            282,
+            791,
+            728,
+            865,
+            270,
+            447,
+            165,
+            232
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s10",
+          "type": "single",
+          "query": "Git 页为什么不提供一键 --no-verify？",
+          "latencyMs": 0.32,
+          "hits": 8,
+          "topChunkIds": [
+            282,
+            1,
+            833,
+            794,
+            6,
+            756,
+            190,
+            204
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s11",
+          "type": "single",
+          "query": "pptx 几何门禁的职责边界是什么？",
+          "latencyMs": 0.34,
+          "hits": 8,
+          "topChunkIds": [
+            618,
+            648,
+            625,
+            843,
+            623,
+            70,
+            830,
+            119
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s12",
+          "type": "single",
+          "query": "主机和统计为什么不在左侧 rail 上？",
+          "latencyMs": 0.35,
+          "hits": 8,
+          "topChunkIds": [
+            289,
+            1,
+            794,
+            103,
+            6,
+            695,
+            190,
+            204
+          ],
+          "recall5": 0,
+          "recall10": 1,
+          "rr": 0.16666666666666666,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s13",
+          "type": "single",
+          "query": "打包后 app.asar 从多大降到多大？",
+          "latencyMs": 0.22,
+          "hits": 8,
+          "topChunkIds": [
+            285,
+            682,
+            508,
+            546,
+            507,
+            679,
+            547,
+            643
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s14",
+          "type": "single",
+          "query": "终端快捷命令存在哪里、怎么分组？",
+          "latencyMs": 0.39,
+          "hits": 8,
+          "topChunkIds": [
+            794,
+            8,
+            479,
+            877,
+            16,
+            784,
+            256,
+            696
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s15",
+          "type": "single",
+          "query": "视觉解析插件会把图片落盘吗？",
+          "latencyMs": 0.43,
+          "hits": 8,
+          "topChunkIds": [
+            885,
+            566,
+            893,
+            333,
+            897,
+            393,
+            567,
+            342
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "s16",
+          "type": "single",
+          "query": "Rust 二进制的体积目标是多少？",
+          "latencyMs": 0.3,
+          "hits": 8,
+          "topChunkIds": [
+            318,
+            683,
+            410,
+            672,
+            507,
+            670,
+            265,
+            838
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.25,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m01",
+          "type": "multi",
+          "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？",
+          "latencyMs": 0.53,
+          "hits": 8,
+          "topChunkIds": [
+            662,
+            382,
+            685,
+            14,
+            684,
+            561,
+            845,
+            757
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m02",
+          "type": "multi",
+          "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？",
+          "latencyMs": 0.47,
+          "hits": 8,
+          "topChunkIds": [
+            341,
+            86,
+            642,
+            104,
+            190,
+            71,
+            678,
+            381
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m03",
+          "type": "multi",
+          "query": "SAG2 写入为什么要求单写者，备份要保留多久？",
+          "latencyMs": 0.44,
+          "hits": 8,
+          "topChunkIds": [
+            648,
+            787,
+            646,
+            393,
+            423,
+            96,
+            653,
+            483
+          ],
+          "recall5": 0.5,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m04",
+          "type": "multi",
+          "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？",
+          "latencyMs": 0.51,
+          "hits": 8,
+          "topChunkIds": [
+            637,
+            561,
+            672,
+            316,
+            676,
+            59,
+            757,
+            28
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m05",
+          "type": "multi",
+          "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？",
+          "latencyMs": 0.45,
+          "hits": 8,
+          "topChunkIds": [
+            644,
+            342,
+            481,
+            1,
+            804,
+            637,
+            419,
+            886
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m06",
+          "type": "multi",
+          "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？",
+          "latencyMs": 0.56,
+          "hits": 8,
+          "topChunkIds": [
+            879,
+            440,
+            850,
+            5,
+            854,
+            6,
+            128,
+            1
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m07",
+          "type": "multi",
+          "query": "记忆四层和人物画像的数据边界怎么划？",
+          "latencyMs": 0.38,
+          "hits": 8,
+          "topChunkIds": [
+            515,
+            59,
+            381,
+            65,
+            772,
+            427,
+            329,
+            57
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m08",
+          "type": "multi",
+          "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？",
+          "latencyMs": 0.47,
+          "hits": 8,
+          "topChunkIds": [
+            302,
+            193,
+            312,
+            799,
+            670,
+            256,
+            311,
+            290
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m09",
+          "type": "multi",
+          "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？",
+          "latencyMs": 0.43,
+          "hits": 8,
+          "topChunkIds": [
+            571,
+            6,
+            565,
+            885,
+            1,
+            794,
+            722,
+            204
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m10",
+          "type": "multi",
+          "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？",
+          "latencyMs": 0.53,
+          "hits": 8,
+          "topChunkIds": [
+            536,
+            204,
+            1,
+            533,
+            6,
+            169,
+            794,
+            553
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "m11",
+          "type": "multi",
+          "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？",
+          "latencyMs": 0.6,
+          "hits": 8,
+          "topChunkIds": [
+            864,
+            440,
+            879,
+            205,
+            740,
+            882,
+            751,
+            293
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "h01",
+          "type": "hop3",
+          "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？",
+          "latencyMs": 0.5,
+          "hits": 8,
+          "topChunkIds": [
+            673,
+            837,
+            643,
+            338,
+            826,
+            34,
+            657,
+            42
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "h02",
+          "type": "hop3",
+          "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？",
+          "latencyMs": 0.64,
+          "hits": 8,
+          "topChunkIds": [
+            378,
+            637,
+            338,
+            653,
+            339,
+            638,
+            834,
+            255
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 0.25,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "h03",
+          "type": "hop3",
+          "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？",
+          "latencyMs": 0.51,
+          "hits": 8,
+          "topChunkIds": [
+            674,
+            768,
+            900,
+            765,
+            839,
+            683,
+            309,
+            835
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "h04",
+          "type": "hop3",
+          "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？",
+          "latencyMs": 0.47,
+          "hits": 8,
+          "topChunkIds": [
+            662,
+            180,
+            695,
+            302,
+            830,
+            72,
+            420,
+            672
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "h05",
+          "type": "hop3",
+          "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？",
+          "latencyMs": 0.54,
+          "hits": 8,
+          "topChunkIds": [
+            850,
+            440,
+            517,
+            843,
+            542,
+            883,
+            533,
+            150
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "h06",
+          "type": "hop3",
+          "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？",
+          "latencyMs": 0.41,
+          "hits": 8,
+          "topChunkIds": [
+            517,
+            381,
+            396,
+            300,
+            516,
+            840,
+            337,
+            678
+          ],
+          "recall5": 0.6666666666666666,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "h07",
+          "type": "hop3",
+          "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？",
+          "latencyMs": 0.5,
+          "hits": 8,
+          "topChunkIds": [
+            614,
+            563,
+            604,
+            556,
+            567,
+            532,
+            437,
+            695
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "h08",
+          "type": "hop3",
+          "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？",
+          "latencyMs": 0.53,
+          "hits": 8,
+          "topChunkIds": [
+            128,
+            833,
+            126,
+            517,
+            6,
+            141,
+            98,
+            168
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "x01",
+          "type": "mixed",
+          "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？",
+          "latencyMs": 0.45,
+          "hits": 8,
+          "topChunkIds": [
+            647,
+            722,
+            319,
+            685,
+            419,
+            690,
+            334,
+            159
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "x02",
+          "type": "mixed",
+          "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？",
+          "latencyMs": 0.42,
+          "hits": 8,
+          "topChunkIds": [
+            334,
+            652,
+            370,
+            902,
+            386,
+            655,
+            626,
+            392
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "x03",
+          "type": "mixed",
+          "query": "MMR 的 lambda=0.7 什么时候才启用？",
+          "latencyMs": 0.39,
+          "hits": 8,
+          "topChunkIds": [
+            658,
+            807,
+            886,
+            91,
+            559,
+            92,
+            414,
+            579
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "x04",
+          "type": "mixed",
+          "query": "Ark embedding / chat 为什么留在 Node？",
+          "latencyMs": 0.39,
+          "hits": 8,
+          "topChunkIds": [
+            644,
+            169,
+            662,
+            315,
+            645,
+            375,
+            575,
+            334
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "x05",
+          "type": "mixed",
+          "query": "DeckCraft 在 pptx 管线里扮演什么角色？",
+          "latencyMs": 0.39,
+          "hits": 8,
+          "topChunkIds": [
+            622,
+            554,
+            617,
+            558,
+            628,
+            547,
+            787,
+            255
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "x06",
+          "type": "mixed",
+          "query": "为什么 uv / Python sidecar 不进安装包？",
+          "latencyMs": 0.33,
+          "hits": 8,
+          "topChunkIds": [
+            900,
+            647,
+            830,
+            768,
+            839,
+            682,
+            309,
+            794
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "n01",
+          "type": "negative",
+          "query": "How to deploy a Kubernetes GPU inference cluster",
+          "latencyMs": 0.15,
+          "hits": 8,
+          "topChunkIds": [
+            839,
+            47,
+            94,
+            343,
+            268,
+            518,
+            51,
+            771
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "n02",
+          "type": "negative",
+          "query": "2025 年世界杯冠军是哪个队",
+          "latencyMs": 0.16,
+          "hits": 8,
+          "topChunkIds": [
+            38,
+            136,
+            83,
+            183,
+            314,
+            37,
+            421,
+            178
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "n03",
+          "type": "negative",
+          "query": "rustfmt max_width 默认值是多少",
+          "latencyMs": 0.27,
+          "hits": 8,
+          "topChunkIds": [
+            726,
+            228,
+            746,
+            248,
+            145,
+            703,
+            572,
+            706
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "n04",
+          "type": "negative",
+          "query": "React Server Components streaming internals",
+          "latencyMs": 0.21,
+          "hits": 8,
+          "topChunkIds": [
+            157,
+            819,
+            496,
+            811,
+            781,
+            755,
+            497,
+            646
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "n05",
+          "type": "negative",
+          "query": "PostgreSQL 的 pgvector HNSW 参数怎么调",
+          "latencyMs": 0.31,
+          "hits": 8,
+          "topChunkIds": [
+            766,
+            4,
+            820,
+            17,
+            886,
+            211,
+            109,
+            497
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "n06",
+          "type": "negative",
+          "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别",
+          "latencyMs": 0.33,
+          "hits": 8,
+          "topChunkIds": [
+            254,
+            5,
+            89,
+            886,
+            20,
+            128,
+            204,
+            169
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "n07",
+          "type": "negative",
+          "query": "Kafka 消费组 rebalance 协议怎么实现",
+          "latencyMs": 0.24,
+          "hits": 8,
+          "topChunkIds": [
+            493,
+            439,
+            729,
+            504,
+            543,
+            337,
+            434,
+            669
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": null
+        },
+        {
+          "id": "n08",
+          "type": "negative",
+          "query": "Unity DOTS Job System 的调度开销",
+          "latencyMs": 0.21,
+          "hits": 8,
+          "topChunkIds": [
+            88,
+            737,
+            348,
+            686,
+            441,
+            564,
+            504,
+            440
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": null
+        }
+      ]
+    },
+    "rust-fts": {
+      "available": true,
+      "note": "sagd：同一份索引，FTS5 + 相邻合并（单轮，用于和 node-fts 对齐）",
+      "latency": {
+        "p50": 0.42,
+        "p95": 0.55,
+        "mean": 0.41
+      },
+      "quality": {
+        "recall5": 0.6667,
+        "recall10": 0.7358,
+        "mrr10": 0.6596,
+        "multiRecall10": 0.7727,
+        "multiHopRecall10": 0.5877,
+        "negativePass": 0,
+        "byType": {
+          "single": {
+            "n": 16,
+            "recall5": 0.75,
+            "recall10": 0.875,
+            "mrr10": 0.5079
+          },
+          "multi": {
+            "n": 11,
+            "recall5": 0.7273,
+            "recall10": 0.7727,
+            "mrr10": 0.9394
+          },
+          "hop3": {
+            "n": 8,
+            "recall5": 0.2917,
+            "recall10": 0.3333,
+            "mrr10": 0.5938
+          },
+          "mixed": {
+            "n": 6,
+            "recall5": 0.8333,
+            "recall10": 0.8333,
+            "mrr10": 0.6389
+          }
+        }
+      },
+      "perQuery": [
+        {
+          "id": "s01",
+          "type": "single",
+          "query": "SAG2 的决策缓存 key 由哪些字段拼成？",
+          "latencyMs": 0.43,
+          "hits": 8,
+          "topChunkIds": [
+            689,
+            528,
+            687,
+            835,
+            561,
+            23,
+            636,
+            89
+          ],
+          "recall5": 0,
+          "recall10": 1,
+          "rr": 0.14285714285714285,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e398_5"
+          }
+        },
+        {
+          "id": "s02",
+          "type": "single",
+          "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？",
+          "latencyMs": 0.43,
+          "hits": 8,
+          "topChunkIds": [
+            659,
+            694,
+            656,
+            835,
+            665,
+            837,
+            95,
+            359
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e399_8"
+          }
+        },
+        {
+          "id": "s03",
+          "type": "single",
+          "query": "决策预算用尽时返回什么？",
+          "latencyMs": 0.39,
+          "hits": 8,
+          "topChunkIds": [
+            422,
+            665,
+            529,
+            424,
+            666,
+            145,
+            590,
+            664
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e39a_b"
+          }
+        },
+        {
+          "id": "s04",
+          "type": "single",
+          "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？",
+          "latencyMs": 0.47,
+          "hits": 8,
+          "topChunkIds": [
+            677,
+            704,
+            673,
+            524,
+            681,
+            821,
+            120,
+            448
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e39c_e"
+          }
+        },
+        {
+          "id": "s05",
+          "type": "single",
+          "query": "查询扩展的词只能从哪里取？",
+          "latencyMs": 0.31,
+          "hits": 8,
+          "topChunkIds": [
+            657,
+            831,
+            641,
+            834,
+            656,
+            608,
+            397,
+            253
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e39d_11"
+          }
+        },
+        {
+          "id": "s06",
+          "type": "single",
+          "query": "索引 schema 升到第几版？",
+          "latencyMs": 0.23,
+          "hits": 8,
+          "topChunkIds": [
+            236,
+            640,
+            142,
+            365,
+            687,
+            579,
+            670,
+            344
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e39e_14"
+          }
+        },
+        {
+          "id": "s07",
+          "type": "single",
+          "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？",
+          "latencyMs": 0.38,
+          "hits": 8,
+          "topChunkIds": [
+            641,
+            377,
+            829,
+            481,
+            842,
+            379,
+            826,
+            663
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e39f_17"
+          }
+        },
+        {
+          "id": "s08",
+          "type": "single",
+          "query": "SAG2 建库阶段有没有调用模型，成本是多少？",
+          "latencyMs": 0.45,
+          "hits": 8,
+          "topChunkIds": [
+            831,
+            761,
+            677,
+            572,
+            691,
+            826,
+            636,
+            825
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a0_1a"
+          }
+        },
+        {
+          "id": "s09",
+          "type": "single",
+          "query": "WADE worktree 的 pre-push 钩子什么时候才允许推送？",
+          "latencyMs": 0.46,
+          "hits": 8,
+          "topChunkIds": [
+            282,
+            791,
+            728,
+            865,
+            270,
+            447,
+            165,
+            232
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a1_1d"
+          }
+        },
+        {
+          "id": "s10",
+          "type": "single",
+          "query": "Git 页为什么不提供一键 --no-verify？",
+          "latencyMs": 0.36,
+          "hits": 8,
+          "topChunkIds": [
+            282,
+            1,
+            833,
+            794,
+            6,
+            756,
+            190,
+            204
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a2_20"
+          }
+        },
+        {
+          "id": "s11",
+          "type": "single",
+          "query": "pptx 几何门禁的职责边界是什么？",
+          "latencyMs": 0.4,
+          "hits": 8,
+          "topChunkIds": [
+            618,
+            648,
+            625,
+            843,
+            623,
+            70,
+            830,
+            119
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a4_23"
+          }
+        },
+        {
+          "id": "s12",
+          "type": "single",
+          "query": "主机和统计为什么不在左侧 rail 上？",
+          "latencyMs": 0.37,
+          "hits": 8,
+          "topChunkIds": [
+            289,
+            1,
+            794,
+            103,
+            6,
+            695,
+            190,
+            204
+          ],
+          "recall5": 0,
+          "recall10": 1,
+          "rr": 0.16666666666666666,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a5_26"
+          }
+        },
+        {
+          "id": "s13",
+          "type": "single",
+          "query": "打包后 app.asar 从多大降到多大？",
+          "latencyMs": 0.25,
+          "hits": 8,
+          "topChunkIds": [
+            285,
+            682,
+            508,
+            546,
+            507,
+            679,
+            547,
+            643
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a6_29"
+          }
+        },
+        {
+          "id": "s14",
+          "type": "single",
+          "query": "终端快捷命令存在哪里、怎么分组？",
+          "latencyMs": 0.41,
+          "hits": 8,
+          "topChunkIds": [
+            794,
+            8,
+            479,
+            877,
+            16,
+            784,
+            256,
+            696
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a7_2c"
+          }
+        },
+        {
+          "id": "s15",
+          "type": "single",
+          "query": "视觉解析插件会把图片落盘吗？",
+          "latencyMs": 0.37,
+          "hits": 8,
+          "topChunkIds": [
+            885,
+            566,
+            893,
+            333,
+            897,
+            393,
+            567,
+            342
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a8_2f"
+          }
+        },
+        {
+          "id": "s16",
+          "type": "single",
+          "query": "Rust 二进制的体积目标是多少？",
+          "latencyMs": 0.35,
+          "hits": 8,
+          "topChunkIds": [
+            318,
+            683,
+            410,
+            672,
+            507,
+            670,
+            265,
+            838
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.25,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3a9_32"
+          }
+        },
+        {
+          "id": "m01",
+          "type": "multi",
+          "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？",
+          "latencyMs": 0.55,
+          "hits": 8,
+          "topChunkIds": [
+            662,
+            382,
+            685,
+            14,
+            684,
+            561,
+            845,
+            757
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3aa_35"
+          }
+        },
+        {
+          "id": "m02",
+          "type": "multi",
+          "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？",
+          "latencyMs": 0.46,
+          "hits": 8,
+          "topChunkIds": [
+            341,
+            86,
+            642,
+            104,
+            190,
+            71,
+            678,
+            381
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3ac_38"
+          }
+        },
+        {
+          "id": "m03",
+          "type": "multi",
+          "query": "SAG2 写入为什么要求单写者，备份要保留多久？",
+          "latencyMs": 0.43,
+          "hits": 8,
+          "topChunkIds": [
+            648,
+            787,
+            646,
+            393,
+            423,
+            96,
+            653,
+            483
+          ],
+          "recall5": 0.5,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3ad_3b"
+          }
+        },
+        {
+          "id": "m04",
+          "type": "multi",
+          "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？",
+          "latencyMs": 0.56,
+          "hits": 8,
+          "topChunkIds": [
+            637,
+            561,
+            672,
+            316,
+            676,
+            59,
+            757,
+            28
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3af_3e"
+          }
+        },
+        {
+          "id": "m05",
+          "type": "multi",
+          "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？",
+          "latencyMs": 0.44,
+          "hits": 8,
+          "topChunkIds": [
+            644,
+            342,
+            481,
+            1,
+            804,
+            637,
+            419,
+            886
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3b0_41"
+          }
+        },
+        {
+          "id": "m06",
+          "type": "multi",
+          "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？",
+          "latencyMs": 0.5,
+          "hits": 8,
+          "topChunkIds": [
+            879,
+            440,
+            850,
+            5,
+            854,
+            6,
+            128,
+            1
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3b2_44"
+          }
+        },
+        {
+          "id": "m07",
+          "type": "multi",
+          "query": "记忆四层和人物画像的数据边界怎么划？",
+          "latencyMs": 0.42,
+          "hits": 8,
+          "topChunkIds": [
+            515,
+            59,
+            381,
+            65,
+            772,
+            427,
+            329,
+            57
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3b3_47"
+          }
+        },
+        {
+          "id": "m08",
+          "type": "multi",
+          "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？",
+          "latencyMs": 0.49,
+          "hits": 8,
+          "topChunkIds": [
+            302,
+            193,
+            312,
+            799,
+            670,
+            256,
+            311,
+            290
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3b5_4a"
+          }
+        },
+        {
+          "id": "m09",
+          "type": "multi",
+          "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？",
+          "latencyMs": 0.43,
+          "hits": 8,
+          "topChunkIds": [
+            571,
+            6,
+            565,
+            885,
+            1,
+            794,
+            722,
+            204
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3b6_4d"
+          }
+        },
+        {
+          "id": "m10",
+          "type": "multi",
+          "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？",
+          "latencyMs": 0.53,
+          "hits": 8,
+          "topChunkIds": [
+            536,
+            204,
+            1,
+            533,
+            6,
+            169,
+            794,
+            553
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3b7_50"
+          }
+        },
+        {
+          "id": "m11",
+          "type": "multi",
+          "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？",
+          "latencyMs": 0.55,
+          "hits": 8,
+          "topChunkIds": [
+            864,
+            440,
+            879,
+            205,
+            740,
+            882,
+            751,
+            293
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3b9_53"
+          }
+        },
+        {
+          "id": "h01",
+          "type": "hop3",
+          "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？",
+          "latencyMs": 0.55,
+          "hits": 8,
+          "topChunkIds": [
+            673,
+            837,
+            643,
+            338,
+            826,
+            34,
+            657,
+            42
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3bb_56"
+          }
+        },
+        {
+          "id": "h02",
+          "type": "hop3",
+          "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？",
+          "latencyMs": 0.52,
+          "hits": 8,
+          "topChunkIds": [
+            378,
+            637,
+            338,
+            653,
+            339,
+            638,
+            834,
+            255
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 0.25,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3bc_59"
+          }
+        },
+        {
+          "id": "h03",
+          "type": "hop3",
+          "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？",
+          "latencyMs": 0.47,
+          "hits": 8,
+          "topChunkIds": [
+            674,
+            768,
+            900,
+            765,
+            839,
+            683,
+            309,
+            835
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3be_5c"
+          }
+        },
+        {
+          "id": "h04",
+          "type": "hop3",
+          "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？",
+          "latencyMs": 0.47,
+          "hits": 8,
+          "topChunkIds": [
+            662,
+            180,
+            695,
+            302,
+            830,
+            72,
+            420,
+            672
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3bf_5f"
+          }
+        },
+        {
+          "id": "h05",
+          "type": "hop3",
+          "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？",
+          "latencyMs": 0.57,
+          "hits": 8,
+          "topChunkIds": [
+            850,
+            440,
+            517,
+            843,
+            542,
+            883,
+            533,
+            150
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3c1_62"
+          }
+        },
+        {
+          "id": "h06",
+          "type": "hop3",
+          "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？",
+          "latencyMs": 0.42,
+          "hits": 8,
+          "topChunkIds": [
+            517,
+            381,
+            396,
+            300,
+            516,
+            840,
+            337,
+            678
+          ],
+          "recall5": 0.6666666666666666,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3c2_65"
+          }
+        },
+        {
+          "id": "h07",
+          "type": "hop3",
+          "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？",
+          "latencyMs": 0.5,
+          "hits": 8,
+          "topChunkIds": [
+            614,
+            563,
+            604,
+            556,
+            567,
+            532,
+            437,
+            695
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3c4_68"
+          }
+        },
+        {
+          "id": "h08",
+          "type": "hop3",
+          "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？",
+          "latencyMs": 0.52,
+          "hits": 8,
+          "topChunkIds": [
+            128,
+            833,
+            126,
+            517,
+            6,
+            141,
+            98,
+            168
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3c5_6b"
+          }
+        },
+        {
+          "id": "x01",
+          "type": "mixed",
+          "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？",
+          "latencyMs": 0.45,
+          "hits": 8,
+          "topChunkIds": [
+            647,
+            722,
+            319,
+            685,
+            419,
+            690,
+            334,
+            159
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3c7_6e"
+          }
+        },
+        {
+          "id": "x02",
+          "type": "mixed",
+          "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？",
+          "latencyMs": 0.42,
+          "hits": 8,
+          "topChunkIds": [
+            334,
+            652,
+            370,
+            902,
+            386,
+            655,
+            626,
+            392
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3c8_71"
+          }
+        },
+        {
+          "id": "x03",
+          "type": "mixed",
+          "query": "MMR 的 lambda=0.7 什么时候才启用？",
+          "latencyMs": 0.4,
+          "hits": 8,
+          "topChunkIds": [
+            658,
+            807,
+            886,
+            91,
+            559,
+            92,
+            414,
+            579
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3c9_74"
+          }
+        },
+        {
+          "id": "x04",
+          "type": "mixed",
+          "query": "Ark embedding / chat 为什么留在 Node？",
+          "latencyMs": 0.39,
+          "hits": 8,
+          "topChunkIds": [
+            644,
+            169,
+            662,
+            315,
+            645,
+            375,
+            575,
+            334
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3cb_77"
+          }
+        },
+        {
+          "id": "x05",
+          "type": "mixed",
+          "query": "DeckCraft 在 pptx 管线里扮演什么角色？",
+          "latencyMs": 0.38,
+          "hits": 8,
+          "topChunkIds": [
+            622,
+            554,
+            617,
+            558,
+            628,
+            547,
+            787,
+            255
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3cc_7a"
+          }
+        },
+        {
+          "id": "x06",
+          "type": "mixed",
+          "query": "为什么 uv / Python sidecar 不进安装包？",
+          "latencyMs": 0.37,
+          "hits": 8,
+          "topChunkIds": [
+            900,
+            647,
+            830,
+            768,
+            839,
+            682,
+            309,
+            794
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3cd_7d"
+          }
+        },
+        {
+          "id": "n01",
+          "type": "negative",
+          "query": "How to deploy a Kubernetes GPU inference cluster",
+          "latencyMs": 0.18,
+          "hits": 8,
+          "topChunkIds": [
+            839,
+            47,
+            94,
+            343,
+            268,
+            518,
+            51,
+            771
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3ce_80"
+          }
+        },
+        {
+          "id": "n02",
+          "type": "negative",
+          "query": "2025 年世界杯冠军是哪个队",
+          "latencyMs": 0.2,
+          "hits": 8,
+          "topChunkIds": [
+            38,
+            136,
+            83,
+            183,
+            314,
+            37,
+            421,
+            178
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3ce_83"
+          }
+        },
+        {
+          "id": "n03",
+          "type": "negative",
+          "query": "rustfmt max_width 默认值是多少",
+          "latencyMs": 0.3,
+          "hits": 8,
+          "topChunkIds": [
+            726,
+            228,
+            746,
+            248,
+            145,
+            703,
+            572,
+            706
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3cf_86"
+          }
+        },
+        {
+          "id": "n04",
+          "type": "negative",
+          "query": "React Server Components streaming internals",
+          "latencyMs": 0.22,
+          "hits": 8,
+          "topChunkIds": [
+            157,
+            819,
+            496,
+            811,
+            781,
+            755,
+            497,
+            646
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3d0_89"
+          }
+        },
+        {
+          "id": "n05",
+          "type": "negative",
+          "query": "PostgreSQL 的 pgvector HNSW 参数怎么调",
+          "latencyMs": 0.33,
+          "hits": 8,
+          "topChunkIds": [
+            766,
+            4,
+            820,
+            17,
+            886,
+            211,
+            109,
+            497
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3d1_8c"
+          }
+        },
+        {
+          "id": "n06",
+          "type": "negative",
+          "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别",
+          "latencyMs": 0.36,
+          "hits": 8,
+          "topChunkIds": [
+            254,
+            5,
+            89,
+            886,
+            20,
+            128,
+            204,
+            169
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3d2_8f"
+          }
+        },
+        {
+          "id": "n07",
+          "type": "negative",
+          "query": "Kafka 消费组 rebalance 协议怎么实现",
+          "latencyMs": 0.27,
+          "hits": 8,
+          "topChunkIds": [
+            493,
+            439,
+            729,
+            504,
+            543,
+            337,
+            434,
+            669
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3d3_92"
+          }
+        },
+        {
+          "id": "n08",
+          "type": "negative",
+          "query": "Unity DOTS Job System 的调度开销",
+          "latencyMs": 0.25,
+          "hits": 8,
+          "topChunkIds": [
+            88,
+            737,
+            348,
+            686,
+            441,
+            564,
+            504,
+            440
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a225f8e3d3_95"
+          }
+        }
+      ],
+      "gate": {
+        "applicable": true,
+        "passed": false,
+        "baseline": "node-fts",
+        "checks": {
+          "multiHopRecall10": {
+            "value": 0.5877,
+            "baseline": 0.5877,
+            "relative": 0,
+            "threshold": 0.1,
+            "pass": false
+          },
+          "singleRecall10": {
+            "value": 0.875,
+            "baseline": 0.875,
+            "relative": 0,
+            "threshold": -0.02,
+            "pass": true
+          },
+          "negativePass": {
+            "value": 0,
+            "threshold": 1,
+            "pass": false
+          },
+          "latencyP50": {
+            "value": 0.42,
+            "baseline": 0.39,
+            "ratio": 1.0769,
+            "threshold": 2,
+            "pass": true
+          }
+        }
+      }
+    },
+    "rust-sag2": {
+      "available": true,
+      "note": "sagd：SAG2 决策循环（手写 heuristic 权重，未校准；消融基线）",
+      "latency": {
+        "p50": 1.48,
+        "p95": 1.84,
+        "mean": 1.48
+      },
+      "quality": {
+        "recall5": 0.6748,
+        "recall10": 0.7317,
+        "mrr10": 0.6596,
+        "multiRecall10": 0.7273,
+        "multiHopRecall10": 0.5789,
+        "negativePass": 0.125,
+        "byType": {
+          "single": {
+            "n": 16,
+            "recall5": 0.75,
+            "recall10": 0.875,
+            "mrr10": 0.5079
+          },
+          "multi": {
+            "n": 11,
+            "recall5": 0.7273,
+            "recall10": 0.7273,
+            "mrr10": 0.9394
+          },
+          "hop3": {
+            "n": 8,
+            "recall5": 0.3333,
+            "recall10": 0.375,
+            "mrr10": 0.5938
+          },
+          "mixed": {
+            "n": 6,
+            "recall5": 0.8333,
+            "recall10": 0.8333,
+            "mrr10": 0.6389
+          }
+        }
+      },
+      "perQuery": [
+        {
+          "id": "s01",
+          "type": "single",
+          "query": "SAG2 的决策缓存 key 由哪些字段拼成？",
+          "latencyMs": 1.62,
+          "hits": 8,
+          "topChunkIds": [
+            689,
+            528,
+            687,
+            835,
+            561,
+            23,
+            673,
+            337
+          ],
+          "recall5": 0,
+          "recall10": 1,
+          "rr": 0.14285714285714285,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e3e3_9b"
+          }
+        },
+        {
+          "id": "s02",
+          "type": "single",
+          "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？",
+          "latencyMs": 1.46,
+          "hits": 7,
+          "topChunkIds": [
+            659,
+            835,
+            677,
+            95,
+            643,
+            798,
+            825
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 7,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e3e8_9e"
+          }
+        },
+        {
+          "id": "s03",
+          "type": "single",
+          "query": "决策预算用尽时返回什么？",
+          "latencyMs": 1.62,
+          "hits": 8,
+          "topChunkIds": [
+            422,
+            665,
+            529,
+            424,
+            666,
+            145,
+            590,
+            526
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e3ec_a1"
+          }
+        },
+        {
+          "id": "s04",
+          "type": "single",
+          "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？",
+          "latencyMs": 1.44,
+          "hits": 7,
+          "topChunkIds": [
+            677,
+            704,
+            653,
+            524,
+            685,
+            821,
+            448
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 7,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e3f2_a4"
+          }
+        },
+        {
+          "id": "s05",
+          "type": "single",
+          "query": "查询扩展的词只能从哪里取？",
+          "latencyMs": 1.26,
+          "hits": 8,
+          "topChunkIds": [
+            657,
+            831,
+            641,
+            834,
+            656,
+            397,
+            484,
+            259
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e3f8_a7"
+          }
+        },
+        {
+          "id": "s06",
+          "type": "single",
+          "query": "索引 schema 升到第几版？",
+          "latencyMs": 1.26,
+          "hits": 8,
+          "topChunkIds": [
+            236,
+            640,
+            142,
+            365,
+            687,
+            579,
+            670,
+            344
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e3fd_aa"
+          }
+        },
+        {
+          "id": "s07",
+          "type": "single",
+          "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？",
+          "latencyMs": 1.65,
+          "hits": 8,
+          "topChunkIds": [
+            641,
+            377,
+            829,
+            481,
+            842,
+            379,
+            826,
+            663
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e407_ad"
+          }
+        },
+        {
+          "id": "s08",
+          "type": "single",
+          "query": "SAG2 建库阶段有没有调用模型，成本是多少？",
+          "latencyMs": 1.7,
+          "hits": 8,
+          "topChunkIds": [
+            831,
+            761,
+            691,
+            826,
+            375,
+            689,
+            418,
+            114
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e40e_b0"
+          }
+        },
+        {
+          "id": "s09",
+          "type": "single",
+          "query": "WADE worktree 的 pre-push 钩子什么时候才允许推送？",
+          "latencyMs": 1.37,
+          "hits": 8,
+          "topChunkIds": [
+            282,
+            865,
+            472,
+            128,
+            851,
+            302,
+            131,
+            261
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e413_b3"
+          }
+        },
+        {
+          "id": "s10",
+          "type": "single",
+          "query": "Git 页为什么不提供一键 --no-verify？",
+          "latencyMs": 1.38,
+          "hits": 8,
+          "topChunkIds": [
+            282,
+            1,
+            833,
+            794,
+            6,
+            756,
+            190,
+            204
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e419_b6"
+          }
+        },
+        {
+          "id": "s11",
+          "type": "single",
+          "query": "pptx 几何门禁的职责边界是什么？",
+          "latencyMs": 1.65,
+          "hits": 8,
+          "topChunkIds": [
+            618,
+            648,
+            625,
+            843,
+            623,
+            70,
+            830,
+            119
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e420_b9"
+          }
+        },
+        {
+          "id": "s12",
+          "type": "single",
+          "query": "主机和统计为什么不在左侧 rail 上？",
+          "latencyMs": 1.25,
+          "hits": 8,
+          "topChunkIds": [
+            289,
+            1,
+            794,
+            103,
+            6,
+            695,
+            190,
+            204
+          ],
+          "recall5": 0,
+          "recall10": 1,
+          "rr": 0.16666666666666666,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e425_bc"
+          }
+        },
+        {
+          "id": "s13",
+          "type": "single",
+          "query": "打包后 app.asar 从多大降到多大？",
+          "latencyMs": 1,
+          "hits": 8,
+          "topChunkIds": [
+            285,
+            682,
+            508,
+            546,
+            507,
+            679,
+            547,
+            643
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e42a_bf"
+          }
+        },
+        {
+          "id": "s14",
+          "type": "single",
+          "query": "终端快捷命令存在哪里、怎么分组？",
+          "latencyMs": 1.73,
+          "hits": 8,
+          "topChunkIds": [
+            794,
+            8,
+            479,
+            877,
+            16,
+            784,
+            256,
+            696
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e430_c2"
+          }
+        },
+        {
+          "id": "s15",
+          "type": "single",
+          "query": "视觉解析插件会把图片落盘吗？",
+          "latencyMs": 1.66,
+          "hits": 8,
+          "topChunkIds": [
+            885,
+            566,
+            893,
+            333,
+            897,
+            393,
+            567,
+            342
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e437_c5"
+          }
+        },
+        {
+          "id": "s16",
+          "type": "single",
+          "query": "Rust 二进制的体积目标是多少？",
+          "latencyMs": 1.38,
+          "hits": 8,
+          "topChunkIds": [
+            318,
+            683,
+            410,
+            672,
+            507,
+            670,
+            265,
+            838
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.25,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e43d_c8"
+          }
+        },
+        {
+          "id": "m01",
+          "type": "multi",
+          "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？",
+          "latencyMs": 1.79,
+          "hits": 8,
+          "topChunkIds": [
+            662,
+            382,
+            685,
+            14,
+            684,
+            561,
+            845,
+            757
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e444_cb"
+          }
+        },
+        {
+          "id": "m02",
+          "type": "multi",
+          "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？",
+          "latencyMs": 1.6,
+          "hits": 8,
+          "topChunkIds": [
+            341,
+            86,
+            642,
+            104,
+            190,
+            71,
+            678,
+            381
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e44b_ce"
+          }
+        },
+        {
+          "id": "m03",
+          "type": "multi",
+          "query": "SAG2 写入为什么要求单写者，备份要保留多久？",
+          "latencyMs": 1.31,
+          "hits": 8,
+          "topChunkIds": [
+            648,
+            787,
+            393,
+            423,
+            96,
+            687,
+            830,
+            712
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e450_d1"
+          }
+        },
+        {
+          "id": "m04",
+          "type": "multi",
+          "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？",
+          "latencyMs": 1.66,
+          "hits": 8,
+          "topChunkIds": [
+            637,
+            561,
+            672,
+            316,
+            676,
+            59,
+            757,
+            435
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e456_d4"
+          }
+        },
+        {
+          "id": "m05",
+          "type": "multi",
+          "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？",
+          "latencyMs": 1.32,
+          "hits": 8,
+          "topChunkIds": [
+            644,
+            342,
+            481,
+            1,
+            804,
+            637,
+            419,
+            886
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e45c_d7"
+          }
+        },
+        {
+          "id": "m06",
+          "type": "multi",
+          "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？",
+          "latencyMs": 1.74,
+          "hits": 8,
+          "topChunkIds": [
+            879,
+            440,
+            850,
+            5,
+            854,
+            6,
+            128,
+            441
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e462_da"
+          }
+        },
+        {
+          "id": "m07",
+          "type": "multi",
+          "query": "记忆四层和人物画像的数据边界怎么划？",
+          "latencyMs": 1.8,
+          "hits": 8,
+          "topChunkIds": [
+            515,
+            59,
+            381,
+            65,
+            772,
+            427,
+            329,
+            57
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e46a_dd"
+          }
+        },
+        {
+          "id": "m08",
+          "type": "multi",
+          "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？",
+          "latencyMs": 1.58,
+          "hits": 8,
+          "topChunkIds": [
+            302,
+            193,
+            312,
+            799,
+            311,
+            8,
+            647,
+            461
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e471_e0"
+          }
+        },
+        {
+          "id": "m09",
+          "type": "multi",
+          "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？",
+          "latencyMs": 1.54,
+          "hits": 8,
+          "topChunkIds": [
+            571,
+            6,
+            567,
+            885,
+            1,
+            794,
+            722,
+            204
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e477_e3"
+          }
+        },
+        {
+          "id": "m10",
+          "type": "multi",
+          "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？",
+          "latencyMs": 1.77,
+          "hits": 8,
+          "topChunkIds": [
+            536,
+            204,
+            1,
+            533,
+            6,
+            169,
+            794,
+            553
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e47d_e6"
+          }
+        },
+        {
+          "id": "m11",
+          "type": "multi",
+          "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？",
+          "latencyMs": 2.05,
+          "hits": 8,
+          "topChunkIds": [
+            864,
+            440,
+            879,
+            205,
+            740,
+            882,
+            751,
+            293
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e485_e9"
+          }
+        },
+        {
+          "id": "h01",
+          "type": "hop3",
+          "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？",
+          "latencyMs": 1.46,
+          "hits": 8,
+          "topChunkIds": [
+            673,
+            837,
+            637,
+            34,
+            678,
+            825,
+            61,
+            69
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e48b_ec"
+          }
+        },
+        {
+          "id": "h02",
+          "type": "hop3",
+          "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？",
+          "latencyMs": 2.75,
+          "hits": 8,
+          "topChunkIds": [
+            378,
+            637,
+            338,
+            653,
+            339,
+            638,
+            834,
+            255
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 0.25,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e492_ef"
+          }
+        },
+        {
+          "id": "h03",
+          "type": "hop3",
+          "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？",
+          "latencyMs": 1.29,
+          "hits": 6,
+          "topChunkIds": [
+            674,
+            900,
+            765,
+            647,
+            59,
+            637
+          ],
+          "recall5": 0.6666666666666666,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 6,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e498_f2"
+          }
+        },
+        {
+          "id": "h04",
+          "type": "hop3",
+          "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？",
+          "latencyMs": 1.33,
+          "hits": 8,
+          "topChunkIds": [
+            662,
+            302,
+            830,
+            72,
+            420,
+            661,
+            71,
+            663
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e49d_f5"
+          }
+        },
+        {
+          "id": "h05",
+          "type": "hop3",
+          "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？",
+          "latencyMs": 1.79,
+          "hits": 8,
+          "topChunkIds": [
+            850,
+            440,
+            517,
+            843,
+            542,
+            883,
+            533,
+            728
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4a3_f8"
+          }
+        },
+        {
+          "id": "h06",
+          "type": "hop3",
+          "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？",
+          "latencyMs": 1.33,
+          "hits": 8,
+          "topChunkIds": [
+            517,
+            381,
+            396,
+            516,
+            337,
+            771,
+            339,
+            316
+          ],
+          "recall5": 0.6666666666666666,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4a9_fb"
+          }
+        },
+        {
+          "id": "h07",
+          "type": "hop3",
+          "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？",
+          "latencyMs": 1.59,
+          "hits": 8,
+          "topChunkIds": [
+            614,
+            563,
+            604,
+            556,
+            567,
+            545,
+            437,
+            695
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4af_fe"
+          }
+        },
+        {
+          "id": "h08",
+          "type": "hop3",
+          "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？",
+          "latencyMs": 1.59,
+          "hits": 8,
+          "topChunkIds": [
+            128,
+            833,
+            126,
+            517,
+            6,
+            141,
+            98,
+            168
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4b5_101"
+          }
+        },
+        {
+          "id": "x01",
+          "type": "mixed",
+          "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？",
+          "latencyMs": 1.59,
+          "hits": 8,
+          "topChunkIds": [
+            647,
+            722,
+            319,
+            685,
+            419,
+            334,
+            159,
+            331
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4bb_104"
+          }
+        },
+        {
+          "id": "x02",
+          "type": "mixed",
+          "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？",
+          "latencyMs": 1.27,
+          "hits": 8,
+          "topChunkIds": [
+            334,
+            652,
+            370,
+            902,
+            392,
+            766,
+            4,
+            820
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4c0_107"
+          }
+        },
+        {
+          "id": "x03",
+          "type": "mixed",
+          "query": "MMR 的 lambda=0.7 什么时候才启用？",
+          "latencyMs": 1.36,
+          "hits": 8,
+          "topChunkIds": [
+            658,
+            807,
+            886,
+            91,
+            559,
+            92,
+            414,
+            804
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4c5_10a"
+          }
+        },
+        {
+          "id": "x04",
+          "type": "mixed",
+          "query": "Ark embedding / chat 为什么留在 Node？",
+          "latencyMs": 1.84,
+          "hits": 8,
+          "topChunkIds": [
+            644,
+            169,
+            662,
+            315,
+            645,
+            375,
+            575,
+            334
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4cb_10d"
+          }
+        },
+        {
+          "id": "x05",
+          "type": "mixed",
+          "query": "DeckCraft 在 pptx 管线里扮演什么角色？",
+          "latencyMs": 1.44,
+          "hits": 8,
+          "topChunkIds": [
+            622,
+            554,
+            617,
+            558,
+            628,
+            547,
+            787,
+            255
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4d1_110"
+          }
+        },
+        {
+          "id": "x06",
+          "type": "mixed",
+          "query": "为什么 uv / Python sidecar 不进安装包？",
+          "latencyMs": 1.48,
+          "hits": 8,
+          "topChunkIds": [
+            900,
+            647,
+            830,
+            768,
+            839,
+            682,
+            309,
+            794
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4d7_113"
+          }
+        },
+        {
+          "id": "n01",
+          "type": "negative",
+          "query": "How to deploy a Kubernetes GPU inference cluster",
+          "latencyMs": 0.31,
+          "hits": 0,
+          "topChunkIds": [],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": true,
+          "degraded": null,
+          "sag": {
+            "accepted": 0,
+            "cacheHits": 24,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 24,
+            "hops": 1,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4da_116"
+          }
+        },
+        {
+          "id": "n02",
+          "type": "negative",
+          "query": "2025 年世界杯冠军是哪个队",
+          "latencyMs": 0.54,
+          "hits": 1,
+          "topChunkIds": [
+            83
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 1,
+            "cacheHits": 21,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 21,
+            "hops": 1,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4dc_119"
+          }
+        },
+        {
+          "id": "n03",
+          "type": "negative",
+          "query": "rustfmt max_width 默认值是多少",
+          "latencyMs": 1.26,
+          "hits": 8,
+          "topChunkIds": [
+            726,
+            248,
+            145,
+            703,
+            26,
+            393,
+            701,
+            493
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4e0_11c"
+          }
+        },
+        {
+          "id": "n04",
+          "type": "negative",
+          "query": "React Server Components streaming internals",
+          "latencyMs": 1.4,
+          "hits": 8,
+          "topChunkIds": [
+            157,
+            819,
+            496,
+            811,
+            781,
+            755,
+            497,
+            646
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4e6_11f"
+          }
+        },
+        {
+          "id": "n05",
+          "type": "negative",
+          "query": "PostgreSQL 的 pgvector HNSW 参数怎么调",
+          "latencyMs": 1.57,
+          "hits": 8,
+          "topChunkIds": [
+            766,
+            4,
+            820,
+            17,
+            886,
+            211,
+            109,
+            497
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4eb_122"
+          }
+        },
+        {
+          "id": "n06",
+          "type": "negative",
+          "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别",
+          "latencyMs": 1.57,
+          "hits": 8,
+          "topChunkIds": [
+            254,
+            5,
+            89,
+            886,
+            20,
+            128,
+            204,
+            169
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4f1_125"
+          }
+        },
+        {
+          "id": "n07",
+          "type": "negative",
+          "query": "Kafka 消费组 rebalance 协议怎么实现",
+          "latencyMs": 1.2,
+          "hits": 8,
+          "topChunkIds": [
+            493,
+            439,
+            729,
+            337,
+            434,
+            669,
+            312,
+            766
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4f6_128"
+          }
+        },
+        {
+          "id": "n08",
+          "type": "negative",
+          "query": "Unity DOTS Job System 的调度开销",
+          "latencyMs": 0.97,
+          "hits": 8,
+          "topChunkIds": [
+            88,
+            737,
+            441,
+            247,
+            423,
+            42,
+            90,
+            422
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e4fa_12b"
+          }
+        }
+      ],
+      "gate": {
+        "applicable": true,
+        "passed": false,
+        "baseline": "node-fts",
+        "checks": {
+          "multiHopRecall10": {
+            "value": 0.5789,
+            "baseline": 0.5877,
+            "relative": -0.015,
+            "threshold": 0.1,
+            "pass": false
+          },
+          "singleRecall10": {
+            "value": 0.875,
+            "baseline": 0.875,
+            "relative": 0,
+            "threshold": -0.02,
+            "pass": true
+          },
+          "negativePass": {
+            "value": 0.125,
+            "threshold": 1,
+            "pass": false
+          },
+          "latencyP50": {
+            "value": 1.48,
+            "baseline": 0.39,
+            "ratio": 3.7949,
+            "threshold": 2,
+            "pass": false
+          }
+        }
+      }
+    },
+    "rust-sag2-cal": {
+      "available": true,
+      "note": "sagd：SAG2 + 2 参数 logistic 校准（calibration/heuristic.json，τ=0.5）",
+      "latency": {
+        "p50": 1.37,
+        "p95": 1.78,
+        "mean": 1.34
+      },
+      "quality": {
+        "recall5": 0.6789,
+        "recall10": 0.7114,
+        "mrr10": 0.661,
+        "multiRecall10": 0.6818,
+        "multiHopRecall10": 0.5351,
+        "negativePass": 0.25,
+        "byType": {
+          "single": {
+            "n": 16,
+            "recall5": 0.8125,
+            "recall10": 0.875,
+            "mrr10": 0.5115
+          },
+          "multi": {
+            "n": 11,
+            "recall5": 0.6818,
+            "recall10": 0.6818,
+            "mrr10": 0.9394
+          },
+          "hop3": {
+            "n": 8,
+            "recall5": 0.2917,
+            "recall10": 0.3333,
+            "mrr10": 0.5938
+          },
+          "mixed": {
+            "n": 6,
+            "recall5": 0.8333,
+            "recall10": 0.8333,
+            "mrr10": 0.6389
+          }
+        }
+      },
+      "perQuery": [
+        {
+          "id": "s01",
+          "type": "single",
+          "query": "SAG2 的决策缓存 key 由哪些字段拼成？",
+          "latencyMs": 1.24,
+          "hits": 5,
+          "topChunkIds": [
+            689,
+            835,
+            561,
+            23,
+            666
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 5,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e509_5"
+          }
+        },
+        {
+          "id": "s02",
+          "type": "single",
+          "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？",
+          "latencyMs": 1.38,
+          "hits": 4,
+          "topChunkIds": [
+            659,
+            95,
+            643,
+            59
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 4,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e50d_8"
+          }
+        },
+        {
+          "id": "s03",
+          "type": "single",
+          "query": "决策预算用尽时返回什么？",
+          "latencyMs": 1.5,
+          "hits": 8,
+          "topChunkIds": [
+            422,
+            665,
+            529,
+            424,
+            666,
+            145,
+            590,
+            526
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e511_b"
+          }
+        },
+        {
+          "id": "s04",
+          "type": "single",
+          "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？",
+          "latencyMs": 1.29,
+          "hits": 5,
+          "topChunkIds": [
+            677,
+            704,
+            524,
+            685,
+            821
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 5,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e517_e"
+          }
+        },
+        {
+          "id": "s05",
+          "type": "single",
+          "query": "查询扩展的词只能从哪里取？",
+          "latencyMs": 1.16,
+          "hits": 7,
+          "topChunkIds": [
+            657,
+            831,
+            641,
+            834,
+            656,
+            608,
+            397
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.2,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 7,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e51c_11"
+          }
+        },
+        {
+          "id": "s06",
+          "type": "single",
+          "query": "索引 schema 升到第几版？",
+          "latencyMs": 0.92,
+          "hits": 3,
+          "topChunkIds": [
+            236,
+            640,
+            630
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 3,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e520_14"
+          }
+        },
+        {
+          "id": "s07",
+          "type": "single",
+          "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？",
+          "latencyMs": 1.66,
+          "hits": 8,
+          "topChunkIds": [
+            641,
+            377,
+            829,
+            481,
+            842,
+            379,
+            826,
+            663
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e527_17"
+          }
+        },
+        {
+          "id": "s08",
+          "type": "single",
+          "query": "SAG2 建库阶段有没有调用模型，成本是多少？",
+          "latencyMs": 1.55,
+          "hits": 8,
+          "topChunkIds": [
+            831,
+            761,
+            677,
+            572,
+            691,
+            826,
+            375,
+            638
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e52d_1a"
+          }
+        },
+        {
+          "id": "s09",
+          "type": "single",
+          "query": "WADE worktree 的 pre-push 钩子什么时候才允许推送？",
+          "latencyMs": 1.17,
+          "hits": 3,
+          "topChunkIds": [
+            282,
+            865,
+            302
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 3,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e532_1d"
+          }
+        },
+        {
+          "id": "s10",
+          "type": "single",
+          "query": "Git 页为什么不提供一键 --no-verify？",
+          "latencyMs": 1.37,
+          "hits": 8,
+          "topChunkIds": [
+            282,
+            1,
+            833,
+            794,
+            6,
+            756,
+            190,
+            204
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e538_20"
+          }
+        },
+        {
+          "id": "s11",
+          "type": "single",
+          "query": "pptx 几何门禁的职责边界是什么？",
+          "latencyMs": 1.58,
+          "hits": 8,
+          "topChunkIds": [
+            618,
+            648,
+            625,
+            843,
+            623,
+            70,
+            830,
+            119
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e53f_23"
+          }
+        },
+        {
+          "id": "s12",
+          "type": "single",
+          "query": "主机和统计为什么不在左侧 rail 上？",
+          "latencyMs": 1.34,
+          "hits": 8,
+          "topChunkIds": [
+            289,
+            1,
+            794,
+            103,
+            6,
+            695,
+            190,
+            204
+          ],
+          "recall5": 0,
+          "recall10": 1,
+          "rr": 0.16666666666666666,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e546_26"
+          }
+        },
+        {
+          "id": "s13",
+          "type": "single",
+          "query": "打包后 app.asar 从多大降到多大？",
+          "latencyMs": 0.89,
+          "hits": 3,
+          "topChunkIds": [
+            285,
+            682,
+            508
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 3,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e54a_29"
+          }
+        },
+        {
+          "id": "s14",
+          "type": "single",
+          "query": "终端快捷命令存在哪里、怎么分组？",
+          "latencyMs": 1.59,
+          "hits": 8,
+          "topChunkIds": [
+            794,
+            8,
+            479,
+            877,
+            16,
+            256,
+            696,
+            20
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e54f_2c"
+          }
+        },
+        {
+          "id": "s15",
+          "type": "single",
+          "query": "视觉解析插件会把图片落盘吗？",
+          "latencyMs": 1.64,
+          "hits": 8,
+          "topChunkIds": [
+            885,
+            566,
+            893,
+            333,
+            897,
+            393,
+            567,
+            342
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e557_2f"
+          }
+        },
+        {
+          "id": "s16",
+          "type": "single",
+          "query": "Rust 二进制的体积目标是多少？",
+          "latencyMs": 1.42,
+          "hits": 8,
+          "topChunkIds": [
+            318,
+            683,
+            410,
+            672,
+            265,
+            637,
+            838,
+            270
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.25,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e55d_32"
+          }
+        },
+        {
+          "id": "m01",
+          "type": "multi",
+          "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？",
+          "latencyMs": 1.75,
+          "hits": 8,
+          "topChunkIds": [
+            662,
+            382,
+            685,
+            14,
+            684,
+            561,
+            845,
+            505
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e563_35"
+          }
+        },
+        {
+          "id": "m02",
+          "type": "multi",
+          "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？",
+          "latencyMs": 1.61,
+          "hits": 8,
+          "topChunkIds": [
+            341,
+            86,
+            642,
+            104,
+            190,
+            71,
+            678,
+            381
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e56a_38"
+          }
+        },
+        {
+          "id": "m03",
+          "type": "multi",
+          "query": "SAG2 写入为什么要求单写者，备份要保留多久？",
+          "latencyMs": 1.34,
+          "hits": 8,
+          "topChunkIds": [
+            648,
+            787,
+            646,
+            393,
+            423,
+            96,
+            687,
+            483
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e56f_3b"
+          }
+        },
+        {
+          "id": "m04",
+          "type": "multi",
+          "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？",
+          "latencyMs": 1.32,
+          "hits": 3,
+          "topChunkIds": [
+            637,
+            561,
+            687
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 3,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e574_3e"
+          }
+        },
+        {
+          "id": "m05",
+          "type": "multi",
+          "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？",
+          "latencyMs": 1.11,
+          "hits": 4,
+          "topChunkIds": [
+            644,
+            342,
+            481,
+            6
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 4,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e579_41"
+          }
+        },
+        {
+          "id": "m06",
+          "type": "multi",
+          "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？",
+          "latencyMs": 1.67,
+          "hits": 8,
+          "topChunkIds": [
+            879,
+            440,
+            850,
+            5,
+            854,
+            6,
+            441,
+            792
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e57f_44"
+          }
+        },
+        {
+          "id": "m07",
+          "type": "multi",
+          "query": "记忆四层和人物画像的数据边界怎么划？",
+          "latencyMs": 1.7,
+          "hits": 8,
+          "topChunkIds": [
+            515,
+            59,
+            381,
+            65,
+            772,
+            427,
+            329,
+            57
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e587_47"
+          }
+        },
+        {
+          "id": "m08",
+          "type": "multi",
+          "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？",
+          "latencyMs": 1.46,
+          "hits": 8,
+          "topChunkIds": [
+            302,
+            193,
+            312,
+            256,
+            311,
+            8,
+            517,
+            247
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e58e_4a"
+          }
+        },
+        {
+          "id": "m09",
+          "type": "multi",
+          "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？",
+          "latencyMs": 1.39,
+          "hits": 8,
+          "topChunkIds": [
+            571,
+            6,
+            568,
+            885,
+            1,
+            794,
+            722,
+            204
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e593_4d"
+          }
+        },
+        {
+          "id": "m10",
+          "type": "multi",
+          "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？",
+          "latencyMs": 1.81,
+          "hits": 8,
+          "topChunkIds": [
+            536,
+            204,
+            1,
+            533,
+            6,
+            169,
+            794,
+            553
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e599_50"
+          }
+        },
+        {
+          "id": "m11",
+          "type": "multi",
+          "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？",
+          "latencyMs": 2,
+          "hits": 8,
+          "topChunkIds": [
+            864,
+            440,
+            879,
+            205,
+            740,
+            882,
+            751,
+            293
+          ],
+          "recall5": 0.5,
+          "recall10": 0.5,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5a0_53"
+          }
+        },
+        {
+          "id": "h01",
+          "type": "hop3",
+          "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？",
+          "latencyMs": 1.29,
+          "hits": 3,
+          "topChunkIds": [
+            673,
+            837,
+            637
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 3,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5a6_56"
+          }
+        },
+        {
+          "id": "h02",
+          "type": "hop3",
+          "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？",
+          "latencyMs": 1.63,
+          "hits": 6,
+          "topChunkIds": [
+            378,
+            637,
+            338,
+            653,
+            392,
+            687
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 0.25,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 6,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5ac_59"
+          }
+        },
+        {
+          "id": "h03",
+          "type": "hop3",
+          "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？",
+          "latencyMs": 1.11,
+          "hits": 3,
+          "topChunkIds": [
+            674,
+            900,
+            765
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 3,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5b1_5c"
+          }
+        },
+        {
+          "id": "h04",
+          "type": "hop3",
+          "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？",
+          "latencyMs": 1.14,
+          "hits": 2,
+          "topChunkIds": [
+            662,
+            420
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.3333333333333333,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 2,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5b6_5f"
+          }
+        },
+        {
+          "id": "h05",
+          "type": "hop3",
+          "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？",
+          "latencyMs": 1.78,
+          "hits": 8,
+          "topChunkIds": [
+            850,
+            440,
+            517,
+            843,
+            542,
+            883,
+            150,
+            728
+          ],
+          "recall5": 0.3333333333333333,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5bc_62"
+          }
+        },
+        {
+          "id": "h06",
+          "type": "hop3",
+          "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？",
+          "latencyMs": 1.08,
+          "hits": 6,
+          "topChunkIds": [
+            517,
+            381,
+            396,
+            300,
+            840,
+            678
+          ],
+          "recall5": 0.6666666666666666,
+          "recall10": 0.6666666666666666,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 6,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5c1_65"
+          }
+        },
+        {
+          "id": "h07",
+          "type": "hop3",
+          "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？",
+          "latencyMs": 1.31,
+          "hits": 5,
+          "topChunkIds": [
+            614,
+            563,
+            604,
+            556,
+            567
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 5,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5c7_68"
+          }
+        },
+        {
+          "id": "h08",
+          "type": "hop3",
+          "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？",
+          "latencyMs": 1.55,
+          "hits": 8,
+          "topChunkIds": [
+            128,
+            833,
+            126,
+            517,
+            6,
+            141,
+            98,
+            168
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5cd_6b"
+          }
+        },
+        {
+          "id": "x01",
+          "type": "mixed",
+          "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？",
+          "latencyMs": 1.54,
+          "hits": 8,
+          "topChunkIds": [
+            647,
+            722,
+            319,
+            685,
+            419,
+            690,
+            334,
+            159
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5d3_6e"
+          }
+        },
+        {
+          "id": "x02",
+          "type": "mixed",
+          "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？",
+          "latencyMs": 1.39,
+          "hits": 7,
+          "topChunkIds": [
+            334,
+            652,
+            370,
+            902,
+            626,
+            392,
+            846
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.5,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 7,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5d8_71"
+          }
+        },
+        {
+          "id": "x03",
+          "type": "mixed",
+          "query": "MMR 的 lambda=0.7 什么时候才启用？",
+          "latencyMs": 1.26,
+          "hits": 8,
+          "topChunkIds": [
+            658,
+            807,
+            886,
+            91,
+            559,
+            414,
+            304,
+            566
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5dd_74"
+          }
+        },
+        {
+          "id": "x04",
+          "type": "mixed",
+          "query": "Ark embedding / chat 为什么留在 Node？",
+          "latencyMs": 1.63,
+          "hits": 8,
+          "topChunkIds": [
+            644,
+            169,
+            662,
+            315,
+            645,
+            375,
+            575,
+            334
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 0.3333333333333333,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5e3_77"
+          }
+        },
+        {
+          "id": "x05",
+          "type": "mixed",
+          "query": "DeckCraft 在 pptx 管线里扮演什么角色？",
+          "latencyMs": 1.27,
+          "hits": 6,
+          "topChunkIds": [
+            622,
+            554,
+            617,
+            558,
+            628,
+            560
+          ],
+          "recall5": 1,
+          "recall10": 1,
+          "rr": 1,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 6,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5e8_7a"
+          }
+        },
+        {
+          "id": "x06",
+          "type": "mixed",
+          "query": "为什么 uv / Python sidecar 不进安装包？",
+          "latencyMs": 1.44,
+          "hits": 8,
+          "topChunkIds": [
+            900,
+            647,
+            830,
+            768,
+            839,
+            682,
+            309,
+            794
+          ],
+          "recall5": 0,
+          "recall10": 0,
+          "rr": 0,
+          "negativePass": null,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5ee_7d"
+          }
+        },
+        {
+          "id": "n01",
+          "type": "negative",
+          "query": "How to deploy a Kubernetes GPU inference cluster",
+          "latencyMs": 0.33,
+          "hits": 0,
+          "topChunkIds": [],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": true,
+          "degraded": null,
+          "sag": {
+            "accepted": 0,
+            "cacheHits": 24,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 24,
+            "hops": 1,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5f1_80"
+          }
+        },
+        {
+          "id": "n02",
+          "type": "negative",
+          "query": "2025 年世界杯冠军是哪个队",
+          "latencyMs": 0.31,
+          "hits": 0,
+          "topChunkIds": [],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": true,
+          "degraded": null,
+          "sag": {
+            "accepted": 0,
+            "cacheHits": 21,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 21,
+            "hops": 1,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5f2_83"
+          }
+        },
+        {
+          "id": "n03",
+          "type": "negative",
+          "query": "rustfmt max_width 默认值是多少",
+          "latencyMs": 1.35,
+          "hits": 8,
+          "topChunkIds": [
+            726,
+            248,
+            145,
+            703,
+            572,
+            706,
+            26,
+            393
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5f7_86"
+          }
+        },
+        {
+          "id": "n04",
+          "type": "negative",
+          "query": "React Server Components streaming internals",
+          "latencyMs": 1.37,
+          "hits": 8,
+          "topChunkIds": [
+            157,
+            819,
+            496,
+            811,
+            781,
+            755,
+            497,
+            646
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e5fd_89"
+          }
+        },
+        {
+          "id": "n05",
+          "type": "negative",
+          "query": "PostgreSQL 的 pgvector HNSW 参数怎么调",
+          "latencyMs": 0.93,
+          "hits": 4,
+          "topChunkIds": [
+            766,
+            4,
+            820,
+            627
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 4,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e601_8c"
+          }
+        },
+        {
+          "id": "n06",
+          "type": "negative",
+          "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别",
+          "latencyMs": 1.32,
+          "hits": 8,
+          "topChunkIds": [
+            254,
+            5,
+            89,
+            886,
+            20,
+            128,
+            204,
+            169
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 8,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 1,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e606_8f"
+          }
+        },
+        {
+          "id": "n07",
+          "type": "negative",
+          "query": "Kafka 消费组 rebalance 协议怎么实现",
+          "latencyMs": 1,
+          "hits": 5,
+          "topChunkIds": [
+            493,
+            439,
+            337,
+            434,
+            312
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 5,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e60a_92"
+          }
+        },
+        {
+          "id": "n08",
+          "type": "negative",
+          "query": "Unity DOTS Job System 的调度开销",
+          "latencyMs": 0.83,
+          "hits": 4,
+          "topChunkIds": [
+            88,
+            348,
+            686,
+            247
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": null,
+          "sag": {
+            "accepted": 4,
+            "cacheHits": 32,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-cal/kb2.db",
+            "decisionProvider": "heuristic-calibrated",
+            "decisions": 32,
+            "hops": 2,
+            "latencyMs": 0,
+            "provider": "heuristic",
+            "strategy": "sag2-local",
+            "traceId": "sag_1a225f8e60e_95"
+          }
+        }
+      ],
+      "gate": {
+        "applicable": true,
+        "passed": false,
+        "baseline": "node-fts",
+        "checks": {
+          "multiHopRecall10": {
+            "value": 0.5351,
+            "baseline": 0.5877,
+            "relative": -0.0895,
+            "threshold": 0.1,
+            "pass": false
+          },
+          "singleRecall10": {
+            "value": 0.875,
+            "baseline": 0.875,
+            "relative": 0,
+            "threshold": -0.02,
+            "pass": true
+          },
+          "negativePass": {
+            "value": 0.25,
+            "threshold": 1,
+            "pass": false
+          },
+          "latencyP50": {
+            "value": 1.37,
+            "baseline": 0.39,
+            "ratio": 3.5128,
+            "threshold": 2,
+            "pass": false
+          }
+        }
+      }
+    }
+  },
+  "shadow": null
+}

@@ -381,6 +381,13 @@ Microsoft-Decision-1.1 的公开信息（Foundry/OpenRouter/Vercel、概率输�
 - 没有校准产物时：远程 provider **不可启用**；heuristic 用保守默认 `tau=0.5`。
 - 线上监控：接受率、`p` 分布、按桶 ECE（有标签时）；漂移超过阈值自动降回 heuristic。
 
+**实现（P3）**：`sag-decision/src/calibration.rs` 只拟合 `p = sigmoid(a·combined + b)`；特征版本
+`evidence-necessity/v2`（IDF 加权覆盖 + 稀有词覆盖 + 标题 + 新颖度 + 长度先验）。产物字段
+`provider/method/params/tau/n/split/ece/brier/auc/passed/dataHash/fittedAt/featureVersion/corpusChunks`。
+`passed=false`、特征版本不符或参数非法时 `Artifact::load` 直接拒绝；`sagd configure` 的远程 provider
+没有对应 `<provider>.json` 时返回 `no-calibration`。τ 在验证集上按“正例接受 / 负样本 query 拒绝 / 负例 pair 接受”
+的平衡目标选出，不碰测试集。详细数字与未过闸门的原因见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §3–§5。
+
 ### 6.5 缓存、预算与熔断
 
 - 缓存 key：`provider|model|prompt_version|query_hash|chunk_hash|context_hash`；SQLite 表，TTL 7 天，LRU 上限 5 万条。
@@ -632,9 +639,10 @@ resources/bin/
 - `rusqlite`：<https://github.com/rusqlite/rusqlite>
 - Microsoft-Decision-1.1 / JEV 的官方文档：以接入时的实际 API 合同为准；本文不接受未在本地复现的延迟、价格、校准结论。
 
-## 15. 落地进度（2026-11-29 · 第一阶段）
+## 15. 落地进度（2026-11-29 · 第一 / 第三阶段）
 
-数字与结论见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md)，基线/影子原始结果在 [`../eval/`](../eval/)。
+数字与结论见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md)，基线/影子/校准原始结果在 [`../eval/`](../eval/)。
+P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过，P4 未执行，默认仍是 `engine=node`。**
 
 | 已落地 | 位置 |
 |---|---|
@@ -642,7 +650,17 @@ resources/bin/
 | stdio JSON-RPC（不监听端口）+ 影子 `kb2.db` 重建 | `rust/crates/sagd/src/server.rs`、`rust/crates/sag-index/src/store.rs` |
 | Node 门面开关 / 回退 / 影子运行 | `electron/knowledge/rust-client.mjs`、`electron/knowledge/sag2.mjs`、`electron/knowledge/index.mjs` |
 | heuristic 决策 + 决策缓存 + trace / `sag_runs` | `rust/crates/sag-decision/`、`rust/crates/sag-index/src/cache.rs` |
+| P3 · 2 参数 logistic 校准 + 校准 CLI + 产物闸门 | `rust/crates/sag-decision/src/calibration.rs`、`sagd --calibrate`、`resources/calibration/heuristic.json` |
+| P3 · 难语料题集（`docs/arch` / 49 题 / 3 跳 / 负样本） | `docs/eval/knowledge-sag2-arch.jsonl`、`scripts/knowledge-sag2-eval.mjs` |
+| P3 · 校准集生成（按 query 60/40） | `docs/eval/knowledge-sag2-calibration.jsonl`、`scripts/knowledge-sag2-calibration.mjs` |
+| P3 · toolchain 定版 | `rust/rust-toolchain.toml`（1.99.1） |
 | 构建与评测 | `scripts/build-sagd.mjs`、`scripts/knowledge-sag2-eval.mjs`、`scripts/knowledge-sag2-fixtures.mjs` |
 
-明确未做（本阶段不扩大范围）：P4 切主路径（Rust 仍不写 `kb.db`）、P5 打包签名、远程决策 provider 的真实客户端与校准、
-`chunk_vocab` 词表、设置页 UI 分组。默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic`。
+**P3 结论（2026-11-29）**：校准产物过了 ECE/Brier 闸门（2 参数 logistic，按 query 60/40 切分）；
+但在 49 题难语料上，四条切换判据只过“单跳不回退”，多跳与负样本都没达标，P4 不执行。
+根因是纯词面特征没有“库里没有答案”的判别力（τ 前沿是断崖，不是斜坡）。
+下一轮先解决拒答与第二跳排序，再谈 P4；具体数字见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md)。
+
+明确未做（本阶段不扩大范围）：P4 切主路径（Rust 仍不写 `kb.db`）、P5 打包签名、远程决策 provider 的真实客户端、
+20k chunk 性能、真实 Ark embedding、`chunk_vocab` 词表、设置页 UI 分组。
+默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic`。
