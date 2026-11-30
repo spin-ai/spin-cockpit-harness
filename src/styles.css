@@ -1802,6 +1802,90 @@ button:focus-visible,[role="button"]:focus-visible,a:focus-visible{outline:2px s
   --purple:#6b5b94;--purple-soft:#f4f2fa;--purple-line:#e2def0;
 }
 
+/* 宣纸：比「墨」更暖一档的象牙底 + 深褐墨色（纸感更足，但仍不用彩色装饰） */
+:root[data-theme="xuan"]{
+  color-scheme:light;
+  --term-bg:#fbf7ee;--term-bar:#f3ecdd;--term-tabs:#ece4d2;--term-border:#ddd1b9;--term-fg:#282216;--term-muted:#7d7360;--term-hover:#e9e0cc;--term-selection:#e8dcc2;
+  --app-shell:#f1ead9;--page-canvas:#f7f2e7;--surface:#fffdf6;--surface-hover:#f3ecdd;--surface-selected:#eadfc8;
+  --sidebar:#f3ecdd;--sidebar-accent:#e8dfc9;--border:#e2d8c4;--border-strong:#cfc3a9;--input:#dcd0b6;
+  --fg:#241f16;--fg-2:#4e4638;--muted:#6f6553;--faint:#94886f;
+  --brand:#2a2118;--brand-soft:#f0e9da;--brand-line:#dccfb4;
+  --green:#3f7a5a;--green-soft:#eef4ef;--green-line:#d6e5da;
+  --amber:#a2742c;--amber-soft:#fbf2df;--amber-line:#ecdcba;
+  --red:#b4524a;--red-soft:#fbf1ee;--red-line:#eed5d0;
+  --purple:#6b5a8c;--purple-soft:#f4f1f9;--purple-line:#e1daee;
+}
+
+/* 素白：冷白版面 + 近黑正文（对比最强，密集表最好读） */
+:root[data-theme="stone"]{
+  color-scheme:light;
+  --term-bg:#fbfbfc;--term-bar:#f2f2f5;--term-tabs:#ebebef;--term-border:#dadade;--term-fg:#101014;--term-muted:#70707a;--term-hover:#e9e9ee;--term-selection:#dfe0e6;
+  --app-shell:#f2f2f4;--page-canvas:#f7f7f8;--surface:#ffffff;--surface-hover:#f2f2f5;--surface-selected:#e8e8ee;
+  --sidebar:#f1f1f3;--sidebar-accent:#e7e7ec;--border:#e6e6ea;--border-strong:#cdcdd4;--input:#d8d8df;
+  --fg:#0d0d0f;--fg-2:#45454b;--muted:#6a6a72;--faint:#97979f;
+  --brand:#111114;--brand-soft:#eeeef2;--brand-line:#d9d9e0;
+  --green:#2f7a52;--green-soft:#edf5f0;--green-line:#d4e6db;
+  --amber:#94661f;--amber-soft:#faf2e2;--amber-line:#eadcbd;
+  --red:#b23b34;--red-soft:#fbefee;--red-line:#eed3d0;
+  --purple:#5b4f96;--purple-soft:#f3f2fa;--purple-line:#dedbee;
+}
+
+/* 深松：墨绿偏冷，沙色强调（不是纯黑，也不是编辑器绿） */
+:root[data-theme="pine"]{
+  color-scheme:dark;
+  --term-bg:#0c1110;--term-bar:#111716;--term-tabs:#0e1413;--term-border:#243030;--term-fg:#e9efe9;--term-muted:#8b9791;--term-hover:#171f1d;--term-selection:#25322d;
+  --app-shell:#0a0f0e;--page-canvas:#0d1211;--surface:#141a18;--surface-hover:#1b2320;--surface-selected:#233029;
+  --sidebar:#0b100f;--sidebar-accent:#151c1a;--border:#26302c;--border-strong:#374740;--input:#2f3d37;
+  --fg:#eef2ef;--fg-2:#c4ccc6;--muted:#8d9a92;--faint:#67736b;
+  --brand:#d7e6dc;--brand-soft:#1c2723;--brand-line:#2f3f38;
+  --green:#63c08c;--green-soft:#122019;--green-line:#254232;
+  --amber:#d9b673;--amber-soft:#231d12;--amber-line:#42381f;
+  --red:#e08d84;--red-soft:#281716;--red-line:#462624;
+  --purple:#b5a7e0;--purple-soft:#1d1a29;--purple-line:#312a48;
+}
+
+/* 晨曦：雾蓝冷白 + 青调强调（现代、干净，但比「素白」有色彩倾向） */
+:root[data-theme="dawn"]{
+  color-scheme:light;
+  --term-bg:#fbfcfd;--term-bar:#eef2f5;--term-tabs:#e7edf1;--term-border:#d6dfe5;--term-fg:#0f171b;--term-muted:#6a7a83;--term-hover:#e6edf2;--term-selection:#d6e6ec;
+  --app-shell:#eef3f6;--page-canvas:#f2f5f7;--surface:#ffffff;--surface-hover:#eef3f6;--surface-selected:#e2ebef;
+  --sidebar:#eff4f7;--sidebar-accent:#e4ecf1;--border:#dde6eb;--border-strong:#c2d0d8;--input:#d2dde3;
+  --fg:#101619;--fg-2:#3c4a52;--muted:#5d6d76;--faint:#82939c;
+  --brand:#0f7b8a;--brand-soft:#e6f3f4;--brand-line:#c7e2e4;
+  --green:#2f8467;--green-soft:#e9f5f0;--green-line:#cde7dc;
+  --amber:#9a6f22;--amber-soft:#faf3e3;--amber-line:#eadfc0;
+  --red:#b4453f;--red-soft:#fbf0ef;--red-line:#eed3d1;
+  --purple:#6552a8;--purple-soft:#f2f0fa;--purple-line:#ddd8ef;
+}
+
+/* 赤陶：陶土米白 + 赭红强调（暖，但不甜） */
+:root[data-theme="clay"]{
+  color-scheme:light;
+  --term-bg:#fdfaf7;--term-bar:#f6efe8;--term-tabs:#efe6dd;--term-border:#e3d5c7;--term-fg:#2a1e17;--term-muted:#7d6a5c;--term-hover:#f1e7dd;--term-selection:#f0ddc9;
+  --app-shell:#f6f0e9;--page-canvas:#f8f3ee;--surface:#fffdfa;--surface-hover:#f5eee7;--surface-selected:#efe3d8;
+  --sidebar:#f7f1ea;--sidebar-accent:#eee4da;--border:#e7dbcd;--border-strong:#d5c4b2;--input:#ddcdba;
+  --fg:#241a15;--fg-2:#544238;--muted:#6f5a4c;--faint:#94806f;
+  --brand:#b4552d;--brand-soft:#fbeee8;--brand-line:#f0d5c7;
+  --green:#4a7f5e;--green-soft:#edf5ef;--green-line:#d8e8dc;
+  --amber:#a3722a;--amber-soft:#fbf2e1;--amber-line:#ecdcb9;
+  --red:#b3483f;--red-soft:#fbf0ed;--red-line:#efd5cf;
+  --purple:#7a5a92;--purple-soft:#f5f1f9;--purple-line:#e5dcef;
+}
+
+/* 紫夜：靛蓝黑底 + 紫调强调（唯一用色相的深色，给想要个性的人） */
+:root[data-theme="violet"]{
+  color-scheme:dark;
+  --term-bg:#100f18;--term-bar:#17151f;--term-tabs:#131119;--term-border:#2b2740;--term-fg:#eae6f7;--term-muted:#8d86a6;--term-hover:#1d1a2a;--term-selection:#312a4d;
+  --app-shell:#0e0d15;--page-canvas:#12111b;--surface:#1a1826;--surface-hover:#232030;--surface-selected:#2b2742;
+  --sidebar:#100f19;--sidebar-accent:#1b1828;--border:#2a2640;--border-strong:#3f3960;--input:#373152;
+  --fg:#efecf9;--fg-2:#c8c2dc;--muted:#948dae;--faint:#6f6889;
+  --brand:#a78bfa;--brand-soft:#241f3a;--brand-line:#3b3358;
+  --green:#6fd0a2;--green-soft:#132a22;--green-line:#24493b;
+  --amber:#dcb267;--amber-soft:#241d12;--amber-line:#44371c;
+  --red:#e58a91;--red-soft:#2a171b;--red-line:#4a272d;
+  --purple:#bda4ff;--purple-soft:#221c38;--purple-line:#392e57;
+}
+
 /* 砚：暖黑石面 + 米白强调 */
 :root[data-theme="inkdark"]{
   color-scheme:dark;
@@ -2099,90 +2183,6 @@ button:focus-visible,[role="button"]:focus-visible,a:focus-visible{outline:2px s
 .notes-split-gutter:hover{background:var(--brand)}
 .notes-split-gutter::after{content:"";position:absolute;left:2px;top:0;bottom:0;width:1px;background:color-mix(in srgb,var(--fg) 12%,transparent)}
 @media (max-width:900px){.notes-pane-layout.split{display:flex;flex-direction:column}.notes-pane-layout.split>.notes-editor-pane{width:100%;height:50%;flex:none}.notes-split-gutter{width:100%;height:5px;cursor:row-resize}}
-
-/* VSCode Light+ */
-:root[data-theme="vslight"]{
-  color-scheme:light;
-  --term-bg:#ffffff;--term-bar:#f3f3f3;--term-tabs:#ececec;--term-border:#e5e5e5;--term-fg:#333333;--term-muted:#717171;--term-hover:#e8e8e8;--term-selection:#add6ff;
-  --app-shell:#f3f3f3;--page-canvas:#f3f3f3;--surface:#ffffff;--surface-hover:#f0f0f0;--surface-selected:#e4e6f1;
-  --sidebar:#f3f3f3;--sidebar-accent:#e8e8e8;--border:#e5e5e5;--border-strong:#cecece;--input:#cecece;
-  --fg:#333333;--fg-2:#444444;--muted:#686868;--faint:#6f6f6f;
-  --brand:#007acc;--brand-soft:#e8f4fd;--brand-line:#cce4f7;
-  --green:#388a34;--green-soft:#eef6ec;--green-line:#d4e8d0;
-  --amber:#bf8803;--amber-soft:#fdf6e3;--amber-line:#f0e0b8;
-  --red:#e51400;--red-soft:#fdecea;--red-line:#f5c6c2;
-  --purple:#a1268f;--purple-soft:#f9edf7;--purple-line:#eed3e9;
-}
-
-/* VSCode Dark+ */
-:root[data-theme="vsdark"]{
-  color-scheme:dark;
-  --term-bg:#1e1e1e;--term-bar:#252526;--term-tabs:#2d2d2d;--term-border:#3c3c3c;--term-fg:#d4d4d4;--term-muted:#9d9d9d;--term-hover:#2a2d2e;--term-selection:#264f78;
-  --app-shell:#1e1e1e;--page-canvas:#1e1e1e;--surface:#252526;--surface-hover:#2a2d2e;--surface-selected:#37373d;
-  --sidebar:#252526;--sidebar-accent:#2a2d2e;--border:#3c3c3c;--border-strong:#4a4a4a;--input:#3c3c3c;
-  --fg:#d4d4d4;--fg-2:#c5c5c5;--muted:#9d9d9d;--faint:#6e6e6e;
-  --brand:#3794ff;--brand-soft:#04395e;--brand-line:#0e639c;
-  --green:#89d185;--green-soft:#1c2b1e;--green-line:#2f4a32;
-  --amber:#cca700;--amber-soft:#2b2410;--amber-line:#4a3d18;
-  --red:#f48771;--red-soft:#2d1a18;--red-line:#4d2a26;
-  --purple:#b180d7;--purple-soft:#241b2e;--purple-line:#3c2d4d;
-}
-
-/* Monokai */
-:root[data-theme="monokai"]{
-  color-scheme:dark;
-  --term-bg:#272822;--term-bar:#1e1f1c;--term-tabs:#1e1f1c;--term-border:#3e3d32;--term-fg:#f8f8f2;--term-muted:#a8a89c;--term-hover:#3e3d32;--term-selection:#49483e;
-  --app-shell:#1e1f1c;--page-canvas:#272822;--surface:#2d2e27;--surface-hover:#3e3d32;--surface-selected:#49483e;
-  --sidebar:#1e1f1c;--sidebar-accent:#2d2e27;--border:#3e3d32;--border-strong:#49483e;--input:#49483e;
-  --fg:#f8f8f2;--fg-2:#e2e2dc;--muted:#a8a89c;--faint:#75715e;
-  --brand:#a6e22e;--brand-soft:#33361f;--brand-line:#4d5425;
-  --green:#a6e22e;--green-soft:#2a3318;--green-line:#48591f;
-  --amber:#e6db74;--amber-soft:#33301a;--amber-line:#555030;
-  --red:#f92672;--red-soft:#331420;--red-line:#5c2238;
-  --purple:#ae81ff;--purple-soft:#241a33;--purple-line:#3e2d5c;
-}
-
-/* One Dark */
-:root[data-theme="onedark"]{
-  color-scheme:dark;
-  --term-bg:#282c34;--term-bar:#21252b;--term-tabs:#21252b;--term-border:#3e4451;--term-fg:#abb2bf;--term-muted:#7f848e;--term-hover:#2c313a;--term-selection:#3e4451;
-  --app-shell:#21252b;--page-canvas:#282c34;--surface:#2c313a;--surface-hover:#333842;--surface-selected:#3e4451;
-  --sidebar:#21252b;--sidebar-accent:#2c313a;--border:#3e4451;--border-strong:#4b5263;--input:#3e4451;
-  --fg:#abb2bf;--fg-2:#c8ccd4;--muted:#7f848e;--faint:#5c6370;
-  --brand:#61afef;--brand-soft:#1e2d3d;--brand-line:#2f4a64;
-  --green:#98c379;--green-soft:#1e2a1c;--green-line:#33472e;
-  --amber:#e5c07b;--amber-soft:#2d2618;--amber-line:#4d4028;
-  --red:#e06c75;--red-soft:#2e1a1c;--red-line:#4d2b2f;
-  --purple:#c678dd;--purple-soft:#2a1c31;--purple-line:#472d52;
-}
-
-/* Solarized Dark */
-:root[data-theme="solarized"]{
-  color-scheme:dark;
-  --term-bg:#002b36;--term-bar:#073642;--term-tabs:#073642;--term-border:#0f4b5b;--term-fg:#93a1a1;--term-muted:#657b83;--term-hover:#0b3f4d;--term-selection:#0f4b5b;
-  --app-shell:#00252f;--page-canvas:#002b36;--surface:#073642;--surface-hover:#0b3f4d;--surface-selected:#0f4b5b;
-  --sidebar:#00252f;--sidebar-accent:#073642;--border:#0f4b5b;--border-strong:#1a5c6e;--input:#0f4b5b;
-  --fg:#93a1a1;--fg-2:#839496;--muted:#657b83;--faint:#586e75;
-  --brand:#268bd2;--brand-soft:#0b3442;--brand-line:#14506a;
-  --green:#859900;--green-soft:#20280d;--green-line:#3a4518;
-  --amber:#b58900;--amber-soft:#2b2410;--amber-line:#4a3d18;
-  --red:#dc322f;--red-soft:#2d1715;--red-line:#4d2825;
-  --purple:#6c71c4;--purple-soft:#1b1e2e;--purple-line:#30365c;
-}
-
-/* Dracula */
-:root[data-theme="dracula"]{
-  color-scheme:dark;
-  --term-bg:#282a36;--term-bar:#21222c;--term-tabs:#21222c;--term-border:#44475a;--term-fg:#f8f8f2;--term-muted:#6272a4;--term-hover:#44475a;--term-selection:#44475a;
-  --app-shell:#191a21;--page-canvas:#282a36;--surface:#21222c;--surface-hover:#2d2f3e;--surface-selected:#44475a;
-  --sidebar:#191a21;--sidebar-accent:#2d2f3e;--border:#44475a;--border-strong:#52556b;--input:#44475a;
-  --fg:#f8f8f2;--fg-2:#e6e6e6;--muted:#9aa0b5;--faint:#6272a4;
-  --brand:#bd93f9;--brand-soft:#2c2440;--brand-line:#4d3a72;
-  --green:#50fa7b;--green-soft:#17301f;--green-line:#2a5234;
-  --amber:#f1fa8c;--amber-soft:#33351a;--amber-line:#555a2e;
-  --red:#ff5555;--red-soft:#331414;--red-line:#5c2424;
-  --purple:#bd93f9;--purple-soft:#2c2440;--purple-line:#4d3a72;
-}
 
 /* 终端剩余硬编码颜色统一走 --term-*，浅色主题下保持一致 */
 .term-empty code{border-color:var(--term-border);background:var(--term-hover);color:var(--term-fg)}
