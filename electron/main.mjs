@@ -17,7 +17,7 @@ protocol.registerSchemesAsPrivileged([{
 import { fileURLToPath } from "node:url";
 import { formatToolContent, normalizeToolStatus, toolFamily, toolOutputText } from "./tool-format.mjs";
 import { openDb, DEFAULT_SETTINGS } from "./db.mjs";
-import { normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
+import { levelsOf, normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
 import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
 import { safeStorage } from "electron";
 import { AcpClient, dshPathEnv } from "./acp.mjs";
@@ -8094,6 +8094,16 @@ const actions = {
     store.persist(); broadcast();
     return { ok: true, issue: it };
   },
+  /** 需求层级裁剪：写进项目的 requirementLevels（空数组 = 回到四层全开）。 */
+  requirementLevels: ({ projectId = "", levels = [] } = {}) => {
+    const project = projectId ? store.state.projects.find((p) => p.id === projectId) : activeProject();
+    if (!project) throw new Error("项目不存在");
+    const next = (Array.isArray(levels) ? levels : []).map(normalizeLevel).filter(Boolean);
+    project.requirementLevels = next.length ? [...new Set(next)] : undefined;
+    store.persist();
+    broadcast();
+    return { ok: true, levels: levelsOf(project) };
+  },
   requirementCreate: ({ projectId = "", level = "rr", parentId = null, title = "", body = "" } = {}) => {
     const normalized = normalizeLevel(level);
     if (!normalized) throw new Error(`未知需求层级：${level}`);
@@ -8101,7 +8111,7 @@ const actions = {
     if (!project) throw new Error("项目不存在");
     const parent = parentId ? (store.state.requirements || []).find((r) => r.id === parentId) : null;
     if (parentId && !parent) throw new Error("父需求不存在");
-    const parentCheck = validateParent({ level: normalized, parent, projectId: project.id });
+    const parentCheck = validateParent({ level: normalized, parent, projectId: project.id, levels: levelsOf(project) });
     if (!parentCheck.ok) throw new Error(parentCheck.error);
     const cleanTitle = String(title || "").trim().replace(/\s+/g, " ").slice(0, 200);
     if (!cleanTitle) throw new Error("标题不能为空");

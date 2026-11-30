@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added（需求裁剪：可以关掉中间层，父子关系按启用层的相邻关系走）
+- **项目级层级裁剪**：`projects.requirement_levels`（JSON 数组；空/null = 四层全开）。`levelsOf()` 归一化并按层级排序，新 action `requirementLevels({ projectId, levels })` 写入
+- **`core.mjs`**：`parentLevelOf / nextLevelOf / validateParent` 全部接受 `levels`；关掉的层不能新建（错误文案写明「这一层在本项目里已关（裁剪）」）。关掉 SR 后 US 直接挂 IR 成立
+- **渲染层**：需求页的「全部层级」筛选、追溯矩阵列、详情「下一层 X」与「＋ 新建 X」都按项目启用层算，不再写死四层
+- **`tests/requirements/core.test.mjs`**：补 8 条断言（跳过 SR 建 US、四层全开时仍必须挂 SR、关层不能建、乱序/空数组回落）
+- **本项目已经切成 RR → IR → US**（`spin-cockpit-harness`，p162）；旧库里已有的 9 条 SR 保留为 legacy，不删不迁移
+- 实测：真机上建「US 挂 IR」成功、建「SR」被拒
+
 ### Added（快捷键：一张表 + 缺口补齐）
 - **快捷键有了唯一来源**：新增 `src/shortcuts.ts`（46 条：id / 说明 / 区域 / macOS 与 Windows-Linux 两套默认键），`App`、终端、预览、对话、设置的处理处改成 `matchShortcut(e, "<id>")`；键帽按平台由绑定推出，设置页「快捷键」由表生成（系统级 / 工作区 / 终端 / 对话 / 编辑器 / 预览 / 设置页分组），不再手抄
 - **双向校验**：`npm run verify:shortcuts` 查「有定义没处理 / 有处理没定义 / 同一区域撞键 / 绑定写法 / 主进程全局键与表一致 / 设置页是否又手抄」；匹配器用例 `tests/shortcuts.test.mjs`（`npm test -- shortcuts`）覆盖平台折算、修饰键严格匹配、`⌘+` / `⌘_` 这类符号键、`⇧[`、序号键与键帽

@@ -241,7 +241,8 @@ RR ── IR ── SR ── US ──┬── deliver ── Todo ── Run 
 | **完整**（4 层） | RR → IR → SR → US | 多角色产品线：IR 承担「做什么 / 不做什么」的范围决策 |
 | **自定义** | 任意 ≥2 层，顺序固定 | 明确知道自己不要哪层，并且愿意承担矩阵复杂度 |
 
-- 裁剪是**项目级配置**（`requirement_profiles`），一改影响整个项目；不允许单条需求自己选择跳层。
+- 裁剪是**项目级配置**（已落地为 `projects.requirement_levels`，JSON 数组；空 = 四层全开），一改影响整个项目；不允许单条需求自己选择跳层。
+- **已落地（2026-11-29）**：关掉某一层后，父子关系按**启用层的相邻关系**校验（`levelsOf` / `parentLevelOf` / `nextLevelOf` / `validateParent` 都接受 `levels`）。例：关掉 SR 后 US 直接挂 IR，建 SR 会被拒「这一层在本项目里已关」；`spin-cockpit-harness` 当前就是 RR → IR → US。旧库里已存在的关层节点保留为 legacy（不删、不迁移）。
 - 层顺序固定为 RR → IR → SR → US，不能把 US 放到 SR 上面；不做「US 直接挂 RR，同时又有 IR」的混合。
 - 至少保留 2 层（只有 RR 就没有交付物，只有 US 就没有来源）。
 

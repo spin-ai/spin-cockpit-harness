@@ -27,7 +27,8 @@ export interface Project {
   /** 里程碑：项目汇总里的横向时间轴 */
   milestones?: ProjectMilestone[];
   /** 汇总页手写的部分：一句话进展覆盖 / 手工进展行 / 手工问题行 / 说明覆盖 */
-  report?: ProjectReport;
+  report?: ProjectReport;  /** 需求层级裁剪：启用的层（缺省四层全开；关掉中间层后父子按启用层相邻校验） */
+  requirementLevels?: RequirementLevel[];
 }
 export type RequirementLevel = "rr" | "ir" | "sr" | "us";
 export type RequirementStatus = "draft" | "reviewing" | "approved" | "done" | "rejected" | "obsolete" | "in_progress" | "verifying";

@@ -11,10 +11,19 @@ import { STATUS } from "../ui";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
-const LEVELS: RequirementLevel[] = ["rr", "ir", "sr", "us"];
+const DEFAULT_LEVELS: RequirementLevel[] = ["rr", "ir", "sr", "us"];
+/** 本项目启用的层（裁剪）：项目没写就是四层全开；父子关系按启用层的相邻关系走。 */
+const levelsOfProject = (project?: { requirementLevels?: RequirementLevel[] }): RequirementLevel[] => {
+  const kept = (project?.requirementLevels || []).filter((l) => DEFAULT_LEVELS.includes(l));
+  const chain = [...new Set(kept)].sort((a, b) => DEFAULT_LEVELS.indexOf(a) - DEFAULT_LEVELS.indexOf(b));
+  return chain.length ? chain : DEFAULT_LEVELS.slice();
+};
 const LEVEL_LABEL: Record<RequirementLevel, string> = { rr: "RR", ir: "IR", sr: "SR", us: "US" };
 const LEVEL_NAME: Record<RequirementLevel, string> = { rr: "原始需求", ir: "初始需求", sr: "系统需求", us: "用户故事" };
-const NEXT_LEVEL: Record<RequirementLevel, RequirementLevel | null> = { rr: "ir", ir: "sr", sr: "us", us: null };
+const nextLevelIn = (level: RequirementLevel, levels: RequirementLevel[]): RequirementLevel | null => {
+  const index = levels.indexOf(level);
+  return index >= 0 ? levels[index + 1] || null : null;
+};
 const STATUS_LABEL: Record<RequirementStatus, string> = {
   draft: "草稿", reviewing: "待评审", approved: "已批准", done: "已完成",
   rejected: "已拒绝", obsolete: "已废弃", in_progress: "实现中", verifying: "待验收",
@@ -207,11 +216,13 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
   const tasksOf = (reqId: string) => (state.todos || []).filter((t) => t.requirementId === reqId);
   const gapOfReq = (req: Requirement) => gapOf(req, childrenOf(projectReqs, req.id), tasksOf(req.id));
   const gapCount = projectReqs.filter((r) => gapOfReq(r)).length;
-  const matrixColumns: RequirementLevel[] = ["ir", "sr", "us"];
+  const levels = levelsOfProject(project);
+  const nextOf = (level: RequirementLevel) => nextLevelIn(level, levels);
+  const matrixColumns: RequirementLevel[] = levels.filter((level) => level !== "rr");
   const buildPaths = (): Requirement[][] => {
     const out: Requirement[][] = [];
     const walk = (req: Requirement, chain: Requirement[]) => {
-      const next = NEXT_LEVEL[req.level];
+      const next = nextOf(req.level);
       const children = childrenOf(projectReqs, req.id);
       if (!next || !children.length) { out.push([...chain, req]); return; }
       for (const child of children) walk(child, [...chain, req]);
@@ -276,7 +287,8 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
   };
 
   const startCreate = (parentId: string | null) => {
-    const level: RequirementLevel = parentId ? (NEXT_LEVEL[projectReqs.find((r) => r.id === parentId)?.level || "rr"] || "us") : "rr";
+    const parentLevel = projectReqs.find((r) => r.id === parentId)?.level;
+    const level: RequirementLevel = parentId && parentLevel ? (nextOf(parentLevel) || "us") : levels[0];
     setCreating({ parentId, level, title: "" });
     if (parentId) setExpanded((prev) => new Set(prev).add(parentId));
   };
@@ -441,7 +453,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
             <div className="req-filters">
               <select className="req-select" value={levelFilter} onChange={(e) => setLevelFilter(e.target.value as typeof levelFilter)} aria-label="按层级筛选">
                 <option value="all">全部层级</option>
-                {LEVELS.map((level) => <option key={level} value={level}>{LEVEL_LABEL[level]}</option>)}
+                {levels.map((level) => <option key={level} value={level}>{LEVEL_LABEL[level]}</option>)}
               </select>
               <select className="req-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label="按状态筛选">
                 <option value="all">全部状态</option>
@@ -649,7 +661,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
               <section className="req-section" data-req-children>
                 <div className="req-section-head">
                   <b>子需求</b><span>{childrenOf(projectReqs, selected.id).length}</span>
-                  {NEXT_LEVEL[selected.level] ? <span className="req-section-hint">下一层 {LEVEL_LABEL[NEXT_LEVEL[selected.level]!]}</span> : null}
+                  {nextOf(selected.level) ? <span className="req-section-hint">下一层 {LEVEL_LABEL[nextOf(selected.level)!]}</span> : null}
                 </div>
                 {childrenOf(projectReqs, selected.id).map((child) => (
                   <button className="req-child-row" key={child.id} onClick={() => setSelectedId(child.id)}>
@@ -675,8 +687,8 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                     />
                     <button className="btn tiny" onClick={() => setCreating(null)} title="取消" aria-label="取消"><XIcon size={12} /></button>
                   </div>
-                ) : NEXT_LEVEL[selected.level] ? (
-                  <button className="btn tiny req-add-child" onClick={() => startCreate(selected.id)}><PlusIcon size={12} /> 新建 {LEVEL_LABEL[NEXT_LEVEL[selected.level]!]}</button>
+                ) : nextOf(selected.level) ? (
+                  <button className="btn tiny req-add-child" onClick={() => startCreate(selected.id)}><PlusIcon size={12} /> 新建 {LEVEL_LABEL[nextOf(selected.level)!]}</button>
                 ) : (
                   <div className="inline-empty">这是交付层，没有下一级需求。</div>
                 )}
