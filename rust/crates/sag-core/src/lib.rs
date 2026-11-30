@@ -40,15 +40,29 @@ pub struct Evidence {
     pub page_no: i64,
     pub heading: String,
     pub text: String,
+    /// `doc`（资料）/ `page`（Wiki 页面）/ `source`（Wiki 资料原文）
+    #[serde(default = "default_source_type")]
+    pub source_type: String,
+    #[serde(default)]
+    pub source_id: Option<String>,
     pub score: f64,
     pub sources: Vec<String>,
 }
 
-/// 检索范围（库 / 指定资料）。v1 只有这两个过滤条件，与 Node `ftsSearch` 一致。
+fn default_source_type() -> String {
+    "doc".to_string()
+}
+
+/// 检索范围（库 / 指定资料 / 来源类型）。
+///
+/// v5 起 `source_types` 用来把 Wiki 页面与资料分到同一份索引里再分开检索；
+/// 空数组 = 全部来源（与 Node `ftsSearch` 的行为一致）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scope {
     pub kb: Option<String>,
     pub doc_ids: Vec<String>,
+    #[serde(default)]
+    pub source_types: Vec<String>,
 }
 
 /// 候选来源（由 `sag-index` 实现；单测用内存实现）。

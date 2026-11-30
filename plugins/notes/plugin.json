@@ -1,7 +1,7 @@
 {
   "id": "ai.cockpit.notes",
   "name": "Wiki",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "apiVersion": 1,
   "engines": {
     "cockpit": ">=0.2.0"
@@ -18,7 +18,8 @@
     "ui:view",
     "agent:tools",
     "fs:vault",
-    "fs:project"
+    "fs:project",
+    "knowledge:search"
   ],
   "contributes": {
     "views": [

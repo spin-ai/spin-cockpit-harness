@@ -16,7 +16,7 @@ use sag_decision::{
     ResilientDecider,
 };
 use sag_index::{
-    cache_key, fts5_available, open, query_hash, rebuild_from, sha256_hex, IndexStore, RunRecord,
+    cache_key, fts5_available, open, query_hash, sha256_hex, IndexStore, RunRecord,
 };
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -105,6 +105,15 @@ fn parse_scope(params: &Value) -> Scope {
             .map(|s| s.to_string()),
         doc_ids: params
             .get("docIds")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        source_types: params
+            .get("sourceTypes")
             .and_then(|v| v.as_array())
             .map(|a| {
                 a.iter()
@@ -540,13 +549,104 @@ fn index_rebuild(state: &mut State, params: &Value) -> Result<Value, RpcError> {
         .map(|s| s.to_string())
         .or_else(|| state.db_path.as_ref().map(|p| p.display().to_string()))
         .ok_or_else(|| RpcError::new("no-index", "没有目标库：先 index.open 或传 to"))?;
-    let report = rebuild_from(std::path::Path::new(from), std::path::Path::new(&to))
-        .map_err(|e| RpcError::new("rebuild-failed", e.to_string()))?;
+    let report = {
+        let _guard = sag_index::index_guard();
+        sag_index::rebuild_from(std::path::Path::new(from), std::path::Path::new(&to))
+            .map_err(|e| RpcError::new("rebuild-failed", e.to_string()))?
+    };
     let (store, cache) = open_both(&to)?;
     state.store = Some(store);
     state.cache_store = Some(cache);
     state.db_path = Some(PathBuf::from(&to));
     Ok(serde_json::to_value(report).unwrap_or(Value::Null))
+}
+
+fn index_wiki_upsert(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let source_type = params
+        .get("sourceType")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.upsert 需要 sourceType"))?;
+    if source_type != "page" && source_type != "source" {
+        return Err(RpcError::new(
+            "bad-params",
+            format!("sourceType 只能是 page / source（收到 {source_type}）"),
+        ));
+    }
+    let source_id = params
+        .get("sourceId")
+        .and_then(|v| v.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.upsert 需要 sourceId"))?;
+    let title = params.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let markdown = params
+        .get("markdown")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let chunks = {
+        let _guard = sag_index::index_guard();
+        let mut store =
+            sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+        store
+            .upsert_wiki_source(source_type, source_id, title, markdown)
+            .map_err(|e| RpcError::new("index-failed", e))?
+    };
+    Ok(json!({
+        "sourceType": source_type,
+        "sourceId": source_id,
+        "chunks": chunks,
+        "removed": chunks == 0,
+    }))
+}
+
+fn index_wiki_remove(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let source_type = params
+        .get("sourceType")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.remove 需要 sourceType"))?;
+    let source_id = params
+        .get("sourceId")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.remove 需要 sourceId"))?;
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    {
+        let _guard = sag_index::index_guard();
+        let mut store =
+            sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+        // 空正文 = 删除：不留半份
+        store
+            .upsert_wiki_source(source_type, source_id, "", "")
+            .map_err(|e| RpcError::new("index-failed", e))?;
+    }
+    Ok(json!({ "sourceType": source_type, "sourceId": source_id, "removed": true }))
+}
+
+fn index_wiki_stats(state: &mut State) -> Result<Value, RpcError> {
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let stats = store
+        .source_stats()
+        .map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let mut by_type: std::collections::BTreeMap<String, (usize, i64)> =
+        std::collections::BTreeMap::new();
+    for (kind, _id, count) in &stats {
+        let entry = by_type.entry(kind.clone()).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += *count;
+    }
+    Ok(json!({
+        "sources": stats.into_iter().map(|(kind, id, n)| json!({"sourceType": kind, "sourceId": id, "chunks": n})).collect::<Vec<_>>(),
+        "byType": by_type.into_iter().map(|(kind, (sources, chunks))| (kind, json!({"sources": sources, "chunks": chunks}))).collect::<serde_json::Map<String, Value>>(),
+    }))
 }
 
 fn search(
@@ -734,6 +834,23 @@ fn search(
     };
     cache_hits += base.hits.borrow().to_owned();
     cache_misses += base.misses.borrow().to_owned();
+    // 开发期排查：SAG_DEBUG=1 时把每跳的候选 / 决策 / 接受数打到 stderr，
+    // 只看得到统计，不打印正文（trace_content 才是带正文的开关）。
+    if std::env::var("SAG_DEBUG").is_ok() {
+        eprintln!(
+            "[sag] q={} strategy={} provider={} hops={} cand={:?} decisions={} accepted={} expanded={:?} rare={:?} degraded={:?}",
+            qhash,
+            config.strategy.as_str(),
+            provider.as_str(),
+            result.trace.hops,
+            result.trace.candidates_per_hop,
+            result.trace.decisions,
+            result.trace.accepted,
+            result.trace.expanded,
+            result.trace.rare_terms,
+            result.degraded
+        );
+    }
 
     let trace_json = if config.trace_content || trace_wanted {
         Some(serde_json::to_string(&result.trace).unwrap_or_default())
@@ -812,6 +929,9 @@ fn dispatch(
             Ok(json!({ "db": path, "stats": stats }))
         }
         "index.rebuild" => index_rebuild(state, params),
+        "index.wiki.upsert" => index_wiki_upsert(state, params),
+        "index.wiki.remove" => index_wiki_remove(state, params),
+        "index.wiki.stats" => index_wiki_stats(state),
         "search.query" => {
             // 每次请求临时打开索引：避免把 &mut store 借给决策回调期间的整条调用链
             // （回调走 stdio，生命周期太长）；904 chunks 的 open 是微秒级。

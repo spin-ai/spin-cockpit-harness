@@ -39,7 +39,11 @@ function walk(dir, out = []) {
 const toPosix = (p) => p.split(path.sep).join("/");
 // 本地保留、不入库的目录（见 .gitignore）：新克隆的仓库里根本没有这些文件，
 // 所以不能要求它们存在，也不能要求它们的正文过状态头检查。
-const LOCAL_ONLY = ["docs/articles/"];
+const LOCAL_ONLY = [
+  "docs/articles/",
+  // 检索评测语料：是被检索的数据（页面原文），不是文档；不要求状态头、不进索引表
+  "docs/eval/wiki-pages/",
+];
 const relOf = (abs) => toPosix(path.relative(root, abs));
 const isLocalOnly = (abs) => LOCAL_ONLY.some((prefix) => relOf(abs).startsWith(prefix));
 

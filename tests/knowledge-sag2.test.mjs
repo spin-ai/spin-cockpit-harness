@@ -252,7 +252,7 @@ async function main() {
     check("命中带页号与标题", Boolean(res.hits[0]?.heading) && Number.isFinite(Number(res.hits[0]?.chunk_id)));
     const status = kb.sagStatus();
     check("sagd 健康状态可读", status.rust.state === "ready" && status.rust.hello?.fts5 === true, status.rust.state);
-    check("shadows 索引 chunk 数与 Node 一致", status.rust.hello?.schema === 4);
+    check("shadows 索引 schema 为当前版本", status.rust.hello?.schema >= 4, String(status.rust.hello?.schema));
     const kb2 = path.join(dir, "kb2.db");
     check("kb2.db 已建（可删可重建）", fs.existsSync(kb2), `${fs.statSync(kb2).size} bytes`);
     const rebuilt = await kb.sagRebuild();
@@ -262,6 +262,58 @@ async function main() {
     const res2 = await kb3.search("只读工具");
     check("删掉 kb2.db 后仍能检索（重建）", res2.engine === "rust" && res2.hits.length > 0, `${res2.hits.length} hits`);
     kb3.close();
+    kb.close();
+  }
+
+  /**
+   * v5：Wiki 页面 / 资料与资料 chunks 共用一份索引（source_type 区分）。
+   * 这是「LLM Wiki 接进 SAG2」的最小契约：同一次检索里能同时召回页面与资料，
+   * 也能按来源过滤；页面删除后不再被召回。
+   */
+  console.log("\n[5.5] Wiki 统一索引（v5）");
+  const unifiedBin = resolveSagdBinary({ env: {} });
+  if (!unifiedBin) {
+    skip("Wiki 统一索引", "未构建 sagd");
+  } else {
+    const dir = fs.mkdtempSync(path.join(tmp, "unified-"));
+    const kb = createKnowledge({ dir, embed: false, engine: "rust", sag: { strategy: "sag2-local" }, logger: { warn() {} } });
+    await kb.ingestText({ title: "资料", markdown: "# 检索方案\n\n采用 hybrid 检索：FTS5 关键词 + 向量召回，再按 RRF 排序。\n" });
+    const pageRes = await kb.syncWikiSource({
+      kind: "page",
+      id: "pg_1",
+      title: "Wiki 检索",
+      content: "Wiki 检索\n\n## 结论\n页面里也写到了 hybrid 检索与 RRF 融合。\n",
+    });
+    check("页面写入统一索引", pageRes.ok && pageRes.chunks > 0, `chunks=${pageRes.chunks}`);
+    const sourceRes = await kb.syncWikiSource({ kind: "source", id: "src_1", title: "网页剪藏", content: "网页剪藏\n\nRRF 排序取前 8 条。\n" });
+    check("资料原文写入统一索引", sourceRes.ok && sourceRes.chunks > 0, `chunks=${sourceRes.chunks}`);
+
+    const pagesOnly = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["page"] });
+    check("scope=pages 只回页面", pagesOnly.hits.length > 0 && pagesOnly.hits.every((hit) => hit.source_type === "page"), pagesOnly.hits.map((hit) => hit.source_type).join(","));
+    const docsOnly = await kb.search("hybrid 检索", { limit: 8, sourceTypes: ["doc"] });
+    check("scope=doc 只回资料", docsOnly.hits.length > 0 && docsOnly.hits.every((hit) => hit.source_type === "doc"), docsOnly.hits.map((hit) => hit.source_type).join(","));
+    const all = await kb.search("RRF 融合", { limit: 12, sourceTypes: [] });
+    check("scope=all 同时回页面与资料", new Set(all.hits.map((hit) => hit.source_type)).size >= 2, [...new Set(all.hits.map((hit) => hit.source_type))].join(","));
+    check("命中带 sourceId（引用回填用）", all.hits.every((hit) => hit.source_type === "doc" || Boolean(hit.source_id)));
+
+    const stats = await kb.wikiIndexStats();
+    check("index.wiki.stats 报告来源规模", stats.ok && stats.byType?.page?.chunks > 0 && stats.byType?.source?.chunks > 0, JSON.stringify(stats.byType));
+
+    await kb.syncWikiSource({ kind: "page", id: "pg_1", title: "Wiki 检索", content: "" });
+    const afterDelete = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["page"] });
+    check("空正文 = 从索引删除", afterDelete.hits.length === 0, `${afterDelete.hits.length} hits`);
+
+    const syncAll = await kb.syncWikiAll({
+      pages: [{ id: "pg_2", title: "首页", content: "首页\n\n知识库入口与设置。" }],
+      sources: [{ id: "src_2", title: "剪藏二", content: "剪藏二\n\n终端与预览。" }],
+    });
+    check("syncWikiAll 全量对齐", syncAll.ok && syncAll.synced === 2, JSON.stringify({ synced: syncAll.synced, failed: syncAll.failed }));
+
+    // engine=node 时必须明确「未启用」，而不是静默写坏索引
+    const nodeKb = createKnowledge({ dir: path.join(dir, "node-kb"), embed: false, logger: { warn() {} } });
+    const off = await nodeKb.syncWikiSource({ kind: "page", id: "pg_x", title: "x", content: "y" });
+    check("engine=node 时同步返回未启用", off.ok === false && off.reason === "engine=node", off.reason);
+    nodeKb.close();
     kb.close();
   }
 

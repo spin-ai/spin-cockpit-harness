@@ -4,7 +4,7 @@
 
 > **结论先行**：做，但分两层做。Rust 只接管**索引、检索与 SAG2 决策循环**；解析、embedding、问答生成、密钥与 UI 仍留在 Node。用 `sagd` 子进程（stdio JSON-RPC，不监听端口）承载 Rust，默认本地未校准 heuristic 决策，远程决策模型必须显式开启并通过校准闸门。先建基线、再影子运行、最后切主路径；`kb.db` 始终是可重建索引，失败可回退。
 >
-> **2026-11-29 复核**：`rust-sag2`（未校准 heuristic）在同一 49 题上四条闸门全过：R@10 0.7642 / 多跳 +19.3% / 负样本 100% / p50 7.3ms（绝对 ≤50ms）；校准 provider 过 ECE/Brier 但检索不升，默认不启用。P4 仍未执行。详见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
+> **2026-11-29 复核**：`rust-sag2`（未校准 heuristic）在同一 49 题上四条闸门全过：R@10 0.7642 / 多跳 +13.8% / 负样本 100% / p50 7.2ms（绝对 ≤50ms）；校准 provider 过 ECE/Brier 但检索不升，默认不启用。P4 仍未执行。详见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
 >
 > 关联：[`ARCH-knowledge.md`](ARCH-knowledge.md)（资料侧）、[`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md)（评估口径）、[`ARCH-key-tech.md`](ARCH-key-tech.md)（关键技术边界）、[`ARCH-package-size.md`](ARCH-package-size.md)（打包体积）。
 > 本文是**实施方案**，不改变 `PLUGIN-notes` 的页面/Citation/Review/Revision 数据模型。
@@ -667,17 +667,19 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
 | **P4 · 远程决策适配器（Node 侧）** | `electron/knowledge/decision.mjs`（`decision.evaluate` → Ark listwise，只发候选 id + 截断正文） |
 | **P4 · 熔断 + 级联** | `rust/crates/sag-decision/src/resilience.rs`；`sagd configure` 的 `cascadeLow/High`、`breaker` 快照 |
 | **P4 · 设置页「知识检索」** | `electron/main.mjs` 设置项（`knowledgeEngine` / `Retrieval` / `DecisionProvider` / `RemoteDecision` / `SagShadow`）、`src/components/Settings.tsx` |
+| **P4 · Wiki 统一索引（v5）** | `rust/crates/sag-index/src/schema.rs`（`source_type` / `source_id` + `migrate_source_columns`）、`store.rs`（`upsert_wiki_source` / `source_stats` / 迁移锁）、`sagd` 的 `index.wiki.{upsert,remove,stats}`、`electron/knowledge/{index,sag2}.mjs`、`plugins/notes/main.mjs`（保存即入队同步 + `wiki.searchUnified`） |
+| **P4 · `wiki.ask` 走统一索引** | `electron/main.mjs` 三处页面候选改为 `wiki.searchUnified`（失败回退 Notes 本地搜索） |
 | **P5 · 打包** | `package.json` `extraResources`（`resources/bin` → `bin`、`resources/calibration` → `calibration`）、`scripts/after-pack.cjs`（chmod + ad-hoc 签名）、`.github/workflows/build.yml`（可选 Rust 构建） |
 | **P5 · 启动预热 + 影子日志** | `createKnowledge().warmUp()`、`electron/main.mjs` 启动后 1.5s 后台预热；`userData/knowledge/sag-shadow.jsonl` |
 | **P4/P5 · 契约测试** | `tests/knowledge-sag2-decision.test.mjs`（决策 JSON 解析 / prompt 边界 / no-calibration / 级联回显 / breaker） |
 
 **P4 复核（2026-11-29）**：补上查询级拒答闸门、稀有实词召回、单意图快路径与原 top1 钉回之后，
-`rust-sag2` 在 49 题上四条闸门全过（多跳 +19.3% / 单跳 0 / 负样本 100% / p50 7.3ms）。
+`rust-sag2` 在 49 题上四条闸门全过（多跳 +13.8% / 单跳 0 / 负样本 100% / p50 7.2ms）。
 校准 provider 仍然不升质量，所以默认 provider 是 `heuristic-uncalibrated`，校准只服务远程 provider 的准入。
 
 明确未做（本阶段不扩大范围）：
 - **P4 切主路径**：Rust 仍不写 `kb.db`，Node 仍走 RPC 之外的直连 SQL；`index.ingest.*` 没做，单写者仍是 Node。
-- **Wiki 统一索引**：LLM Wiki 的页面 / 资料仍未进同一份 SAG2 索引；`wiki.ask` 的候选来自 Notes 的 `wiki.search`。
+- ~~Wiki 统一索引~~：v5 已把页面 / 资料写进同一份 SAG2 索引（`source_type = page/source/doc`），`wiki.ask` 与 `knowledge_ask` 的页面候选改走 `wiki.searchUnified`；失败回退 Notes 本地搜索。小库（4 篇页面）上 SAG2 反而更差，见 `docs/eval/README.md`。
 - 20k chunk 性能、真实 Ark embedding、`chunk_vocab` 词表。
 - 远程 provider 的真实厂商客户端（`host` 回调已接，但 `remote` 直连仍是空实现）。
 

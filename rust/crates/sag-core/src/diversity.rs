@@ -105,6 +105,8 @@ mod tests {
     fn ev(id: i64, doc: &str, page: i64, text: &str, score: f64) -> Evidence {
         Evidence {
             chunk_id: id,
+            source_type: "doc".into(),
+            source_id: None,
             doc_id: doc.into(),
             page_no: page,
             heading: String::new(),

@@ -419,6 +419,21 @@ export class PluginHost {
         return row;
       }
       case "links.list": return (this.store.state.todoLinks || []).filter((l) => l.todoId === params.todoId && l.pluginId === pluginId);
+      case "knowledge.search":
+      case "knowledge.syncSource":
+      case "knowledge.removeSource":
+      case "knowledge.syncAll":
+      case "knowledge.stats": {
+        // 只有内置 Wiki 能读写统一索引；第三方插件不给这条路（避免往索引里灌内容）
+        if (!permission("knowledge:search")) throw new Error("permission denied: knowledge:search");
+        const bridge = this.actions?.knowledge;
+        if (!bridge) throw new Error("知识检索不可用");
+        if (method === "knowledge.search") return bridge.search(String(params.query || ""), params.options || {});
+        if (method === "knowledge.syncSource") return bridge.syncSource(params);
+        if (method === "knowledge.removeSource") return bridge.removeSource(params);
+        if (method === "knowledge.syncAll") return bridge.syncAll(params);
+        return bridge.stats();
+      }
       case "fs.pickDirectory": {
         if (!permission("fs:vault")) throw new Error("permission denied: fs:vault");
         const res = await this.dialog.showOpenDialog(this.getWin(), { properties: ["openDirectory", "createDirectory"] });

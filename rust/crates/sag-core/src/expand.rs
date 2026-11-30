@@ -137,6 +137,8 @@ mod tests {
     fn ev(id: i64, heading: &str, text: &str) -> Evidence {
         Evidence {
             chunk_id: id,
+            source_type: "doc".into(),
+            source_id: None,
             doc_id: "d".into(),
             page_no: 1,
             heading: heading.into(),

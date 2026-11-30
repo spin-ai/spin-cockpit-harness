@@ -1,6 +1,8 @@
 //! SQLite 索引：与 Node 共用 schema，Rust 侧负责重建影子库、FTS/向量检索与 SAG 运行表。
 
-use crate::schema::{CHUNK_COLUMNS, CITATION_COLUMNS, DOCUMENT_COLUMNS, SCHEMA_V4};
+use crate::schema::{
+    migrate_source_columns, CHUNK_COLUMNS_V5, CITATION_COLUMNS, DOCUMENT_COLUMNS, SCHEMA_V4,
+};
 use rusqlite::types::Value;
 use rusqlite::{params_from_iter, Connection};
 use sag_core::{
@@ -12,8 +14,18 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 pub const INDEX_OWNER: &str = "sagd";
+
+/// 迁移/索引锁：`index.wiki.*` 与 `index.rebuild` 各开自己的连接，
+/// 不加锁时重建会先删 `kb2.db`，另一个连接仍握着旧 inode，写进去的列就「消失」了。
+static INDEX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn index_guard() -> std::sync::MutexGuard<'static, ()> {
+    INDEX_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 #[derive(Debug, Error)]
 pub enum IndexError {
@@ -89,6 +101,7 @@ pub fn open(path: &Path) -> Result<IndexStore, IndexError> {
     })?;
     conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
     conn.execute_batch(SCHEMA_V4)?;
+    migrate_source_columns(&conn)?;
     if let Some(version) = get_meta(&conn, "meta", "schema_version")? {
         let version: i64 = version.parse().unwrap_or(0);
         if version > SCHEMA_VERSION {
@@ -127,6 +140,13 @@ pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, Index
         })?;
         conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
         conn.execute_batch(SCHEMA_V4)?;
+        // 目标库是空文件：直接建成 v5（ALTER 只对老库用）；必须在 ATTACH 之前，
+        // 否则 SQLite 一 ATTACH 就开写事务，后面的 ALTER 会撞 "database is locked"。
+        conn.execute_batch(
+            "ALTER TABLE chunks ADD COLUMN source_type TEXT NOT NULL DEFAULT 'doc';
+             ALTER TABLE chunks ADD COLUMN source_id TEXT;
+             CREATE INDEX IF NOT EXISTS chunks_source ON chunks(source_type, source_id);",
+        )?;
         conn.execute("ATTACH DATABASE ?1 AS src", [&source_str])?;
 
         let tx = conn.unchecked_transaction()?;
@@ -135,7 +155,12 @@ pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, Index
             [],
         )?;
         tx.execute(
-            &format!("INSERT INTO chunks({CHUNK_COLUMNS}) SELECT {CHUNK_COLUMNS} FROM src.chunks"),
+            &format!(
+                "INSERT INTO chunks({CHUNK_COLUMNS_V5})
+                 SELECT id, doc_id, page_no, heading, char_start, char_end, text,
+                        'doc', NULL
+                 FROM src.chunks"
+            ),
             [],
         )?;
         tx.execute(
@@ -268,6 +293,95 @@ impl IndexStore {
         })
     }
 
+    /// v5：把一份 Wiki 源（页面 / 资料）的正文换进统一索引。
+    ///
+    /// 单个事务内完成：先删旧的同源 chunk，再按 chunker 重新切、写 FTS。
+    /// 空正文 = 删除（页面进回收站 / 资料被删），不留半份。
+    pub fn upsert_wiki_source(
+        &mut self,
+        source_type: &str,
+        source_id: &str,
+        title: &str,
+        markdown: &str,
+    ) -> Result<usize, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM chunk_fts WHERE rowid IN
+               (SELECT id FROM chunks WHERE source_type = ?1 AND source_id = ?2)",
+            [source_type, source_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM chunks WHERE source_type = ?1 AND source_id = ?2",
+            [source_type, source_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let text = markdown.to_string();
+        let body = text.trim();
+        let mut inserted = 0usize;
+        if !body.is_empty() {
+            let pages = vec![sag_core::Page {
+                page_no: 1,
+                markdown: text,
+            }];
+            let chunks = sag_core::chunk_pages(&pages, sag_core::ChunkConfig::default());
+            let mut insert = tx
+                .prepare(
+                    "INSERT INTO chunks(id, doc_id, page_no, heading, char_start, char_end, text,
+                                        source_type, source_id)
+                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                )
+                .map_err(|e| e.to_string())?;
+            // 显式给 id：`chunks.id` 是 AUTOINCREMENT，rowid 改走显式值不会推进 sqlite_sequence，
+            // 新行的 rowid 可能与已删除行撞上（FTS 串到别的来源）。
+            let base: i64 = tx
+                .query_row("SELECT COALESCE(MAX(id), 0) FROM chunks", [], |row| {
+                    row.get(0)
+                })
+                .map_err(|e| e.to_string())?;
+            let mut insert_fts = tx
+                .prepare("INSERT INTO chunk_fts(rowid, bigram) VALUES(?1, ?2)")
+                .map_err(|e| e.to_string())?;
+            for chunk in chunks {
+                let id = base + 1 + inserted as i64;
+                insert
+                    .execute(rusqlite::params![
+                        id,
+                        source_id,
+                        chunk.page_no,
+                        chunk.heading,
+                        chunk.char_start,
+                        chunk.char_end,
+                        chunk.text,
+                        source_type,
+                        source_id
+                    ])
+                    .map_err(|e| e.to_string())?;
+                insert_fts
+                    .execute(rusqlite::params![
+                        id,
+                        sag_core::tokenize::bigram_text(&format!("{}\n{}", title, chunk.text))
+                    ])
+                    .map_err(|e| e.to_string())?;
+                inserted += 1;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        // 源规模变化会改变 df / IDF，旧缓存立刻失效。
+        self.df_cache.clear();
+        Ok(inserted)
+    }
+
+    /// v5：按来源统计 chunk 数（用于同步校验）。
+    pub fn source_stats(&self) -> Result<Vec<(String, String, i64)>, IndexError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT source_type, COALESCE(source_id, ''), COUNT(*) FROM chunks
+             GROUP BY source_type, source_id ORDER BY source_type, source_id",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn integrity_check(&self) -> Result<String, IndexError> {
         Ok(self
             .conn
@@ -281,11 +395,20 @@ impl IndexStore {
         for doc in &scope.doc_ids {
             values.push(Value::Text(doc.clone()));
         }
+        for kind in &scope.source_types {
+            values.push(Value::Text(kind.clone()));
+        }
     }
 }
 
 fn scope_sql(scope: &Scope) -> String {
     let mut sql = String::new();
+    // v5：按来源过滤（pages / sources / docs）。空 = 全部。
+    if !scope.source_types.is_empty() {
+        sql.push_str(" AND c.source_type IN (");
+        sql.push_str(&vec!["?"; scope.source_types.len()].join(","));
+        sql.push(')');
+    }
     if scope.kb.is_some() {
         sql.push_str(" AND c.doc_id IN (SELECT id FROM documents WHERE kb = ?)");
     }
@@ -370,7 +493,8 @@ impl CandidateSource for IndexStore {
         }
         let placeholders = vec!["?"; ids.len()].join(",");
         let sql = format!(
-            "SELECT id, doc_id, COALESCE(page_no, 0), COALESCE(heading, ''), text
+            "SELECT id, doc_id, COALESCE(page_no, 0), COALESCE(heading, ''), text,
+                    COALESCE(source_type, 'doc'), source_id
              FROM chunks WHERE id IN ({placeholders})"
         );
         let values: Vec<Value> = ids.iter().map(|id| Value::Integer(*id)).collect();
@@ -383,6 +507,8 @@ impl CandidateSource for IndexStore {
                     page_no: row.get(2)?,
                     heading: row.get(3)?,
                     text: row.get(4)?,
+                    source_type: row.get(5)?,
+                    source_id: row.get(6)?,
                     score: 0.0,
                     sources: Vec::new(),
                 })

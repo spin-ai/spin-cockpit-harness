@@ -1821,7 +1821,16 @@ function startWikiMcpServer() {
         const extra = [];
         if (scope !== "docs") {
           try {
-            const pageHits = await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(args.question || ""), limit: 4 });
+            // 统一索引优先：页面与资料同一份 SAG2 索引（多跳 + 拒答）；
+            // engine=node 或索引不可用时回退 Notes 的本地 searchAll。
+            const unified = await pluginHost.invoke("ai.cockpit.notes", "wiki.searchUnified", {
+              query: String(args.question || ""),
+              limit: 4,
+              scope: "pages",
+            });
+            const pageHits = unified?.hits?.length
+              ? unified.hits
+              : await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(args.question || ""), limit: 4 });
             for (const hit of (pageHits || []).slice(0, 4)) {
               const page = await pluginHost.invoke("ai.cockpit.notes", "wiki.getPage", { id: hit.id });
               if (page?.content) extra.push({ id: page.id, title: page.title || hit.title, text: String(page.content) });
@@ -5672,6 +5681,31 @@ async function deliverHandoffFromOneToOne({ from, handoff, turn, threadId = "", 
 }
 
 const actions = {
+  /**
+   * 插件侧的知识检索桥（只有内置 Wiki 有 `knowledge:search` 权限）：
+   * 页面 / 资料进同一份 SAG2 索引，写入由 Notes 触发、Rust 执行；Node 只转发。
+   */
+  knowledge: {
+    search: (query, options = {}) => knowledge().searchWiki(String(query || ""), {
+      limit: Number(options.limit) || 6,
+      sourceTypes: Array.isArray(options.sourceTypes) ? options.sourceTypes.map(String) : ["page"],
+    }),
+    syncSource: (input = {}) => knowledge().syncWikiSource({
+      kind: String(input.kind || "page"),
+      id: String(input.id || ""),
+      title: String(input.title || ""),
+      content: String(input.content || ""),
+    }),
+    removeSource: (input = {}) => knowledge().removeWikiSource({
+      kind: String(input.kind || "page"),
+      id: String(input.id || ""),
+    }),
+    syncAll: (input = {}) => knowledge().syncWikiAll({
+      pages: (Array.isArray(input.pages) ? input.pages : []).map((page) => ({ id: page.id, title: page.title, content: page.content })),
+      sources: (Array.isArray(input.sources) ? input.sources : []).map((source) => ({ id: source.id, title: source.title, content: source.content })),
+    }),
+    stats: () => knowledge().wikiIndexStats(),
+  },
   /** 助手状态：有没有 key、用哪个模型、清单多少项、会话 thread（面板空态 / 缺 key 引导用） */
   assistantStatus: () => {
     const thread = (store.state.threads || []).find((t) => t.kind === "assistant") || null;
@@ -5879,7 +5913,14 @@ const actions = {
     const extra = [];
     if (scope !== "docs" && pluginHost) {
       try {
-        const pageHits = await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(question), limit: 4 });
+        const unified = await pluginHost.invoke("ai.cockpit.notes", "wiki.searchUnified", {
+          query: String(question),
+          limit: 4,
+          scope: "pages",
+        });
+        const pageHits = unified?.hits?.length
+          ? unified.hits
+          : await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(question), limit: 4 });
         for (const hit of (pageHits || []).slice(0, 4)) {
           const page = await pluginHost.invoke("ai.cockpit.notes", "wiki.getPage", { id: hit.id });
           if (!page?.content) continue;
@@ -7573,7 +7614,10 @@ const actions = {
       const key = arkKeyFromSettings();
       if (question && key) {
         try {
-          const hits = await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: question, limit: 6 });
+          const unified = await pluginHost.invoke("ai.cockpit.notes", "wiki.searchUnified", { query: question, limit: 6, scope: "pages" });
+          const hits = unified?.hits?.length
+            ? unified.hits
+            : await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: question, limit: 6 });
           const pages = [];
           for (const hit of hits || []) {
             if (hit.kind !== "page") continue;
@@ -7593,6 +7637,7 @@ const actions = {
             answer: cited.length ? res.text : `知识库里没有能支撑这个问题的内容。\n\n${res.text}`,
             citations: cited.map((p) => ({ id: p.id, title: p.title })),
             via: "model",
+            engine: unified?.engine || "local",
             model: res.model,
           };
         } catch (err) {

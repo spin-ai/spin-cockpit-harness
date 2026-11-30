@@ -69,7 +69,17 @@ function main() {
 
   const exe = args.platform === "win32" ? "sagd.exe" : "sagd";
   const profile = args.debug ? "debug" : "release";
-  const from = path.join(RUST_DIR, "target", target, profile, exe);
+  // cargo 把 target 平台产物放在 target/<target>/ 只有显式 --target 时；本机默认 target 直接
+  // 落在 target/<profile>/。两处都找，否则会复制到上一次构建的旧二进制（静默跑旧代码）。
+  const candidates = [
+    path.join(RUST_DIR, "target", target, profile, exe),
+    path.join(RUST_DIR, "target", profile, exe),
+  ];
+  const from = candidates.find((file) => fs.existsSync(file));
+  if (!from) {
+    console.error(`找不到构建产物：${candidates.join(" / ")}`);
+    process.exit(2);
+  }
   const toDir = path.join(ROOT, "resources/bin", binDirName(args.platform, args.arch));
   fs.mkdirSync(toDir, { recursive: true });
   const to = path.join(toDir, exe);

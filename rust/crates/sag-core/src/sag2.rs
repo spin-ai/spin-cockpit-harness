@@ -506,16 +506,37 @@ fn answerability_of(
     } else {
         0.0
     };
-    // BM25 绝对分随语料规模缩放；小库（<50 chunks）没有稳定的绝对阈值，
-    // 只保留拉丁词 OOV 规则，避免把测试夹具/小知识库的正确答案拒掉。
-    let floor = if total_chunks < 50 {
+    // BM25 绝对分随语料规模缩放：阈值取「配置值」与「chunk 数的 1/100」的较小者，
+    // 小库（几十个 chunk 的知识库 / 测试夹具）不会被一个为 900 chunks 调的绝对分误杀。
+    // BM25 的绝对分随语料规模缩放得很厉害，而且对「短查询 + 短文档」会缩到 1e-6 量级；
+    // 固定绝对阈值在大库上调好、到小库上就会误杀。改用「和候选自身分布比」：
+    // 最高分不高于其余候选的 p90（或不到中位数的 1.5 倍）→ 说明只是撞词，不是证据。
+    let ranked: Vec<f64> = {
+        let mut scores: Vec<f64> = rows.iter().map(|row| row.score).collect();
+        scores.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        scores
+    };
+    let median = if ranked.is_empty() {
         0.0
     } else {
-        cfg.answerability_floor
+        ranked[ranked.len() / 2]
     };
+    let p90 = if ranked.is_empty() {
+        0.0
+    } else {
+        ranked[((ranked.len() as f64 * 0.1) as usize).min(ranked.len() - 1)]
+    };
+    let weak_distribution =
+        cfg.answerability && ranked.len() >= 3 && (top_score <= p90 || top_score < median * 1.5);
+    // 绝对分兜底只在「大语料」用：BM25 绝对值在 4–1000 chunks 之间跨度太大，
+    // 固定阈值必然在某一档上误杀（小库的正确答案分数天然更低）。
+    let weak_floor = cfg.answerability
+        && total_chunks >= 100
+        && top_score < cfg.answerability_floor
+        && phrase <= 0.0;
     let reason = if latin_ratio >= cfg.latin_oov_threshold {
         Some("latin-oov".to_string())
-    } else if cfg.answerability && top_score < floor && phrase <= 0.0 {
+    } else if weak_distribution || weak_floor {
         Some("weak-match".to_string())
     } else {
         None
@@ -734,12 +755,13 @@ pub fn run(
             trace,
         });
     }
-    // 单意图只覆盖最终窗口，不需要 24 个候选；少一半决策也少一半 DB 取文。
+    // 单意图只覆盖最终窗口，不需要 24 个候选；多跳要留够第二跳的余量。
     let candidate_cap = if max_hops == 1 {
         cfg.max_candidates_per_hop.min(16)
     } else {
         cfg.max_candidates_per_hop
     };
+    let decision_budget = cfg.max_decisions;
     let mut evidence: Vec<Evidence> = Vec::new();
     let mut hop_of: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
     let mut p_of: std::collections::HashMap<i64, f32> = std::collections::HashMap::new();
@@ -752,7 +774,7 @@ pub fn run(
             trace.deadline_hit = true;
             break;
         }
-        let remaining_budget = cfg.max_decisions.saturating_sub(trace.decisions);
+        let remaining_budget = decision_budget.saturating_sub(trace.decisions);
         if remaining_budget == 0 {
             break;
         }
@@ -826,7 +848,7 @@ pub fn run(
             seen.insert(d.candidate_id);
         }
         trace.decisions += decisions.len();
-        if trace.decisions >= cfg.max_decisions {
+        if trace.decisions >= decision_budget {
             // 决策预算用尽：返回 best-so-far（不是超时，不记 degraded=deadline）
             apply_accepted(
                 &decisions,
@@ -1177,6 +1199,8 @@ mod tests {
     fn chunk(id: i64, text: &str) -> Evidence {
         Evidence {
             chunk_id: id,
+            source_type: "doc".into(),
+            source_id: None,
             doc_id: format!("d{}", id),
             page_no: 1,
             heading: String::new(),

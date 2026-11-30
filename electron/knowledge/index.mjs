@@ -71,18 +71,22 @@ export function createKnowledge({
         spawnImpl: sagSpawn,
         onDecisionCall,
         logger,
-        sag: {
-          strategy: current.strategy === "hybrid" ? "sag2-local" : current.strategy,
-          provider: current.provider,
-          remote: current.remote,
-          budget: current.budget,
-          tau: current.tau,
-          calibration: current.calibration,
-          cascadeLow: current.cascadeLow,
-          cascadeHigh: current.cascadeHigh,
-          expansion: current.expansion,
-          limit: current.limit,
-          trace: current.trace,
+        // 传函数：设置页改了策略 / provider 后，下次 ensureIndex 自动重配，不用重启 sidecar
+        sag: () => {
+          const live = sagConfigOf();
+          return {
+            strategy: live.strategy === "hybrid" ? "hybrid" : live.strategy,
+            provider: live.provider,
+            remote: live.remote,
+            budget: live.budget,
+            tau: live.tau,
+            calibration: live.calibration,
+            cascadeLow: live.cascadeLow,
+            cascadeHigh: live.cascadeHigh,
+            expansion: live.expansion,
+            limit: live.limit,
+            trace: live.trace,
+          };
         },
       });
     }
@@ -451,6 +455,89 @@ export function createKnowledge({
     sagShadow: () => shadowLog?.entries() ?? [],
     sagClearShadow: () => shadowLog?.clear(),
     warmUp,
+    /**
+     * Wiki 页面 / 资料进统一索引（v5）：Node 是唯一调用方，Rust 只写 chunks + chunk_fts。
+     * 失败返回 false，不抛给 Notes 插件（页面保存不能因为索引不可用而失败）。
+     */
+    syncWikiSource: async ({ kind = "page", id, title = "", content = "" } = {}) => {
+      if (!id) return { ok: false, reason: "missing-id" };
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node" };
+      try {
+        const res = await getRust().syncWikiSource({
+          sourceType: kind === "source" ? "source" : "page",
+          sourceId: String(id),
+          title: String(title || ""),
+          markdown: String(content || ""),
+        });
+        return { ok: true, ...res };
+      } catch (error) {
+        logger?.warn?.(`[knowledge] wiki 页面同步失败：${error.code || "error"} ${error.message}`);
+        return { ok: false, reason: error.code || "error", message: error.message };
+      }
+    },
+    removeWikiSource: async ({ kind = "page", id } = {}) => {
+      if (!id) return { ok: false, reason: "missing-id" };
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node" };
+      try {
+        const res = await getRust().removeWikiSource({
+          sourceType: kind === "source" ? "source" : "page",
+          sourceId: String(id),
+        });
+        return { ok: true, ...res };
+      } catch (error) {
+        return { ok: false, reason: error.code || "error", message: error.message };
+      }
+    },
+    /** Wiki 统一索引的规模（页面 / 资料各多少源、多少 chunk）。 */
+    wikiIndexStats: async () => {
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node" };
+      try {
+        return { ok: true, ...(await getRust().wikiIndexStats()) };
+      } catch (error) {
+        return { ok: false, reason: error.code || "error", message: error.message };
+      }
+    },
+    /** 全量对齐：Notes 把当前所有页面 / 资料推一遍（启动与切 engine 时用）。 */
+    syncWikiAll: async ({ pages = [], sources = [] } = {}) => {
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node", synced: 0 };
+      let synced = 0;
+      const failed = [];
+      for (const [kind, list] of [["page", pages], ["source", sources]]) {
+        for (const item of list || []) {
+          const res = await (async () => {
+            try {
+              await getRust().syncWikiSource({
+                sourceType: kind,
+                sourceId: String(item.id),
+                title: String(item.title || ""),
+                markdown: String(item.content || ""),
+              });
+              return { ok: true };
+            } catch (error) {
+              return { ok: false, message: error.message };
+            }
+          })();
+          if (res.ok) synced += 1;
+          else failed.push({ kind, id: item.id, message: res.message });
+        }
+      }
+      return { ok: failed.length === 0, synced, failed: failed.slice(0, 10), total: pages.length + sources.length };
+    },
+    /** 页面 / 资料候选（统一索引，scope=pages|sources|all）。 */
+    searchWiki: async (query, { limit = 6, sourceTypes = ["page"] } = {}) => {
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node", hits: [] };
+      try {
+        const res = await getRust().search(query, {
+          limit,
+          strategy: sagConfigOf().strategy,
+          sourceTypes,
+          ...indexStats(),
+        });
+        return { ok: true, ...res };
+      } catch (error) {
+        return { ok: false, reason: error.code || "error", hits: [], message: error.message };
+      }
+    },
     /** 显式重建 Rust 影子索引（kb2.db 永远可删、可重建）。 */
     sagRebuild: async () => getRust().ensureIndex({ ...indexStats(), force: true }),
     close: () => {

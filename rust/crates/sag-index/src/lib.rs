@@ -9,6 +9,6 @@ pub mod store;
 
 pub use cache::{cache_key, now_ms, query_hash, sha256_hex, CachedDecision, RunRecord};
 pub use store::{
-    cosine, fts5_available, open, rebuild_from, unpack_vector, IndexError, IndexStore,
+    cosine, fts5_available, index_guard, open, rebuild_from, unpack_vector, IndexError, IndexStore,
     RebuildReport, Stats, INDEX_OWNER, SCHEMA_VERSION,
 };

@@ -7,6 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createSagdClient, resolveSagdBinary, SagdError } from "./rust-client.mjs";
 
 export const SAG_BUDGET = Object.freeze({
@@ -186,6 +187,22 @@ export function createRustRetriever({
   let client = null;
   let indexPromise = null;
   let closed = false;
+  /** 源库 chunk / 向量数：同步前比对用；读不到就返回 -1（强制重建）。 */
+  function sourceIndexStats() {
+    try {
+      const db = new DatabaseSync(sourceDbFile, { readOnly: true });
+      try {
+        const chunks = Number(db.prepare("SELECT COUNT(*) AS n FROM chunks").get()?.n || 0);
+        const vectors = Number(db.prepare("SELECT COUNT(*) AS n FROM chunk_vec").get()?.n || 0);
+        return { sourceChunks: chunks, sourceVectors: vectors };
+      } finally {
+        db.close();
+      }
+    } catch {
+      return { sourceChunks: -1, sourceVectors: 0 };
+    }
+  }
+  const sourceChunkCount = () => sourceIndexStats().sourceChunks;
 
   function getClient() {
     if (client) return client;
@@ -201,6 +218,24 @@ export function createRustRetriever({
     return client;
   }
 
+  /** 把当前策略 / provider 下发到 sagd；index.rebuild 会重开连接，调用方要重新配一次。 */
+  async function configure(rpc = getClient()) {
+    const current = sagOf();
+    return rpc.request("configure", {
+      strategy: current.strategy || "sag2-local",
+      provider: current.provider || "heuristic-uncalibrated",
+      allowRemote: Boolean(current.remote),
+      calibrationPath: calibrationPathOf(),
+      budget: { ...SAG_BUDGET, ...(current.budget || {}) },
+      tau: current.tau,
+      cascadeLow: current.cascadeLow,
+      cascadeHigh: current.cascadeHigh,
+      expansion: current.expansion !== false,
+      limit: current.limit || 8,
+      trace: Boolean(current.trace),
+    });
+  }
+
   async function ensureIndex({ sourceChunks = 0, sourceVectors = 0, force = false } = {}) {
     if (closed) throw new SagdError("closed", "Rust 检索器已关闭");
     if (indexPromise) return indexPromise;
@@ -209,20 +244,7 @@ export function createRustRetriever({
       const rpc = getClient();
       await rpc.start();
       // provider 每次 ensureIndex 都重配：设置页切 provider 后不用重启 sidecar
-      const current = sagOf();
-      await rpc.request("configure", {
-        strategy: current.strategy || "sag2-local",
-        provider: current.provider || "heuristic-uncalibrated",
-        allowRemote: Boolean(current.remote),
-        calibrationPath: calibrationPathOf(),
-        budget: { ...SAG_BUDGET, ...(current.budget || {}) },
-        tau: current.tau,
-        cascadeLow: current.cascadeLow,
-        cascadeHigh: current.cascadeHigh,
-        expansion: current.expansion !== false,
-        limit: current.limit || 8,
-        trace: Boolean(current.trace),
-      });
+      await configure(rpc);
       const health = await rpc.request("health", {});
       const stats = health?.stats || null;
       const upToDate =
@@ -231,8 +253,10 @@ export function createRustRetriever({
       const report = await rpc.request(
         "index.rebuild",
         { from: sourceDbFile, to: rustDbFile },
-        { timeoutMs: Math.max(30_000, Number(sag.budget?.deadlineMs || 2000) * 5) },
+        { timeoutMs: 60_000 },
       );
+      // rebuild 会重开索引连接并清掉 provider / 预算，必须重配后再返回健康状态
+      await configure(rpc);
       return { rebuilt: true, report, health: await rpc.request("health", {}) };
     })().catch((error) => {
       indexPromise = null;
@@ -241,9 +265,50 @@ export function createRustRetriever({
     return indexPromise;
   }
 
+  /** v5：Wiki 页面 / 资料进同一份索引（按 sourceType 区分），Node 是唯一调用方。 */
+  /**
+   * 写类操作（页面 / 资料同步、全量对齐）前：磁盘上的 `kb.db` 可能比上次重建更新
+   * （Node 是唯一写者），所以先按当前 chunk 数比对一次再重建；重建后连接换过，
+   * 需要 `configure` 再执行写。
+   */
+  async function ensureFreshIndex(rpc) {
+    const health = await rpc.request("health", {});
+    const indexed = Number(health?.stats?.chunks || 0);
+    if (indexed === Number(sourceChunkCount())) {
+      await configure(rpc);
+      return { rebuilt: false };
+    }
+    await ensureIndex({ ...sourceIndexStats(), force: true });
+    await configure(rpc);
+    return { rebuilt: true };
+  }
+
+  async function syncWikiSource({ sourceType, sourceId, title = "", markdown = "" } = {}) {
+    const rpc = getClient();
+    await rpc.start();
+    await ensureFreshIndex(rpc);
+    return rpc.request("index.wiki.upsert", { sourceType, sourceId, title, markdown });
+  }
+
+  async function removeWikiSource({ sourceType, sourceId } = {}) {
+    const rpc = getClient();
+    await rpc.start();
+    await ensureFreshIndex(rpc);
+    return rpc.request("index.wiki.remove", { sourceType, sourceId });
+  }
+
+  async function wikiIndexStats() {
+    const rpc = getClient();
+    await rpc.start();
+    await ensureFreshIndex(rpc);
+    return rpc.request("index.wiki.stats", {});
+  }
+
   async function search(query, opts = {}) {
-    const { sourceChunks = 0, sourceVectors = 0, ...searchOpts } = opts;
-    await ensureIndex({ sourceChunks, sourceVectors });
+    const { sourceChunks, sourceVectors, ...searchOpts } = opts;
+    // 没传源规模就自己读一次：否则 `upToDate` 会把 0 当成期望值，每次查询都触发全量重建
+    const totals = sourceChunks === undefined ? sourceIndexStats() : { sourceChunks, sourceVectors };
+    await ensureIndex(totals);
     const rpc = getClient();
     const currentSag = sagOf();
     const budget = { ...SAG_BUDGET, ...(currentSag.budget || {}), ...(searchOpts.budget || {}) };
@@ -256,6 +321,12 @@ export function createRustRetriever({
         queryVec: searchOpts.queryVec || null,
         kb: searchOpts.kb || null,
         docIds: searchOpts.docIds || [],
+        sourceTypes: searchOpts.sourceTypes || [],
+        // 未校准 heuristic 的真正「关掉决策」是 budget.answerability=false + τ=0：
+        // 否则 τ=0.5 的保守阈值会把小语料里的正确证据整批丢掉。
+        ...(searchOpts.raw
+          ? { budget: { ...budget, answerability: false }, tau: 0 }
+          : {}),
         tau: searchOpts.tau ?? currentSag.tau,
         expansion: searchOpts.expansion ?? currentSag.expansion,
         budget,
@@ -304,6 +375,9 @@ export function createRustRetriever({
   return {
     ensureIndex,
     search,
+    syncWikiSource,
+    removeWikiSource,
+    wikiIndexStats,
     status,
     close,
     rustDbFile,
