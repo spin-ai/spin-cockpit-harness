@@ -1788,6 +1788,34 @@ button:focus-visible,[role="button"]:focus-visible,a:focus-visible{outline:2px s
   --purple:#8368b3;--purple-soft:#f5f1fb;--purple-line:#e6ddf5;
 }
 
+/* 墨：暖白纸面 + 近黑强调（不用彩色做装饰，强调色就是"墨"本身） */
+:root[data-theme="ink"]{
+  color-scheme:light;
+  --term-bg:#fbfaf6;--term-bar:#f3f1e9;--term-tabs:#ebe9e0;--term-border:#ddd9cd;--term-fg:#26251f;--term-muted:#7b766a;--term-hover:#e8e5db;--term-selection:#e6e0d0;
+  --app-shell:#f2f0e8;--page-canvas:#faf9f5;--surface:#fffefb;--surface-hover:#f3f1ea;--surface-selected:#e9e6db;
+  --sidebar:#f4f2ec;--sidebar-accent:#eae7dd;--border:#e4e1d6;--border-strong:#d2cdbf;--input:#ded9cb;
+  --fg:#1b1a16;--fg-2:#4a463d;--muted:#6a655a;--faint:#8a8477;
+  --brand:#1f2430;--brand-soft:#eceef3;--brand-line:#d7dbe3;
+  --green:#3f7d5c;--green-soft:#edf4ef;--green-line:#d6e7db;
+  --amber:#96702c;--amber-soft:#fbf4e4;--amber-line:#eadfc4;
+  --red:#b4534c;--red-soft:#fbf1ef;--red-line:#eed7d3;
+  --purple:#6b5b94;--purple-soft:#f4f2fa;--purple-line:#e2def0;
+}
+
+/* 砚：暖黑石面 + 米白强调 */
+:root[data-theme="inkdark"]{
+  color-scheme:dark;
+  --term-bg:#0f0f0e;--term-bar:#171716;--term-tabs:#141413;--term-border:#2a2925;--term-fg:#e9e5db;--term-muted:#918b7e;--term-hover:#201f1c;--term-selection:#2f2d26;
+  --app-shell:#101010;--page-canvas:#141413;--surface:#1b1a19;--surface-hover:#232220;--surface-selected:#2c2a26;
+  --sidebar:#111110;--sidebar-accent:#1e1d1b;--border:#2c2b27;--border-strong:#3f3c35;--input:#35332d;
+  --fg:#f2efe7;--fg-2:#cfcabe;--muted:#9a9487;--faint:#736e63;
+  --brand:#e8e3d7;--brand-soft:#2a2823;--brand-line:#403c33;
+  --green:#6fbf91;--green-soft:#132219;--green-line:#26402f;
+  --amber:#d8b26a;--amber-soft:#251f12;--amber-line:#463a1d;
+  --red:#e08b82;--red-soft:#2a1815;--red-line:#4a2723;
+  --purple:#b8a6e6;--purple-soft:#1e1a2a;--purple-line:#33294a;
+}
+
 /* 午夜蓝：深蓝底 + 亮蓝强调 */
 :root[data-theme="midnight"]{
   color-scheme:dark;

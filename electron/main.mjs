@@ -2114,7 +2114,7 @@ function now() { return Date.now(); }
 
 const SETTINGS_SPEC = {
   defaultView: { kind: "enum", values: ["workspace", "projects", "stats", "hosts"], fallback: "workspace" },
-  theme: { kind: "enum", values: ["system", "light", "paper", "vslight", "dark", "vsdark", "midnight", "forest", "graphite", "monokai", "onedark", "solarized", "dracula"], fallback: "system" },
+  theme: { kind: "enum", values: ["system", "light", "paper", "ink", "vslight", "dark", "vsdark", "midnight", "forest", "graphite", "inkdark", "monokai", "onedark", "solarized", "dracula"], fallback: "system" },
   uiLanguage: { kind: "enum", values: ["zh", "en"], fallback: "zh" },
   chatFontSize: { kind: "number", min: 11, max: 16, fallback: 13 },
   uiScale: { kind: "number", min: 0, max: 150, fallback: 0 },   // 0 = 自动（跟随屏幕分辨率）

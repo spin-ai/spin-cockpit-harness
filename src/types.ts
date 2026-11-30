@@ -446,7 +446,7 @@ export interface Message { id: string; threadId: string; todoId: string | null; 
 export interface Artifact { id: string; todoId: string; runId: string; kind: string; title: string; origin: string; ref: string; deepLink: string; createdAt: number; }
 export interface Event { id: string; ts: number; type: string; text: string; }
 export interface ContextState { dataset?: string; selection?: string[]; figure?: string; canvasElement?: string; activeFile?: string; updatedAt?: number; stale?: boolean; source?: string; }
-export type ThemeMode = "system" | "light" | "paper" | "vslight" | "dark" | "vsdark" | "midnight" | "forest" | "graphite" | "monokai" | "onedark" | "solarized" | "dracula";
+export type ThemeMode = "system" | "light" | "paper" | "ink" | "vslight" | "dark" | "vsdark" | "midnight" | "forest" | "graphite" | "inkdark" | "monokai" | "onedark" | "solarized" | "dracula";
 export interface Settings {
   /** 启动视图：统计 / 主机已收进设置，老值 stats|hosts 读到时落成 settings */
   defaultView: "workspace" | "projects" | "settings";
