@@ -30,6 +30,7 @@ import { handoffPrompt, peerMentionNote, resolveHandoffTarget } from "./bot/peer
 import { runsToStopForCancel } from "./bot/hands.mjs";
 import { notifyAllowed, notifyDecision } from "./bot/notify.mjs";
 import { TIDY_MAX_ARCHIVE, planTidy } from "./bot/tidy.mjs";
+import { LINEAR_QUERY, eventRowsFromLinear, parseLinearJson } from "./bot/linear.mjs";
 import { botTemplate, templateSummaries } from "./bot/templates.mjs";
 import { eventRowsFromGh, parseGhJson } from "./bot/github.mjs";
 import { newWebhookToken, webhookEvent } from "./bot/webhook.mjs";
@@ -4826,6 +4827,8 @@ const botNotifyLog = [];
 let botUnread = 0;
 let githubPollTimer = null;
 let githubPollBusy = false;
+let linearPollBusy = false;
+let linearPollTimer = null;
 let webhookServer = null;
 let webhookPort = 0;
 
@@ -4924,6 +4927,64 @@ async function pollGithubEvents() {
   } finally {
     githubPollBusy = false;
   }
+}
+
+/**
+ * Linear 轮询：和 GitHub 同一套"只读拉取 → 事件行 → botEvents"，key 从设置的环境变量里取。
+ * 没 key / 没开 / 网络失败都静默跳过——bot 不该因为外部服务抖动而报错。
+ */
+async function pollLinearEvents() {
+  if (linearPollBusy) return;
+  const key = linearKeyFromSettings();
+  if (!key) return;
+  linearPollBusy = true;
+  try {
+    const bots = (store.state.bots || []).filter((b) => b.policy?.linear?.enabled);
+    if (!bots.length) return;
+    let issues = [];
+    try {
+      const res = await fetch("https://api.linear.app/graphql", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: key },
+        body: JSON.stringify({ query: LINEAR_QUERY }),
+        signal: AbortSignal.timeout(15000),
+      });
+      issues = parseLinearJson(await res.text());
+    } catch (err) {
+      console.warn(`[bot] linear poll failed: ${String(err?.message || err)}`);
+      return;
+    }
+    for (const bot of bots) {
+      const rows = eventRowsFromLinear({ botId: bot.id, issues });
+      const existing = new Set((store.state.botEvents || []).filter((e) => e.botId === bot.id).map((e) => e.key));
+      let added = false;
+      for (const row of rows) {
+        if (existing.has(row.key)) continue;
+        store.state.botEvents.push(row);
+        added = true;
+      }
+      if (added) {
+        store.state.botEvents = (store.state.botEvents || []).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 500);
+        store.persist();
+        broadcast();
+      }
+    }
+  } finally {
+    linearPollBusy = false;
+  }
+}
+
+/** Linear token：设置 → 环境变量与密钥里写 LINEAR_API_KEY，没有就回落进程环境 */
+function linearKeyFromSettings() {
+  const env = parseEnvText(decSecret(store?.state?.settings?.dshEnv || ""));
+  return String(env.LINEAR_API_KEY || process.env.LINEAR_API_KEY || "").trim();
+}
+
+function startLinearPoll() {
+  if (linearPollTimer) return;
+  setTimeout(() => void pollLinearEvents(), 25_000).unref?.();
+  linearPollTimer = setInterval(() => void pollLinearEvents(), 5 * 60_000);
+  linearPollTimer.unref?.();
 }
 
 function startGithubPoll() {
@@ -10930,6 +10991,7 @@ app.whenReady().then(async () => {
   try { bots(); } catch (err) { console.warn(`[bot] seed failed: ${String(err?.message || err)}`); }
   try { startBotTick(); } catch (err) { console.warn(`[bot] tick start failed: ${String(err?.message || err)}`); }
   try { startGithubPoll(); } catch (err) { console.warn(`[bot] github poll start failed: ${String(err?.message || err)}`); }
+  try { startLinearPoll(); } catch (err) { console.warn(`[bot] linear poll start failed: ${String(err?.message || err)}`); }
   try { startWebhookServer(); } catch (err) { console.warn(`[bot] webhook start failed: ${String(err?.message || err)}`); }
   // 启动后清一次旧 worktree（默认保留 7 天，0 = 不清），避免目录无限堆
   setTimeout(() => {

@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "./_harness.mjs";
 import { collectCandidates } from "../../electron/bot/index.mjs";
 import { GITHUB_EVENT_TTL, eventRowsFromGh, isFreshEvent } from "../../electron/bot/github.mjs";
+import { eventRowsFromLinear, parseLinearJson } from "../../electron/bot/linear.mjs";
 
 const now = Date.now();
 const botEvents = (over = {}) => [{ id: "e1", botId: "b1", source: "github", key: "pr:1", title: "PR #1 等你 review", at: now, seen: false, ...over }];
@@ -50,4 +51,37 @@ await test("eventRowsFromGh：带凭据的 URL 被拒收，坏数据跳过", () 
   assert.equal(rows.length, 2, "没编号的 PR 被跳过");
   assert.equal(rows.find((r) => r.key === "pr:3").url, "", "带凭据的链接拒收（safeLink 返回空串）");
   assert.match(rows.find((r) => r.key === "ci:7").title, /CI 失败/);
+});
+
+await test("Linear 事件：identifier 稳定去重、title 带状态、坏 JSON 与 errors 都当空", () => {
+  const issues = parseLinearJson(JSON.stringify({
+    data: { viewer: { assignedIssues: { nodes: [
+      { identifier: "ABC-12", title: "登录页校验", url: "https://linear.app/x/issue/ABC-12", state: { name: "In Progress" } },
+      { title: "没有 identifier 的跳过" },
+    ] } } },
+  }));
+  assert.equal(issues.length, 2, "parse 只负责拆 JSON，脏数据在 eventRowsFromLinear 里过滤");
+
+  const rows = eventRowsFromLinear({ botId: "b1", issues, now });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].key, "linear:ABC-12");
+  assert.match(rows[0].title, /Linear ABC-12（In Progress）：登录页校验/);
+  assert.equal(rows[0].source, "linear");
+
+  assert.deepEqual(parseLinearJson("not json"), []);
+  assert.deepEqual(parseLinearJson(JSON.stringify({ errors: [{ message: "bad key" }] })), []);
+});
+
+await test("Linear 事件进候选：kind=linear.issue，且提过标 seen 后不再提", () => {
+  const rows = eventRowsFromLinear({
+    botId: "b1",
+    issues: [{ identifier: "ABC-7", title: "发版检查", state: { name: "Todo" } }],
+    now,
+  });
+  const listed = collectCandidates({ botEvents: rows }, { now, botId: "b1" });
+  assert.equal(listed.filter((c) => c.kind === "linear.issue").length, 1);
+  assert.ok(listed[0].score >= 0.7, "Linear issue 的分数要够高，否则永远说不上");
+
+  const seen = collectCandidates({ botEvents: rows.map((r) => ({ ...r, seen: true })) }, { now, botId: "b1" });
+  assert.equal(seen.filter((c) => c.kind === "linear.issue").length, 0);
 });

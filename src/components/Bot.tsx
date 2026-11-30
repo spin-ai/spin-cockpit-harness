@@ -47,6 +47,7 @@ type Policy = { maxTurnsPerHour?: number; minGapMs?: number; quietHours?: [numbe
   notify?: { proactive?: boolean; needPermission?: boolean; taskDone?: boolean; failed?: boolean };
   standing?: { enabled?: boolean; maxRunsPerHour?: number };
   github?: { enabled?: boolean };
+  linear?: { enabled?: boolean };
   webhook?: { enabled?: boolean; token?: string } };
 type Bot = {
   id: string; name: string; avatar?: string; avatarClass?: string;
@@ -2898,6 +2899,19 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     onClick={() => void savePolicy({ github: { enabled: !bot?.policy?.github?.enabled } })}
                   >
                     {bot?.policy?.github?.enabled ? "开" : "关"}
+                  </button>
+                </div>
+                <div className="bot-mem-row">
+                  <span className="mono">Linear 指派</span>
+                  <span className="ellipsis">只读拉「指派给我且未完成」的 issue；先在设置 → 执行里配 LINEAR_API_KEY</span>
+                  <button
+                    className={`btn tiny ${bot?.policy?.linear?.enabled ? "primary" : ""}`}
+                    role="switch"
+                    aria-checked={Boolean(bot?.policy?.linear?.enabled)}
+                    aria-label="Linear 事件"
+                    onClick={() => void savePolicy({ linear: { enabled: !bot?.policy?.linear?.enabled } })}
+                  >
+                    {bot?.policy?.linear?.enabled ? "开" : "关"}
                   </button>
                 </div>
                 <div className="bot-mem-row">

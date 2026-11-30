@@ -192,6 +192,7 @@ export function scoreCandidate(candidate) {
   if (kind === "todo.failed") return 0.8;
   if (kind === "github.ci") return 0.82;
   if (kind === "github.pr") return 0.7;
+  if (kind === "linear.issue") return 0.72;
   if (kind === "webhook") return 0.75;
   if (kind === "memory.due") return 0.55;
   return 0;
@@ -258,7 +259,13 @@ export function collectCandidates(state, { now = Date.now(), recentTurns = [], b
     if (ev.seen || !isFreshEvent(ev, now)) continue;
     if (seen.has(ev.key)) continue;
     out.push({
-      kind: ev.source === "webhook" ? "webhook" : String(ev.key).startsWith("ci:") ? "github.ci" : "github.pr",
+      kind: ev.source === "webhook"
+        ? "webhook"
+        : String(ev.key).startsWith("linear:")
+          ? "linear.issue"
+          : String(ev.key).startsWith("ci:")
+            ? "github.ci"
+            : "github.pr",
       ref: ev.key, eventId: ev.id, title: ev.title, url: ev.url,
     });
   }
