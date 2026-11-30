@@ -11,6 +11,12 @@
   --font-sans:"Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   --mono:"Geist Mono Variable", "Geist Mono", "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
   --radius:10px; --radius-sm:6px; --radius-lg:14px;
+  /* 控制元件（参考 Radix Themes 3.2.1 / Vercel Geist 的取值）：
+     高度 24/32/40，圆角 6，边框用 inset hairline（不占布局），聚焦 2px inset */
+  --control-h:32px; --control-h-sm:26px; --control-h-lg:36px;
+  --hairline:inset 0 0 0 1px var(--input);
+  --hairline-strong:inset 0 0 0 1px var(--border-strong);
+  --focus-inset:inset 0 0 0 2px color-mix(in srgb, var(--fg) 34%, transparent);
   /* Chat 窗口照搬 deepseek-harness：用户气泡 R20、composer R28，只在 .ds-* 内使用 */
   --radius-chat-bubble:20px; --radius-chat-composer:28px;
   /* 图标行：点击区 20px、缝 2px（一行里并排的纯图标按钮统一用这两个值） */

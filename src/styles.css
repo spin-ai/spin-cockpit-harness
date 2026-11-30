@@ -40,14 +40,18 @@ button{cursor:pointer}
 .top-actions{margin-left:auto;display:flex;align-items:center;gap:8px;min-width:0}
 
 /* buttons */
-.btn{border:1px solid var(--input);background:var(--surface);color:var(--fg-2);border-radius:var(--radius-sm);height:30px;padding:0 12px;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:background .12s,border-color .12s}
-.btn:hover{background:var(--surface-hover);border-color:var(--border-strong)}
-.btn.primary{background:var(--fg);border-color:var(--fg);color:var(--page-canvas)}
-.btn.primary:hover{background:color-mix(in srgb,var(--fg) 90%,var(--surface))}
-.btn.danger{color:var(--red);border-color:var(--red-line);background:var(--surface)}
-.btn.danger:hover{background:var(--red-soft)}
-.btn.tiny{height:26px;padding:0 8px;font-size:12px}
-.btn:disabled{opacity:.45;cursor:default}
+.btn{border:0;box-shadow:var(--hairline);background:var(--surface);color:var(--fg-2);border-radius:var(--radius-sm);height:var(--control-h);padding:0 12px;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:background .12s,box-shadow .12s}
+.btn:hover{background:var(--surface-hover);box-shadow:var(--hairline-strong)}
+.btn:active{background:var(--surface-selected)}
+.btn:focus-visible{outline:0;box-shadow:var(--focus-inset)}
+.btn.primary{background:var(--fg);box-shadow:none;color:var(--page-canvas)}
+.btn.primary:hover{background:color-mix(in srgb,var(--fg) 88%,var(--surface))}
+.btn.primary:active{background:color-mix(in srgb,var(--fg) 80%,var(--surface))}
+.btn.primary:focus-visible{box-shadow:var(--focus-inset)}
+.btn.danger{color:var(--red);box-shadow:inset 0 0 0 1px var(--red-line);background:var(--surface)}
+.btn.danger:hover{background:var(--red-soft);box-shadow:inset 0 0 0 1px var(--red)}
+.btn.tiny{height:var(--control-h-sm);padding:0 8px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:default;box-shadow:var(--hairline);background:var(--surface-hover)}
 .link{border:0;background:none;color:var(--muted);font-size:13px;padding:0;white-space:nowrap}
 .link:hover{color:var(--fg)}
 
@@ -98,7 +102,7 @@ button{cursor:pointer}
 .avatar.amber{background:var(--amber-soft);color:var(--amber)}.avatar.slate{background:var(--surface-hover);color:var(--muted)}
 .chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;border:1px solid var(--border);background:var(--surface);color:var(--fg-2);border-radius:999px;padding:0 8px;line-height:18px;white-space:nowrap}
 .chip.muted{color:var(--muted);background:var(--surface-hover)}
-.tag{font-size:12px;color:var(--fg-2);background:var(--surface-hover);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0 6px;line-height:17px;white-space:nowrap}
+.tag{font-size:12px;color:var(--fg-2);background:var(--surface-hover);border:0;box-shadow:inset 0 0 0 1px var(--border);border-radius:var(--radius-sm);padding:0 6px;line-height:17px;white-space:nowrap}
 .tag.ok{color:var(--green);background:var(--green-soft);border-color:var(--green-line)}
 .prio{font-size:11px;font-weight:600;border-radius:var(--radius-sm);padding:0 4px;line-height:16px;color:var(--muted);background:var(--surface-hover);border:1px solid var(--border)}
 .prio.P1{color:var(--amber);background:var(--amber-soft);border-color:var(--amber-line)}
@@ -969,7 +973,8 @@ body.resizing-row,body.resizing-row *{cursor:row-resize!important;user-select:no
 .set-row-hint{font-size:12px;color:var(--faint);margin-top:3px;line-height:1.5;max-width:56ch}
 .set-row-control{flex:0 0 auto;display:flex;align-items:center;gap:6px;justify-content:flex-end;min-width:200px;max-width:min(62%,340px)}
 .set-row-control>.set-row-value{min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.settings-control{height:28px;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);padding:0 8px;font-size:13px;color:var(--fg);min-width:140px}
+.settings-control{height:var(--control-h);border:0;box-shadow:var(--hairline);border-radius:var(--radius-sm);background:var(--surface);padding:0 24px 0 8px;font-size:13px;color:var(--fg);min-width:140px;appearance:none;-webkit-appearance:none}
+/* 自绘 chevron：用两条渐变拼一个三角，颜色走 token（跟随主题深浅） */
 /* 设置行里的控件宽度只有三档：下拉/短文本 200、数字 88、长文本整行 */
 .set-row-control>.settings-control{width:200px}
 .set-row-control>.settings-number{width:88px}
@@ -1461,11 +1466,21 @@ button{transition:background-color .14s ease,border-color .14s ease,color .14s e
 .right-tabs button.on{background:var(--surface-selected);color:var(--fg);box-shadow:none}
 .explorer-bar,.explorer-search{border-bottom-color:var(--border)}
 .explorer-search input, .palette-input, .thread-select, .composer-select, .settings-control, .modal input, .modal select, .modal textarea{
-  border-color:var(--border);border-radius:var(--radius);background:var(--surface);box-shadow:none;
-  transition:border-color .14s ease,box-shadow .14s ease,background-color .14s ease;
+  border:0;border-radius:var(--radius-sm);background-color:var(--surface);box-shadow:var(--hairline);
+  transition:box-shadow .14s ease,background-color .14s ease;
 }
-.explorer-search input:focus, .palette-input:focus, .thread-select:focus, .settings-control:focus, .modal input:focus, .modal select:focus, .modal textarea:focus{
-  outline:none;border-color:var(--border);box-shadow:var(--ring);
+.explorer-search input:focus, .palette-input:focus, .thread-select:focus, .composer-select:focus, .settings-control:focus, .modal input:focus, .modal select:focus, .modal textarea:focus{
+  outline:none;box-shadow:var(--focus-inset);
+}
+/* 自绘 chevron（原生 select 在 macOS 会画成胶囊，和这套控件语言打架）：两条渐变拼三角，颜色走 token */
+.settings-control:where(select),.req-select,.thread-select,.modal select{
+  padding-right:24px;appearance:none;-webkit-appearance:none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
 }
 .explorer-search input::placeholder,.palette-input::placeholder{color:var(--faint)}
 .explorer-tree{padding:6px}
@@ -5090,9 +5105,10 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .req-shell{display:grid;grid-template-columns:232px minmax(0,1fr);gap:12px;height:calc(100vh - 260px);min-height:520px}
 .req-panel{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
 .req-tree-tools{display:flex;flex-direction:column;gap:6px;padding:8px;border-bottom:1px solid var(--border);flex:none}
-.req-search,.req-input,.req-select,.req-textarea{height:28px;min-width:0;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:12px;padding:0 8px;outline:none;font-family:inherit;field-sizing:content;min-height:52px;max-height:220px}
-.req-search:focus,.req-input:focus,.req-select:focus,.req-textarea:focus{border-color:var(--border-strong);box-shadow:var(--ring)}
-.req-textarea{height:auto;min-height:54px;padding:6px 8px;line-height:1.55;resize:vertical}
+.req-search,.req-input,.req-textarea{height:var(--control-h-sm);min-width:0;border:0;box-shadow:var(--hairline);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:12px;padding:0 8px;outline:none;font-family:inherit}
+.req-select{height:var(--control-h-sm);min-width:0;border:0;box-shadow:var(--hairline);border-radius:var(--radius-sm);background-color:var(--surface);color:var(--fg);font-size:12px;padding:0 24px 0 8px;outline:none;font-family:inherit;appearance:none;-webkit-appearance:none}
+.req-search:focus,.req-input:focus,.req-select:focus,.req-textarea:focus{box-shadow:var(--focus-inset)}
+.req-textarea{height:auto;min-height:52px;max-height:220px;padding:6px 8px;line-height:1.55;resize:vertical;field-sizing:content}
 .req-filters{display:flex;gap:6px}
 .req-filters .req-select{flex:1;padding:0 4px}
 .req-tree-scroll{flex:1;min-height:0;overflow:auto;padding:4px}
@@ -5134,7 +5150,8 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .req-meta-field{display:flex;flex-direction:column;gap:4px;min-width:84px}
 .req-meta-field.grow{flex:1;min-width:120px}
 .req-meta-field>span{font-size:11px;color:var(--faint);font-family:var(--mono)}
-.req-meta-field .req-select{height:26px}
+/* 详情页的元信息控件统一到控制高度（Radix size2 = 32），不再一档 26 一档 28 */
+.req-meta-field .req-select,.req-meta-field .req-input{height:var(--control-h)}
 .req-meta-field .req-input{height:26px}
 .req-delete{margin-left:auto}
 .req-gate{display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px;border:1px solid var(--amber-line);background:var(--amber-soft);border-radius:var(--radius-sm);font-size:12px;color:var(--amber)}

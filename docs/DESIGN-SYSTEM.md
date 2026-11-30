@@ -568,3 +568,21 @@ npm run typecheck
 npm run build
 npm run verify:plugins
 ```
+
+## 参考的成熟设计系统（控件规格的来源）
+
+不靠拍脑袋定尺寸；控件的取值统一从这几套公开系统抄，再落到 token 上：
+
+| 规格项 | Radix Themes 3.2.1（`@radix-ui/themes/styles.css`） | Vercel Geist | 我们的落点 |
+|---|---|---|---|
+| 控件高度 | `size1 24 / size2 32 / size3 40` | 32 / 40 | `--control-h 32`、`--control-h-sm 26`、`--control-h-lg 36` |
+| 控件圆角 | `radius-3 = 6px` | 6px | `--radius-sm 6` |
+| 描边 | **inset 1px shadow**（`box-shadow: inset 0 0 0 1px accent-a8`），不是 border | 1px 实线但用 inset | `--hairline: inset 0 0 0 1px var(--input)` |
+| hover | 底色提一档；描边跟着强化 | 底色提一档 | `background: --surface-hover` + `--hairline-strong` |
+| focus-visible | `outline: 2px solid; outline-offset: -1px`（内嵌） | 2px 内嵌环 | `--focus-inset`（`inset 0 0 0 2px fg 34%`） |
+| 主按钮 | 纯色填充、无阴影 | 近黑填充 | `.btn.primary` = `--fg` 填充、`box-shadow:none` |
+| disabled | 灰底 + 灰字 + inset 灰描边 | 降不透明度 | `opacity .5` + `--surface-hover` + `--hairline` |
+
+为什么用 inset shadow 而不是 border：**border 会占布局**，hover 换色时行高会跳 1px；inset 不占。这条同时解释了「以前的按钮 hover 会轻微抖一下」。
+
+来源：Radix Themes（MIT，`unpkg.com/@radix-ui/themes`）与 Vercel Geist（MIT）；只抄数值与状态语义，不搬它们的组件结构。
