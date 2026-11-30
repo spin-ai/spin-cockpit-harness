@@ -32,6 +32,8 @@
     "postinstall": "electron-builder install-app-deps && node scripts/fix-pty-perms.mjs",
     "install:mac": "node scripts/install-mac.mjs",
     "install:renderer": "node scripts/install-renderer.mjs",
+    "build:sagd": "node scripts/build-sagd.mjs",
+    "eval:knowledge": "node scripts/knowledge-sag2-eval.mjs --corpus arch",
     "dist": "node scripts/bundle-dsh.mjs && vite build && electron-builder --publish never && node scripts/install-mac.mjs",
     "pack": "node scripts/bundle-dsh.mjs && vite build && electron-builder --dir",
     "dist:mac": "node scripts/bundle-dsh.mjs --platform macos && vite build && electron-builder --mac dmg --publish never && node scripts/install-mac.mjs",
@@ -175,6 +177,16 @@
       {
         "from": "plugins/pptx",
         "to": "plugins/pptx"
+      },
+      {
+        "from": "resources/bin",
+        "to": "bin",
+        "filter": ["**/sagd", "**/sagd.exe"]
+      },
+      {
+        "from": "resources/calibration",
+        "to": "calibration",
+        "filter": ["*.json"]
       }
     ],
     "asar": true,

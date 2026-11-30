@@ -11,7 +11,10 @@
 
 use sag_core::sag2::{run, SagConfig, Strategy};
 use sag_core::{Decision, DecisionError, DecisionModel, DecisionRequest, Scope};
-use sag_decision::{Artifact, HeuristicModel, LogisticModel, ProviderKind};
+use sag_decision::{
+    Artifact, CascadeDecider, CircuitBreaker, HeuristicModel, LogisticModel, ProviderKind,
+    ResilientDecider,
+};
 use sag_index::{
     cache_key, fts5_available, open, query_hash, rebuild_from, sha256_hex, IndexStore, RunRecord,
 };
@@ -53,6 +56,11 @@ struct State {
     calibration: Option<Artifact>,
     cache_ttl_secs: i64,
     cache_max: i64,
+    /// 远程 provider 的熔断器：3 次失败 / p95 超预算 → 5 分钟直接走 heuristic
+    breaker: CircuitBreaker,
+    /// 级联：只用 heuristic 筛出不确定候选再送远程（0 = 关闭）
+    cascade_low: f32,
+    cascade_high: f32,
     model: String,
     prompt_version: String,
     started: Instant,
@@ -473,6 +481,12 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
     if let Some(v) = as_usize(params.get("limit")) {
         state.config.limit = v.clamp(1, 100);
     }
+    if let Some(v) = as_f64(params.get("cascadeLow")) {
+        state.cascade_low = (v as f32).clamp(0.0, 1.0);
+    }
+    if let Some(v) = as_f64(params.get("cascadeHigh")) {
+        state.cascade_high = (v as f32).clamp(0.0, 1.0);
+    }
     if let Some(v) = params.get("cacheTtlDays").and_then(|v| v.as_i64()) {
         state.cache_ttl_secs = v.max(0) * 24 * 3600;
     }
@@ -502,6 +516,8 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
         "tau": state.config.tau,
         "expansion": state.config.expansion,
         "limit": state.config.limit,
+        "cascade": { "low": state.cascade_low, "high": state.cascade_high },
+        "breaker": state.breaker.snapshot(),
     }))
 }
 
@@ -535,6 +551,7 @@ fn index_rebuild(state: &mut State, params: &Value) -> Result<Value, RpcError> {
 
 fn search(
     state: &mut State,
+    store: &mut IndexStore,
     params: &Value,
     reader: &mut StdinReader,
     writer: &mut StdoutLock<'static>,
@@ -619,10 +636,6 @@ fn search(
     let provider = state.provider;
     let qhash = query_hash(&query);
     let db_path = state.db_path.clone();
-    let store = state
-        .store
-        .as_mut()
-        .ok_or_else(|| RpcError::new("no-index", "索引未打开：先 index.open 或 index.rebuild"))?;
     let cache = state
         .cache_store
         .as_ref()
@@ -662,8 +675,19 @@ fn search(
         }
         ProviderKind::Host => {
             let host = HostDecider::new(reader, writer);
+            let resilient = ResilientDecider::new(&host, &state.breaker);
+            let decider: Box<dyn sag_core::DecisionModel> =
+                if state.cascade_high > state.cascade_low {
+                    Box::new(CascadeDecider::new(
+                        &resilient,
+                        state.cascade_low,
+                        state.cascade_high,
+                    ))
+                } else {
+                    Box::new(ResilientDecider::new(&host, &state.breaker))
+                };
             let host_cache = CacheDecider {
-                inner: &host,
+                inner: decider.as_ref(),
                 cache: base.cache,
                 provider: "host".to_string(),
                 model: state.model.clone(),
@@ -673,7 +697,7 @@ fn search(
                 hits: RefCell::new(0),
                 misses: RefCell::new(0),
             };
-            let first = run(
+            let mut outcome = run(
                 store,
                 &host_cache,
                 &query,
@@ -683,22 +707,19 @@ fn search(
             )
             .map_err(|e| RpcError::new("search-failed", e))?;
             let failed = matches!(
-                first.degraded.as_deref(),
+                outcome.degraded.as_deref(),
                 Some("decision-error") | Some("decision-timeout")
             );
             if failed {
-                // 远程/回调失败 → heuristic 重跑一次（缓存同样生效），不把检索拖死
+                // 回调失败（或已熔断）→ 用 heuristic 重跑一次，不把检索拖死
                 let mut retry = run(store, &base, &query, &config, &scope, query_vec.as_deref())
                     .map_err(|e| RpcError::new("search-failed", e))?;
-                retry.degraded = first.degraded.clone();
-                cache_hits += host_cache.hits.borrow().to_owned();
-                cache_misses += host_cache.misses.borrow().to_owned();
-                retry
-            } else {
-                cache_hits += host_cache.hits.borrow().to_owned();
-                cache_misses += host_cache.misses.borrow().to_owned();
-                first
+                retry.degraded = outcome.degraded.clone();
+                outcome = retry;
             }
+            cache_hits += host_cache.hits.borrow().to_owned();
+            cache_misses += host_cache.misses.borrow().to_owned();
+            outcome
         }
         ProviderKind::Remote => {
             if !state.allow_remote {
@@ -758,6 +779,7 @@ fn search(
             "latencyMs": result.trace.latency_ms,
             "cacheHits": cache_hits,
             "cacheMisses": cache_misses,
+            "breaker": state.breaker.snapshot(),
             "db": db_path.map(|p| p.display().to_string()),
         },
         "trace": trace_value,
@@ -790,7 +812,16 @@ fn dispatch(
             Ok(json!({ "db": path, "stats": stats }))
         }
         "index.rebuild" => index_rebuild(state, params),
-        "search.query" => search(state, params, reader, writer),
+        "search.query" => {
+            // 每次请求临时打开索引：避免把 &mut store 借给决策回调期间的整条调用链
+            // （回调走 stdio，生命周期太长）；904 chunks 的 open 是微秒级。
+            let path = state.db_path.clone().ok_or_else(|| {
+                RpcError::new("no-index", "索引未打开：先 index.open 或 index.rebuild")
+            })?;
+            let mut store =
+                sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+            search(state, &mut store, params, reader, writer)
+        }
         "shutdown" => Ok(json!({ "ok": true })),
         "" => Err(RpcError::new("bad-request", "缺少 method")),
         other => Err(RpcError::new(
@@ -817,6 +848,9 @@ pub fn serve(db: Option<String>) -> Result<(), String> {
         calibration: None,
         cache_ttl_secs: 7 * 24 * 3600,
         cache_max: 50_000,
+        breaker: CircuitBreaker::new(),
+        cascade_low: 0.0,
+        cascade_high: 0.0,
         model: "heuristic".to_string(),
         prompt_version: "heuristic/v1".to_string(),
         started,

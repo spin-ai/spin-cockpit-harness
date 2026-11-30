@@ -61,15 +61,21 @@ export function resolveCalibrationPath({ root, provider = "heuristic", explicit,
 
 /** 环境变量只是为了评测/排障，生产默认仍由调用方显式传参。 */
 export function resolveSagConfig({ engine, sag } = {}, env = process.env) {
-  const engineValue = String(engine ?? env.COCKPIT_KNOWLEDGE_ENGINE ?? "node");
+  // engine / sag 既可以是字面值，也可以是函数（设置页改完即时生效，不重建 store）
+  const pick = (value, fallback) => {
+    const resolved = typeof value === "function" ? value() : value;
+    return resolved === undefined || resolved === null || resolved === "" ? fallback : resolved;
+  };
+  const engineValue = String(pick(engine, env.COCKPIT_KNOWLEDGE_ENGINE ?? "node"));
   if (!ENGINES.includes(engineValue)) throw new Error(`未知 knowledge engine：${engineValue}`);
-  const strategy = String(sag?.strategy ?? env.COCKPIT_KNOWLEDGE_RETRIEVAL ?? "hybrid");
+  const resolvedSag = typeof sag === "function" ? sag() || {} : sag || {};
+  const strategy = String(resolvedSag.strategy ?? env.COCKPIT_KNOWLEDGE_RETRIEVAL ?? "hybrid");
   if (!STRATEGIES.includes(strategy)) throw new Error(`未知检索策略：${strategy}`);
-  const shadow = Boolean(sag?.shadow ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_SAG2_SHADOW || "")));
-  const requestedProvider = String(sag?.provider ?? env.COCKPIT_KNOWLEDGE_DECISION_PROVIDER ?? "heuristic-uncalibrated");
+  const shadow = Boolean(resolvedSag.shadow ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_SAG2_SHADOW || "")));
+  const requestedProvider = String(resolvedSag.provider ?? env.COCKPIT_KNOWLEDGE_DECISION_PROVIDER ?? "heuristic-uncalibrated");
   if (!DECISION_PROVIDERS.includes(requestedProvider)) throw new Error(`未知决策 provider：${requestedProvider}`);
   // 远程决策必须显式开启；没开就退回 heuristic，不报错（设置页可以只读展示）
-  const remote = Boolean(sag?.remote ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_REMOTE_DECISION || "")));
+  const remote = Boolean(resolvedSag.remote ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_REMOTE_DECISION || "")));
   const localProvider = requestedProvider === "heuristic" || requestedProvider === "heuristic-uncalibrated";
   const provider = localProvider || remote ? requestedProvider : "heuristic-uncalibrated";
   return {
@@ -78,14 +84,17 @@ export function resolveSagConfig({ engine, sag } = {}, env = process.env) {
     shadow,
     provider,
     remote: provider === "heuristic" || provider === "heuristic-uncalibrated" ? false : remote,
-    budget: { ...SAG_BUDGET, ...(sag?.budget || {}) },
+    budget: { ...SAG_BUDGET, ...(resolvedSag.budget || {}) },
     // 不传就交给 sagd：未校准 → 0.5，已校准 → 产物里验证集挑出的 τ
-    tau: Number.isFinite(Number(sag?.tau)) ? Number(sag.tau) : undefined,
+    tau: Number.isFinite(Number(resolvedSag.tau)) ? Number(resolvedSag.tau) : undefined,
     // 显式校准产物路径；undefined → root/calibration/<provider>.json 或随包 resources/calibration/
-    calibration: sag?.calibration,
-    expansion: sag?.expansion !== false,
-    limit: Number(sag?.limit) || 8,
-    trace: Boolean(sag?.trace),
+    calibration: resolvedSag.calibration,
+    // 级联：只用 heuristic 筛出 [low, high) 的候选送远程；默认关闭
+    cascadeLow: Number.isFinite(Number(resolvedSag.cascadeLow)) ? Number(resolvedSag.cascadeLow) : undefined,
+    cascadeHigh: Number.isFinite(Number(resolvedSag.cascadeHigh)) ? Number(resolvedSag.cascadeHigh) : undefined,
+    expansion: resolvedSag.expansion !== false,
+    limit: Number(resolvedSag.limit) || 8,
+    trace: Boolean(resolvedSag.trace),
   };
 }
 
@@ -150,25 +159,30 @@ export function createRustRetriever({
   root,
   sourceDbFile,
   binary,
-  sag = {},
+  sag: sagOption = {},
   logger = console,
   spawnImpl,
   clientFactory,
   onDecisionCall,
 } = {}) {
+  // sag 允许传函数：provider / 远端开关改了不用重建 sidecar
+  const sagOf = () => (typeof sagOption === "function" ? sagOption() || {} : sagOption);
+  const sag = sagOf();
   const rustDbFile = path.join(root, "kb2.db");
   const resolvedBinary = binary ?? resolveSagdBinary();
   // 只有校准 provider / 远程 provider 才加载产物；未校准 ablation 不读它，
   // 避免产物里的 tau 反过来改掉 0.5 的手工阈值。
-  const providerName = sag.provider || "heuristic-uncalibrated";
-  const calibrationPath = ["heuristic", "host", "remote"].includes(providerName)
-    ? resolveCalibrationPath({
-        root,
-        provider: providerName === "heuristic" ? "heuristic" : providerName,
-        explicit: sag.calibration,
-        repoRoot: sag.repoRoot,
-      })
-    : null;
+  const calibrationPathOf = () => {
+    const current = sagOf();
+    const providerName = current.provider || "heuristic-uncalibrated";
+    if (!["heuristic", "host", "remote"].includes(providerName)) return null;
+    return resolveCalibrationPath({
+      root,
+      provider: providerName === "heuristic" ? "heuristic" : providerName,
+      explicit: current.calibration,
+      repoRoot: current.repoRoot,
+    });
+  };
   let client = null;
   let indexPromise = null;
   let closed = false;
@@ -194,17 +208,20 @@ export function createRustRetriever({
       if (!resolvedBinary) throw new SagdError("no-binary", "找不到 sagd 二进制");
       const rpc = getClient();
       await rpc.start();
-      // provider 必须显式配置：默认 heuristic，远程要 allowRemote=true
+      // provider 每次 ensureIndex 都重配：设置页切 provider 后不用重启 sidecar
+      const current = sagOf();
       await rpc.request("configure", {
-        strategy: sag.strategy || "sag2-local",
-        provider: sag.provider || "heuristic-uncalibrated",
-        allowRemote: Boolean(sag.remote),
-        calibrationPath,
-        budget: { ...SAG_BUDGET, ...(sag.budget || {}) },
-        tau: sag.tau,
-        expansion: sag.expansion !== false,
-        limit: sag.limit || 8,
-        trace: Boolean(sag.trace),
+        strategy: current.strategy || "sag2-local",
+        provider: current.provider || "heuristic-uncalibrated",
+        allowRemote: Boolean(current.remote),
+        calibrationPath: calibrationPathOf(),
+        budget: { ...SAG_BUDGET, ...(current.budget || {}) },
+        tau: current.tau,
+        cascadeLow: current.cascadeLow,
+        cascadeHigh: current.cascadeHigh,
+        expansion: current.expansion !== false,
+        limit: current.limit || 8,
+        trace: Boolean(current.trace),
       });
       const health = await rpc.request("health", {});
       const stats = health?.stats || null;
@@ -228,18 +245,19 @@ export function createRustRetriever({
     const { sourceChunks = 0, sourceVectors = 0, ...searchOpts } = opts;
     await ensureIndex({ sourceChunks, sourceVectors });
     const rpc = getClient();
-    const budget = { ...SAG_BUDGET, ...(sag.budget || {}), ...(searchOpts.budget || {}) };
+    const currentSag = sagOf();
+    const budget = { ...SAG_BUDGET, ...(currentSag.budget || {}), ...(searchOpts.budget || {}) };
     const result = await rpc.request(
       "search.query",
       {
         query,
-        limit: searchOpts.limit || sag.limit || 8,
-        strategy: searchOpts.strategy || sag.strategy || "sag2-local",
+        limit: searchOpts.limit || currentSag.limit || 8,
+        strategy: searchOpts.strategy || currentSag.strategy || "sag2-local",
         queryVec: searchOpts.queryVec || null,
         kb: searchOpts.kb || null,
         docIds: searchOpts.docIds || [],
-        tau: searchOpts.tau ?? sag.tau,
-        expansion: searchOpts.expansion ?? sag.expansion,
+        tau: searchOpts.tau ?? currentSag.tau,
+        expansion: searchOpts.expansion ?? currentSag.expansion,
         budget,
         trace: Boolean(searchOpts.trace),
       },
@@ -261,15 +279,16 @@ export function createRustRetriever({
   }
 
   function status() {
+    const current = sagOf();
     const base = {
       available: Boolean(resolvedBinary),
       binary: resolvedBinary || null,
       db: rustDbFile,
       engine: "rust",
-      strategy: sag.strategy || "sag2-local",
-      provider: sag.provider || "heuristic-uncalibrated",
-      calibration: calibrationPath,
-      remote: Boolean(sag.remote),
+      strategy: current.strategy || "sag2-local",
+      provider: current.provider || "heuristic-uncalibrated",
+      calibration: calibrationPathOf(),
+      remote: Boolean(current.remote),
       indexBytes: fileSize(rustDbFile),
     };
     if (!client) return { ...base, state: "idle" };
@@ -289,7 +308,7 @@ export function createRustRetriever({
     close,
     rustDbFile,
     binary: resolvedBinary,
-    calibrationPath,
+    calibrationPath: calibrationPathOf(),
     getClient,
   };
 }

@@ -485,6 +485,19 @@ export interface Settings {
   contextDetail: "compact" | "standard";
   /** 云端向量索引（Ark embedding）：默认 false = 只做本地关键词索引，正文不出网 */
   knowledgeCloudIndex?: boolean;
+  /** 检索内核：node = 现状单轮；rust = sagd（SAG2 多跳 + 拒答闸门） */
+  knowledgeEngine?: "node" | "rust";
+  /** Rust 检索策略：hybrid = 单轮；sag2-local = 多跳 + 决策 */
+  knowledgeRetrieval?: "hybrid" | "sag2-local";
+  /** 决策 provider：未校准 heuristic / 校准 logistic / host（Node 回调远程模型） */
+  knowledgeDecisionProvider?: "heuristic-uncalibrated" | "heuristic" | "host";
+  /** 远程决策总开关：开启后问题与候选片段会发给外部模型 */
+  knowledgeRemoteDecision?: boolean;
+  /** 影子运行：Node 结果照常返回，Rust 结果只记对比指标 */
+  knowledgeSagShadow?: boolean;
+  /** 级联：heuristic 先筛，只把 [low, high) 的候选送远程（0/0 = 关闭） */
+  knowledgeCascadeLow?: number;
+  knowledgeCascadeHigh?: number;
   superAgentEnabled?: boolean;
   maxSupervisorRuns?: number;
   maxMissionChildren?: number;

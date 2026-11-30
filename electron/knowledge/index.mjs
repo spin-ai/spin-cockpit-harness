@@ -23,6 +23,7 @@ import { embed as arkEmbed, chat as arkChat, resolveArkKey, probe as arkProbe, M
 import { createEngineConfigStore } from "./engines/config.mjs";
 import { createEngineRegistry } from "./engines/registry.mjs";
 import { compareResults, createRustRetriever, createShadowLog, resolveSagConfig } from "./sag2.mjs";
+import { createHostDecisionHandler } from "./decision.mjs";
 
 const ANSWER_SYSTEM = `你是资料检索助手。只能根据给出的候选片段回答，不允许使用片段之外的知识。
 规则：
@@ -37,33 +38,51 @@ export function createKnowledge({
   engineSeal, engineOpen, engineFetchImpl, engineConfig,
   // 检索引擎：默认 node（零回归）；rust 需要 resources/bin 下的 sagd，失败自动回退
   engine, sag, sagdBin, sagSpawn, sagShadowFile,
+  // 远程决策回调：provider=host 时 sagd 会发 decision.evaluate 过来；
+  // 默认接 Ark listwise（密钥与出网开关都在 Node），测试可注入 chat
+  decisionChat, decisionModel,
 } = {}) {
   const root = dir || path.join(process.cwd(), ".knowledge");
   fs.mkdirSync(root, { recursive: true });
   const db = openKnowledgeDb(path.join(root, "kb.db"));
-  const sagConfig = resolveSagConfig({ engine, sag });
+  // engine / sag 允许传函数：设置页改完即时生效，不用重建 store
+  const sagConfigOf = () => resolveSagConfig({ engine, sag });
   let rustRetriever = null;
-  const shadowLog = sagConfig.shadow
+  const initialSag = sagConfigOf();
+  const shadowLog = initialSag.shadow
     ? createShadowLog({ file: sagShadowFile ?? path.join(root, "sag-shadow.jsonl"), logger })
     : null;
   const getRust = () => {
     if (!rustRetriever) {
+      // provider=host 时才需要回调；其它 provider 不注册，避免误把候选发出去。
+      const current = sagConfigOf();
+      const onDecisionCall = current.provider === "host" && current.remote
+        ? createHostDecisionHandler({
+            chat: decisionChat || arkChat,
+            key: keyOf,
+            model: decisionModel || MODELS.fast,
+            logger,
+          })
+        : undefined;
       rustRetriever = createRustRetriever({
         root,
         sourceDbFile: path.join(root, "kb.db"),
         binary: sagdBin,
         spawnImpl: sagSpawn,
+        onDecisionCall,
         logger,
         sag: {
-          strategy: sagConfig.strategy === "hybrid" ? "sag2-local" : sagConfig.strategy,
-          provider: sagConfig.provider,
-          remote: sagConfig.remote,
-          budget: sagConfig.budget,
-          tau: sagConfig.tau,
-          calibration: sagConfig.calibration,
-          expansion: sagConfig.expansion,
-          limit: sagConfig.limit,
-          trace: sagConfig.trace,
+          strategy: current.strategy === "hybrid" ? "sag2-local" : current.strategy,
+          provider: current.provider,
+          remote: current.remote,
+          budget: current.budget,
+          tau: current.tau,
+          calibration: current.calibration,
+          cascadeLow: current.cascadeLow,
+          cascadeHigh: current.cascadeHigh,
+          expansion: current.expansion,
+          limit: current.limit,
+          trace: current.trace,
         },
       });
     }
@@ -73,6 +92,21 @@ export function createKnowledge({
     const now = stats(db);
     return { sourceChunks: now.chunks, sourceVectors: now.vectors };
   };
+  /**
+   * 启动预热（可选）：首次查询前把 sagd 与 kb2.db 准备好，避免第一条查询多付
+   * ~4ms 冷启动 + ~300ms 全量重建。失败只记日志，不影响任何检索路径。
+   */
+  const warmUp = async () => {
+    try {
+      const current = sagConfigOf();
+      if (current.engine !== "rust") return { ok: false, reason: "engine=node" };
+      const info = await getRust().ensureIndex({ ...indexStats() });
+      return { ok: true, rebuilt: Boolean(info?.rebuilt), binary: getRust().binary };
+    } catch (error) {
+      logger?.warn?.(`[knowledge] sagd 预热失败：${error.code || "error"} ${error.message}`);
+      return { ok: false, reason: error.code || "error", message: error.message };
+    }
+  };
   /** 影子运行：只记指标与 chunk id，不记问题正文（默认落 userData/knowledge/sag-shadow.jsonl）。 */
   function recordShadow(query, nodeResult, rustResult, elapsed) {
     if (!shadowLog) return;
@@ -81,8 +115,8 @@ export function createKnowledge({
       queryHash: crypto.hash("sha256", String(query || "")).slice(0, 16),
       nodeMs: Number(elapsed.nodeMs.toFixed(2)),
       rustMs: Number(elapsed.rustMs.toFixed(2)),
-      strategy: sagConfig.strategy,
-      ...compareResults(nodeResult, rustResult, sagConfig.limit),
+      strategy: sagConfigOf().strategy,
+      ...compareResults(nodeResult, rustResult, sagConfigOf().limit),
     });
   }
   const filesDir = path.join(root, "files");
@@ -134,13 +168,14 @@ export function createKnowledge({
     const searchOpts = { ...opts, docIds, queryVec, mode: queryVec ? "hybrid" : "fts" };
     const runNode = () => runSearch(db, query, searchOpts);
 
-    if (sagConfig.engine === "rust") {
+    const current = sagConfigOf();
+    if (current.engine === "rust") {
       const started = Date.now();
       try {
         const rust = await getRust().search(query, {
           ...searchOpts,
-          limit: opts.limit ?? sagConfig.limit,
-          strategy: sagConfig.strategy,
+          limit: opts.limit ?? current.limit,
+          strategy: current.strategy,
           ...indexStats(),
         });
         const rustMs = Date.now() - started;
@@ -168,8 +203,8 @@ export function createKnowledge({
         const started = Date.now();
         const rust = await getRust().search(query, {
           ...searchOpts,
-          limit: opts.limit ?? sagConfig.limit,
-          strategy: sagConfig.strategy,
+          limit: opts.limit ?? current.limit,
+          strategy: current.strategy,
           ...indexStats(),
         });
         recordShadow(query, res, rust, { nodeMs: 0, rustMs: Date.now() - started });
@@ -404,14 +439,18 @@ export function createKnowledge({
     markStale: (docId) => markStale(db, docId),
     hashFile,
     /** Rust 检索状态：不可用/未启动都如实给出，不阻塞 UI。 */
-    sagStatus: () => ({
-      config: { ...sagConfig, budget: { ...sagConfig.budget } },
+    sagStatus: () => {
+      const current = sagConfigOf();
+      return {
+      config: { ...current, budget: { ...current.budget } },
       rust: rustRetriever ? rustRetriever.status() : { available: null, state: "idle" },
       shadow: shadowLog ? { file: shadowLog.file, entries: shadowLog.entries().length } : null,
-    }),
+      };
+    },
     /** 影子对比记录（内存环 + 落盘）；不包含问题正文。 */
     sagShadow: () => shadowLog?.entries() ?? [],
     sagClearShadow: () => shadowLog?.clear(),
+    warmUp,
     /** 显式重建 Rust 影子索引（kb2.db 永远可删、可重建）。 */
     sagRebuild: async () => getRust().ensureIndex({ ...indexStats(), force: true }),
     close: () => {

@@ -11,10 +11,12 @@
 pub mod calibration;
 pub mod fallback;
 pub mod heuristic;
+pub mod resilience;
 
 pub use calibration::{Artifact, CalibrationPair, LogisticModel, Metrics, Params};
 pub use fallback::FallbackDecider;
 pub use heuristic::{features, Features, HeuristicModel, FEATURE_VERSION};
+pub use resilience::{BreakerState, CascadeDecider, CircuitBreaker, ResilientDecider};
 
 /// 决策 provider 的公开枚举：只有 heuristic 是默认开启的。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

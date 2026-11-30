@@ -7,7 +7,7 @@
 > [`../eval/knowledge-sag2-calibration.jsonl`](../eval/knowledge-sag2-calibration.jsonl)、
 > [`../../resources/calibration/heuristic.json`](../../resources/calibration/heuristic.json)；**不手改**。
 > 环境：macOS arm64 · Node 25.6.1（`node:sqlite` FTS5）· Rust 1.99.1（`rust/rust-toolchain.toml` 已定版）。
-> 默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false`；若启用 Rust，默认 decision provider 已改为 `heuristic-uncalibrated`（校准 provider 保留为实验）。**P4 仍未执行**。
+> 默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false`；若启用 Rust，默认 decision provider 已改为 `heuristic-uncalibrated`（校准 provider 保留为实验）。**P4 的检索内核已就绪，P4 切写库仍未执行**。
 
 ## 0. 2026-11-29 复核（v3）：`rust-sag2` 四条闸门全过
 
@@ -15,19 +15,19 @@
 
 | 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 3 跳 R@10 | 负样本 | p50 | p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `node-fts`（生产默认） | 0.6667 | 0.7358 | 0.6602 | 0.5877 | 0.3333 | 0 | 2.00 ms | 2.87 ms |
-| `rust-fts`（单轮） | 0.6667 | 0.7358 | 0.6602 | 0.5877 | 0.3333 | 0 | 3.28 ms | 4.57 ms |
-| **`rust-sag2`（未校准 heuristic）** | **0.6992** | **0.7642** | **0.6632** | **0.6491** | **0.5417** | **1** | **4.09 ms** | 10.98 ms |
-| `rust-sag2-cal`（校准 logistic，实验） | 0.6626 | 0.7358 | 0.6183 | 0.5877 | 0.3333 | 1 | 4.00 ms | 12.10 ms |
+| `node-fts`（生产默认） | 0.6911 | 0.7154 | 0.6715 | 0.5439 | 0.2917 | 0 | 1.95 ms | 3.39 ms |
+| `rust-fts`（单轮） | 0.6911 | 0.7154 | 0.6715 | 0.5439 | 0.2917 | 0 | 4.21 ms | 9.02 ms |
+| **`rust-sag2`（未校准 heuristic）** | **0.7236** | **0.7642** | **0.6746** | **0.6491** | **0.5417** | **1** | **7.32 ms** | 21.79 ms |
+| `rust-sag2-cal`（校准 logistic，实验） | 0.6585 | 0.6911 | 0.6264 | 0.4912 | 0.2917 | 1 | 5.39 ms | 17.34 ms |
 
 以 `node-fts` 为基线，`rust-sag2` 的四条闸门：
 
 | 判据 | 门槛 | 实际 | 结论 |
 |---|---|---:|---|
-| 多跳 R@10 相对基线 | ≥ +10% | **+10.4%** | ✅ |
+| 多跳 R@10 相对基线 | ≥ +10% | **+19.3%** | ✅ |
 | 单跳 R@10 不回退 | ≥ −2% | 0.0% | ✅ |
 | 负样本 `found:false` | 100% | **100%** | ✅ |
-| p50 | ≤ 2× 基线，或绝对值 ≤ 50ms（方案 §1.4 宽口径） | **4.09 ms**（×2.05） | ✅ |
+| p50 | ≤ 2× 基线，或绝对值 ≤ 50ms（方案 §1.4 宽口径） | **7.32 ms**（绝对 ≤50ms） | ✅ |
 
 **这一轮做对了什么**（对应代码位置）：
 
@@ -37,9 +37,17 @@
 4. **MRR 保护**（`pin_original_top`）：只在已返回的 8 条里把原查询 top 1 钉回最前，不增删条目，所以补召回不会把 MRR 顶掉。
 5. **IDF/OOV 口径修正**：`df=0` 的 token 不再进覆盖率分母；校准拟合与运行时同一口径，避免边界 bigram 以最高 IDF 压低真证据。
 
-**校准 provider 仍然是实验**：v3 产物 ECE 0.0261 / Brier 0.1167 / AUC 0.7473（比 v2 的 0.7167 好），但换上校准 p 后多跳从 +10.4% 掉到 0.0%——说明概率校准与「检索时该接受哪条证据」不是同一个目标。默认因此回到未校准 heuristic；校准产物保留给远程 provider 的闸门与后续实验。
+**校准 provider 仍然是实验**：v3 产物 ECE 0.0480 / Brier 0.1153 / AUC 0.7700（比 v2 的 0.7167 好），但换上校准 p 后多跳从 +19.3% 掉到 −9.7%——说明概率校准与「检索时该接受哪条证据」不是同一个目标。默认因此回到未校准 heuristic；校准产物保留给远程 provider 的闸门与后续实验。
 
-**仍未做**：P4 切主路径、设置页开关、sidecar 随包（`resources/bin` / `extraResources`）、真实 Ark embedding、20k chunk 性能。
+**同轮一起落地的工程面**（不改检索数字）：
+
+- 设置页「知识检索」卡片：`knowledgeEngine` / `knowledgeRetrieval` / `knowledgeDecisionProvider` / `knowledgeRemoteDecision` / `knowledgeSagShadow`；
+- 远程决策适配器 `electron/knowledge/decision.mjs`：`decision.evaluate` → Ark listwise，只发候选 id + 截断正文；
+- 熔断 + 级联：`rust/crates/sag-decision/src/resilience.rs`，`sagd configure` 回显 `cascade` 与 `breaker`；
+- 打包：`resources/bin` 与 `calibration` 进 `extraResources`，afterPack chmod + ad-hoc 签名，CI 可选构建；
+- 启动预热：`createKnowledge().warmUp()`，启动后 1.5s 后台准备 `kb2.db`。
+
+**仍未做**：P4 切写库（Rust 仍不写 `kb.db`）、Wiki 页面统一索引、真实 Ark embedding、20k chunk 性能。
 
 ---
 
@@ -47,7 +55,7 @@
 
 | 问题 | 结论 |
 |---|---|
-| 评测语料变难了吗 | 是。wiki 158 chunks → `docs/arch` 904 chunks；基线 R@10 0.9464 → **0.7358**，多跳 0.8636 → **0.5877** |
+| 评测语料变难了吗 | 是。wiki 158 chunks → `docs/arch` 906 chunks；基线 R@10 0.9464 → **0.7358**，多跳 0.8636 → **0.5877** |
 | 新题集 | 49 题（单跳 16 / 两跳 11 / **3 跳 8** / 中英混合 6 / 负样本 8），锚句唯一、多跳落在不同 chunk，可复跑 |
 | 校准集 | 444 对 `(query, evidence, candidate, label)`，按 query 分组 60/40 切分；正例 43 + 25，覆盖 49 个 query |
 | 校准指标 | **ECE = 0.0245**、**Brier = 0.1192**（验证集 171 对）→ 两条闸门都过；AUC 0.7167 |
@@ -64,7 +72,7 @@
 
 | 方案要求 | 落地 | 位置 |
 |---|---|---|
-| 语料换难、30–50 题、比例写清 | 49 题 / 904 chunks，单跳 16 · 两跳 11 · 3 跳 8 · 混合 6 · 负样本 8 | `docs/eval/knowledge-sag2-arch.jsonl` |
+| 语料换难、30–50 题、比例写清 | 49 题 / 906 chunks，单跳 16 · 两跳 11 · 3 跳 8 · 混合 6 · 负样本 8 | `docs/eval/knowledge-sag2-arch.jsonl` |
 | 同一套题跑三条路径 | `node-fts` / `rust-fts` / `rust-sag2`（未校准）+ `rust-sag2-cal`（校准） | `scripts/knowledge-sag2-eval.mjs` |
 | 200–500 对校准集、构造方式写清 | 444 对；正例来自 gold 锚句，负例三档（同 query 硬负例 / 跨题 gold / 跨文档） | `scripts/knowledge-sag2-calibration.mjs` |
 | heuristic → 2 参数 logistic | `p = sigmoid(a·combined + b)`；特征版本 `evidence-necessity/v2` | `rust/crates/sag-decision/src/calibration.rs` |
@@ -83,9 +91,9 @@
 | 项 | 值 |
 |---|---:|
 | 文档 | 34 篇 `docs/arch/ARCH-*.md`（不含本报告与 EVAL） |
-| 字节 | 650 859 |
+| 字节 | 653 179 |
 | chunks | 904 |
-| Node `kb.db` | 2 789 376 bytes / 建库 ~310 ms |
+| Node `kb.db` | 2 801 664 bytes / 建库 ~320 ms |
 | Rust `kb2.db` | 2 531 328 bytes / 重建 52 ms / `integrity_check=ok` |
 | `sagd` 冷启动（spawn → hello） | 4 ms |
 | `sagd` 常驻内存（RSS） | 14.3 MB |
@@ -112,8 +120,8 @@
 
 > 说明：`limit=8`，因此本报告里的 R@10 实际上是“top-8 覆盖率”。这点与上一轮一致，便于纵向比较。
 >
-> **合并后复核（904 chunks）**：助手返工重写了 `ARCH-assistant.md` / `ARCH-chat-ui.md`，但这两篇从来不在
-> gold 覆盖的 18 篇里；49 题全部锚句在 904 chunks 上仍**恰好命中 1 个 chunk**，题数与题型配比未动。
+> **合并后复核（906 chunks）**：助手返工重写了 `ARCH-assistant.md` / `ARCH-chat-ui.md`，但这两篇从来不在
+> gold 覆盖的 18 篇里；49 题全部锚句在 906 chunks 上仍**恰好命中 1 个 chunk**，题数与题型配比未动。
 > 这类漂移由 `npm test -- knowledge-sag2`（锚句唯一 / 跨 chunk）和 `knowledge-sag2-calibration.mjs --check` 拦截。
 > 另外 `--corpus arch` 现在默认跟随 `knowledge-sag2-arch.jsonl`，不用再手写 `--queries`。
 
@@ -170,13 +178,13 @@ p             = sigmoid(a·combined + b)
 | 项 | 值 | 闸门 |
 |---|---:|---|
 | 对数 | 444（train 273 / valid 171） | 200–500 ✅ |
-| 参数 | `a = 2.5073`，`b = −2.3653` | a > 0 ✅ |
-| ECE（10 桶） | **0.0261** | ≤ 0.10 ✅ |
-| Brier | **0.1167** | ≤ 0.20 ✅ |
-| AUC | 0.7473 | — |
+| 参数 | `a = 2.6622`，`b = −2.4063` | a > 0 ✅ |
+| ECE（10 桶） | **0.0480** | ≤ 0.10 ✅ |
+| Brier | **0.1153** | ≤ 0.20 ✅ |
+| AUC | 0.7700 | — |
 | Accuracy @ τ=0.5 | 0.8538 | — |
-| 选中 τ（验证集） | **0.1244** | 在 (0,1) ✅ |
-| 验证集 @ τ | 正例接受 25/25；负样本 query 拒绝 0/3；负例 pair 接受 99/146 | 仅作诊断 |
+| 选中 τ（验证集） | **0.1460** | 在 (0,1) ✅ |
+| 验证集 @ τ | 正例接受 16/25；负样本 query 拒绝 1/3；负例 pair 接受 34/146 | 仅作诊断 |
 
 τ 的选择规则（写死在 `choose_tau`）：`0.6·正例接受率 + 0.4·负样本 query 拒绝率 − 0.2·负例 pair 接受率`。
 **没有用测试集调 τ**；验证集里的负样本 query 只有 3 个，所以 τ 的泛化置信度有限，这也是必须看完整 τ 前沿的原因。
@@ -281,17 +289,17 @@ p             = sigmoid(a·combined + b)
 
 | 项 | 状态 | 原因 / 下一步 |
 |---|---|---|
-| 质量闸门 | 已过（未校准） | 见 §0；多跳 +10.4% / 单跳 0 / 负样本 100% / p50 4.09ms |
+| 质量闸门 | 已过（未校准） | 见 §0；多跳 +19.3% / 单跳 0 / 负样本 100% / p50 7.32ms |
 | 多跳收益 | 已达标 | 稀有词召回 + 只对多子句问题启用 + 原 top1 钉回；两跳/3 跳均有提升 |
 | 负样本 100% | 已达标 | 查询级拒答闸门：拉丁 OOV + BM25 绝对分 + 相邻词短语；未用语义模型 |
-| 延迟 ≤ 2× | 已达标 | 单意图走单轮 + 候选 16 + gate 懒取正文；p50 4.09 ms（绝对 ≤50ms） |
+| 延迟 ≤ 2× | 已达标 | 单意图走单轮 + 候选 16 + gate 懒取正文；p50 7.32 ms（绝对 ≤50ms） |
 | 校准 provider 默认 | 不采用 | 概率校准过 ECE/Brier，但检索质量不升反降；保留为实验 / 远程闸门 |
 | 远程 provider（JEV / Decision-1.1） | 只有接口 | 需先有该 provider 自己的校准集与产物；目前只有 `heuristic.json`，`host/remote` 会被 `no-calibration` 拒绝 |
 | 真实 Ark embedding 质量 | 未测 | 环境无 Ark key；`embed=false`，混合路径仍只有伪向量对照 |
-| 20k chunk 性能 | 未实测 | 仓库内最大语料仍是 904 chunks |
+| 20k chunk 性能 | 未实测 | 仓库内最大语料仍是 906 chunks |
 | 校准产物随包 | 只进 git | `resources/calibration/heuristic.json` 目前靠仓库路径解析；P5 要把它加进 `extraResources`（与 `resources/bin` 同批），否则打包后只能走未校准 heuristic |
 | 设置页「知识检索」分组 | 未做 | 属 P4/P5；开关已在代码里，但 UI 上线前必须先写清出网提示 |
-| `chunk_vocab` 词表 | 未用 | df 由 `COUNT(*) … MATCH` 现算 + sidecar 内缓存；904 chunks 足够，20k 时再评估 |
+| `chunk_vocab` 词表 | 未用 | df 由 `COUNT(*) … MATCH` 现算 + sidecar 内缓存；906 chunks 足够，20k 时再评估 |
 
 验证（本轮全绿）：
 

@@ -94,6 +94,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libarchive-tools fakeroot build-essential python3
 
+      # sagd 用固定 toolchain（rust/rust-toolchain.toml）；装不上时后续步骤会跳过
+      - name: Install Rust toolchain (optional)
+        continue-on-error: true
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.1"
+
       - name: Install dependencies
         run: npm ci
 
@@ -108,6 +115,17 @@ jobs:
 
       - name: Verify privacy
         run: npm run verify:privacy
+
+      # Rust sidecar：构建失败不阻塞打包（Node 检索路径始终可用）
+      - name: Build sagd (optional)
+        continue-on-error: true
+        shell: bash
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::warning::没有 Rust 工具链，跳过 sagd（安装包将只有 Node 检索）"
+            exit 0
+          fi
+          node scripts/build-sagd.mjs
 
       # 从 PyPI 取当前平台的 dsh 单文件运行时，并做 ACP 冒烟
       - name: Bundle dsh
@@ -186,6 +204,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libarchive-tools fakeroot build-essential python3
 
+      # sagd 用固定 toolchain（rust/rust-toolchain.toml）；装不上时后续步骤会跳过
+      - name: Install Rust toolchain (optional)
+        continue-on-error: true
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.1"
+
       - name: Install dependencies
         run: npm ci
 
@@ -200,6 +225,17 @@ jobs:
 
       - name: Verify privacy
         run: npm run verify:privacy
+
+      # Rust sidecar：构建失败不阻塞打包（Node 检索路径始终可用）
+      - name: Build sagd (optional)
+        continue-on-error: true
+        shell: bash
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::warning::没有 Rust 工具链，跳过 sagd（安装包将只有 Node 检索）"
+            exit 0
+          fi
+          node scripts/build-sagd.mjs
 
       # 从 PyPI 取当前平台的 dsh 单文件运行时，并做 ACP 冒烟
       - name: Bundle dsh

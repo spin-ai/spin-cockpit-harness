@@ -3,7 +3,7 @@
 # Wiki 检索架构与 SAG2 评估
 
 > **状态**：设计评估（2026-11）。SAG2 尚未接入，本文只记录判断、边界与试点方案。
-> **2026-11-29 更新**：Rust sidecar（`sagd`）已落地，`rust-sag2` 在 49 题上四条闸门全过（R@10 0.7642 / 多跳 +10.4% / 负样本 100% / p50 4.1ms（绝对 ≤50ms））；默认仍未切。本文的 Node SAG2-lite 保留为基线/回退。边界、接口与阶段见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md)，数字见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
+> **2026-11-29 更新**：Rust sidecar（`sagd`）已落地，`rust-sag2` 在 49 题上四条闸门全过（R@10 0.7642 / 多跳 +19.3% / 负样本 100% / p50 7.3ms（绝对 ≤50ms））；默认仍未切。本文的 Node SAG2-lite 保留为基线/回退。边界、接口与阶段见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md)，数字见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
 > **归属**：知识模块的整体设计见 [`ARCH-knowledge.md`](ARCH-knowledge.md)；本文只覆盖检索质量与 SAG2 评估。
 > 相关：`PLUGIN-notes.md`（Wiki 数据/API）、`ARCH-notes-ux.md`（界面）、issue #15 / #18。
 
