@@ -62,6 +62,19 @@ import { pageImage as renderPageImage } from "./knowledge/pageimage.mjs";
 import { MAX_DOC_BYTES, officeKind, renderOffice } from "./doc-preview.mjs";
 import { browserScreenshot, clearActivePreview, runBrowserTool, setActivePreview } from "./browser-tools.mjs";
 import { allows, describePermission, grant as grantPreviewPermission, listSites, originOf as previewOrigin, revoke as revokePreviewPermission } from "./preview-permissions.mjs";
+import { createSecretStore } from "./secret-store.mjs";
+
+/**
+ * 默认**完全不碰登录钥匙串**（`electron/secret-store.mjs` 用 userData/secret.key 存密钥）。
+ *
+ * 为什么连 Chromium 的那份也要关掉：Electron 的 OSCrypt（cookie / safeStorage 共用）一初始化就会去问钥匙串，
+ * 而钥匙串 ACL 认应用签名身份 —— 本地包每换一次签名就要重新输一遍登录密码。
+ * 实测：带上这个开关后，重装 / 换渲染层都不会再弹（2026-11-30）。
+ * 代价：Chromium 自己的 cookie 用固定的 mock key 加密（同用户进程可解），预览站点的登录态会失效一次。
+ * 想继续用钥匙串：`COCKPIT_SECRET_STORE=keychain`（那时不能带这个开关，否则 safeStorage 也用 mock key）。
+ */
+const USE_KEYCHAIN = process.env.COCKPIT_SECRET_STORE === "keychain";
+if (!USE_KEYCHAIN) app.commandLine.appendSwitch("use-mock-keychain");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appIconPath = app.isPackaged ? path.join(process.resourcesPath, "icon.png") : path.join(__dirname, "../resources/icon.png");
@@ -2170,19 +2183,123 @@ const SETTINGS_SPEC = {
   worktreeKeepDays: { kind: "number", min: 0, max: 90, fallback: 7 },
 };
 
-/** 凭据只在本机加密存放：dshEnv 里通常有 API key */
+/**
+ * 凭据只在本机加密存放：dshEnv 里通常有 API key。
+ *
+ * 默认后端是**本机密钥文件**（`electron/secret-store.mjs`：AES-256-GCM + 0600 的 secret.key），
+ * 不是 `safeStorage`。原因见 secret-store.mjs 顶部：钥匙串按应用签名身份认 ACL，本地构建每换一次包
+ * 身份就变，于是每次重装都弹「请输入登录密码」，点「始终允许」也记不住。
+ * 想继续用钥匙串：`COCKPIT_SECRET_STORE=keychain`。
+ */
+const SECRETS_IN_KEYCHAIN = USE_KEYCHAIN;
+let secretStore = null;
+function secretCrypto() {
+  if (!secretStore) {
+    secretStore = createSecretStore({
+      dir: app.getPath("userData"),
+      log: (line) => console.log(line),
+      // 老版本留在钥匙串里的值：解一次给迁移用（之后不再出现）
+      legacyOpen: (value) => {
+        if (!safeStorage.isEncryptionAvailable()) return "";
+        const raw = String(value ?? "");
+        return safeStorage.decryptString(Buffer.from(raw.startsWith("enc:") ? raw.slice(4) : raw, "base64"));
+      },
+    });
+  }
+  return secretStore;
+}
 function encSecret(text) {
   const value = String(text ?? "");
   if (!value) return "";
-  try {
-    if (value.startsWith("enc:") || !safeStorage.isEncryptionAvailable()) return value;
-    return `enc:${safeStorage.encryptString(value).toString("base64")}`;
-  } catch { return value; }
+  if (value.startsWith("enc:") || value.startsWith("enc2:")) return value;
+  if (SECRETS_IN_KEYCHAIN) {
+    try { return safeStorage.isEncryptionAvailable() ? `enc:${safeStorage.encryptString(value).toString("base64")}` : value; } catch { return value; }
+  }
+  return secretCrypto().seal(value);
 }
 function decSecret(text) {
   const value = String(text ?? "");
-  if (!value.startsWith("enc:")) return value;
-  try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(value.slice(4), "base64")) : ""; } catch { return ""; }
+  if (!value.startsWith("enc:") && !value.startsWith("enc2:")) return value;
+  return secretCrypto().open(value);
+}
+
+/**
+ * 把老版本留在钥匙串里的密钥搬进本机密钥文件（一次性）。
+ *
+ * 每条 `enc:` 每读一次都会弹一次钥匙串密码，而重装后签名一变就得重弹；迁移完这条路径不再碰钥匙串。
+ * 用户拒绝授权时保持原样（读取时返回空），并在日志里说清楚有几条没搬成。
+ */
+function migrateLegacySecrets() {
+  if (SECRETS_IN_KEYCHAIN) return 0;
+  // 先看有没有老值，再决定要不要初始化 safeStorage（isEncryptionAvailable 本身就会碰钥匙串）
+  const hasLegacy = (value) => {
+    if (typeof value === "string") return value.startsWith("enc:");
+    if (Array.isArray(value)) return value.some(hasLegacy);
+    if (value && typeof value === "object") return Object.values(value).some(hasLegacy);
+    return false;
+  };
+  let legacyLeft = hasLegacy(store.state.settings) || (store.state.pluginKv || []).some((row) => hasLegacy(row.value));
+  // 引擎配置是单独文件：`v1:` 但还不是 `v1:enc2:` 的也算老值
+  if (!legacyLeft) {
+    try {
+      const raw = fs.readFileSync(path.join(app.getPath("userData"), "knowledge", "engines.json"), "utf8");
+      legacyLeft = /"v1:(?!enc2:)/.test(raw);
+    } catch { /* 没有这个文件就不管 */ }
+  }
+  if (!legacyLeft) return 0;
+  if (!safeStorage.isEncryptionAvailable()) return 0;
+  const cipher = secretCrypto();
+  let migrated = 0;
+  let failed = 0;
+  const conv = (value) => {
+    if (typeof value === "string" && value.startsWith("enc:")) {
+      try {
+        const plain = safeStorage.decryptString(Buffer.from(value.slice(4), "base64"));
+        migrated += 1;
+        return cipher.seal(plain);
+      } catch { failed += 1; return value; }
+    }
+    if (Array.isArray(value)) return value.map(conv);
+    if (value && typeof value === "object") {
+      for (const k of Object.keys(value)) value[k] = conv(value[k]);
+      return value;
+    }
+    return value;
+  };
+  conv(store.state.settings);
+  for (const row of store.state.pluginKv || []) row.value = conv(row.value);
+  // 知识库引擎配置是单独的文件，密钥段写成 `v1:<seal(...)>`
+  try {
+    const file = path.join(app.getPath("userData"), "knowledge", "engines.json");
+    if (fs.existsSync(file)) {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+      let touched = 0;
+      const walk = (node) => {
+        if (!node || typeof node !== "object") return;
+        for (const [key, value] of Object.entries(node)) {
+          if (typeof value === "string" && value.startsWith("v1:") && !value.startsWith("v1:enc2:")) {
+            try {
+              node[key] = `v1:${cipher.seal(safeStorage.decryptString(Buffer.from(value.slice(3), "base64")))}`;
+              touched += 1;
+            } catch { failed += 1; }
+          } else if (value && typeof value === "object") {
+            walk(value);
+          }
+        }
+      };
+      walk(raw);
+      if (touched) fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+      migrated += touched;
+    }
+  } catch (err) {
+    console.warn(`[secrets] 迁移引擎密钥失败：${String(err?.message || err)}`);
+  }
+  if (migrated) {
+    store.persist();
+    console.log(`[secrets] 已把 ${migrated} 条钥匙串密钥搬到本机密钥文件（之后不再弹钥匙串密码）`);
+  }
+  if (failed) console.warn(`[secrets] 还有 ${failed} 条旧密钥没迁移（钥匙串未授权？）：读取时是空，可在设置里重填`);
+  return migrated;
 }
 
 /**
@@ -4410,6 +4527,7 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
         botId: bot.id,
         title: args.title, body: args.body, status: args.status,
         waitingOn: args.waitingOn ?? args.waiting_on, ask: args.ask, links: args.links, stale: args.stale,
+        attachments: args.attachments,
       });
       if (!res.ok) return { error: res.error, code: res.code };
       broadcastBot(bot.id, ["items"], { counts: true });
@@ -4429,10 +4547,19 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
     case "item_comment": {
       const bot = ctx?.bot;
       if (!bot) return { error: "缺少 bot 上下文" };
-      const res = items().comment({ botId: bot.id, item: args.item, text: args.text, kind: args.kind === "answer" ? "answer" : "comment" });
+      const res = items().comment({
+        botId: bot.id, item: args.item, text: args.text,
+        kind: args.kind === "answer" ? "answer" : "comment",
+        attachments: args.attachments,
+      });
       if (!res.ok) return { error: res.error, code: res.code };
       broadcastBot(bot.id, ["items"], { counts: true });
-      return { ok: true, item: { id: res.item.id, label: `#${res.item.seq}`, title: res.item.title }, comment: res.event.text };
+      return {
+        ok: true,
+        item: { id: res.item.id, label: `#${res.item.seq}`, title: res.item.title },
+        comment: res.event.text,
+        attachments: (res.event.attachments || []).map((a) => a.name),
+      };
     }
     case "item_list": {
       const bot = ctx?.bot;
@@ -5601,12 +5728,13 @@ function knowledge() {
       // 云端向量默认关闭；开关读设置（函数形式，改完即时生效）
       embed: () => store?.state?.settings?.knowledgeCloudIndex === true,
       arkKey: () => arkKeyFromSettings(),
-      engineSeal: (value) => (safeStorage.isEncryptionAvailable()
-        ? safeStorage.encryptString(value).toString("base64")
-        : value),
-      engineOpen: (value) => (safeStorage.isEncryptionAvailable()
-        ? safeStorage.decryptString(Buffer.from(value, "base64"))
-        : value),
+      // 引擎密钥同样走本机密钥文件；老值（safeStorage 的裸 base64）只读一次
+      engineSeal: (value) => secretCrypto().seal(value),
+      engineOpen: (value) => {
+        const raw = String(value ?? "");
+        if (raw.startsWith("enc2:") || raw.startsWith("enc:")) return secretCrypto().open(raw);
+        try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(raw, "base64")) : ""; } catch { return ""; }
+      },
     });
   }
   return knowledgeStore;
@@ -10714,6 +10842,8 @@ app.whenReady().then(async () => {
     onTranscript: (row) => { memory().transcriptPut(row); },
   });
   seed();
+  // 钥匙串 → 本机密钥文件（一次性；失败就保持原样，不影响启动）
+  try { migrateLegacySecrets(); } catch (err) { console.warn(`[secrets] 迁移失败：${String(err?.message || err)}`); }
   // 启动时扫一次到期事实（只标 stale，不删）：否则复核队列要等进「人物」页才出现。
   // 注入本来就按 expires_at 排除了过期项，这次扫描只是让人一打开就能看到待复核。
   try { persona().sweep(); } catch { /* 人物库不可用不影响启动 */ }

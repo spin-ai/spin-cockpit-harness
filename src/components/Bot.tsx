@@ -218,7 +218,7 @@ type ItemRow = {
 type ItemsPage = { rows: ItemRow[]; total: number; page: number; size: number; pages: number; counts: Record<string, number> };
 type ItemDetail = ItemRow & {
   links?: { id: string; kind: string; ref: string; title?: string }[];
-  events?: { id: string; kind: string; text: string; author?: string; at: number }[];
+  events?: { id: string; kind: string; text: string; author?: string; at: number; attachments?: { name: string; path: string }[] }[];
 };
 
 const ITEM_STATUS_LABEL: Record<string, string> = {
@@ -362,7 +362,12 @@ function ItemsPanel({ botId, act, notify, refresh }: { botId: string; act: Act; 
               {(detail.events || []).slice(-4).map((ev) => (
                 <div className="bot-item-event tiny faint" key={ev.id}>
                   <span className="mono">{botTime(ev.at)}</span>
-                  <span>{ev.author === "owner" ? "你" : "它"}：{ev.text}</span>
+                  <span>
+                    {ev.author === "owner" ? "你" : "它"}{ev.text ? `：${ev.text}` : "："}
+                    {(ev.attachments || []).map((a) => (
+                      <span className="bot-item-file" key={a.path} title={a.path}>{a.name}</span>
+                    ))}
+                  </span>
                 </div>
               ))}
             </div>
