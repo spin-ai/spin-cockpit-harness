@@ -57,6 +57,8 @@ type Bot = {
   projectId?: string | null; hostId?: string | null; team?: string;
   plan?: { goal?: string; steps?: { text: string; status: string }[]; updatedAt?: number } | null;
   policy?: Policy; budget?: { tokensPerTurn?: number; tokensPerHour?: number };
+  /** 只读自查：定时扫工作区 / 台账 / 失败的运行，只在有异常时开口 */
+  lookAround?: { enabled?: boolean; everyMinutes?: number; maxPerDay?: number; lastAt?: number; dayKey?: string; countToday?: number; lastFound?: boolean };
   status?: "active" | "paused"; mutedUntil?: number;
   createdAt?: number; updatedAt?: number;
 };
@@ -2563,6 +2565,54 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     </div>
                   ))
                   : <p className="bot-note">还没有自动化。加一条：它会在到点时自己开口，跑过的每一次都记在会话里。</p>}
+                {/* 只读自查：借 ORCA 的 look-around —— 定时扫自己的工作区，只在有异常时开口 */}
+                <div className="bot-label" style={{ marginTop: 12 }}>只读自查（不改文件、不跑命令）</div>
+                <div className="bot-field">
+                  <span>定时扫一遍工作区 / 台账 / 失败的运行，只在有异常时开口</span>
+                  <label className="bot-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(bot?.lookAround?.enabled)}
+                      disabled={Boolean(busy)}
+                      onChange={(e) => void savePatch({ lookAround: { ...(bot?.lookAround || {}), enabled: e.target.checked } })}
+                    />
+                    <span>开启</span>
+                  </label>
+                </div>
+                {bot?.lookAround?.enabled ? (
+                  <div className="row gap8" style={{ marginTop: 4 }}>
+                    <label className="bot-num">
+                      <span>每隔（分钟）</span>
+                      <input
+                        type="number" min={15} max={1440} step={15}
+                        defaultValue={bot?.lookAround?.everyMinutes || 240}
+                        onBlur={(e) => {
+                          const everyMinutes = Math.max(15, Math.min(1440, Number(e.target.value) || 240));
+                          if (everyMinutes !== bot?.lookAround?.everyMinutes) void savePatch({ lookAround: { ...(bot?.lookAround || {}), everyMinutes } });
+                        }}
+                      />
+                    </label>
+                    <label className="bot-num">
+                      <span>每天最多</span>
+                      <input
+                        type="number" min={1} max={24}
+                        defaultValue={bot?.lookAround?.maxPerDay || 4}
+                        onBlur={(e) => {
+                          const maxPerDay = Math.max(1, Math.min(24, Number(e.target.value) || 4));
+                          if (maxPerDay !== bot?.lookAround?.maxPerDay) void savePatch({ lookAround: { ...(bot?.lookAround || {}), maxPerDay } });
+                        }}
+                      />
+                    </label>
+                  </div>
+                ) : null}
+                {bot?.lookAround?.lastAt ? (
+                  <p className="bot-note">
+                    上次自查 {new Date(bot.lookAround.lastAt).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                    {bot.lookAround.lastFound ? " · 发现异常并已开口" : " · 没有异常"}
+                    {bot.lookAround.dayKey === new Date().toISOString().slice(0, 10) ? ` · 今日 ${bot.lookAround.countToday}/${bot.lookAround.maxPerDay}` : ""}
+                  </p>
+                ) : null}
+
                 <div className="row" style={{ marginTop: 10, gap: 8 }}>
                   <button className="btn tiny" disabled={Boolean(busy)} onClick={() => startRoutine("daily")}><PlusIcon size={12} /> 每天</button>
                   <button className="btn tiny" disabled={Boolean(busy)} onClick={() => startRoutine("every")}><PlusIcon size={12} /> 每隔</button>

@@ -15,6 +15,7 @@ import { QUIET_INSTRUCTION, quietOf } from "./quiet.mjs";
 import { openGroupAsks } from "./group.mjs";
 import { BOT_MEMORY_LINE_CAP, capMemoryLines } from "../memory/lines.mjs";
 import { WAIT_LIMIT_MS, describeRoutine, nextRunAt, normalizeRoutine, routineDue } from "./routine.mjs";
+import { lookDue, lookPrompt, markLooked, normalizeLook } from "./look.mjs";
 import { BOT_TOOL_CATALOG, BOT_TOOL_META, botToolsFor, parseToolArgs, redactToolArgs, redactToolResult, toolNamesFor } from "./tools.mjs";
 import { skillsFor } from "./skills.mjs";
 import { isFreshEvent } from "./github.mjs";
@@ -889,6 +890,11 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
         },
       },
       budget: { ...DEFAULT_BUDGET, ...(existing?.budget || {}), ...(patch.budget || {}) },
+      // 只读自查：开关与节奏；lastAt / countToday 这些运行状态不许人覆盖
+      lookAround: patch.lookAround
+        // 先浅合并，再过 normalizeLook：坏值/越界在存盘前就被夹住，运行状态（lastAt / countToday）保留
+        ? normalizeLook({ ...normalizeLook(existing?.lookAround), ...patch.lookAround })
+        : (existing?.lookAround ? normalizeLook(existing.lookAround) : undefined),
       skills: patch.skills !== undefined
         ? (Array.isArray(patch.skills) ? patch.skills.map(String).filter(Boolean).slice(0, 8) : [])
         : (Array.isArray(existing?.skills) ? existing.skills : []),
@@ -1153,6 +1159,15 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
   }
 
   /** 这一轮最该跑的日程（到点 / 到间隔 / 有变化），没有就 null */
+  /** 自查记账：bot.lookAround 里只留节奏与结果，历史留在回合台账里 */
+  function recordLook(bot, { found = false } = {}) {
+    const target = stateOf().bots.find((b) => b.id === bot.id);
+    if (!target) return;
+    target.lookAround = markLooked(target, { now: now(), found });
+    target.updatedAt = now();
+    store.persist();
+  }
+
   function dueRoutineFor(bot) {
     const mine = routinesOf().filter((r) => r.botId === bot.id && r.enabled);
     for (const r of mine) {
@@ -1187,7 +1202,9 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     // 1) 先看日程（很便宜：读本地状态 + 一次 stat），再走闸门——
     //    因为"到点的日程"要允许跳过最小间隔，否则排好的早报会被刚说的闲话挡掉
     let due = dueRoutineFor(bot);
-    const gate = gatesFor(bot, { now: now(), turns, force, ignoreGap: Boolean(due) });
+    // 只读自查：和日程一样属于"排好的事"，但不抢日程——日程到点优先
+    const look = !due ? lookDue(bot, { now: now(), busy: Boolean(busyReason(bot)) }) : { due: false, reason: "本轮先跑日程" };
+    const gate = gatesFor(bot, { now: now(), turns, force, ignoreGap: Boolean(due || look.due) });
     if (!gate.ok) {
       const lastSilent = [...turns].reverse().find((t) => t.botId === bot.id && (t.decision === "silent" || t.decision === "blocked"));
       if (lastSilent && now() - lastSilent.createdAt < 30 * MINUTE) return null; // 沉默/被拦 30 分钟最多记一条
@@ -1204,12 +1221,21 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
       }
       if (due.routine.waitingSince) { due.routine.waitingSince = 0; store.persist(); }
     }
+    const lookWorkspaces = (stateOf().botWorkspaces || []).filter((w) => w.botId === bot.id && w.status !== "released");
+    const lookItems = (stateOf().botItems || []).filter((i) => i.botId === bot.id);
+    const lookRuns = (stateOf().runs || []).filter((r) => r.botId === bot.id);
     const candidate = due
       ? { kind: "routine", ref: `routine:${due.routine.id}`, title: due.routine.name || describeRoutine(due.routine), routineId: due.routine.id, instruction: due.routine.prompt || "" }
-      : collectCandidates(stateOf(), { now: now(), recentTurns: turns, botId: bot.id })[0];
+      : look.due
+        ? {
+            kind: "look", ref: `look:${now()}`,
+            title: "只读自查",
+            instruction: lookPrompt({ bot, workspaces: lookWorkspaces, items: lookItems, runs: lookRuns }),
+          }
+        : collectCandidates(stateOf(), { now: now(), recentTurns: turns, botId: bot.id })[0];
 
     // 日程是"已经判定该跑"，不参与事件打分（否则会被 0 分当成不值得说）
-    const score = due ? 1 : (candidate?.score ?? 0);
+    const score = due || look.due ? 1 : (candidate?.score ?? 0);
     if (!candidate || score < 0.5) {
       const lastSilent = [...turns].reverse().find((t) => t.botId === bot.id && (t.decision === "silent" || t.decision === "blocked"));
       if (lastSilent && now() - lastSilent.createdAt < 30 * MINUTE) return null;
@@ -1243,6 +1269,11 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
         reason: `模型调用失败：${String(err?.message || err).slice(0, 120)}`, injected, reply: "", cost: {},
       });
     }
+    // 自查这一轮跑完了：记账（跨天自动重置计数），并把"有没有发现"留痕
+    if (candidate?.kind === "look") {
+      recordLook(bot, { found: !result?.quiet });
+    }
+
     // 4.1) 静默标记：它跑过了、看过上下文，判断这一刻不值得说。
     //      不通知、不进未读；正文仍落库（audit），日程照样记账——否则每个 tick 都重问一次模型。
     if (result.quiet) {

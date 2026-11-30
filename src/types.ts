@@ -203,6 +203,19 @@ export interface Bot {
   channels?: string[];
   policy?: BotPolicy;
   budget?: { tokensPerTurn?: number; tokensPerHour?: number };
+  /** 只读自查（look-around）：定时扫工作区 / 台账 / 失败的运行，只在有异常时开口 */
+  lookAround?: {
+    enabled?: boolean;
+    /** 每隔多少分钟扫一次（15~1440） */
+    everyMinutes?: number;
+    /** 每天最多几次（1~24） */
+    maxPerDay?: number;
+    /** 上次扫的时间 / 当天计数（运行状态，不由人改） */
+    lastAt?: number;
+    dayKey?: string;
+    countToday?: number;
+    lastFound?: boolean;
+  };
   status?: "active" | "paused";
   /** 静音到什么时候（epoch ms） */
   mutedUntil?: number;

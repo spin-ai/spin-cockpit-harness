@@ -4289,6 +4289,9 @@ button.zh-check{grid-template-columns:6px minmax(0,1fr) auto 10px}
 .bot-field.edu:focus-within span{color:var(--muted)}
 .bot-grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:6px 0 8px}
 .bot-num{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--faint)}
+/* 勾选项：一行 checkbox + 文案（只读自查的开关） */
+.bot-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-2);cursor:pointer}
+.bot-check input{width:14px;height:14px;accent-color:var(--fg);cursor:pointer}
 .bot-num input{border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);padding:4px 6px;font:12px var(--mono);color:var(--fg-2);outline:none}
 .bot-num input:focus{border-color:var(--border-strong)}
 
