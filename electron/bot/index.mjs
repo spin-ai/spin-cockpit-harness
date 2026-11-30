@@ -1159,6 +1159,23 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
   }
 
   /** 这一轮最该跑的日程（到点 / 到间隔 / 有变化），没有就 null */
+  /** 事件已消费：只改内存里的 botEvents，调用方下一次 persist 会一起写盘 */
+  function markEventSeen(eventId) {
+    const ev = (stateOf().botEvents || []).find((e) => e.id === eventId);
+    if (!ev || ev.seen) return;
+    ev.seen = true;
+    ev.seenAt = now();
+    store.persist();
+  }
+
+  /** 过期事件清理：12 小时 TTL 之外的不再参与候选，顺手删掉（否则数组只增不减） */
+  function pruneEvents(state = stateOf(), at = now()) {
+    const before = (state.botEvents || []).length;
+    if (!before) return 0;
+    state.botEvents = state.botEvents.filter((e) => isFreshEvent(e, at));
+    return before - state.botEvents.length;
+  }
+
   /** 自查记账：bot.lookAround 里只留节奏与结果，历史留在回合台账里 */
   function recordLook(bot, { found = false } = {}) {
     const target = stateOf().bots.find((b) => b.id === bot.id);
@@ -1201,6 +1218,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
 
     // 1) 先看日程（很便宜：读本地状态 + 一次 stat），再走闸门——
     //    因为"到点的日程"要允许跳过最小间隔，否则排好的早报会被刚说的闲话挡掉
+    pruneEvents();
     let due = dueRoutineFor(bot);
     // 只读自查：和日程一样属于"排好的事"，但不抢日程——日程到点优先
     const look = !due ? lookDue(bot, { now: now(), busy: Boolean(busyReason(bot)) }) : { due: false, reason: "本轮先跑日程" };
@@ -1273,6 +1291,9 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     if (candidate?.kind === "look") {
       recordLook(bot, { found: !result?.quiet });
     }
+    // 外部事件用过就标 seen：模型已经看过并给了判定（说 / 沉默 / NO_REPLY 都算），
+    // 否则 30 分钟去重窗口一过，同一条 PR 会在 12 小时 TTL 里被反复提。
+    if (candidate?.eventId) markEventSeen(candidate.eventId);
 
     // 4.1) 静默标记：它跑过了、看过上下文，判断这一刻不值得说。
     //      不通知、不进未读；正文仍落库（audit），日程照样记账——否则每个 tick 都重问一次模型。
