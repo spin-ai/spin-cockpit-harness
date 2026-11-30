@@ -5062,7 +5062,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .req-shell{display:grid;grid-template-columns:232px minmax(0,1fr);gap:12px;height:calc(100vh - 260px);min-height:520px}
 .req-panel{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
 .req-tree-tools{display:flex;flex-direction:column;gap:6px;padding:8px;border-bottom:1px solid var(--border);flex:none}
-.req-search,.req-input,.req-select,.req-textarea{height:28px;min-width:0;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:12px;padding:0 8px;outline:none;font-family:inherit}
+.req-search,.req-input,.req-select,.req-textarea{height:28px;min-width:0;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:12px;padding:0 8px;outline:none;font-family:inherit;field-sizing:content;min-height:52px;max-height:220px}
 .req-search:focus,.req-input:focus,.req-select:focus,.req-textarea:focus{border-color:var(--border-strong);box-shadow:var(--ring)}
 .req-textarea{height:auto;min-height:54px;padding:6px 8px;line-height:1.55;resize:vertical}
 .req-filters{display:flex;gap:6px}

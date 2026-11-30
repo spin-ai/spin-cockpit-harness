@@ -495,7 +495,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
           ) : (
             <div className="req-detail-scroll">
               <div className="req-crumbs">
-                {ancestorsOf(projectReqs, selected).map((req, index, list) => (
+                {ancestorsOf(projectReqs, selected).slice(0, -1).map((req, index, list) => (
                   <span key={req.id}>
                     <button onClick={() => setSelectedId(req.id)} title={req.title}>{req.key}</button>
                     {index < list.length - 1 ? <span className="req-crumb-sep">→</span> : null}
@@ -529,12 +529,16 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                 <label className="req-meta-field grow"><span>负责人</span>
                   <input className="req-input" value={form.owner} onChange={(e) => setForm((p) => ({ ...p, owner: e.target.value }))} onBlur={() => void save("owner", form.owner)} placeholder="—" />
                 </label>
-                <label className="req-meta-field grow"><span>来源</span>
-                  <input className="req-input" data-req-field="source" value={form.source} onChange={(e) => setForm((p) => ({ ...p, source: e.target.value }))} onBlur={() => void save("source", form.source)} placeholder="客户 / 内部 / 数据" />
-                </label>
-                <label className="req-meta-field grow"><span>提出人</span>
-                  <input className="req-input" data-req-field="requester" value={form.requester} onChange={(e) => setForm((p) => ({ ...p, requester: e.target.value }))} onBlur={() => void save("requester", form.requester)} placeholder="谁提的" />
-                </label>
+                                {selected.level === "rr" ? (
+                  <>
+                    <label className="req-meta-field grow"><span>来源</span>
+                      <input className="req-input" data-req-field="source" value={form.source} onChange={(e) => setForm((p) => ({ ...p, source: e.target.value }))} onBlur={() => void save("source", form.source)} placeholder="客户 / 内部 / 数据" />
+                    </label>
+                    <label className="req-meta-field grow"><span>提出人</span>
+                      <input className="req-input" data-req-field="requester" value={form.requester} onChange={(e) => setForm((p) => ({ ...p, requester: e.target.value }))} onBlur={() => void save("requester", form.requester)} placeholder="谁提的" />
+                    </label>
+                  </>
+                ) : null}
                 {selected.status === "draft" && childrenOf(projectReqs, selected.id).length === 0 ? (
                   <button className="btn tiny ghost req-delete" onClick={() => void removeSelected()}>删除草稿</button>
                 ) : null}
@@ -569,7 +573,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                     ))}
                     <div className="row-menu-info"><div><span>下一步</span><em>起 run 仍由人确认</em></div></div>
                   </RowMenu>
-                ) : <span className="req-plan-hint">只有交付层（US）能派活</span>}
+                ) : null}
               </div>
 
               {gate ? (
@@ -640,7 +644,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
               <section className="req-section" data-req-tasks>
                 <div className="req-section-head">
                   <b>任务</b><span>{tasksOf(selected.id).length}</span>
-                  <span className="req-section-hint">派活后在这里，也在工作台</span>
+                  {tasksOf(selected.id).length ? <span className="req-section-hint">也能在工作台看到</span> : null}
                 </div>
                 {tasksOf(selected.id).map((t) => (
                   <button className="req-child-row" key={t.id} onClick={() => onOpenTask?.(t.id)} title={`${t.key} ${t.title}`}>
@@ -654,7 +658,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                   </button>
                 ))}
                 {!tasksOf(selected.id).length ? (
-                  <div className="inline-empty">还没有任务。批准之后点右上「派活」，会建一条带这条需求的任务。</div>
+                  <div className="req-section-hint">{selected.level === "us" ? "还没有任务 · 右上「派活」建一条" : "只有交付层（US）能派活"}</div>
                 ) : null}
               </section>
 
