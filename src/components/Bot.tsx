@@ -996,7 +996,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   // 「分配到的任务」：Bot.executorAgentId → Agent，任务来自 state.todos（与场景同一投影）
-  const botEntity = snapshot?.bots.find((b) => b.id === botId);
+  const botEntity = (Array.isArray(snapshot?.bots) ? snapshot.bots : []).find((b) => b.id === botId);
   const assigned = useMemo(
     () => assignmentsForBot(state?.todos ?? [], state?.delegations, { executorAgentId: botEntity?.executorAgentId ?? null }),
     [state?.todos, state?.delegations, botEntity?.executorAgentId],
@@ -1135,7 +1135,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const pendingCountRef = useRef(0);
   const setPending = (n: number) => { pendingCountRef.current = n; setPendingCount(n); };
 
-  const turnCount = snapshot?.turns?.length ?? 0;
+  const turnCount = Array.isArray(snapshot?.turns) ? snapshot.turns.length : 0;
   const streamText = streaming?.text?.length ?? 0;
   /** 群聊的流式长度：自己那句 + 每个成员的增量，用来触发贴底滚动 */
   const groupStreamText = groupStream.reduce((n, s) => n + s.text.length, 0) + (pendingOwner?.text.length ?? 0);
@@ -1166,11 +1166,14 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
       ]);
       if (next) {
         setSnapshot(next);
+        // bots / turns 可能是部分数据（主进程出错、老版本、preview mock）：先归一化成数组，
+        // 否则 `next.bots[0]` 会在 useState updater 里抛错，把整个控制台连根挂掉（踩过）
+        const nextBots = Array.isArray(next.bots) ? next.bots : [];
         // 选中的还在就用它（群聊也算）；被删了才退回 initialBotId / 第一个 bot
         setBotId((current) => {
-          if (current && (next.bots.some((b) => b.id === current) || groupIdsRef.current.has(current))) return current;
-          if (initialBotId && next.bots.some((b) => b.id === initialBotId)) return initialBotId;
-          return next.bots[0]?.id || "";
+          if (current && (nextBots.some((b) => b.id === current) || groupIdsRef.current.has(current))) return current;
+          if (initialBotId && nextBots.some((b) => b.id === initialBotId)) return initialBotId;
+          return nextBots[0]?.id || "";
         });
       }
       if (ov) setMemoryOverview(ov);
@@ -1323,7 +1326,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
 
   const groups = state?.botGroups ?? [];
   const botMatched = (() => {
-    const all = snapshot?.bots ?? [];
+    const all = Array.isArray(snapshot?.bots) ? snapshot.bots : [];
     const q = botQuery.trim().toLowerCase();
     if (!q) return { bots: all, groups, empty: false };
     const bots = all.filter((b) => {
@@ -1410,7 +1413,10 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     const raf = requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
     return () => cancelAnimationFrame(raf);
   }, [contentKey, botId, openThreadId, groupThreadId]);
-  const bot = useMemo(() => (isGroup ? null : snapshot?.bots.find((b) => b.id === botId) ?? snapshot?.bots[0] ?? null), [snapshot, botId, isGroup]);
+  const bot = useMemo(() => {
+    const list = Array.isArray(snapshot?.bots) ? snapshot.bots : [];
+    return isGroup ? null : list.find((b) => b.id === botId) ?? list[0] ?? null;
+  }, [snapshot, botId, isGroup]);
 
   useEffect(() => {
     if (!bot?.id) { setRevisions([]); return; }
@@ -2313,7 +2319,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
    * 直接建一个占位名、切到人格卡、把「名字」输入框聚焦，改完失焦即保存。
    */
   const create = () => {
-    const index = (snapshot?.bots.length || 0) + 1;
+    const index = (Array.isArray(snapshot?.bots) ? snapshot.bots.length : 0) + 1;
     const name = `新 bot ${index}`;
     void run("create", async () => {
       const created = (await act("botSave", { name, avatar: "B" })) as Bot | null;
@@ -2345,7 +2351,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     );
   }
 
-  if (!snapshot.bots.length) {
+  if (!Array.isArray(snapshot.bots) ? true : !snapshot.bots.length) {
     return (
       <div className="page bot-page">
         <PageHeader title={t("page.bots")} actions={onBackToBots ? <button className="btn ghost" onClick={onBackToBots} title="回到机器人配置页" aria-label="回到机器人配置页"><ChevronLeftIcon size={14} /></button> : undefined} />

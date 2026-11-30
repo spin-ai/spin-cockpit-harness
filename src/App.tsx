@@ -304,7 +304,11 @@ export default function App() {
     const offDraft = window.harness.onPluginChatDraft(onDraft);
     const offNotify = window.harness.onPluginNotify(onNotify);
     const offView = window.harness.onPluginOpenView(onPluginView);
-    return () => { offBot(); offDraft(); offNotify(); offView(); };
+    // 订阅的返回值一律先判函数：preview / 老 preload 可能不给 unsubscribe，
+    // 直接调会在卸载时抛 "offX is not a function"，整棵树跟着挂（踩过）
+    return () => {
+      for (const off of [offBot, offDraft, offNotify, offView]) if (typeof off === "function") off();
+    };
   }, [notify]);
 
 
