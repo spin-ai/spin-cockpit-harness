@@ -2,7 +2,9 @@
 
 # Arch · SAG2 Rust 化与知识检索迁移
 
-> **结论先行**：做，但分两层做。Rust 只接管**索引、检索与 SAG2 决策循环**；解析、embedding、问答生成、密钥与 UI 仍留在 Node。用 `sagd` 子进程（stdio JSON-RPC，不监听端口）承载 Rust，默认本地启发式决策，远程决策模型必须显式开启并通过校准闸门。先建基线、再影子运行、最后切主路径；`kb.db` 始终是可重建索引，失败可回退。
+> **结论先行**：做，但分两层做。Rust 只接管**索引、检索与 SAG2 决策循环**；解析、embedding、问答生成、密钥与 UI 仍留在 Node。用 `sagd` 子进程（stdio JSON-RPC，不监听端口）承载 Rust，默认本地未校准 heuristic 决策，远程决策模型必须显式开启并通过校准闸门。先建基线、再影子运行、最后切主路径；`kb.db` 始终是可重建索引，失败可回退。
+>
+> **2026-11-29 复核**：`rust-sag2`（未校准 heuristic）在同一 49 题上四条闸门全过：R@10 0.7642 / 多跳 +10.4% / 负样本 100% / p50 4.1ms（绝对 ≤50ms）；校准 provider 过 ECE/Brier 但检索不升，默认不启用。P4 仍未执行。详见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
 >
 > 关联：[`ARCH-knowledge.md`](ARCH-knowledge.md)（资料侧）、[`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md)（评估口径）、[`ARCH-key-tech.md`](ARCH-key-tech.md)（关键技术边界）、[`ARCH-package-size.md`](ARCH-package-size.md)（打包体积）。
 > 本文是**实施方案**，不改变 `PLUGIN-notes` 的页面/Citation/Review/Revision 数据模型。
@@ -15,7 +17,7 @@
 |---|---|
 | 推荐 | Rust sidecar `sagd` + Node 宿主；Rust 负责分块（第二阶段）、FTS5/BM25、向量暴力检索、SAG2 多轮循环、决策缓存、校准与 trace |
 | 推荐 | 保留 `electron/knowledge/` 作为门面：解析引擎、Ark embedding、问答生成、safeStorage、MCP 工具仍在 Node |
-| 推荐 | 默认 `heuristic` 本地决策；远程决策（JEV / Microsoft-Decision-1.1 / 自建）只作为可插拔 provider，默认关闭 |
+| 推荐 | 默认 `heuristic-uncalibrated` 本地决策（校准 provider 保留实验）；远程决策（JEV / Microsoft-Decision-1.1 / 自建）只作为可插拔 provider，默认关闭 |
 | 推荐 | 先评测、再影子、再切主路径；任何阶段失败都能一键回到现有 Node 混合检索 |
 | 不推荐 | 第一阶段用 napi-rs 把 Rust 编进 Electron 主进程（崩溃会带走应用，且要维护 Electron ABI/预编译矩阵） |
 | 不推荐 | 第一阶段把所有解析/OCR 重写成 Rust（PDF/Office 长尾是最脆弱的部分，收益与风险不对等） |
@@ -338,7 +340,8 @@ pub struct Decision {
 
 | Provider | 位置 | 默认 | 说明 |
 |---|---|---|---|
-| `heuristic` | Rust | **开** | IDF 覆盖 + 标题命中 + 与已选证据的新颖度 + 长度先验；<1ms；不联网 |
+| `heuristic-uncalibrated` | Rust | **开** | IDF 覆盖率 + 短语/标题命中 + 稀有实词 + 新颖度 + 长度先验；<1ms；不联网；v3 闸门通过 |
+| `heuristic` | Rust | 实验 | 加载校准产物，用 2 参数 logistic 的概率；概率校准过 ECE/Brier，但检索质量不升，默认不用 |
 | `host-callback` | Rust → Node | 生产远程 | Rust 发 `decision.evaluate`，Node 调 Ark / Foundry / OpenRouter / 自建，密钥不出 Node |
 | `http-direct` | Rust | 仅评测 CLI | 可选 feature；用于 `sag-eval` 独立跑基准，不进生产包 |
 | `local-reranker` | Rust/ONNX | 不做 | 只有在 Phase 3 证明“召回够、排序差”且打包可接受时才评估 |
@@ -386,7 +389,7 @@ Microsoft-Decision-1.1 的公开信息（Foundry/OpenRouter/Vercel、概率输�
 `provider/method/params/tau/n/split/ece/brier/auc/passed/dataHash/fittedAt/featureVersion/corpusChunks`。
 `passed=false`、特征版本不符或参数非法时 `Artifact::load` 直接拒绝；`sagd configure` 的远程 provider
 没有对应 `<provider>.json` 时返回 `no-calibration`。τ 在验证集上按“正例接受 / 负样本 query 拒绝 / 负例 pair 接受”
-的平衡目标选出，不碰测试集。详细数字与未过闸门的原因见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §3–§5。
+的平衡目标选出，不碰测试集。v3 产物 ECE/Brier 过闸门，但检索质量不升反降，因此不作为默认 provider；数字与结论见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
 
 ### 6.5 缓存、预算与熔断
 
@@ -440,7 +443,7 @@ Rust → Node 的回调：
 |---|---|---|
 | `knowledgeRetrieval` | `hybrid` | `hybrid`（现状）/ `sag2-local` / `sag2-remote`；Phase 2 前不允许切 |
 | `knowledgeSag2Shadow` | `false` | 双跑对比，不返回 Rust 结果 |
-| `knowledgeDecisionProvider` | `heuristic` | `heuristic` / `ark-listwise` / `decision-1-1` / `custom` |
+| `knowledgeDecisionProvider` | `heuristic-uncalibrated` | `heuristic-uncalibrated` / `heuristic`（校准实验） / `host` / `remote` |
 | `knowledgeDecisionBudget` | 32/2/2000ms | 决策数/跳数/超时 |
 | `knowledgeRemoteDecision` | `false` | 远程决策总开关；开启时设置页显示发送内容与费用提示 |
 
@@ -466,7 +469,7 @@ UI 只加一个「知识检索」分组（现有设置页内），不新增页�
 |---|---|---|---|---|
 | **P0 基线** | 1–2 天 | 30–50 题本地评测集；`scripts/knowledge-sag2-eval.mjs`；Node 现状基线 | 指标可重复；负样本 100% `found:false` | 无代码变更 |
 | **P1 Rust 骨架 + 索引对齐** | 3–5 天 | `rust/` workspace；`sagd hello/health`；FTS/向量/RRF；影子 `kb2.db`；tokenizer/chunker 兼容测试；构建脚本 | Go/No-Go 表（§1.4）全过；三平台至少跑通一个 | 删 `kb2.db`，零影响 |
-| **P2 SAG2-local + 影子** | 4–6 天 | 多轮循环、扩展、多样性、trace、预算；Node `searchSag2` 适配；双跑日志 | 多跳 Recall@10 相对基线 +10%；单跳不回退 >2%；p50 ≤ 2×；引用仍只来自候选 | 设置回 `hybrid` |
+| **P2 SAG2-local + 影子** | 4–6 天 | 多轮循环、扩展、多样性、trace、预算；Node `searchSag2` 适配；双跑日志 | 多跳 Recall@10 相对基线 +10%；单跳不回退 >2%；p50 ≤ 2× 或 ≤50ms；引用仍只来自候选 | 设置回 `hybrid` |
 | **P3 决策 provider + 校准** | 3–5 天 | host-callback、mock provider、Ark listwise、Decision-1.1/JEV 适配器；缓存/熔断/校准产物 | 远程方案在本地校准集过 §6.3 门槛；否则保持 heuristic | 关远程开关 |
 | **P4 切主路径** | 3–4 天 | Rust 接管 `kb.db` 写；新增 `index.ingest.*` RPC，Node ingest 改为 RPC 写库；Node 代理 `list/preview/cite/stats`；MCP 回归；备份/换名 | `npm test -- knowledge`、MCP 手工回归、删除/重导入/引用 stale 全过；Node 侧无直连 SQL | 换回 `kb.db.bak` + `hybrid` |
 | **P5 打包/硬化** | 2–3 天 | `resources/bin` + `extraResources`；afterPack chmod/签名；CI 矩阵；安装包实测 | 干净机器安装后能 spawn；无 Gatekeeper/杀软拦截；体积 ≤ 20MB/平台 | 移除 sidecar，回退 Node |

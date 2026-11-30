@@ -122,9 +122,9 @@
 | [`arch/ARCH-notes-ux.md`](arch/ARCH-notes-ux.md) | 架构 | 已落地 | Wiki / 笔记界面层 |
 | [`arch/ARCH-knowledge.md`](arch/ARCH-knowledge.md) | 架构 | 部分落地 | 知识库：解析 / 索引 / 检索 / 引用 |
 | [`arch/ARCH-wiki-retrieval.md`](arch/ARCH-wiki-retrieval.md) | 架构 | 提案 | 检索质量与 SAG2 评估 |
-| [`arch/ARCH-sag2-rust.md`](arch/ARCH-sag2-rust.md) | 架构 | 提案 | **SAG2 Rust 化**：sidecar 边界、索引/决策接口、分阶段迁移与验收 |
+| [`arch/ARCH-sag2-rust.md`](arch/ARCH-sag2-rust.md) | 架构 | 部分落地 | **SAG2 Rust 化**：sidecar 边界、索引/决策接口、分阶段迁移与验收（v3 闸门已过，默认未切） |
 | [`arch/EVAL-sag2-rust.md`](arch/EVAL-sag2-rust.md) | 架构 | 部分落地 | **SAG2 Rust 第一阶段报告**：基线数字、影子对比、切主路径建议与未做完项 |
-| [`eval/README.md`](eval/README.md) | 架构 | 部分落地 | **检索评测语料与题集**：34 题固定题集、指标口径、Node 基线数字 |
+| [`eval/README.md`](eval/README.md) | 架构 | 部分落地 | **检索评测语料与题集**：49 题固定题集、指标口径、v3 闸门结果 |
 | [`arch/ARCH-memory.md`](arch/ARCH-memory.md) | 架构 | 部分落地 | 四层记忆 + Dream |
 | [`arch/ARCH-persona.md`](arch/ARCH-persona.md) | 架构 | 部分落地 | 人物画像：三层对象 / 证据门控 / 双时态回看 / 热衰减 / 注入预算 |
 | [`arch/ARCH-im-gateway.md`](arch/ARCH-im-gateway.md) | 架构 | 部分落地 | 即时通信网关：渠道范围只做飞书，飞书接入路径 / 现状 / 未做 |

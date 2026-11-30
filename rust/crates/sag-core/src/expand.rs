@@ -89,6 +89,7 @@ where
 
     let total = total_chunks.max(1) as f64;
     let mut scored: Vec<(String, f64)> = Vec::new();
+    let mut idf_of: HashMap<String, f64> = HashMap::new();
     for (term, count) in counts {
         if count < 2 {
             continue;
@@ -107,6 +108,7 @@ where
             0.0
         };
         let score = idf * (1.0 + heading_bonus) * (1.0 + (count.min(3) as f64) / 3.0);
+        idf_of.insert(term.clone(), idf);
         scored.push((term, score));
     }
 
@@ -116,11 +118,12 @@ where
             scored,
         };
     }
-    // 只保留 idf 不低于中位数的词项：用 score 近似排序，再按中位数截断
-    let mut idfs: Vec<f64> = scored.iter().map(|(_, s)| *s).collect();
+    // 只保留 idf 不低于中位数的词项（不是 score 中位数）：heading/频次加成
+    // 只影响排序，不能把高频常见词放进来。
+    let mut idfs: Vec<f64> = idf_of.values().copied().collect();
     idfs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let median = idfs[idfs.len() / 2];
-    scored.retain(|(_, s)| *s >= median);
+    scored.retain(|(term, _)| idf_of.get(term).copied().unwrap_or(0.0) >= median);
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     scored.truncate(limit);
     let terms = scored.iter().map(|(t, _)| t.clone()).collect();

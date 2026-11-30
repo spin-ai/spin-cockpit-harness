@@ -123,9 +123,9 @@ async function main() {
     check("默认 engine=node", base.engine === "node", base.engine);
     check("默认 strategy=hybrid", base.strategy === "hybrid", base.strategy);
     check("默认 shadow=false", base.shadow === false);
-    check("默认 provider=heuristic", base.provider === "heuristic");
+    check("默认 provider=heuristic-uncalibrated", base.provider === "heuristic-uncalibrated", base.provider);
     const remoteWithoutFlag = resolveSagConfig({ sag: { provider: "host" } });
-    check("远程 provider 未显式开启时退回 heuristic", remoteWithoutFlag.provider === "heuristic", remoteWithoutFlag.provider);
+    check("远程 provider 未显式开启时退回 heuristic-uncalibrated", remoteWithoutFlag.provider === "heuristic-uncalibrated", remoteWithoutFlag.provider);
     const remoteWithFlag = resolveSagConfig({ sag: { provider: "host", remote: true } });
     check("显式开启后才允许 host", remoteWithFlag.provider === "host" && remoteWithFlag.remote === true);
     const envCfg = resolveSagConfig({}, { COCKPIT_KNOWLEDGE_ENGINE: "rust", COCKPIT_KNOWLEDGE_RETRIEVAL: "sag2-local" });
@@ -323,7 +323,7 @@ async function main() {
     check("校准产物已过闸门（passed）", artifact.passed === true);
     check("校准产物 τ 在 (0,1)", artifact.tau > 0.05 && artifact.tau < 0.95, String(artifact.tau));
     check("校准产物 featureVersion/语料规模与当前语料一致",
-      artifact.featureVersion === "evidence-necessity/v2" && artifact.corpusChunks === chunks.length,
+      artifact.featureVersion === "evidence-necessity/v3" && artifact.corpusChunks === chunks.length,
       `${artifact.featureVersion} · ${artifact.corpusChunks} vs ${chunks.length}`);
     const { createHash } = await import("node:crypto");
     check("校准产物 dataHash 与数据集一致",

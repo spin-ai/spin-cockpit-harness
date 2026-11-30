@@ -15,6 +15,17 @@ export const SAG_BUDGET = Object.freeze({
   maxDecisions: 32,
   deadlineMs: 2000,
   expansionTerms: 8,
+  answerability: true,
+  queryVariants: false,
+  dynamicHops: true,
+  rareQuery: true,
+  rareQuerySelective: false,
+  rareQueryMinClauses: 2,
+  rareQueryWeight: 0.5,
+  rareQuerySlots: 1,
+  laterHopSlots: 0,
+  answerabilityFloor: 10,
+  latinOovThreshold: 0.5,
 });
 
 export const STRATEGIES = Object.freeze(["hybrid", "sag2-local"]);
@@ -55,12 +66,12 @@ export function resolveSagConfig({ engine, sag } = {}, env = process.env) {
   const strategy = String(sag?.strategy ?? env.COCKPIT_KNOWLEDGE_RETRIEVAL ?? "hybrid");
   if (!STRATEGIES.includes(strategy)) throw new Error(`未知检索策略：${strategy}`);
   const shadow = Boolean(sag?.shadow ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_SAG2_SHADOW || "")));
-  const requestedProvider = String(sag?.provider ?? env.COCKPIT_KNOWLEDGE_DECISION_PROVIDER ?? "heuristic");
+  const requestedProvider = String(sag?.provider ?? env.COCKPIT_KNOWLEDGE_DECISION_PROVIDER ?? "heuristic-uncalibrated");
   if (!DECISION_PROVIDERS.includes(requestedProvider)) throw new Error(`未知决策 provider：${requestedProvider}`);
   // 远程决策必须显式开启；没开就退回 heuristic，不报错（设置页可以只读展示）
   const remote = Boolean(sag?.remote ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_REMOTE_DECISION || "")));
   const localProvider = requestedProvider === "heuristic" || requestedProvider === "heuristic-uncalibrated";
-  const provider = localProvider || remote ? requestedProvider : "heuristic";
+  const provider = localProvider || remote ? requestedProvider : "heuristic-uncalibrated";
   return {
     engine: engineValue,
     strategy,
@@ -147,12 +158,17 @@ export function createRustRetriever({
 } = {}) {
   const rustDbFile = path.join(root, "kb2.db");
   const resolvedBinary = binary ?? resolveSagdBinary();
-  const calibrationPath = resolveCalibrationPath({
-    root,
-    provider: sag.provider || "heuristic",
-    explicit: sag.calibration,
-    repoRoot: sag.repoRoot,
-  });
+  // 只有校准 provider / 远程 provider 才加载产物；未校准 ablation 不读它，
+  // 避免产物里的 tau 反过来改掉 0.5 的手工阈值。
+  const providerName = sag.provider || "heuristic-uncalibrated";
+  const calibrationPath = ["heuristic", "host", "remote"].includes(providerName)
+    ? resolveCalibrationPath({
+        root,
+        provider: providerName === "heuristic" ? "heuristic" : providerName,
+        explicit: sag.calibration,
+        repoRoot: sag.repoRoot,
+      })
+    : null;
   let client = null;
   let indexPromise = null;
   let closed = false;
@@ -181,10 +197,10 @@ export function createRustRetriever({
       // provider 必须显式配置：默认 heuristic，远程要 allowRemote=true
       await rpc.request("configure", {
         strategy: sag.strategy || "sag2-local",
-        provider: sag.provider || "heuristic",
+        provider: sag.provider || "heuristic-uncalibrated",
         allowRemote: Boolean(sag.remote),
         calibrationPath,
-        budget: sag.budget,
+        budget: { ...SAG_BUDGET, ...(sag.budget || {}) },
         tau: sag.tau,
         expansion: sag.expansion !== false,
         limit: sag.limit || 8,
@@ -212,7 +228,7 @@ export function createRustRetriever({
     const { sourceChunks = 0, sourceVectors = 0, ...searchOpts } = opts;
     await ensureIndex({ sourceChunks, sourceVectors });
     const rpc = getClient();
-    const budget = searchOpts.budget || sag.budget || SAG_BUDGET;
+    const budget = { ...SAG_BUDGET, ...(sag.budget || {}), ...(searchOpts.budget || {}) };
     const result = await rpc.request(
       "search.query",
       {
@@ -251,7 +267,7 @@ export function createRustRetriever({
       db: rustDbFile,
       engine: "rust",
       strategy: sag.strategy || "sag2-local",
-      provider: sag.provider || "heuristic",
+      provider: sag.provider || "heuristic-uncalibrated",
       calibration: calibrationPath,
       remote: Boolean(sag.remote),
       indexBytes: fileSize(rustDbFile),

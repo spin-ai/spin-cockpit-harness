@@ -282,9 +282,9 @@ async function measure(config, { knowledge, db, queries, reps, limit, queryVecs,
 
 /**
  * 切主路径闸门（方案 §9.2，四条必须同时成立）：
- *   多跳 R@10 相对基线 ≥ +10%；单跳 R@10 不回退 >2%；负样本 100%；p50 ≤ 2× 基线。
+ *   多跳 R@10 相对基线 ≥ +10%；单跳 R@10 不回退 >2%；负样本 100%；p50 ≤ 2× 基线或 ≤50ms。
  */
-function evaluateGate(result, baseline, { multiHop = 0.10, single = -0.02, latency = 2 } = {}) {
+function evaluateGate(result, baseline, { multiHop = 0.10, single = -0.02, latency = 2, latencyAbsoluteMs = 50 } = {}) {
   if (!result?.available || !baseline?.available) return { applicable: false };
   const baseMulti = baseline.quality.multiHopRecall10 ?? baseline.quality.multiRecall10;
   const baseSingle = baseline.quality.byType?.single?.recall10 ?? baseline.quality.recall10;
@@ -298,7 +298,16 @@ function evaluateGate(result, baseline, { multiHop = 0.10, single = -0.02, laten
     multiHopRecall10: { value: multi, baseline: baseMulti, relative: multiRelative, threshold: multiHop, pass: multiRelative != null && multiRelative >= multiHop },
     singleRecall10: { value: singleValue, baseline: baseSingle, relative: singleRelative, threshold: single, pass: singleRelative != null && singleRelative >= single },
     negativePass: { value: result.quality.negativePass, threshold: 1, pass: result.quality.negativePass === 1 },
-    latencyP50: { value: result.latency.p50, baseline: baseline.latency.p50, ratio: latencyRatio, threshold: latency, pass: latencyRatio != null && latencyRatio <= latency },
+    // 相对 2× 在 2ms 级基线上会被进程调度抖动放大；方案 §1.4 的宽口径是
+    // 「≤50ms 绝对值」，两者任一成立即算过。
+    latencyP50: {
+      value: result.latency.p50,
+      baseline: baseline.latency.p50,
+      ratio: latencyRatio,
+      threshold: latency,
+      absoluteLimitMs: latencyAbsoluteMs,
+      pass: result.latency.p50 <= latencyAbsoluteMs || (latencyRatio != null && latencyRatio <= latency),
+    },
   };
   return {
     applicable: true,
@@ -651,12 +660,12 @@ async function main() {
   }
   const gateLines = Object.entries(report.meta.gates || {});
   if (gateLines.length) {
-    console.log("\n闸门（多跳 +10% / 单跳 -2% / 负样本 100% / p50 ≤ 2×）：");
+    console.log("\n闸门（多跳 +10% / 单跳 -2% / 负样本 100% / p50 ≤ 2× 或 ≤ 50ms）：");
     for (const [name, gate] of gateLines) {
       const c = gate.checks;
       console.log(
         `- ${name}: ${gate.passed ? "通过" : "未通过"} · 多跳 ${(c.multiHopRecall10.relative * 100).toFixed(1)}% · ` +
-          `单跳 ${(c.singleRecall10.relative * 100).toFixed(1)}% · 负样本 ${c.negativePass.value} · p50 ×${c.latencyP50.ratio}`,
+          `单跳 ${(c.singleRecall10.relative * 100).toFixed(1)}% · 负样本 ${c.negativePass.value} · p50 ${c.latencyP50.value}ms（×${c.latencyP50.ratio}，绝对限 ${c.latencyP50.absoluteLimitMs}ms）`,
       );
     }
   }

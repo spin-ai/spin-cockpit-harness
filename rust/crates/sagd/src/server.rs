@@ -318,7 +318,7 @@ fn hello(state: &State) -> Value {
         "tokenizer": sag_core::TOKENIZER_VERSION,
         "chunker": sag_core::CHUNKER_VERSION,
         "fts5": state.fts5,
-        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.calibrated", "decision.host"],
+        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.calibrated", "decision.host", "answerability"],
     })
 }
 
@@ -424,6 +424,42 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
         if let Some(v) = as_usize(budget.get("expansionTerms")) {
             state.config.expansion_terms = v.min(16);
         }
+        if let Some(v) = budget.get("answerability").and_then(|v| v.as_bool()) {
+            state.config.answerability = v;
+        }
+        if let Some(v) = as_usize(budget.get("laterHopSlots")) {
+            state.config.later_hop_slots = v.min(4);
+        }
+        if let Some(v) = budget.get("dynamicHops").and_then(|v| v.as_bool()) {
+            state.config.dynamic_hops = v;
+        }
+        if let Some(v) = budget.get("queryVariants").and_then(|v| v.as_bool()) {
+            state.config.query_variants = v;
+        }
+        if let Some(v) = budget.get("rareQuery").and_then(|v| v.as_bool()) {
+            state.config.rare_query = v;
+        }
+        if let Some(v) = budget.get("rareQuerySelective").and_then(|v| v.as_bool()) {
+            state.config.rare_query_selective = v;
+        }
+        if let Some(v) = as_usize(budget.get("rareQueryMinClauses")) {
+            state.config.rare_query_min_clauses = v.clamp(1, 8);
+        }
+        if let Some(v) = as_f64(budget.get("rareQueryWeight")) {
+            state.config.rare_query_weight = v.clamp(0.0, 2.0);
+        }
+        if let Some(v) = as_usize(budget.get("rareQuerySlots")) {
+            state.config.rare_query_slots = v.min(4);
+        }
+        if let Some(v) = as_f64(budget.get("answerabilityFloor")) {
+            state.config.answerability_floor = v.clamp(0.0, 100.0);
+        }
+        if let Some(v) = as_f64(budget.get("latinOovThreshold")) {
+            state.config.latin_oov_threshold = v.clamp(0.0, 1.0);
+        }
+    }
+    if let Some(v) = params.get("answerability").and_then(|v| v.as_bool()) {
+        state.config.answerability = v;
     }
     if let Some(tau) = as_f64(params.get("tau")) {
         state.config.tau = (tau as f32).clamp(0.0, 1.0);
@@ -451,6 +487,17 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
             "maxDecisions": state.config.max_decisions,
             "deadlineMs": state.config.deadline_ms,
             "expansionTerms": state.config.expansion_terms,
+            "answerability": state.config.answerability,
+            "queryVariants": state.config.query_variants,
+            "dynamicHops": state.config.dynamic_hops,
+            "rareQuery": state.config.rare_query,
+            "rareQuerySelective": state.config.rare_query_selective,
+            "rareQueryMinClauses": state.config.rare_query_min_clauses,
+            "rareQueryWeight": state.config.rare_query_weight,
+            "rareQuerySlots": state.config.rare_query_slots,
+            "laterHopSlots": state.config.later_hop_slots,
+            "answerabilityFloor": state.config.answerability_floor,
+            "latinOovThreshold": state.config.latin_oov_threshold,
         },
         "tau": state.config.tau,
         "expansion": state.config.expansion,
@@ -518,6 +565,9 @@ fn search(
     if let Some(tau) = as_f64(params.get("tau")) {
         config.tau = (tau as f32).clamp(0.0, 1.0);
     }
+    if let Some(v) = params.get("answerability").and_then(|v| v.as_bool()) {
+        config.answerability = v;
+    }
     if let Some(budget) = params.get("budget") {
         if let Some(v) = as_usize(budget.get("maxHops")) {
             config.max_hops = v.clamp(0, 4);
@@ -530,6 +580,39 @@ fn search(
         }
         if let Some(v) = as_usize(budget.get("deadlineMs")) {
             config.deadline_ms = v.clamp(50, 30_000) as u64;
+        }
+        if let Some(v) = budget.get("answerability").and_then(|v| v.as_bool()) {
+            config.answerability = v;
+        }
+        if let Some(v) = as_usize(budget.get("laterHopSlots")) {
+            config.later_hop_slots = v.min(4);
+        }
+        if let Some(v) = budget.get("dynamicHops").and_then(|v| v.as_bool()) {
+            config.dynamic_hops = v;
+        }
+        if let Some(v) = budget.get("queryVariants").and_then(|v| v.as_bool()) {
+            config.query_variants = v;
+        }
+        if let Some(v) = budget.get("rareQuery").and_then(|v| v.as_bool()) {
+            config.rare_query = v;
+        }
+        if let Some(v) = budget.get("rareQuerySelective").and_then(|v| v.as_bool()) {
+            config.rare_query_selective = v;
+        }
+        if let Some(v) = as_usize(budget.get("rareQueryMinClauses")) {
+            config.rare_query_min_clauses = v.clamp(1, 8);
+        }
+        if let Some(v) = as_f64(budget.get("rareQueryWeight")) {
+            config.rare_query_weight = v.clamp(0.0, 2.0);
+        }
+        if let Some(v) = as_usize(budget.get("rareQuerySlots")) {
+            config.rare_query_slots = v.min(4);
+        }
+        if let Some(v) = as_f64(budget.get("answerabilityFloor")) {
+            config.answerability_floor = v.clamp(0.0, 100.0);
+        }
+        if let Some(v) = as_f64(budget.get("latinOovThreshold")) {
+            config.latin_oov_threshold = v.clamp(0.0, 1.0);
         }
     }
 

@@ -7,13 +7,13 @@
 //! P3：四个特征抽成 [`Features`]，供 [`super::calibration`] 拟合同一套口径的
 //! 2 参数 logistic；`heuristic` 本身保持原有行为（消融基线）。
 
-use sag_core::tokenize::{query_tokens, tokens};
+use sag_core::tokenize::{is_cjk, is_content_term, query_tokens, tokens};
 use sag_core::{Decision, DecisionError, DecisionModel, DecisionRequest};
 use std::collections::HashSet;
 
-pub const HEURISTIC_PROMPT_VERSION: &str = "heuristic/v1";
+pub const HEURISTIC_PROMPT_VERSION: &str = "heuristic/v2";
 /// 特征口径版本：改了 `Features` 的算法或权重就必须升版本，旧校准产物随之失效。
-pub const FEATURE_VERSION: &str = "evidence-necessity/v2";
+pub const FEATURE_VERSION: &str = "evidence-necessity/v3";
 
 /// 手工权重的原始 logistic 参数：`sigmoid(4·combined − 1.4)`。
 pub const HEURISTIC_A: f64 = 4.0;
@@ -22,11 +22,13 @@ pub const HEURISTIC_B: f64 = -1.4;
 #[derive(Debug, Clone, Default)]
 pub struct HeuristicModel;
 
-/// 单个候选的四个特征；`combined` 是 heuristic 的固定加权和。
+/// 单个候选的特征；`combined` 是 heuristic 的固定加权和。
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Features {
     /// 查询 token 被候选正文覆盖的比例（有 IDF 时按 IDF 加权）
     pub covered: f64,
+    /// 查询里相邻 token 拼接后命中候选的比例（短语/邻近信号）
+    pub phrase_hit: f64,
     /// 标题命中（有 IDF 时是标题覆盖的 IDF 占比）
     pub heading_hit: f64,
     /// 查询里 IDF 最高的那批 token 的覆盖率。
@@ -44,12 +46,14 @@ pub struct Features {
 impl Features {
     pub fn combined(&self) -> f64 {
         if self.idf_weighted {
-            0.40 * self.covered
+            0.35 * self.covered
+                + 0.10 * self.phrase_hit
                 + 0.10 * self.heading_hit
-                + 0.35 * self.rare_covered
+                + 0.30 * self.rare_covered
                 + 0.10 * self.novelty
                 + 0.05 * self.length_prior
         } else {
+            // 未校准 heuristic 保持 P2 的手工权重（消融基线）：短语特征只进校准模型。
             0.60 * self.covered
                 + 0.15 * self.heading_hit
                 + 0.15 * self.novelty
@@ -64,6 +68,33 @@ pub fn sigmoid(x: f64) -> f64 {
 
 fn token_set(text: &str) -> HashSet<String> {
     tokens(text).into_iter().collect()
+}
+
+fn phrase_text(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || is_cjk(*ch))
+        .flat_map(|ch| ch.to_lowercase())
+        .collect()
+}
+
+fn phrase_hit(query: &[String], text: &str) -> f64 {
+    if query.len() < 2 {
+        return 0.0;
+    }
+    let normalized = phrase_text(text);
+    let mut total = 0usize;
+    let mut hit = 0usize;
+    for pair in query.windows(2) {
+        total += 1;
+        if normalized.contains(&format!("{}{}", pair[0], pair[1])) {
+            hit += 1;
+        }
+    }
+    if total == 0 {
+        0.0
+    } else {
+        hit as f64 / total as f64
+    }
 }
 
 fn length_prior(chars: usize) -> f64 {
@@ -121,7 +152,7 @@ pub fn features(req: &DecisionRequest) -> Vec<(i64, Features)> {
     let rare_set: HashSet<String> = req
         .query_idf
         .iter()
-        .filter(|(_, weight)| *weight >= cutoff && *weight > 0.0)
+        .filter(|(token, weight)| *weight >= cutoff && *weight > 0.0 && is_content_term(token))
         .map(|(token, _)| token.clone())
         .collect();
     let rare_total: f64 = rare_set
@@ -168,10 +199,15 @@ pub fn features(req: &DecisionRequest) -> Vec<(i64, Features)> {
                 (weighted_hits(&rare_set, &text_set) / rare_total).clamp(0.0, 1.0)
             };
             let prior = length_prior(candidate.text.chars().count());
+            let phrase = phrase_hit(
+                &query,
+                &format!("{}\n{}", candidate.heading, candidate.text),
+            );
             (
                 candidate.candidate_id,
                 Features {
                     covered,
+                    phrase_hit: phrase,
                     heading_hit,
                     rare_covered,
                     novelty,
@@ -336,6 +372,7 @@ mod tests {
         ))[0]
             .1;
         assert!((0.0..=1.0).contains(&f.covered));
+        assert!((0.0..=1.0).contains(&f.phrase_hit));
         assert!((0.0..=1.0).contains(&f.heading_hit));
         assert!((0.0..=1.0).contains(&f.rare_covered));
         assert_eq!(f.novelty, 1.0);
