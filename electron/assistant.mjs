@@ -59,6 +59,15 @@ export const SETTINGS_CATALOG = [
   { key: "enterToSend", section: "通用", label: "Enter 发送", hint: "关闭后用 ⌘Enter 发送", effect: "立即生效（下一个输入框就是新行为）" },
   { key: "confirmStop", section: "通用", label: "停止前确认", hint: "停止运行前弹确认", effect: "立即生效" },
   { key: "theme", section: "外观", label: "主题", hint: "亮 / 暗 / 跟随系统或预设主题", effect: "立即换肤，不用重启" },
+  { key: "groupProjects", section: "观察", label: "会议默认项目", hint: "会议页默认带上哪些项目（空 = 自动挑有活动的）", effect: "下次打开会议生效" },
+  // 知识检索（SAG2）：这几个键影响检索走向与外部调用边界
+  { key: "knowledgeEngine", section: "数据", label: "检索内核", hint: "node = 单轮；rust = sagd（SAG2 多跳 + 拒答）", effect: "下一轮检索生效" },
+  { key: "knowledgeRetrieval", section: "数据", label: "检索策略", hint: "hybrid = 单轮；sag2-local = 多跳 + 决策", effect: "下一轮检索生效" },
+  { key: "knowledgeDecisionProvider", section: "数据", label: "决策 provider", hint: "未校准 heuristic / 校准 logistic / host 回调远程", effect: "下一轮检索生效" },
+  { key: "knowledgeRemoteDecision", section: "数据", label: "远程决策", hint: "开启后问题与候选片段会发给外部模型", effect: "下一轮检索生效（会让正文出网）" },
+  { key: "knowledgeSagShadow", section: "数据", label: "影子运行", hint: "Node 结果照常返回，Rust 结果只记对比", effect: "下一轮检索生效" },
+  { key: "knowledgeCascadeLow", section: "数据", label: "级联下界", hint: "低于此分直接拒答（0 = 关闭级联）", effect: "下一轮检索生效" },
+  { key: "knowledgeCascadeHigh", section: "数据", label: "级联上界", hint: "高于此分直接回答（0 = 关闭级联）", effect: "下一轮检索生效" },
   { key: "uiLanguage", section: "外观", label: "界面语言", hint: "中文 / 英文（英文只切标题与导航）", effect: "立即生效" },
   { key: "uiScale", section: "外观", label: "界面缩放", hint: "0 = 自动跟随屏幕分辨率；80–150 手动固定", effect: "立即缩放整个窗口" },
   { key: "chatFontSize", section: "外观", label: "Chat 字号", hint: "11–16px", effect: "立即生效" },
@@ -284,6 +293,11 @@ export function normalizeChangeValue(spec, raw) {
     const rounded = Math.round(n);
     const value = Math.min(spec.max ?? Number.MAX_SAFE_INTEGER, Math.max(spec.min ?? Number.MIN_SAFE_INTEGER, rounded));
     if (value !== n) return { ok: true, value, note: `已夹到允许范围 ${spec.min}–${spec.max}` };
+    return { ok: true, value };
+  }
+  if (spec.kind === "stringList") {
+    const list = Array.isArray(raw) ? raw : String(raw ?? "").split(/[,，\s]+/);
+    const value = [...new Set(list.map((x) => String(x).trim()).filter(Boolean))].slice(0, spec.max || 40);
     return { ok: true, value };
   }
   if (spec.kind === "enum") {

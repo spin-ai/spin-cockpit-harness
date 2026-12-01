@@ -34,7 +34,7 @@ const GROUPS = {
   bot: ["bot/run.mjs"],
   pptx: ["pptx.test.mjs"],
   requirements: ["requirements/core.test.mjs"],
-  group: ["group-brief.test.mjs"],
+  group: ["group-brief.test.mjs", "meeting.test.mjs"],
 };
 
 const rawArgs = process.argv.slice(2);

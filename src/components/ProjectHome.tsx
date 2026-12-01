@@ -220,6 +220,8 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
   const reqCount = reqs.length;
   /** 组会模式：跨项目的一屏。此时页面不再属于「当前项目」——左栏收起、页头换掉 */
   const groupMode = mode === "meeting";
+  /** 会议模式下正在编辑的那份（最近更新的一份；没有就是 null，界面会提示「新建会议」） */
+  const meeting = (state.meetings || []).slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0] || null;
   const groupRows = groupMode
     ? sortBriefs(briefProjectIds(state, state.settings?.groupProjects)
         .map((id) => briefOf(state, id, now))
@@ -395,7 +397,7 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
           ))}
         </div>}
 
-        {groupMode && <MeetingPane state={state} now={now} />}
+        {groupMode && <MeetingPane state={state} now={now} meeting={meeting} act={act} run={run} notify={notify} />}
 
         {!groupMode && tab === "pool" && (
           <Requirements state={state} act={act} notify={notify} embedded projectId={project.id}

@@ -6,6 +6,7 @@ export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT, path TEXT, desc TEXT, color TEXT, status TEXT, created_at INTEGER, last_opened_at INTEGER, alias TEXT);
 -- 需求（第一片 IR → SR → US）：一条一个父节点；正文 / 验收 / 每层字段都在这张表
+CREATE TABLE IF NOT EXISTS meetings (id TEXT PRIMARY KEY, title TEXT, date TEXT, sections TEXT DEFAULT '[]', created_at INTEGER, updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS requirements (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, key TEXT NOT NULL, level TEXT NOT NULL, parent_id TEXT, title TEXT NOT NULL, body TEXT DEFAULT '', status TEXT DEFAULT 'draft', priority TEXT DEFAULT 'P2', owner TEXT DEFAULT '', source TEXT DEFAULT '', requester TEXT DEFAULT '', scope TEXT DEFAULT '', out_of_scope TEXT DEFAULT '', impact TEXT DEFAULT '', role TEXT DEFAULT '', value TEXT DEFAULT '', acceptance TEXT DEFAULT '[]', tags TEXT DEFAULT '[]', created_at INTEGER, updated_at INTEGER);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_requirements_key ON requirements(key);
 -- 事项台账：遗留事项 / 任务 / 问题（项目页「事项」tab 与项目汇总的「问题与求助」都读它）
@@ -317,6 +318,11 @@ export async function openDb(dir, { onTranscript } = {}) {
     report: J(r.report, null) || undefined,
     requirementLevels: Array.isArray(J(r.requirement_levels, null)) ? J(r.requirement_levels, null) : undefined,
   }));
+  state.meetings = rows("SELECT * FROM meetings ORDER BY updated_at DESC").map((r) => ({
+    id: r.id, title: r.title || "会议", date: r.date || "",
+    sections: J(r.sections, []),
+    createdAt: r.created_at || 0, updatedAt: r.updated_at || 0,
+  }));
   state.requirements = rows("SELECT * FROM requirements").map((r) => ({
     id: r.id, projectId: r.project_id, key: r.key, level: r.level,
     parentId: r.parent_id || null, title: r.title || "", body: r.body || "",
@@ -536,7 +542,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     if (closed) return;
     db.exec("BEGIN IMMEDIATE");
     try {
-    for (const t of ["hosts", "projects", "requirements", "project_issues", "requirement_links", "agents", "todos", "runs", "threads", "messages", "artifacts", "events", "mission_plans", "delegations", "plugins", "plugin_kv", "todo_links", "scenes", "coordination_scenes", "terminals", "context", "settings", "meta", "bots", "bot_turns", "routines", "bot_events", "bot_groups", "bot_group_members", "bot_group_messages", "bot_revisions", "bot_items", "bot_item_links", "bot_item_events", "bot_workspaces", "bot_peer_mail"]) run(`DELETE FROM ${t}`);
+    for (const t of ["hosts", "projects", "requirements", "meetings", "project_issues", "requirement_links", "agents", "todos", "runs", "threads", "messages", "artifacts", "events", "mission_plans", "delegations", "plugins", "plugin_kv", "todo_links", "scenes", "coordination_scenes", "terminals", "context", "settings", "meta", "bots", "bot_turns", "routines", "bot_events", "bot_groups", "bot_group_members", "bot_group_messages", "bot_revisions", "bot_items", "bot_item_links", "bot_item_events", "bot_workspaces", "bot_peer_mail"]) run(`DELETE FROM ${t}`);
     for (const h of state.hosts) run(
       "INSERT INTO hosts (id,name,kind,addr,status,heartbeat,version,port,user,caps,last_probe,latency_ms,max_concurrency,default_cwd,probe_error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [h.id, h.name, h.kind, h.addr, h.status, h.heartbeat || 0, h.version || "—", h.port || 22, h.user || "",
@@ -549,6 +555,9 @@ export async function openDb(dir, { onTranscript } = {}) {
       "INSERT INTO requirement_links (id,from_id,to_id,kind,created_at) VALUES (?,?,?,?,?)",
       [l.id, l.fromId, l.toId, l.kind || "relates", l.createdAt || Date.now()],
     );
+    for (const m of state.meetings || []) run(
+      "INSERT INTO meetings (id,title,date,sections,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+      [m.id, m.title || "会议", m.date || "", JSON.stringify(m.sections || []), m.createdAt || Date.now(), m.updatedAt || Date.now()]);
     for (const r of state.requirements || []) run(
       "INSERT INTO requirements (id,project_id,key,level,parent_id,title,body,status,priority,owner,source,requester,scope,out_of_scope,impact,role,value,acceptance,tags,created_at,updated_at,plan_start,plan_end) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [r.id, r.projectId, r.key, r.level, r.parentId || null, r.title || "", r.body || "",

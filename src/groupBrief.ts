@@ -175,3 +175,15 @@ export function briefLine(r: BriefRow): string {
 }
 
 export const runStatusLabel = (status: string) => RUN_STATUS[status] || status;
+
+/** 自动值文本（给会议 placeholder 与「恢复自动」用） */
+export function autoCellsOf(state: State, projectId: string, now = Date.now()) {
+  const brief = briefOf(state, projectId, now);
+  if (!brief) return null;
+  return {
+    goal: [brief.goal || "目标未填", brief.milestone ? `下一里程碑：${brief.milestone.name}${brief.milestone.overdue ? "（逾期）" : ""}` : ""].filter(Boolean).join(" · "),
+    progress: `${brief.progress.doneThisWeek} 本周验收 · ${brief.progress.inProgress} 进行中 · ${brief.ratio}% 完成`,
+    risks: brief.risks.map((r) => r.label).join("；"),
+    asks: brief.asks.map((a) => `${a.label} ${a.count}`).join("；"),
+  };
+}

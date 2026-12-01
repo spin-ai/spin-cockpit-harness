@@ -19,6 +19,19 @@ const tools = [
     inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
   },
   {
+    name: "meeting_import",
+    description: "把内容导入会议（跨项目一屏）。text 支持 JSON 或 Markdown；mode=new 另起一份，merge 按项目/标题合并，replace 覆盖当前。用于把外部系统或脚本生成的会议内容一次写进去。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "JSON 或 Markdown（格式同「导出 JSON」）" },
+        mode: { type: "string", enum: ["new", "merge", "replace"], description: "默认 new" },
+        title: { type: "string", description: "会议标题（可选）" },
+      },
+      required: ["text"],
+    },
+  },
+  {
     name: "harness_report",
     description: "把这次运行的结论写进 run.result（不会把 run 标完成 / 失败）。",
     inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
@@ -26,12 +39,20 @@ const tools = [
 ];
 
 async function call(name, args = {}) {
-  const command = name === "harness_whoami" ? "whoami" : name === "harness_note" ? "note" : name === "harness_report" ? "report" : "";
+  const command = name === "harness_whoami" ? "whoami"
+    : name === "harness_note" ? "note"
+      : name === "harness_report" ? "report"
+        : name === "meeting_import" ? "meeting_import" : "";
   if (!command) throw new Error(`不认识工具：${name}`);
+  const body = { command, text: String(args.text || "") };
+  if (command === "meeting_import") {
+    body.mode = ["new", "merge", "replace"].includes(String(args.mode)) ? String(args.mode) : "new";
+    body.title = String(args.title || "");
+  }
   const res = await fetch(`${endpoint}/call`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ command, text: String(args.text || "") }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(30000),
   });
   const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));

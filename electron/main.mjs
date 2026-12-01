@@ -31,6 +31,7 @@ import { runsToStopForCancel } from "./bot/hands.mjs";
 import { notifyAllowed, notifyDecision } from "./bot/notify.mjs";
 import { TIDY_MAX_ARCHIVE, planTidy } from "./bot/tidy.mjs";
 import { LINEAR_QUERY, eventRowsFromLinear, parseLinearJson } from "./bot/linear.mjs";
+import { mergeMeeting, meetingFromProjects, normalizeMeeting, parseImport } from "./meeting.mjs";
 import { botTemplate, templateSummaries } from "./bot/templates.mjs";
 import { eventRowsFromGh, parseGhJson } from "./bot/github.mjs";
 import { newWebhookToken, webhookEvent } from "./bot/webhook.mjs";
@@ -2137,6 +2138,8 @@ function now() { return Date.now(); }
 
 const SETTINGS_SPEC = {
   defaultView: { kind: "enum", values: ["workspace", "projects", "stats", "hosts"], fallback: "workspace" },
+  /** 会议/组会默认包含的项目 id（空 = 自动挑有活动的） */
+  groupProjects: { kind: "stringList", max: 40, fallback: [] },
   theme: { kind: "enum", values: ["system", "light", "paper", "ink", "xuan", "stone", "dawn", "clay", "dark", "midnight", "forest", "graphite", "inkdark", "pine", "violet"], fallback: "system" },
   uiLanguage: { kind: "enum", values: ["zh", "en"], fallback: "zh" },
   chatFontSize: { kind: "number", min: 11, max: 16, fallback: 13 },
@@ -3411,6 +3414,26 @@ function startAgentBridge() {
           if (todo) deliverWorkerNote({ todo, run, agent, text: clean, kind: "worker.report" });
           store.persist(); broadcast();
           return send(200, { ok: true, runId: run.id });
+        }
+        // 会议导入：外部脚本 / agent 也能写（同一套 token 边界；只写会议，不动任务与审批）
+        if (command === "meeting_import") {
+          const mode = ["new", "merge", "replace"].includes(String(payload.mode)) ? String(payload.mode) : "new";
+          const text = clipAgentText(textOf(payload), 200000).trim();
+          if (!text) return send(400, { ok: false, error: "text 不能为空" });
+          const parsed = parseImport(text);
+          if (!parsed.ok) return send(400, { ok: false, error: parsed.error });
+          const list = (store.state.meetings = Array.isArray(store.state.meetings) ? store.state.meetings : []);
+          if (mode === "new" || !list.length) {
+            const meeting = { ...mergeMeeting(null, parsed.meeting, { mode: "new" }), id: store.nextId("mt"), title: String(payload.title || parsed.meeting?.title || "会议").slice(0, 80) };
+            store.state.meetings = [meeting, ...list].slice(0, 50);
+            store.persist(); broadcast();
+            return send(200, { ok: true, id: meeting.id, sections: meeting.sections.length, created: true });
+          }
+          const current = list[0];
+          const merged = mergeMeeting(current, parsed.meeting, { mode });
+          Object.assign(current, merged, { id: current.id });
+          store.persist(); broadcast();
+          return send(200, { ok: true, id: current.id, sections: current.sections.length, created: false });
         }
         return send(400, { ok: false, error: `不认识 command：${command}` });
       } catch (err) {
@@ -8355,6 +8378,60 @@ const actions = {
     store.persist(); broadcast();
     return { ok: true, issue: it };
   },
+  /* ── 会议（跨项目一屏，可手改 / 可导入；docs 见 electron/meeting.mjs）── */
+  meetingCreate: ({ projectIds = [], title = "会议" } = {}) => {
+    const now = Date.now();
+    const meeting = { ...meetingFromProjects(Array.isArray(projectIds) ? projectIds : [], now), id: store.nextId("mt"), title: String(title || "会议").slice(0, 80) };
+    store.state.meetings = [meeting, ...(store.state.meetings || [])].slice(0, 50);
+    store.persist();
+    broadcast();
+    return meeting;
+  },
+  meetingSave: ({ id = "", title, date, sections, note } = {}) => {
+    const list = (store.state.meetings = Array.isArray(store.state.meetings) ? store.state.meetings : []);
+    const target = list.find((m) => m.id === String(id));
+    if (!target) throw new Error("会议不存在");
+    const next = normalizeMeeting({
+      ...target,
+      ...(typeof title === "string" ? { title } : {}),
+      ...(typeof date === "string" ? { date } : {}),
+      ...(Array.isArray(sections) ? { sections } : {}),
+      updatedAt: Date.now(),
+    });
+    Object.assign(target, next, { id: target.id });
+    if (typeof note === "string") target.note = note.slice(0, 2000);
+    store.persist();
+    broadcast();
+    return target;
+  },
+  meetingDelete: ({ id = "" } = {}) => {
+    store.state.meetings = (store.state.meetings || []).filter((m) => m.id !== String(id));
+    store.persist();
+    broadcast();
+    return { ok: true };
+  },
+  /** 导入：粘贴 / 脚本 / agent 都走这一条（mode: replace | merge | new） */
+  meetingImport: ({ id = "", text = "", json = null, mode = "replace", title = "" } = {}) => {
+    const parsed = json ? { ok: true, meeting: json } : parseImport(text);
+    if (!parsed.ok) throw new Error(parsed.error);
+    const list = (store.state.meetings = Array.isArray(store.state.meetings) ? store.state.meetings : []);
+    const current = list.find((m) => m.id === String(id)) || null;
+    if (mode === "new" || !current) {
+      const created = mergeMeeting(null, parsed.meeting, { mode: "new" });
+      const meeting = { ...created, id: store.nextId("mt"), title: String(title || parsed.meeting?.title || "会议").slice(0, 80) };
+      store.state.meetings = [meeting, ...list].slice(0, 50);
+      store.persist();
+      broadcast();
+      return { ok: true, meeting, created: true, sections: meeting.sections.length };
+    }
+    const merged = mergeMeeting(current, parsed.meeting, { mode: mode === "merge" ? "merge" : "replace" });
+    Object.assign(current, merged, { id: current.id });
+    if (title) current.title = String(title).slice(0, 80);
+    store.persist();
+    broadcast();
+    return { ok: true, meeting: current, created: false, sections: current.sections.length };
+  },
+
   /** 需求层级裁剪：写进项目的 requirementLevels（空数组 = 回到四层全开）。 */
   requirementLevels: ({ projectId = "", levels = [] } = {}) => {
     const project = projectId ? store.state.projects.find((p) => p.id === projectId) : activeProject();

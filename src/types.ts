@@ -630,6 +630,8 @@ export interface State {
   activeProjectId: string | null;
   projects: Project[];
   requirements?: Requirement[];
+  /** 会议（跨项目一屏）：手改快照 + 可导入 */
+  meetings?: Meeting[];
   /** 事项台账（遗留事项 / 任务 / 问题） */
   issues?: ProjectIssue[];
   requirementLinks?: RequirementLink[];
@@ -658,4 +660,26 @@ export interface State {
   dbPath?: string;
   userDataPath?: string;
   appVersion?: string;
+}
+
+/** 会议里的三格（手写覆盖用）；空 = 用自动值 */
+export interface MeetingCells { goal?: string; progress?: string; risks?: string; asks?: string }
+
+export interface MeetingSection {
+  id: string;
+  /** 挂项目的行；null = 纯手写议题 */
+  projectId: string | null;
+  title: string;
+  overrides: MeetingCells;
+  note: string;
+  order: number;
+}
+
+export interface Meeting {
+  id: string;
+  title: string;
+  date: string;
+  sections: MeetingSection[];
+  createdAt: number;
+  updatedAt: number;
 }
