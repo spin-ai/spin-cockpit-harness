@@ -7,6 +7,8 @@ import { confirmDialog } from "./ConfirmHost";
 import { EmptyState } from "./EmptyState";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon, EyeIcon, ListIcon, MailIcon, PencilIcon, PlusIcon, SearchIcon, SheetIcon, TableIcon, TrashIcon, XIcon } from "./Icons";
 import { Segmented } from "./Tabs";
+import { MeetingPane } from "./MeetingPane";
+import { briefOf, briefProjectIds, sortBriefs, type BriefRow } from "../groupBrief";
 import { agentOf } from "../ui";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
@@ -88,6 +90,18 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
   onOpenTask?: (id: string) => void;
 }) {
   const project = state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0] || null;
+  /**
+   * 页面级模式：项目 / 会议。
+   * 会议是**跨项目**的横向切面，不能挂在某个项目下面（挂在下面等于「在甲项目里看乙项目」）。
+   * 所以它是和「项目」同级的两个模式，不新增左栏入口、也不占 tab。
+   */
+  const [mode, setModeRaw] = useState<"project" | "meeting">(() => {
+    try { return (localStorage.getItem("ph.mode") as "project" | "meeting") || "project"; } catch { return "project"; }
+  });
+  const setMode = (v: "project" | "meeting") => {
+    setModeRaw(v);
+    try { localStorage.setItem("ph.mode", v); } catch { /* 忽略 */ }
+  };
   const [tab, setTab] = useState<"pool" | "board" | "plan" | "items" | "sum">(() => {
     try { return (localStorage.getItem("ph.tab") as any) || "pool"; } catch { return "pool"; }
   });
@@ -204,10 +218,23 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
   }
 
   const reqCount = reqs.length;
+  /** 组会模式：跨项目的一屏。此时页面不再属于「当前项目」——左栏收起、页头换掉 */
+  const groupMode = mode === "meeting";
+  const groupRows = groupMode
+    ? sortBriefs(briefProjectIds(state, state.settings?.groupProjects)
+        .map((id) => briefOf(state, id, now))
+        .filter((r): r is BriefRow => Boolean(r)))
+    : [];
+  const groupTotals = {
+    projects: groupRows.length,
+    reqs: groupRows.reduce((n, r) => n + r.progress.total, 0),
+    asks: groupRows.reduce((n, r) => n + r.asks.reduce((m, a) => m + a.count, 0), 0),
+    risks: groupRows.reduce((n, r) => n + r.risks.length, 0),
+  };
   const showAlias = Boolean(project.alias) && project.alias !== project.name;
 
   return (
-    <div className={`ph${folded ? " is-folded" : ""}`}>
+    <div className={`ph${folded ? " is-folded" : ""}${groupMode ? " is-group" : ""}`}>
       <aside className="ph-col" aria-label="项目列表">
         <div className="ph-col-head">
           <b>项目</b><span className="ph-n mono">{state.projects.length}</span>
@@ -251,6 +278,23 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
       </aside>
 
       <div className="ph-main">
+        {groupMode ? (
+          <div className="ph-head">
+            <div className="ph-head-main">
+              <div className="ph-title-row"><span className="ph-name">会议</span></div>
+              <div className="ph-meta">
+                <span className="ph-muted">{groupTotals.projects} 个项目</span>
+                {groupTotals.asks ? <span className="ph-muted">· {groupTotals.asks} 件需要你拍板</span> : null}
+                {groupTotals.risks ? <span className="ph-muted">· {groupTotals.risks} 项风险</span> : null}
+                <span className="ph-muted">· 全部自动生成</span>
+              </div>
+            </div>
+            <div className="ph-head-actions">
+              <Segmented ariaLabel="页面模式" value="meeting" onChange={(id) => setMode(id as "project" | "meeting")}
+                items={[{ id: "project", label: "项目" }, { id: "meeting", label: "会议" }]} />
+            </div>
+          </div>
+        ) : (
         <div className="ph-head">
           <div className="ph-head-main">
             <div className="ph-title-row">
@@ -313,6 +357,8 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
             </div>
           </div>
           <div className="ph-head-actions">
+            <Segmented ariaLabel="页面模式" value="project" onChange={(id) => setMode(id as "project" | "meeting")}
+              items={[{ id: "project", label: "项目" }, { id: "meeting", label: "会议" }]} />
             <button className="btn primary" onClick={() => { setTab("pool"); setCreateReq({ parentId: null, at: Date.now() }); }}><PlusIcon size={13} /> 新建需求</button>
             <RowMenu title="项目操作">
               <button onClick={() => act("revealProject", { id: project.id })}>在 Finder 中显示</button>
@@ -325,27 +371,38 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
             </RowMenu>
           </div>
         </div>
+        )}
 
-        <Overview items={[
-          { label: "任务", value: (state.todos || []).filter((t) => t.projectId === project.id).length },
-          { label: "未完成", value: (state.todos || []).filter((t) => t.projectId === project.id && !t.confirmed).length },
-          { label: "需求", value: reqCount },
-          ...(gaps.length ? [{ label: "缺口", value: gaps.length, tone: "warn" as const }] : []),
-        ].filter((x) => Number(x.value) > 0)} />
+        <Overview items={(groupMode
+          ? [
+            { label: "项目", value: groupTotals.projects },
+            { label: "需求", value: groupTotals.reqs },
+            { label: "需拍板", value: groupTotals.asks, tone: "warn" as const },
+            { label: "风险", value: groupTotals.risks, tone: "warn" as const },
+          ]
+          : [
+            { label: "任务", value: (state.todos || []).filter((t) => t.projectId === project.id).length },
+            { label: "未完成", value: (state.todos || []).filter((t) => t.projectId === project.id && !t.confirmed).length },
+            { label: "需求", value: reqCount },
+            ...(gaps.length ? [{ label: "缺口", value: gaps.length, tone: "warn" as const }] : []),
+          ]
+        ).filter((x) => Number(x.value) > 0)} />
 
-        <div className="ph-tabs" role="tablist" aria-label="项目视图">
+        {!groupMode && <div className="ph-tabs" role="tablist" aria-label="项目视图">
           {([["pool", "需求"], ["board", "看板"], ["plan", "计划"], ["items", "事项"], ["sum", "汇总"]] as const).map(([id, label], index) => (
             <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""}
               title={`${label}（${index + 1}）`} onClick={() => setTab(id)}>{label}</button>
           ))}
-        </div>
+        </div>}
 
-        {tab === "pool" && (
+        {groupMode && <MeetingPane state={state} now={now} />}
+
+        {!groupMode && tab === "pool" && (
           <Requirements state={state} act={act} notify={notify} embedded projectId={project.id}
             focus={focusReq} createRequest={createReq} onOpenTask={onOpenTask} />
         )}
 
-        {tab === "board" && (
+        {!groupMode && tab === "board" && (
           <BoardPane state={state} reqs={reqs} project={project} byId={byId} botFilter={boardBot} gapOnly={boardGap}
             onBot={setBoardBot} onGap={setBoardGap} onOpen={(id) => { setTab("pool"); setFocusReq({ id, at: Date.now() }); }}
             onCreate={() => { setTab("pool"); setCreateReq({ parentId: null, at: Date.now() }); }}
@@ -354,7 +411,7 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
 
         {tab === "plan" && <PlanPane reqs={reqs} act={act} run={run} onOpen={(id) => { setTab("pool"); if (id) setFocusReq({ id, at: Date.now() }); }} />}
 
-        {tab === "items" && (
+        {!groupMode && tab === "items" && (
           <ItemsPane state={state} project={project} issues={issues} reqs={reqs}
             query={issueQuery} onQuery={setIssueQuery} kind={issueKind} onKind={setIssueKind}
             status={issueStatus} onStatus={setIssueStatus} openId={openIssue} onOpen={setOpenIssue}
@@ -362,7 +419,7 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
             run={run} act={act} notify={notify} />
         )}
 
-        {tab === "sum" && (
+        {!groupMode && tab === "sum" && (
           <SummaryPane state={state} project={project} reqs={reqs} issues={issues} gaps={gaps} now={now}
             goalDraft={goalDraft} onGoalDraft={setGoalDraft} run={run} act={act} notify={notify}
             msDraft={msDraft} onMsDraft={setMsDraft}

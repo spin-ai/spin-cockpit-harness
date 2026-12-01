@@ -536,6 +536,8 @@ export interface Settings {
   imAllowIds?: string;
   /** 人物语料目录（datasets/wechat）；空则按 userData → 仓库顺序找 */
   personaDatasetDir?: string;
+  /** 组会包含的项目（记住上次的选择；空 = 自动挑有活动的项目） */
+  groupProjects?: string[];
 }
 /** 群聊的一句话发给谁：指定某个成员 / 全体 / 被 @ 的人（ORCA 的 BotGroupReplyMode） */
 export type BotGroupReplyMode = (
