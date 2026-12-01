@@ -86,6 +86,9 @@ node scripts/knowledge-sag2-eval.mjs --configs node-fts,node-hybrid-sim \
 校准产物 v3：ECE 0.0480 / Brier 0.1153 / AUC 0.7700 / τ 0.1460；概率校准过闸门，但检索质量不升反降，
 所以默认 provider 为 `heuristic-uncalibrated`，校准只用于远程 provider 的准入与实验。
 
+**语料规模灰度（2026-11-30，本机 linux-x64 / 907 chunks）**：34 篇 ingest 314 ms（含 Rust 重建），
+首次查询 344 ms（含 sidecar 冷启动 + 索引对齐），稳态 p50 5 ms / p95 7 ms，`kb2.db` 2.57 MB。
+
 **历史（v2）**：`rust-sag2` 0.7317 / 多跳 −1.5% / 负样本 12.5%；校准 0.7114 / 多跳 −8.9% / 负样本 25%。
 v2 的结论是“不切主路径”；v3 只在未校准路径上过了闸门，P4 仍未执行。
 

@@ -15,9 +15,7 @@ use sag_decision::{
     Artifact, CascadeDecider, CircuitBreaker, HeuristicModel, LogisticModel, ProviderKind,
     ResilientDecider,
 };
-use sag_index::{
-    cache_key, fts5_available, open, query_hash, sha256_hex, IndexStore, RunRecord,
-};
+use sag_index::{cache_key, fts5_available, open, query_hash, sha256_hex, IndexStore, RunRecord};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::{self, BufRead, BufReader, StdoutLock, Write};
@@ -627,6 +625,72 @@ fn index_wiki_remove(state: &mut State, params: &Value) -> Result<Value, RpcErro
     Ok(json!({ "sourceType": source_type, "sourceId": source_id, "removed": true }))
 }
 
+/// v5：Node 侧 embedding 的结果写回索引。只收 `{dim, rows: [[chunkId, [f32...]]]}`，
+/// 不接受任意 SQL；写完后回报还差多少 chunk（`gap=0` 即向量齐全）。
+fn index_vectors_put(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let dim = as_usize(params.get("dim"))
+        .filter(|value| *value > 0)
+        .ok_or_else(|| RpcError::new("bad-params", "index.vectors.put 需要 dim"))?;
+    let rows = params
+        .get("rows")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| RpcError::new("bad-params", "index.vectors.put 需要 rows"))?;
+    let mut parsed: Vec<(i64, Vec<f32>)> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let pair = row
+            .as_array()
+            .filter(|pair| pair.len() == 2)
+            .ok_or_else(|| RpcError::new("bad-params", "rows 每项必须是 [chunkId, [f32...]]"))?;
+        let chunk_id = pair[0]
+            .as_i64()
+            .ok_or_else(|| RpcError::new("bad-params", "chunkId 必须是整数"))?;
+        let vector = pair[1]
+            .as_array()
+            .ok_or_else(|| RpcError::new("bad-params", "向量必须是数组"))?
+            .iter()
+            .map(|value| value.as_f64().unwrap_or(0.0) as f32)
+            .collect::<Vec<f32>>();
+        parsed.push((chunk_id, vector));
+    }
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let _guard = sag_index::index_guard();
+    let mut store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let written = store
+        .put_vectors(dim, &parsed)
+        .map_err(|e| RpcError::new("vector-failed", e))?;
+    let gap = store
+        .vector_gap()
+        .map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    Ok(json!({ "written": written, "received": parsed.len(), "gap": gap }))
+}
+
+/// 某个 Wiki 来源里还没向量的 chunk：Node 拿这里的 `text` 去算 embedding 再回写。
+fn index_wiki_vectors(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let source_type = params
+        .get("sourceType")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.vectors 需要 sourceType"))?;
+    let source_id = params
+        .get("sourceId")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.vectors 需要 sourceId"))?;
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let _guard = sag_index::index_guard();
+    let store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let pending = store
+        .pending_vectors(Some(source_type), Some(source_id))
+        .map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    Ok(json!({
+        "plan": pending.into_iter().map(|(id, text)| json!({"chunkId": id, "text": text})).collect::<Vec<_>>(),
+    }))
+}
+
 fn index_wiki_stats(state: &mut State) -> Result<Value, RpcError> {
     let path = state
         .db_path
@@ -932,6 +996,8 @@ fn dispatch(
         "index.wiki.upsert" => index_wiki_upsert(state, params),
         "index.wiki.remove" => index_wiki_remove(state, params),
         "index.wiki.stats" => index_wiki_stats(state),
+        "index.vectors.put" => index_vectors_put(state, params),
+        "index.wiki.vectors" => index_wiki_vectors(state, params),
         "search.query" => {
             // 每次请求临时打开索引：避免把 &mut store 借给决策回调期间的整条调用链
             // （回调走 stdio，生命周期太长）；904 chunks 的 open 是微秒级。

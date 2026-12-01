@@ -5907,6 +5907,8 @@ const actions = {
   knowledgeSagClearShadow: async () => knowledge().sagClearShadow(),
   knowledgeSagRebuild: async () => knowledge().sagRebuild(),
   knowledgeWarmUp: async () => knowledge().warmUp(),
+  /** 索引完整性：还差多少向量、Rust 状态（设置页与排障用）。 */
+  knowledgeVectorGap: async () => knowledge().vectorGap(),
   knowledgeAsk: async ({ question, limit, kb, docIds, scope = "all" } = {}) => {
     if (!question) throw new Error("缺少 question");
     // 页面侧候选：与资料侧共用一个编号空间，回答可以同时引用页面与页码

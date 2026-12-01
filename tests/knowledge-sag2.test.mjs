@@ -317,6 +317,43 @@ async function main() {
     kb.close();
   }
 
+  console.log("\n[5.6] 向量回填（v5）");
+  if (!unifiedBin) {
+    skip("向量回填", "未构建 sagd");
+  } else {
+    const dir = fs.mkdtempSync(path.join(tmp, "vector-"));
+    let calls = 0;
+    const fakeEmbed = async (texts) => {
+      calls += 1;
+      return {
+        vectors: texts.map((text, idx) => Float32Array.from({ length: 8 }, (_, i) => ((text.length + i + idx) % 7) / 7)),
+        dim: 8,
+        model: "test-embed",
+      };
+    };
+    const kb = createKnowledge({
+      dir,
+      embed: false,
+      engine: "rust",
+      sag: { strategy: "sag2-local" },
+      logger: { warn() {} },
+      embedImpl: fakeEmbed,
+    });
+    await kb.ingestText({ title: "资料", markdown: "# 检索方案\n\n采用 hybrid 检索：FTS5 关键词 + 向量召回，再按 RRF 排序。\n" });
+    const page = await kb.syncWikiSource({ kind: "page", id: "pg_v", title: "Wiki", content: "Wiki\n\n页面里也写到了 hybrid 检索与 RRF 融合。\n" });
+    check("页面同步后触发 embedding", page.ok && calls >= 1, `calls=${calls}`);
+    const { DatabaseSync } = await import("node:sqlite");
+    await kb.close();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const db = new DatabaseSync(path.join(dir, "kb2.db"), { readOnly: true });
+    const vectors = db.prepare("SELECT chunk_id, dim FROM chunk_vec").all();
+    const pageChunks = db.prepare("SELECT id FROM chunks WHERE source_type='page'").all().map((row) => row.id);
+    const dim = db.prepare("SELECT v FROM meta WHERE k='embedding_dim'").get()?.v;
+    db.close();
+    check("页面 chunk 的向量已写回索引", pageChunks.length > 0 && pageChunks.every((id) => vectors.some((row) => row.chunk_id === id)), `page=${pageChunks.join(",")} vectors=${vectors.length}`);
+    check("embedding_dim 记录到 meta", String(dim) === "8", String(dim));
+  }
+
   console.log("\n[6] fixture 与 Node 实现同步");
   {
     const drift = spawnSync(process.execPath, [path.join(ROOT, "scripts/knowledge-sag2-fixtures.mjs"), "--check"], {

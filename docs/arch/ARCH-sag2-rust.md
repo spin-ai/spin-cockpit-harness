@@ -669,6 +669,7 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
 | **P4 · 设置页「知识检索」** | `electron/main.mjs` 设置项（`knowledgeEngine` / `Retrieval` / `DecisionProvider` / `RemoteDecision` / `SagShadow`）、`src/components/Settings.tsx` |
 | **P4 · Wiki 统一索引（v5）** | `rust/crates/sag-index/src/schema.rs`（`source_type` / `source_id` + `migrate_source_columns`）、`store.rs`（`upsert_wiki_source` / `source_stats` / 迁移锁）、`sagd` 的 `index.wiki.{upsert,remove,stats}`、`electron/knowledge/{index,sag2}.mjs`、`plugins/notes/main.mjs`（保存即入队同步 + `wiki.searchUnified`） |
 | **P4 · `wiki.ask` 走统一索引** | `electron/main.mjs` 三处页面候选改为 `wiki.searchUnified`（失败回退 Notes 本地搜索） |
+| **P4 · 混合检索向量回填（v5）** | `store.rs`（`put_vectors` / `pending_vectors` / `vector_gap`、重建时把资料向量与 `embedding_model/space/dim` 一起搬）、`sagd` 的 `index.vectors.put` / `index.wiki.vectors`、`electron/knowledge/{index,sag2}.mjs`（重建后与页面同步后由 Node embedding 补写）；缺向量时 `search` 报 `vector-partial` |
 | **P5 · 打包** | `package.json` `extraResources`（`resources/bin` → `bin`、`resources/calibration` → `calibration`）、`scripts/after-pack.cjs`（chmod + ad-hoc 签名）、`.github/workflows/build.yml`（可选 Rust 构建） |
 | **P5 · 启动预热 + 影子日志** | `createKnowledge().warmUp()`、`electron/main.mjs` 启动后 1.5s 后台预热；`userData/knowledge/sag-shadow.jsonl` |
 | **P4/P5 · 契约测试** | `tests/knowledge-sag2-decision.test.mjs`（决策 JSON 解析 / prompt 边界 / no-calibration / 级联回显 / breaker） |
@@ -680,7 +681,8 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
 明确未做（本阶段不扩大范围）：
 - **P4 切主路径**：Rust 仍不写 `kb.db`，Node 仍走 RPC 之外的直连 SQL；`index.ingest.*` 没做，单写者仍是 Node。
 - ~~Wiki 统一索引~~：v5 已把页面 / 资料写进同一份 SAG2 索引（`source_type = page/source/doc`），`wiki.ask` 与 `knowledge_ask` 的页面候选改走 `wiki.searchUnified`；失败回退 Notes 本地搜索。小库（4 篇页面）上 SAG2 反而更差，见 `docs/eval/README.md`。
-- 20k chunk 性能、真实 Ark embedding、`chunk_vocab` 词表。
+- ~~向量回填~~：v5 起 Rust 搬资料向量、页面向量由 Node 补写，缺向量时明确报 `vector-partial`；真实 Ark embedding 的质量仍需带 key 实测。
+- 20k chunk 性能、`chunk_vocab` 词表。
 - 远程 provider 的真实厂商客户端（`host` 回调已接，但 `remote` 直连仍是空实现）。
 
 默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic-uncalibrated`；

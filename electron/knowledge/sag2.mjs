@@ -165,6 +165,9 @@ export function createRustRetriever({
   spawnImpl,
   clientFactory,
   onDecisionCall,
+  // 向量补齐：重建后 Wiki 页面 chunk / 缺向量的资料 chunk 由 Node embedding 补写
+  embed,
+  embedBatch = 16,
 } = {}) {
   // sag 允许传函数：provider / 远端开关改了不用重建 sidecar
   const sagOf = () => (typeof sagOption === "function" ? sagOption() || {} : sagOption);
@@ -257,12 +260,53 @@ export function createRustRetriever({
       );
       // rebuild 会重开索引连接并清掉 provider / 预算，必须重配后再返回健康状态
       await configure(rpc);
-      return { rebuilt: true, report, health: await rpc.request("health", {}) };
+      const filled = await fillVectors(rpc, report);
+      return { rebuilt: true, report, health: await rpc.request("health", {}), vectorFilled: filled };
     })().catch((error) => {
       indexPromise = null;
       throw error;
     });
     return indexPromise;
+  }
+
+  /**
+   * v5：重建后把缺向量的 chunk 补上（Node 侧 embedding）。
+   * 没开云向量 / 没有 key 时直接跳过；失败只记日志，不阻塞检索（FTS 仍可用）。
+   */
+  async function fillVectors(rpc, report) {
+    const plan = report?.vectorPlan || report?.vector_plan || null;
+    if (!Array.isArray(plan) || !plan.length || typeof embed !== "function") return 0;
+    let written = 0;
+    for (let offset = 0; offset < plan.length; offset += embedBatch) {
+      const batch = plan.slice(offset, offset + embedBatch);
+      try {
+        const res = await embed(batch.map((item) => item.text));
+        const vectors = res?.vectors || [];
+        if (!vectors.length) continue;
+        const dim = vectors[0].length;
+        const rows = batch
+          .map((item, index) => [item.chunkId, Array.from(vectors[index] || [])])
+          .filter(([, vector]) => vector.length === dim);
+        const out = await rpc.request(
+          "index.vectors.put",
+          { dim, rows },
+          { timeoutMs: 30_000 },
+        );
+        written += Number(out?.written || 0);
+      } catch (error) {
+        logger?.warn?.(`[knowledge] 向量补齐失败：${error.code || "error"} ${error.message}`);
+        break;
+      }
+    }
+    return written;
+  }
+
+  /** 重建后还缺多少向量（0 = 向量齐全；未开启云向量时恒为 0）。 */
+  async function vectorGap() {
+    const rpc = getClient();
+    await rpc.start();
+    const health = await rpc.request("health", {});
+    return Number(health?.stats?.vectorGap ?? 0);
   }
 
   /** v5：Wiki 页面 / 资料进同一份索引（按 sourceType 区分），Node 是唯一调用方。 */
@@ -287,7 +331,14 @@ export function createRustRetriever({
     const rpc = getClient();
     await rpc.start();
     await ensureFreshIndex(rpc);
-    return rpc.request("index.wiki.upsert", { sourceType, sourceId, title, markdown });
+    const res = await rpc.request("index.wiki.upsert", { sourceType, sourceId, title, markdown });
+    // 开了云向量才补：页面 chunk 的向量必须由 Node 算（模型 / 密钥都在 Node）
+    if (res?.chunks > 0 && typeof embed === "function") {
+      const plan = await rpc.request("index.wiki.vectors", { sourceType, sourceId });
+      const pending = Array.isArray(plan?.plan) ? plan.plan : [];
+      if (pending.length) await fillVectors(rpc, { vectorPlan: pending });
+    }
+    return res;
   }
 
   async function removeWikiSource({ sourceType, sourceId } = {}) {
@@ -378,6 +429,7 @@ export function createRustRetriever({
     syncWikiSource,
     removeWikiSource,
     wikiIndexStats,
+    vectorGap,
     status,
     close,
     rustDbFile,

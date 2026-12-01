@@ -583,8 +583,16 @@ pub fn run(
 
     let expr = fts_match_expr(&q_tokens, 24);
     let fts = src.bm25(&expr, 40, scope)?;
+    let mut vector_partial = false;
     let vec_hits = match query_vec {
-        Some(qv) if !qv.is_empty() => src.vector(qv, 30, scope)?,
+        Some(qv) if !qv.is_empty() => {
+            let hits = src.vector(qv, 30, scope)?;
+            // 索引里有 chunk 没向量（Wiki 页面还没补齐）：结果只是部分语义召回，要标明
+            if src.vector_gap().unwrap_or(0) > 0 {
+                vector_partial = true;
+            }
+            hits
+        }
         _ => Vec::new(),
     };
     let fts_rows = if cfg.strategy == Strategy::Sag2Local {
@@ -641,6 +649,9 @@ pub fn run(
     trace.vec_count = vec_hits.len();
     if query_vec.is_none() && cfg.strategy == Strategy::Hybrid {
         degraded = Some("no-vector".to_string());
+    }
+    if vector_partial && degraded.is_none() {
+        degraded = Some("vector-partial".to_string());
     }
 
     // 无向量、无子查询时保持 Node 的语义：直接按 bm25 顺序，不做 RRF。

@@ -41,6 +41,8 @@ export function createKnowledge({
   // 远程决策回调：provider=host 时 sagd 会发 decision.evaluate 过来；
   // 默认接 Ark listwise（密钥与出网开关都在 Node），测试可注入 chat
   decisionChat, decisionModel,
+  // 向量补齐：测试注入假 embedding；生产留空走 Ark
+  embedImpl,
 } = {}) {
   const root = dir || path.join(process.cwd(), ".knowledge");
   fs.mkdirSync(root, { recursive: true });
@@ -71,6 +73,12 @@ export function createKnowledge({
         spawnImpl: sagSpawn,
         onDecisionCall,
         logger,
+        // 向量补齐：只有开了云向量且 key 可用时才传，重建后由 Node 补 Wiki 页面 chunk 的向量
+        embed: embedImpl
+          ? (texts) => embedImpl(texts)
+          : canEmbed()
+            ? (texts) => arkEmbed(texts, { key: keyOf(), model: MODELS.embed })
+            : undefined,
         // 传函数：设置页改了策略 / provider 后，下次 ensureIndex 自动重配，不用重启 sidecar
         sag: () => {
           const live = sagConfigOf();
@@ -169,6 +177,11 @@ export function createKnowledge({
       }
     }
 
+    // 测试 / 评测可以显式给查询向量（跳过 embedding 调用）
+    if (Array.isArray(opts.queryVecOverride) && opts.queryVecOverride.length) {
+      queryVec = Float32Array.from(opts.queryVecOverride);
+      degraded = null;
+    }
     const searchOpts = { ...opts, docIds, queryVec, mode: queryVec ? "hybrid" : "fts" };
     const runNode = () => runSearch(db, query, searchOpts);
 
@@ -495,6 +508,15 @@ export function createKnowledge({
         return { ok: true, ...(await getRust().wikiIndexStats()) };
       } catch (error) {
         return { ok: false, reason: error.code || "error", message: error.message };
+      }
+    },
+    /** 索引里还差多少向量（0 = 齐全；未开云向量时恒为 0）。 */
+    vectorGap: async () => {
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node", gap: 0 };
+      try {
+        return { ok: true, gap: await getRust().vectorGap() };
+      } catch (error) {
+        return { ok: false, reason: error.code || "error", message: error.message, gap: -1 };
       }
     },
     /** 全量对齐：Notes 把当前所有页面 / 资料推一遍（启动与切 engine 时用）。 */

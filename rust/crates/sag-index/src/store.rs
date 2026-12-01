@@ -50,9 +50,12 @@ pub struct Stats {
     pub schema_version: i64,
     pub tokenizer: String,
     pub chunker: String,
+    /// `ready` / `needs-reembed`：向量是否齐全（Wiki 页面 chunk 需要 Node embedding）
+    pub vector_state: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RebuildReport {
     pub source: String,
     pub target: String,
@@ -64,6 +67,11 @@ pub struct RebuildReport {
     pub elapsed_ms: u64,
     pub integrity: String,
     pub degraded: Option<String>,
+    /// `needs-reembed`：这些 chunk 需要 Node 侧 embedding 后用 `index.vectors.put` 补
+    #[serde(default)]
+    pub vector_plan: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub vector_state: String,
 }
 
 pub struct IndexStore {
@@ -133,6 +141,7 @@ pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, Index
 
     let source_str = source.display().to_string();
     let mut degraded: Option<String> = None;
+    let mut report_plan: Option<Vec<serde_json::Value>> = None;
     let store = {
         let conn = Connection::open(target)?;
         conn.query_row("PRAGMA journal_mode = WAL", [], |row| {
@@ -187,34 +196,96 @@ pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, Index
             }
         }
 
-        // 向量：只复制 dim 与 meta.embedding_dim 一致的；不一致就整份跳过（不静默混用）
-        let declared_dim =
-            get_meta(&tx, "src.meta", "embedding_dim")?.and_then(|v| v.parse::<i64>().ok());
-        match declared_dim {
-            Some(dim) => {
-                let mismatched: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM src.chunk_vec WHERE dim <> ?1",
-                    [dim],
-                    |row| row.get(0),
-                )?;
-                if mismatched > 0 {
-                    degraded = Some("embedding-space".to_string());
-                } else {
-                    tx.execute(
-                        "INSERT INTO chunk_vec(chunk_id, dim, vec)
-                         SELECT chunk_id, dim, vec FROM src.chunk_vec WHERE dim = ?1",
-                        [dim],
-                    )?;
-                }
-            }
-            None => {
-                let _ = tx.execute(
-                    "INSERT INTO chunk_vec(chunk_id, dim, vec) SELECT chunk_id, dim, vec FROM src.chunk_vec",
-                    [],
-                );
+        // 向量：资料 chunk 的向量原样搬（数量与 source_chunk_ids 对齐）；Wiki 页面 chunk
+        // 等 Node 侧 embedding 回来再补（`index.vectors.put`），不在重建时调模型。
+        let mut stored_keys: Vec<i64> = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT c.id, v.dim, v.vec FROM chunk_vec v JOIN src.chunks c ON c.id = v.chunk_id",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                stored_keys.push(row.get::<_, i64>(0)?);
             }
         }
-
+        let declared_dim =
+            get_meta(&tx, "src.meta", "embedding_dim")?.and_then(|v| v.parse::<i64>().ok());
+        let source_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM src.chunk_vec WHERE chunk_id IN (SELECT id FROM src.chunks)",
+            [],
+            |row| row.get(0),
+        )?;
+        let mismatched: i64 = match declared_dim {
+            Some(dim) => tx.query_row(
+                "SELECT COUNT(*) FROM src.chunk_vec WHERE dim <> ?1",
+                [dim],
+                |row| row.get(0),
+            )?,
+            None => 0,
+        };
+        let mut stored_sources: i64 = 0;
+        if mismatched > 0 {
+            degraded = Some("embedding-space".to_string());
+            set_meta(&tx, "vector_state", "needs-reembed")?;
+        } else {
+            stored_sources = tx.execute(
+                "INSERT INTO chunk_vec(chunk_id, dim, vec)
+                 SELECT chunk_id, dim, vec FROM src.chunk_vec
+                 WHERE chunk_id IN (SELECT id FROM src.chunks)",
+                [],
+            )? as i64;
+        }
+        let meta_of = |key: &str| get_meta(&tx, "src.meta", key).ok().flatten();
+        if let Some(model) = meta_of("embedding_model") {
+            set_meta(&tx, "embedding_model", &model)?;
+        }
+        if let Some(space) = meta_of("embedding_space") {
+            set_meta(&tx, "embedding_space", &space)?;
+        }
+        if let Some(dim) = declared_dim {
+            set_meta(&tx, "embedding_dim", &dim.to_string())?;
+        }
+        set_meta(&tx, "source_vectors", &stored_sources.to_string())?;
+        set_meta(
+            &tx,
+            "source_vector_keys",
+            &stored_keys
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+        )?;
+        let wiki_chunks: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM chunks WHERE source_type <> 'doc'",
+            [],
+            |row| row.get(0),
+        )?;
+        let _wiki_vectors: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM chunk_vec v JOIN chunks c ON c.id = v.chunk_id
+             WHERE c.source_type <> 'doc'",
+            [],
+            |row| row.get(0),
+        )?;
+        // 页面 / 资料原文需要 Node 侧 embedding（模型在 Node）；资料 chunk 已经齐全。
+        let needs_plan = wiki_chunks > 0 || (source_count > 0 && stored_sources < source_count);
+        if needs_plan {
+            let mut plan: Vec<serde_json::Value> = Vec::new();
+            let mut stmt = tx.prepare(
+                "SELECT id, text FROM chunks c
+                 WHERE NOT EXISTS (SELECT 1 FROM chunk_vec v WHERE v.chunk_id = c.id)",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                plan.push(serde_json::json!({
+                    "chunkId": row.get::<_, i64>(0)?,
+                    "text": row.get::<_, String>(1)?,
+                }));
+            }
+            set_meta(&tx, "vector_state", "needs-reembed")?;
+            report_plan = Some(plan);
+        } else if stored_sources > 0 {
+            set_meta(&tx, "vector_state", "ready")?;
+        }
         set_meta(&tx, "schema_version", &SCHEMA_VERSION.to_string())?;
         set_meta(&tx, "tokenizer_version", TOKENIZER_VERSION)?;
         set_meta(&tx, "chunker_version", CHUNKER_VERSION)?;
@@ -250,6 +321,8 @@ pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, Index
 
     let stats = store.stats()?;
     Ok(RebuildReport {
+        vector_state: stats.vector_state.clone(),
+        vector_plan: report_plan,
         source: source_str,
         target: target.display().to_string(),
         documents: stats.documents,
@@ -290,6 +363,8 @@ impl IndexStore {
                 .unwrap_or(0),
             tokenizer: get_meta(&self.conn, "meta", "tokenizer_version")?.unwrap_or_default(),
             chunker: get_meta(&self.conn, "meta", "chunker_version")?.unwrap_or_default(),
+            vector_state: get_meta(&self.conn, "meta", "vector_state")?
+                .unwrap_or_else(|| "ready".to_string()),
         })
     }
 
@@ -370,6 +445,114 @@ impl IndexStore {
         // 源规模变化会改变 df / IDF，旧缓存立刻失效。
         self.df_cache.clear();
         Ok(inserted)
+    }
+
+    /// v5：用 Node 侧 embedding 结果补齐向量（`index.vectors.put`）。
+    ///
+    /// 只接受「索引里确实存在」的 chunk_id，dim 必须一致；写完后按剩余缺口覆盖
+    /// `meta.vector_state`，让上层知道还需要不需要再算。
+    pub fn put_vectors(&mut self, dim: usize, rows: &[(i64, Vec<f32>)]) -> Result<usize, String> {
+        if dim == 0 || rows.is_empty() {
+            return Ok(0);
+        }
+        self.df_cache.clear();
+        let declared: Option<i64> = get_meta(&self.conn, "meta", "embedding_dim")
+            .map_err(|e| e.to_string())?
+            .and_then(|value| value.parse().ok());
+        if let Some(existing) = declared {
+            if existing != dim as i64 {
+                return Err(format!(
+                    "向量维度不一致：索引是 {existing}，本次是 {dim}（换模型必须全量重建）"
+                ));
+            }
+        }
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let mut write = tx
+            .prepare("INSERT OR REPLACE INTO chunk_vec(chunk_id, dim, vec) VALUES(?1, ?2, ?3)")
+            .map_err(|e| e.to_string())?;
+        let mut written = 0usize;
+        for (chunk_id, vector) in rows {
+            if vector.len() != dim {
+                return Err(format!(
+                    "chunk {chunk_id} 的向量长度 {} != {dim}",
+                    vector.len()
+                ));
+            }
+            let exists: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM chunks WHERE id = ?1",
+                    [chunk_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if exists == 0 {
+                continue;
+            }
+            let mut blob = Vec::with_capacity(dim * 4);
+            for value in vector {
+                blob.extend_from_slice(&value.to_le_bytes());
+            }
+            write
+                .execute(rusqlite::params![chunk_id, dim as i64, blob])
+                .map_err(|e| e.to_string())?;
+            written += 1;
+        }
+        let missing: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM chunks c
+                 WHERE NOT EXISTS (SELECT 1 FROM chunk_vec v WHERE v.chunk_id = c.id)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let state = if missing > 0 {
+            "needs-reembed"
+        } else {
+            "ready"
+        };
+        drop(write);
+        set_meta(&tx, "embedding_dim", &dim.to_string()).map_err(|e| e.to_string())?;
+        set_meta(&tx, "vector_state", state).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        self.df_cache.clear();
+        Ok(written)
+    }
+
+    /// v5：某个来源里还没有向量的 chunk（Node 算完 embedding 后调 `index.vectors.put`）。
+    pub fn pending_vectors(
+        &self,
+        source_type: Option<&str>,
+        source_id: Option<&str>,
+    ) -> Result<Vec<(i64, String)>, IndexError> {
+        let mut sql = String::from(
+            "SELECT c.id, c.text FROM chunks c
+             WHERE NOT EXISTS (SELECT 1 FROM chunk_vec v WHERE v.chunk_id = c.id)",
+        );
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(kind) = source_type {
+            sql.push_str(" AND c.source_type = ?");
+            values.push(rusqlite::types::Value::Text(kind.to_string()));
+        }
+        if let Some(id) = source_id {
+            sql.push_str(" AND c.source_id = ?");
+            values.push(rusqlite::types::Value::Text(id.to_string()));
+        }
+        sql.push_str(" ORDER BY c.id");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// v5：还差多少 chunk 没有向量（0 = 齐全）。
+    pub fn vector_gap(&self) -> Result<i64, IndexError> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM chunks c
+             WHERE NOT EXISTS (SELECT 1 FROM chunk_vec v WHERE v.chunk_id = c.id)",
+            [],
+            |row| row.get(0),
+        )?)
     }
 
     /// v5：按来源统计 chunk 数（用于同步校验）。
@@ -534,6 +717,10 @@ impl CandidateSource for IndexStore {
         let value = count.max(0) as u32;
         self.df_cache.insert(term.to_string(), value);
         Ok(value)
+    }
+
+    fn vector_gap(&mut self) -> Result<i64, String> {
+        IndexStore::vector_gap(self).map_err(|e| e.to_string())
     }
 
     fn chunk_count(&mut self) -> Result<usize, String> {

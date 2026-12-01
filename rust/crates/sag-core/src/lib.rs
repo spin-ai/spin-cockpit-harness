@@ -78,6 +78,10 @@ pub trait CandidateSource {
     /// 词项出现在多少个 chunk 里（FTS5 的 chunk 频率，用于扩展词的 IDF）。
     fn doc_freq(&mut self, term: &str) -> Result<u32, String>;
     fn chunk_count(&mut self) -> Result<usize, String>;
+    /// 还没有向量的 chunk 数（默认 0：内存实现 / 单测不在意向量完整性）。
+    fn vector_gap(&mut self) -> Result<i64, String> {
+        Ok(0)
+    }
 }
 
 /// 决策层的输入：问题 + 已接受证据摘要 + 本跳候选。
