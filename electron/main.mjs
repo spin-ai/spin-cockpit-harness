@@ -6197,7 +6197,22 @@ const actions = {
   knowledgeVectorGap: async () => knowledge().vectorGap(),
   knowledgeAsk: async ({ question, limit, kb, docIds, scope = "all" } = {}) => {
     if (!question) throw new Error("缺少 question");
-    // 页面侧候选：与资料侧共用一个编号空间，回答可以同时引用页面与页码
+    const sagStatus = knowledge().sagStatus();
+    // 二进制缺失（available=false）时不要走统一索引：页面不在 kb.db，统一检索拿不到页面。
+    const unified = sagStatus.config.engine === "rust" && sagStatus.rust.available !== false;
+    if (unified) {
+      // v5：页面 / 资料原文 / 资料 chunk 共用一份 SAG2 索引，一次检索完成跨来源多跳；
+      // 不再分「资料 SAG2 + 页面 wiki.search」两条路。
+      const sourceTypes = scope === "docs" ? ["doc"] : scope === "pages" ? ["page"] : scope === "sources" ? ["source"] : [];
+      return knowledge().ask(String(question), {
+        limit: Number(limit) || 6,
+        kb,
+        docIds: Array.isArray(docIds) ? docIds : undefined,
+        sourceTypes,
+        includeDocs: true,
+      });
+    }
+    // engine=node 仍走旧的「资料 + Notes 页面候选」拼接（页面不在 kb.db 里）
     const extra = [];
     if (scope !== "docs" && pluginHost) {
       try {
@@ -6216,14 +6231,13 @@ const actions = {
         }
       } catch { /* 页面侧失败不影响资料侧回答 */ }
     }
-    const res = await knowledge().ask(String(question), {
+    return knowledge().ask(String(question), {
       limit: Number(limit) || 6,
       kb,
       docIds: Array.isArray(docIds) ? docIds : undefined,
       extra,
       includeDocs: scope !== "pages",
     });
-    return res;
   },
   knowledgeIngest: async ({ engine } = {}) => {
     const res = await dialog.showOpenDialog(win, {

@@ -271,11 +271,12 @@ export function createKnowledge({
    * @param {string} question
    * @param {{ limit?: number, kb?: string, model?: string }} [opts]
    */
-  async function ask(question, { limit = 6, kb, model = MODELS.fast, docIds, extra = [], includeDocs = true } = {}) {
+  async function ask(question, { limit = 6, kb, model = MODELS.fast, docIds, extra = [], includeDocs = true, sourceTypes } = {}) {
     const { hits, degraded } = includeDocs
-      ? await search(question, { limit, kb, docIds })
+      ? await search(question, { limit, kb, docIds, sourceTypes })
       : { hits: [], degraded: null };
-    // 页面候选（wiki 侧）与资料候选共用同一个编号空间：答案里可以同时引用两边
+    // 页面候选（wiki 侧）与资料候选共用同一个编号空间：答案里可以同时引用两边。
+    // v5 起同一个 SAG2 检索可以同时返回 doc / page / source，按 source_type 回填 kind。
     const pages = extra.slice(0, 4).map((e) => ({
       kind: "page",
       page_id: e.id,
@@ -284,7 +285,14 @@ export function createKnowledge({
       text: String(e.text || "").slice(0, 1200),
       score: 0, source: "page",
     }));
-    const candidates = [...pages, ...hits.map((h) => ({ ...h, kind: "doc" }))];
+    const candidates = [
+      ...pages,
+      ...hits.map((h) => ({
+        ...h,
+        kind: h.source_type === "page" ? "page" : h.source_type === "source" ? "source" : "doc",
+        page_id: h.source_type === "page" ? (h.source_id || null) : null,
+      })),
+    ];
     if (!candidates.length) {
       return { answer: "材料里没有找到相关内容。", citations: [], hits: [], found: false, degraded };
     }
@@ -320,7 +328,7 @@ export function createKnowledge({
         page_no: h.page_no,
         heading: h.heading,
         quote: String(h.text || "").slice(0, 200),
-        locator: h.kind === "page" ? "页面" : `p${h.page_no ?? 1}`,
+        locator: h.kind === "page" ? "页面" : h.kind === "source" ? "资料原文" : `p${h.page_no ?? 1}`,
       };
     });
     return {
