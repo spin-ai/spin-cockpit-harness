@@ -49,6 +49,8 @@ pub struct SagConfig {
     pub expansion: bool,
     /// 单意图问题只跑一跳（降延迟/防扩展噪声）；测试/消融可关
     pub dynamic_hops: bool,
+    /// 小于这个 chunk 数的小库自动走单轮：第二跳候选太少，SAG2 反而比 FTS 差
+    pub small_corpus_chunks: usize,
     /// 多跳问题按标点/连词拆成子查询，各自召回后再融合；单跳不受影响
     pub query_variants: bool,
     /// 用查询里 IDF 最高的一批词单独召回一次，给稀有词更高权重
@@ -113,6 +115,7 @@ impl Default for SagConfig {
             limit: 8,
             expansion: true,
             dynamic_hops: true,
+            small_corpus_chunks: 200,
             query_variants: false,
             rare_query: true,
             rare_query_selective: false,
@@ -745,7 +748,10 @@ pub fn run(
     let query_idf = query_stats.idf.clone();
     // 单意图问题不需要第二跳，也不需要逐候选必要性决策：直接按单轮 FTS 顺序
     // 返回（闸门仍先跑）。这样单跳/负样本的延迟回到 Node 基线附近。
-    let max_hops = if cfg.dynamic_hops && intent_clauses.len() < 2 {
+    // 小库（<200 chunks）第二跳候选不足：直接单轮，避免「SAG2 反而不如 FTS」。
+    let max_hops = if cfg.dynamic_hops
+        && (intent_clauses.len() < 2 || total_chunks < cfg.small_corpus_chunks)
+    {
         1
     } else {
         cfg.max_hops
@@ -1288,6 +1294,33 @@ mod tests {
         assert_eq!(out.trace.hops, 0);
         assert_eq!(out.trace.decisions, 0);
         assert!(out.hits.len() <= 5);
+    }
+
+    #[test]
+    fn small_corpus_routes_to_single_round() {
+        let mut src = MemorySource::new(vec![
+            chunk(1, "知识库检索方案用 RRF 融合关键词和向量。"),
+            chunk(2, "知识库检索里 RRF 融合排序后取前八条。"),
+            chunk(3, "记忆分四层，与检索无关。"),
+        ]);
+        let cfg = SagConfig {
+            answerability: false,
+            rare_query: false,
+            small_corpus_chunks: 200,
+            ..SagConfig::default().with_limit(3)
+        };
+        let out = run(
+            &mut src,
+            &AcceptAll,
+            "知识库检索，RRF 融合怎么排序？",
+            &cfg,
+            &Scope::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(out.trace.hops, 0);
+        assert_eq!(out.trace.decisions, 0);
+        assert!(out.found);
     }
 
     #[test]

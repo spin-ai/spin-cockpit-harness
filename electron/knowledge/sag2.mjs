@@ -19,6 +19,7 @@ export const SAG_BUDGET = Object.freeze({
   answerability: true,
   queryVariants: false,
   dynamicHops: true,
+  smallCorpusChunks: 200,
   rareQuery: true,
   rareQuerySelective: false,
   rareQueryMinClauses: 2,

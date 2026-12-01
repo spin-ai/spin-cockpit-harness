@@ -448,6 +448,9 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
         if let Some(v) = budget.get("dynamicHops").and_then(|v| v.as_bool()) {
             state.config.dynamic_hops = v;
         }
+        if let Some(v) = as_usize(budget.get("smallCorpusChunks")) {
+            state.config.small_corpus_chunks = v.max(1);
+        }
         if let Some(v) = budget.get("queryVariants").and_then(|v| v.as_bool()) {
             state.config.query_variants = v;
         }
@@ -511,6 +514,7 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
             "answerability": state.config.answerability,
             "queryVariants": state.config.query_variants,
             "dynamicHops": state.config.dynamic_hops,
+            "smallCorpusChunks": state.config.small_corpus_chunks,
             "rareQuery": state.config.rare_query,
             "rareQuerySelective": state.config.rare_query_selective,
             "rareQueryMinClauses": state.config.rare_query_min_clauses,
@@ -840,6 +844,9 @@ fn search(
         }
         if let Some(v) = budget.get("dynamicHops").and_then(|v| v.as_bool()) {
             config.dynamic_hops = v;
+        }
+        if let Some(v) = as_usize(budget.get("smallCorpusChunks")) {
+            config.small_corpus_chunks = v.max(1);
         }
         if let Some(v) = budget.get("queryVariants").and_then(|v| v.as_bool()) {
             config.query_variants = v;
