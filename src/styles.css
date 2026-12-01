@@ -5614,7 +5614,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .gb-pick-item input{width:13px;height:13px;accent-color:var(--fg);cursor:pointer}
 .gb-table{display:flex;flex-direction:column}
 /* 5 列：项目 + 目标 / 进展 / 风险 / 求助（合并成一列时的样式由 .gb-cell-risk-ask 承担） */
-.gb-row{display:grid;grid-template-columns:150px minmax(0,1.2fr) minmax(0,0.9fr) minmax(0,1.4fr);gap:12px;align-items:start;padding:8px 0}
+.gb-row{display:grid;grid-template-columns:140px minmax(0,1.1fr) minmax(0,0.85fr) minmax(0,1.25fr) minmax(0,1fr);gap:12px;align-items:start;padding:8px 0}
 .gb-row-head{padding:0 0 6px;border-bottom:1px solid var(--border-strong);font-size:11px;letter-spacing:.06em;color:var(--faint)}
 .gb-row-head span{font-weight:600}
 .gb-item{border-bottom:1px solid var(--border)}

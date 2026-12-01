@@ -164,6 +164,7 @@ export function MeetingPane({ state, now, meeting, act, run, notify }: {
           <div className="gb-row gb-row-head" role="row">
             <span role="columnheader">项目</span>
             {CELL_KEYS.map((k: string) => <span key={k} role="columnheader">{CELL_LABEL[k]}</span>)}
+            <span role="columnheader">纪要</span>
           </div>
 
           {sections.map((s) => {
@@ -241,26 +242,40 @@ export function MeetingPane({ state, now, meeting, act, run, notify }: {
                       </span>
                     );
                   })}
+
+                  <span role="cell" className="gb-cell-edit" onClick={(e) => e.stopPropagation()}>
+                    {editing?.sectionId === s.id && editing.key === "note" ? (
+                      <textarea
+                        className="gb-edit"
+                        autoFocus
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onBlur={() => { setEditing(null); if (draft.trim() !== s.note) save(sections.map((x) => (x.id === s.id ? { ...x, note: draft.trim() } : x))); }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") { e.preventDefault(); setEditing(null); }
+                          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setEditing(null); if (draft.trim() !== s.note) save(sections.map((x) => (x.id === s.id ? { ...x, note: draft.trim() } : x))); }
+                        }}
+                        aria-label={`${name} 的纪要`}
+                      />
+                    ) : (
+                      <button
+                        className={`gb-cell-text${s.note ? "" : " gb-miss"}`}
+                        title={meeting ? "点一下写纪要（会后结论 / 谁做什么）" : "先新建会议才能写"}
+                        onClick={() => {
+                          if (!meeting) { notify("先新建会议，才能写纪要"); return; }
+                          setEditing({ sectionId: s.id, key: "note" });
+                          setDraft(s.note || "");
+                        }}
+                      >
+                        {s.note || "写纪要"}
+                      </button>
+                    )}
+                  </span>
+
                 </div>
 
                 {open && (
                   <div className="gb-detail">
-                    <div className="gb-detail-col">
-                      <div className="gb-detail-head">需要你拍板</div>
-                      {!brief || brief.asks.length === 0
-                        ? <p className="gb-detail-empty">{brief ? "没有。这一格空着就是不用你管。" : "手写议题：直接改格子里的文字。"}</p>
-                        : brief.asks.map((a) => (
-                          <div className="gb-detail-block" key={a.label}>
-                            <div className="gb-detail-title">{a.label} <b>{a.count}</b>{a.hint && <span className="gb-detail-hint">{a.hint}</span>}</div>
-                            {a.items.map((it) => (
-                              <div className="gb-detail-item" key={it.id}>
-                                <span className="gb-detail-kind">{it.kind}</span>
-                                <span className="ellipsis" title={it.title}>{it.title}</span>
-                              </div>
-                            ))}
-                          </div>
-                        ))}
-                    </div>
                     <div className="gb-detail-col">
                       <div className="gb-detail-head">客观风险</div>
                       {!brief || brief.risks.length === 0
