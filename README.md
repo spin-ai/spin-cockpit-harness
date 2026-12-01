@@ -12,7 +12,7 @@ Electron 桌面应用，本地 SQLite，执行走 `dsh --profile acp`；仓库�
 
 在线文档（GitHub Pages）：<https://spin-ai.github.io/spin-cockpit-harness/>
 
-> **当前版本：`v0.3.0`（公开 Alpha）**
+> **当前版本：`v0.4.0`（公开 Alpha）**
 > Alpha 阶段数据库结构、IPC 与 UI 仍可能变化；升级前请备份本地数据。
 
 ## 下载

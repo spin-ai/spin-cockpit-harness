@@ -3,7 +3,7 @@
 # Arch · 基准生态与本地闸门
 
 > 本文回答一个问题：**五件关键技术各自「有没有公认基准」，在本机条件（Electron + 单 API + 无 GPU + 无 Docker + 离线）下能抄什么。**
-> 分工：开源/闭源实现对照与许可证红线 → [`ARCH-tech-landscape.md`](ARCH-tech-landscape.md)；技术边界与判据 → [`ARCH-key-tech.md`](ARCH-key-tech.md)；本文只谈**评测**。
+> 分工：开源/闭源实现对照与许可证红线 → [`ARCH-tech-landscape.md`](ARCH-tech-landscape.md)；技术边界与判据 → [`ARCH-key-tech.md`](ARCH-key-tech.md)；画像的选型与「不该用」评测设计 → [`ARCH-persona-landscape.md`](ARCH-persona-landscape.md)；本文只谈**评测**。
 > **术语严格区分**：数据集（可下载样本 + 标注）· 评测框架（评分流程/分类法）· 基准（数据集 + 指标 + 可执行评分）· leaderboard（公开榜单）。把分类法叫基准是这类讨论里最常见的错误。
 
 ---

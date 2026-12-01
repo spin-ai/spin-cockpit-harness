@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-01
+
+> 0.3.0 发布时没有单独切 CHANGELOG 段，所以这一节包含自 `[0.2.0-alpha.3]` 以来累计的变更。
+
+### Added（检索内核 Rust SAG2，可选）
+- **sidecar 随包**：`resources/bin/<os>-<arch>/sagd` 进 `extraResources`，stdio JSON-RPC、不监听端口；找不到二进制或崩溃时自动回退 Node 单轮检索，结果带 `degraded` 原因
+- **两个开关**（设置 → 数据）：「检索内核」`node`（默认，零回归）/ `rust`；「检索策略」`hybrid`（单轮）/ `sag2-local`（多跳 + 决策）；另有影子对比、远程决策、级联阈值
+- **Rust 侧职责**：FTS5/BM25、向量暴力检索、SAG2 多跳循环、拒答闸门、决策缓存、校准与 trace；解析 / embedding / 问答生成 / 密钥仍在 Node，`kb.db` 主写仍是 Node（`engine=rust` 时把资料镜像进统一索引 `kb2.db`）
+- **评测**：49 题四条闸门全过（R@10 0.7642 / 多跳 +13.8% / 负样本 100% / p50 ≈8ms）；校准 provider 过 ECE/Brier 但检索不升，因此默认不启用远程决策，详见 `docs/arch/ARCH-sag2-rust.md`
+
 ### Added（需求裁剪：可以关掉中间层，父子关系按启用层的相邻关系走）
 - **项目级层级裁剪**：`projects.requirement_levels`（JSON 数组；空/null = 四层全开）。`levelsOf()` 归一化并按层级排序，新 action `requirementLevels({ projectId, levels })` 写入
 - **`core.mjs`**：`parentLevelOf / nextLevelOf / validateParent` 全部接受 `levels`；关掉的层不能新建（错误文案写明「这一层在本项目里已关（裁剪）」）。关掉 SR 后 US 直接挂 IR 成立

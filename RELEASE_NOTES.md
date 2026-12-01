@@ -1,5 +1,6 @@
-# Cockpit Harness v0.3.0 — Liftoff
-首个公开 Alpha。Cockpit Harness 是一个多 Agent 编排工作台：**Chat 分派任务 → project 下开 Terminal → Agent 执行 → 看板看状态 → 确认后进 TODO LIST**。
+# Cockpit Harness v0.4.0
+
+0.3.0 之后的累计变更。Cockpit Harness 是一个多 Agent 编排工作台：**Chat 分派任务 → project 下开 Terminal → Agent 执行 → 看板看状态 → 确认后进 TODO LIST**。
 
 > ⚠️ Alpha：数据库结构、IPC 与 UI 仍可能调整。升级前请备份本地数据。
 
@@ -7,9 +8,9 @@
 
 在下方 Assets 中选择对应平台：
 
-- **macOS（Apple Silicon / arm64）**：`Cockpit.Harness-0.3.0-arm64.dmg`
-- **Windows（x64）**：`Cockpit.Harness.Setup.0.3.0.exe`
-- **Linux（x86_64）**：`Cockpit.Harness-0.3.0.AppImage`
+- **macOS（Apple Silicon / arm64）**：`Cockpit.Harness-0.4.0-arm64.dmg`
+- **Windows（x64）**：`Cockpit.Harness.Setup.0.4.0.exe`
+- **Linux（x86_64）**：`Cockpit.Harness-0.4.0.AppImage`
 
 安装前请确认平台；`SHA256SUMS.txt` 可用于校验。
 
@@ -22,25 +23,27 @@
 - **Windows**：未签名，SmartScreen 可能提示；选择「更多信息 → 仍要运行」。
 - **Linux**：
   ```sh
-  chmod +x "Cockpit.Harness-0.3.0.AppImage"
-  ./Cockpit.Harness-0.3.0.AppImage
+  chmod +x "Cockpit.Harness-0.4.0.AppImage"
+  ./Cockpit.Harness-0.4.0.AppImage
   ```
 
 ## 这版包含
 
-- Chat / TODO / Agent run 闭环，支持 steer、排队、停止、重试
-- 终端多标签、递归窗格拆分、查找、右键菜单、链接、字号缩放、退出重启、输出回放
-- dev server 预览与本地 HTML 共用的统一预览表面；渲染/源码、元素拾取注入 Chat
-- Markdown 渲染、文件预览、资源管理器完整右键菜单
-- 项目 / 收件箱 / 统计 / 主机 / 设置；统计范围切换与图表
-- 命令面板全局搜索任务与会话；深浅色主题；窄视口适配
-- 内置 dsh 单文件运行时（MIT），无需目标机器安装 dsh
+- **知识检索多了 Rust SAG2 内核（可选）**：`sagd` sidecar 随包，设置 → 数据里可把「检索内核」切成 `rust`；SAG2 多跳 + 拒答闸门 + 决策缓存，失败自动回退 Node 单轮检索。默认仍是 `node`（零回归）；49 题闸门 R@10 0.7642 / 多跳 +13.8% / 负样本 100% / p50 ≈8ms
+- **快捷键有了唯一来源**：46 条定义集中在 `src/shortcuts.ts`，设置页清单由表生成、键帽按平台显示；补齐 `⌘⇧T` 重开标签、`⌘B` / `⌘⇧E` 窗格开合、`⌘⇧↵` 最大化窗格、预览 `⌘F` / `⌘[` `⌘]`、`⌘K` 面板可直接跳文件
+- **密钥不再进登录钥匙串**：模型密钥 / IM token / 插件 secret 用 AES-256-GCM 存在本机 `secret.key`（0600），重装不再每次输入登录密码；老数据启动时一次性迁移
+- **演示文稿**：几何门禁（越界 / 溢出 / 压字 / 栅格）+ DeckCraft 实渲染校验，10 种版式换成 token 驱动
+- **插件面板**：插件可在工作台右侧开 panel / page；GridCraft（选中单元格 → Chat）、DeckCraft 接入
+- **需求管理 M0**：RR → IR → SR → US 四层、追溯矩阵、验收与状态闸门；支持按项目裁掉中间层
+- **群聊与审批**：会话内查找、回合轨、逐成员停止；审批前告知执行体的审批档，无人值守时按拒绝收尾
+- **小龙（全局助手）**：任意页面可拉开，模型可切换，改设置要先确认再应用
+- **文档与设计规范**：需求 / 架构收敛为单一事实源，`npm run verify:design` / `verify:docs` / `verify:shortcuts` 可查
 
 ## 已知限制
 
-- 未实现：附件/图片粘贴、消息重新生成、文件树多选/拖拽、会话置顶/删除、run 日志详情、自定义快捷键
+- SAG2 内核默认关闭；远程决策模型未启用（需显式开启且过校准闸门），`kb.db` 的写权仍在 Node
 - macOS 仅提供 Apple Silicon 构建；Linux 为 x86_64
-- 未做代码签名与自动更新
+- 未做 Developer ID 签名与公证、自动更新；本机开发可用 `npm run sign:setup` 建稳定自签身份
 
 ## 反馈
 

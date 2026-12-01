@@ -102,6 +102,7 @@
 | [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) | 架构 | 部分落地 | **五件关键技术**：解析 / 编排 / 整理 / 记忆 / 画像的边界、现状、判据、风险与一句话应对 |
 | [`arch/ARCH-workbench-execution.md`](arch/ARCH-workbench-execution.md) | 架构 | 部分落地 | **工作台任务与执行模型**：六类对象、Carrier、探索后关联、视图与进程解耦、统一授权及 M0–M4 迁移（M1/M2 核心已落地） |
 | [`arch/ARCH-tech-landscape.md`](arch/ARCH-tech-landscape.md) | 架构 | 记录 | 五件关键技术的开源 / 闭源实现对照、可复用度、许可证红线 |
+| [`arch/ARCH-persona-landscape.md`](arch/ARCH-persona-landscape.md) | 架构 | 记录 | 人像建模选型对照：Memobase / Graphiti / Mem0 / Trustcall 各解决什么，推荐形态、四条判据与「不该用」评测 |
 | [`arch/ARCH-benchmark-landscape.md`](arch/ARCH-benchmark-landscape.md) | 架构 | 记录 | 五件关键技术的公开基准盘点：哪些真有数据集、哪些只有分类法、20–50 条本地闸门可抄什么 |
 | [`arch/ARCH-concepts.md`](arch/ARCH-concepts.md) | 架构 | 已落地 | **八个核心概念**：Chat / Super Agent / Bot / Terminal / Knowledge / Memory / Persona / Scene 的定义与关系 |
 | [`arch/ARCH-multi-agent-workspace.md`](arch/ARCH-multi-agent-workspace.md) | 架构 | 部分落地 | **总图**：4+1 视图（宿主 / 执行 / 存储 / 远程） |
@@ -161,6 +162,7 @@
 | **解析精度现状**（分层路由 / VLM 兜底 / 每页置信度） | [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) §① 判据 + [`arch/ARCH-knowledge.md`](arch/ARCH-knowledge.md) 代码级边界 | `articles/`（叙事） |
 | **记忆四层 / 失效 / 注入 / Dream 语义** | [`arch/ARCH-memory.md`](arch/ARCH-memory.md) | `ARCH-concepts`（只写定义）、`articles/` |
 | **人物画像三层 / 双时态 / 热衰减 / 注入** | [`arch/ARCH-persona.md`](arch/ARCH-persona.md) | `ARCH-concepts` 只写定义；`ARCH-bot` 只写 bot 自身字段 |
+| **人像建模的外部选型 / 可抄项 / 「不该用」评测** | [`arch/ARCH-persona-landscape.md`](arch/ARCH-persona-landscape.md) | `ARCH-tech-landscape` §5 与 `ARCH-benchmark-landscape` 只留一行链接 |
 | **需求状态 / 做到哪了** | 各 `arch/ARCH-*.md` 的**状态头** | `product/GAP-*.md`（快照）、`product/TEST-*`（未执行） |
 | **版本号** | [`../README.md`](../README.md) 顶部「当前版本」= `package.json` | `CHANGELOG.md` 记变更，不记当前版本 |
 | **变更历史** | [`../CHANGELOG.md`](../CHANGELOG.md) | ARCH 只写「当前状态 + 为什么」，不写流水账 |

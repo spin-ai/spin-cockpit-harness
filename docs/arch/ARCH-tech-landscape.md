@@ -96,12 +96,13 @@
 
 ## 5. 人物画像构建
 
-**这一格几乎没有现成实现**，是五件里唯一没有对标品的一项。
+**这一格没有「证据门控 + 双时态 + 人工确认」的现成实现**，是五件里唯一没有对标品的一项；按「画像字段为中心」做的平台（Memobase、Mem0、Trustcall）与选型建议见 [`ARCH-persona-landscape.md`](ARCH-persona-landscape.md)。
 
 | 类别 | 代表 | 说明 |
 |---|---|---|
 | 结构化抽取 | [LangExtract](https://github.com/google/langextract)（Google，Apache-2.0）、DeepKE、OpenNRE | 能抽实体/关系，但不解决「分层 + 时间 + 确认」 |
 | 时序图谱 | Graphiti / Zep、XTDB（双时态数据库） | 提供底层能力，画像逻辑要自己写 |
+| 画像平台 | Memobase、Mem0、Trustcall | 以用户档案字段为中心的抽取 / 更新 / 检索，**没有证据门控与适用范围** |
 | 聊天导出解析 | 各类 telegram / wechat export 小工具 | 只做格式转换 |
 | 企业人物数据 | ZoomInfo、Clearbit / Apollo、Affinity、Clay、Palantir Foundry | 卖的是**数据**（B2B 联系人），不是「构建你的私人关系画像」 |
 | 个人 AI | Monica、Personal AI 等 | 更像聊天机器人，没有可审核的画像模型 |
