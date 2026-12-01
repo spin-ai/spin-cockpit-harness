@@ -22,9 +22,11 @@
 - **修掉 `⇧⌘K` 一键盘两义**：全局快速记录从 `⇧⌘K` 挪到 `⌃⌥⌘K`（原来那条是系统级注册，会吞掉别的应用的 `⇧⌘K`，而终端里它还是清屏）；`⇧⌘K` 只归清屏
 
 ### Fixed（重装不再每次输钥匙串密码）
-- **根因**：`safeStorage` 的加密密钥存在登录钥匙串，条目 ACL 按**应用签名身份**认人；我们的 `build.mac.identity` 是 null，`install-mac.mjs` 每次装完补 ad-hoc 签名（身份 = 本次构建的 CDHash），`install-renderer.mjs` 换完 `app.asar` 甚至没重签 —— 每换一次包，钥匙串眼里都是一个新应用
-- **改法**：新增 `scripts/dev-signing.mjs`（`npm run sign:setup` 建一次本地自签证书「Cockpit Local Dev」，之后 `install:mac` / `install-renderer` 都用它重签，身份变成 `identifier "ai.cockpit.harness" and certificate leaf = H"…"`，重装多少次都不变）；渲染层更新现在也会重签
-- 允许策略：从 ad-hoc 换成证书签名时还会弹**一次**，点「始终允许」即可；`sign:local` 可以先给已装的包补签。说明见 `docs/guides/USAGE-local-signing.md`
+- **根因**：`safeStorage`（Chromium OSCrypt）把密钥放在登录钥匙串，条目 ACL 认**应用签名身份**；本地包每次重装签名都变，于是每次都弹「请输入登录密码」。2026-11-30 实测：换成稳定自签身份 + 点过「始终允许」+ 重新签名安装，钥匙串**仍然**再问一次 —— 光靠签名解决不了
+- **改法**：密钥改存本机 `userData/secret.key`（`electron/secret-store.mjs`，AES-256-GCM，目录 0700 / 文件 0600），设置密钥 / 插件 secret / 知识库引擎密钥全部改用它；启动带 `use-mock-keychain`，Chromium 的 OSCrypt 也不再碰登录钥匙串；老 `enc:` 值启动时一次性迁移成 `enc2:`（只在那一次需要点「允许」）
+- **签名**：`scripts/dev-signing.mjs` + `npm run sign:setup`（建「Cockpit Local Dev」自签证书并加入代码签名信任设置）、`npm run sign:local`；`install-mac` / `install-renderer` 都用稳定身份重签（换 asar 不再留下无效签名）
+- **取舍**：`secret.key` 挡住「别人」（其他用户 / 拷走的备份），挡不住同一用户下的其他进程；想回到钥匙串用 `COCKPIT_SECRET_STORE=keychain`。细节与回归判据见 `docs/guides/USAGE-local-signing.md`
+- **测试**：`tests/secret-store.test.mjs`（往返 / 0600 / 跨实例 / 篡改 / 老 enc: 迁移）
 
 ### Changed（快捷键：匹配口径收紧）
 - 修饰键改为严格匹配：没写 shift 的组合不再被 `⌘⇧X` 顺带触发（`⌘⇧K` 以前会同时开命令面板）；`⌃⇧T` 这类「Windows / Linux 替代组合」不再在 macOS 上生效

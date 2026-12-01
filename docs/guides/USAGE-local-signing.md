@@ -1,72 +1,73 @@
-> 层：指南 · 状态：已落地 · 核对：2026-11-29 · 覆盖：本地自签名，让钥匙串密码只问一次（safeStorage 与 ad-hoc 签名身份）
+> 层：指南 · 状态：已落地 · 核对：2026-11-30 · 覆盖：本地密钥存储与签名：为什么重装不再要钥匙串密码，以及为什么单靠签名做不到
 
-# 本地签名：为什么每次重装都要输一次登录密码
+# 重装不再输钥匙串密码
 
 ## 1. 现象
 
-重装 / 更新渲染层后第一次启动，macOS 弹：
+重装 / 换渲染层后第一次启动，macOS 弹：
 
 > Cockpit Harness 想要使用你储存在钥匙串的 “spin-cockpit-harness Safe Storage” 中的机密信息。若要给予许可，请输入“登录”钥匙串的密码。
 
-点「始终允许」也没用——下次重装照样弹。
+点「始终允许」也没用，下次重装照样弹。
 
-## 2. 原因（三段，缺一不可）
+## 2. 原因
 
-| 环节 | 事实 | 锚点 |
-|---|---|---|
-| 密钥存在哪 | Electron `safeStorage` 把加密密钥存进登录钥匙串，条目名 `<app 名> Safe Storage`；模型密钥、插件 secret 都用它加解密 | `electron/main.mjs` 的 `seal` / `open` / `engineSeal` / `PluginHost({ seal, open })` |
-| 钥匙串认谁 | 条目 ACL 认的是**应用签名身份**：正规签名 = 证书 + bundle id；ad-hoc 签名 = 本次构建的 CDHash | macOS Keychain |
-| 我们签了什么 | `build.mac.identity` 是 `null`，`install-mac.mjs` 每次装完补一次 `codesign --sign -`（ad-hoc）；`install-renderer.mjs` 换完 `app.asar` 干脆没重签 | `package.json` → `build.mac`、`scripts/install-mac.mjs`、`scripts/install-renderer.mjs` |
+| 环节 | 事实 |
+|---|---|
+| 密钥存在哪（旧） | Electron `safeStorage`（= Chromium OSCrypt）把加密密钥放进登录钥匙串，条目 `<app 名> Safe Storage` |
+| 钥匙串认谁 | 条目 ACL 认**应用签名身份**。本地构建要么 ad-hoc（身份 = 本次构建的 CDHash），要么自签名证书 |
+| 为什么签名救不了 | 实测（2026-11-30）：自签名证书签的包，即使先点了「始终允许」并重新签名安装，钥匙串**仍然**再问一次（`codesign -d -r-` 显示的是稳定的 `identifier "ai.cockpit.harness" and certificate leaf = …`，但 macOS 不拿它做 ACL 基准）。ad-hoc 更不可能稳定。只有 Apple 签发的证书（带 Team ID）才谈得上「记住这个应用」 |
 
-所以每换一次包，钥匙串眼里都是「一个新应用」，只能再问你一次密码。`--deep` 也好、清 quarantine 也好，都改变不了这一点。
+所以只要应用每次重装都去摸钥匙串，这个问题就没有廉价解。
 
-## 3. 解法：用一张**稳定**的自签名证书签本地构建
+## 3. 现在的做法：不碰钥匙串
 
-```bash
-npm run sign:setup     # 一次性：在登录钥匙串里建「Cockpit Local Dev」证书
-```
+| 改动 | 位置 |
+|---|---|
+| 密钥改存 `userData/secret.key`（AES-256-GCM，目录 0700 / 文件 0600） | `electron/secret-store.mjs` |
+| 设置里的密钥（`dshEnv` / IM token）、插件 secret、知识库引擎密钥都走它 | `electron/main.mjs` 的 `encSecret` / `decSecret` / `engineSeal` / `engineOpen`、`PluginHost({ seal, open })` |
+| 启动时带 `use-mock-keychain`：Chromium 的 OSCrypt（cookie / safeStorage）一初始化就会问钥匙串，干脆让它用固定 mock key | `electron/main.mjs` 顶部 |
+| 老的 `enc:`（钥匙串加密）**一次性迁移**成 `enc2:`（本机密钥），迁完这条路径不再出现 | `migrateLegacySecrets()` |
 
-之后 `node scripts/install-mac.mjs` 和 `node scripts/install-renderer.mjs` 都会自动用它重签（`scripts/dev-signing.mjs` → `signWithFallback`），签名身份从「本次构建的 CDHash」变成：
+**迁移只发生一次**：升级后第一次启动还会弹一次钥匙串密码（要解老值），点「允许」即可；之后把 `enc:` 全部改写成 `enc2:`，重启/重装都不再问。
+如果那次点了「拒绝」：老密钥读出来是空，日志会写「还有 N 条旧密钥没迁移」，在设置里重填即可；其余功能不受影响。
 
-```
-designated => identifier "ai.cockpit.harness" and certificate leaf = H"9fc7d698…"
-```
-
-证书和 bundle id 不变，身份就不变 —— 钥匙串**允许一次就够了**。
-
-### 预期的最后两次弹窗
-
-1. 从 ad-hoc 换成证书签名时，身份变了 → 还会弹一次；
-2. 在那次弹窗里点**始终允许**（不是「允许」）。
-
-之后（只要不换证书名、不换 bundle id）重装 / 换渲染层都不会再问。
-
-### 已经装好的应用想立刻生效
+### 想继续用钥匙串
 
 ```bash
-osascript -e 'tell application "Cockpit Harness" to quit'   # 先退出，签名要在不运行时做
-npm run sign:local                                          # 签 /Applications/Cockpit Harness.app
+COCKPIT_SECRET_STORE=keychain npm start     # 回到 safeStorage（会重新开始每次重装问密码）
 ```
 
-（更省事的做法：下次 `npm run dist:mac` 或 `npm run install:renderer` 时它自己就签了。）
+注意：这条路径下不会带 `use-mock-keychain`，否则 `safeStorage` 也会变成 mock key。
 
-## 4. 边界与坑
+## 4. 签名还要不要
 
-- **只给本机开发包用**：自签不能公证，发布包该走 Developer ID + notarization，不要拿它顶替。
-- **换证书名 = 换身份**：`COCKPIT_SIGN_IDENTITY` 或脚本里的默认名 `Cockpit Local Dev` 一改，钥匙串会再问一次。
-- **改了 `appId` 也会再问一次**（identifier 变了）。
-- **p12 的口令不是你的登录密码**：`dev-signing.mjs` 导出 p12 时用的是固定口令 `cockpit-local-dev`，只活在临时目录里，导入钥匙串后立刻删除；`security import` 不接受空口令（会报 `MAC verification failed`），所以不能省。
-- **不要在 CI / 无钥匙串环境用 `--use-mock-keychain`**：那等于把 `safeStorage` 降级成可预测口令，只适合一次性调试，不进产品。
-- 签名在 `codesign --verify --deep --strict` 通过后才算成功；失败会回落 ad-hoc 并提示「下次重装还会再问一次」，不会阻断安装。
+**要，但目的不是省密码**：
 
-## 5. 回归判据
+- `install-mac.mjs` / `install-renderer.mjs` 必须重签（换 `app.asar` 会破坏外层签名；不重签 macOS 会每次重新验完整性，启动变慢）；
+- 用**稳定的自签身份**比 ad-hoc 好：`npm run sign:setup` 建一次「Cockpit Local Dev」并加入代码签名信任设置，`security find-identity -v -p codesigning` 能看到 valid identity；
+- 它是将来真要上 Developer ID / 公证的前提演练，也避免「签名无效」被 Gatekeeper 报错。
 
 ```bash
-npm run sign:setup                                        # 第二次跑应输出「已有签名身份」
-codesign -d -r- "/Applications/Cockpit Harness.app" 2>&1 | grep designated
-# 期望：identifier "ai.cockpit.harness" and certificate leaf = H"…"
+npm run sign:setup     # 一次性：建证书 + 加信任（find-identity -v 能看到才算成功）
+npm run sign:local     # 给已装的 /Applications 包补签（先退出应用）
 ```
 
-1. 连续两次 `npm run build && node scripts/install-renderer.mjs`：第二次启动**不再**弹钥匙串密码；
-2. 设置里的模型密钥在重装后仍然可用（`safeStorage` 解的是同一条钥匙串条目）；
-3. `npm run dist:mac` 之后 `codesign --verify --deep --strict` 仍然通过。
+## 5. 取舍（写清楚，别当没发生）
+
+- `secret.key` 保护的是「**别人**」：其他用户、从别处拷走的备份读不出密钥。**同一用户下的其他进程可以读**（文件是 0600，进程以你的身份跑就能读）。
+- 钥匙串能挡住后者，但代价是每次重装一次密码 —— 这是这次换掉它的全部理由。这不是「更安全」，是「安全边界换了个位置」。
+- `use-mock-keychain` 让 Chromium 自己的 cookie 加密用固定 key：预览站点的登录态会失效一次，同用户进程也能解。预览 cookie 属于低价值数据，可以接受；模型密钥 / IM token 用的是我们自己的 AES 密钥，不受它影响。
+- 发布包仍应走 Developer ID + 公证，自签只服务本机。
+
+## 6. 回归判据
+
+```bash
+npm test -- secret-store     # 往返 / 0600 / 跨实例 / 篡改 / 老 enc: 迁移
+ls -l ~/Library/Application\ Support/spin-cockpit-harness/secret.key   # -rw-------（0600）
+```
+
+1. 连续两次 `npm run build && node scripts/install-renderer.mjs`：**都不再**弹钥匙串密码；
+2. 重装后设置里的模型密钥仍然可用（`enc2:` 解出来还是原来的 key）；
+3. `log show --last 5m --predicate 'process == "securityd" AND eventMessage CONTAINS "displaying keychain prompt"'` 没有新记录；
+4. `npm run pack && node scripts/install-mac.mjs` 之后 `codesign --verify --deep --strict` 通过。

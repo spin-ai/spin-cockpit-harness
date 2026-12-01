@@ -15,7 +15,8 @@
  * 解法：用一张**稳定的**自签名证书签本地构建。签名身份变成
  * 「证书 + bundle id」，重装多少次都不变，钥匙串记住一次就够了。
  *
- *   node scripts/dev-signing.mjs --setup           # 一次性：在登录钥匙串里建证书
+ *   node scripts/dev-signing.mjs --setup           # 一次性：建证书 + 加入代码签名信任设置
+ *   node scripts/dev-signing.mjs --trust           # 只补信任设置（老机器）
  *   node scripts/dev-signing.mjs --sign "<app>"   # 签某个 .app（install-* 脚本会自动调用）
  *   COCKPIT_SIGN_IDENTITY="我的证书" node scripts/dev-signing.mjs --sign "<app>"
  *
@@ -52,6 +53,52 @@ export function findIdentity(name = IDENTITY) {
   return String(res.stdout || "").includes(`"${name}"`);
 }
 
+/** 被信任的才算「valid identity」——钥匙串能不能记住「始终允许」看的就是这个 */
+export function findIdentityValid(name = IDENTITY) {
+  if (!IS_MAC) return false;
+  const res = run("security", ["find-identity", "-v", "-p", "codesigning"]);
+  if (res.status !== 0) return false;
+  return String(res.stdout || "").includes(`"${name}"`);
+}
+
+/**
+ * 把证书加进「用户信任设置」的代码签名锚点。
+ *
+ * 为什么必须做：只导入证书（不受信任）时，签名能用，但 macOS **记不住**「始终允许」——
+ * 同一份二进制重启后还会再问一次（2026-11-30 实测：钥匙串密码框在同一次安装后重启又出现）。
+ * 加上信任后 `security find-identity -v -p codesigning` 才会把它算作 valid identity，
+ * 钥匙串才会按「证书 + bundle id」记住这个应用。
+ * 用户域（不带 -d）通常不需要授权；万一系统弹授权框，点一次即可。
+ */
+export function trustIdentity(certPath) {
+  if (!IS_MAC) return { ok: false, message: "非 macOS" };
+  const keychain = path.join(os.homedir(), "Library/Keychains/login.keychain-db");
+  const res = run("security", ["add-trusted-cert", "-r", "trustRoot", "-p", "codeSign", "-k", keychain, certPath], { timeout: 120000 });
+  if (res.error || res.status !== 0) {
+    return { ok: false, message: `加入信任设置失败（可能需要手动授权）：${String(res.stderr || res.error?.message || "").trim().split("\n")[0]}` };
+  }
+  return { ok: true, message: "已加入代码签名信任设置" };
+}
+
+/** 只需要「信任」时用：从钥匙串导出证书再加信任（已有身份的老机器补这一步） */
+export function trustExistingIdentity(name = IDENTITY) {
+  if (!IS_MAC) return { ok: false, message: "非 macOS" };
+  if (!findIdentity(name)) return { ok: false, message: `钥匙串里没有「${name}」` };
+  if (findIdentityValid(name)) return { ok: true, message: `「${name}」已被信任` };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ch-trust-"));
+  const cert = path.join(dir, "cert.pem");
+  try {
+    const ex = run("security", ["find-certificate", "-c", name, "-p"]);
+    if (ex.status !== 0 || !String(ex.stdout || "").includes("BEGIN CERTIFICATE")) {
+      return { ok: false, message: `导出证书失败：${String(ex.stderr || "").trim().split("\n")[0]}` };
+    }
+    fs.writeFileSync(cert, String(ex.stdout));
+    return trustIdentity(cert);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * 建一张自签名代码签名证书并导入登录钥匙串。
  * `-T /usr/bin/codesign` 让 codesign 直接用，不用每次点「允许」。
@@ -84,9 +131,11 @@ extendedKeyUsage = critical,codeSigning
     const keychain = path.join(os.homedir(), "Library/Keychains/login.keychain-db");
     const imp = run("security", ["import", p12, "-k", keychain, "-P", P12_PASS, "-T", "/usr/bin/codesign", "-T", "/usr/bin/security"]);
     if (imp.status !== 0) return { ok: false, message: `导入钥匙串失败：${String(imp.stderr || "").trim().split("\n")[0]}` };
-    return findIdentity(name)
-      ? { ok: true, message: `已创建并导入「${name}」` }
-      : { ok: false, message: `导入后仍找不到「${name}」；请在「钥匙串访问」里确认` };
+    if (!findIdentity(name)) return { ok: false, message: `导入后仍找不到「${name}」；请在「钥匙串访问」里确认` };
+    const trusted = trustIdentity(cert);
+    return trusted.ok
+      ? { ok: true, message: `已创建「${name}」并加入代码签名信任设置` }
+      : { ok: false, message: `已导入「${name}」，但${trusted.message}` };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -99,7 +148,12 @@ extendedKeyUsage = critical,codeSigning
  */
 export function ensureIdentity(name = IDENTITY) {
   if (!IS_MAC) return { ok: false, message: "非 macOS" };
-  if (findIdentity(name)) return { ok: true, message: `已有签名身份「${name}」` };
+  if (findIdentity(name)) {
+    // 老机器上可能只有证书、没有信任设置：那种状态钥匙串记不住授权，每次重启都问密码
+    if (findIdentityValid(name)) return { ok: true, message: `已有签名身份「${name}」` };
+    const trusted = trustExistingIdentity(name);
+    return trusted.ok ? { ok: true, message: `已把「${name}」加入代码签名信任设置` } : trusted;
+  }
   if (name !== DEFAULT_IDENTITY) {
     return { ok: false, message: `钥匙串里没有「${name}」；这张是自定义身份，不自动创建（先 npm run sign:setup 或改对名字）` };
   }
@@ -150,6 +204,11 @@ if (isMain) {
   const argv = process.argv.slice(2);
   if (argv.includes("--setup")) {
     const res = ensureIdentity();
+    console.log(`[sign] ${res.message}`);
+    process.exit(res.ok ? 0 : 1);
+  }
+  if (argv.includes("--trust")) {
+    const res = trustExistingIdentity();
     console.log(`[sign] ${res.message}`);
     process.exit(res.ok ? 0 : 1);
   }

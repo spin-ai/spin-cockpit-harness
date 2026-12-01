@@ -26,6 +26,14 @@
 
 维护者会尽力在 72 小时内确认，并在修复后与你协调披露时间。
 
+## 本机密钥存储
+
+模型密钥、IM token、插件 secret 用 AES-256-GCM 加密存在 `userData/secret.key`（目录 0700、文件 0600），`electron/secret-store.mjs`。
+
+- 保护「其他用户」和「拷走的备份」；**同一用户下的其他进程可以解密**。
+- 为什么不用 macOS 钥匙串（`COCKPIT_SECRET_STORE=keychain` 可切回）：钥匙串 ACL 按应用签名身份认人，本地构建每重装一次签名就变，于是每次都弹登录密码 —— 取舍见 `docs/guides/USAGE-local-signing.md`。
+- 不要把 `secret.key` 一起备份 / 同步到别的机器后继续用；换机请重新填密钥。
+
 ## Scope
 
 Cockpit Harness 是本地优先的 Electron 应用，重点关注：

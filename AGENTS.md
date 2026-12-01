@@ -160,7 +160,7 @@ UI 改动至少看：工作区、项目、统计、Git、设置、说明；**亮
   ```bash
   node -e "const a=require('@electron/asar');const p='/Applications/Cockpit Harness.app/Contents/Resources/app.asar';const i=a.listPackage(p).find(f=>/dist\/assets\/index-.*\.js$/.test(f));console.log(a.extractFile(p,i.replace(/^\//,'')).toString().includes('关键词'))"
   ```
-- **本地重装不该再问钥匙串密码**：`build.mac.identity` 是 null，安装脚本会重签；重签必须用**稳定身份**（`npm run sign:setup` 建一次「Cockpit Local Dev」自签证书），ad-hoc 签名的身份是本次构建的 CDHash，换包就换人 → 每次重装都弹「请输入登录密码」。来龙去脉见 [`docs/guides/USAGE-local-signing.md`](docs/guides/USAGE-local-signing.md)
+- **本地重装不该再问钥匙串密码**：密钥**不入钥匙串**（`electron/secret-store.mjs`：`userData/secret.key`，0600）+ 启动带 `use-mock-keychain`；靠签名稳定身份是**不够的**（自签证书 macOS 不当 ACL 基准，实测仍每次重装都弹）。安装脚本仍会用 `npm run sign:setup` 的稳定身份重签，那是为了签名有效 / 启动不被 Gatekeeper 反复校验。来龙去脉与取舍见 [`docs/guides/USAGE-local-signing.md`](docs/guides/USAGE-local-signing.md)
 - **`release/` 必须有 `.metadata_never_index`**（`install-mac.mjs` 会自动写）：没有它，Spotlight 会把构建产物的 app 也索引成第二个「Cockpit Harness」。
 - 安装后若用户反馈「有两个」，按这个顺序查：
   ```bash
