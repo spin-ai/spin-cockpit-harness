@@ -684,7 +684,8 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
   单写者仍是 Node（Rust 不做解析、不做 embedding、不写 `kb.db`）——这是方案 §4.3 的有意选择，不是遗漏。
 - ~~Wiki 统一索引~~：v5 已把页面 / 资料写进同一份 SAG2 索引（`source_type = page/source/doc`），`wiki.ask` 与 `knowledge_ask` 的页面候选改走 `wiki.searchUnified`；失败回退 Notes 本地搜索。小库（4 篇页面）上 SAG2 反而更差，见 `docs/eval/README.md`。
 - ~~向量回填~~：v5 起 Rust 搬资料向量、页面向量由 Node 补写，缺向量时明确报 `vector-partial`；真实 Ark embedding 的质量仍需带 key 实测。
-- 20k chunk 性能、`chunk_vocab` 词表。
+- ~~`chunk_vocab` 词表~~：v5 起 `doc_freq` 优先走 `fts5vocab('row')` 的单行查询，不可用时自动回落 `COUNT(*) MATCH`；不再整表加载（整表加载反而慢一个量级）。
+- 20k chunk 性能。
 - 远程 provider 的真实厂商客户端（`host` 回调已接，但 `remote` 直连仍是空实现）。
 
 默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic-uncalibrated`；

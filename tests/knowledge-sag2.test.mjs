@@ -257,12 +257,14 @@ async function main() {
     check("kb2.db 已建（可删可重建）", fs.existsSync(kb2), `${fs.statSync(kb2).size} bytes`);
     const rebuilt = await kb.sagRebuild();
     check("sagRebuild 走 index.rebuild", rebuilt.rebuilt === true, `chunks=${rebuilt.report?.chunks}`);
+    // 关掉旧 sidecar 再删文件：旧连接占着 inode 时删文件会让 SQLite 报 disk I/O（这是测试顺序问题）
+    kb.close();
+    await new Promise((resolve) => setTimeout(resolve, 250));
     fs.rmSync(kb2, { force: true });
     const kb3 = createKnowledge({ dir, embed: false, engine: "rust", sag: { strategy: "sag2-local" }, logger: { warn() {} } });
     const res2 = await kb3.search("只读工具");
-    check("删掉 kb2.db 后仍能检索（重建）", res2.engine === "rust" && res2.hits.length > 0, `${res2.hits.length} hits`);
+    check("删掉 kb2.db 后仍能检索（重建）", res2.engine === "rust" && res2.hits.length > 0, `${res2.hits.length} hits / ${res2.engine} / ${res2.degraded ?? "ok"}`);
     kb3.close();
-    kb.close();
   }
 
   /**

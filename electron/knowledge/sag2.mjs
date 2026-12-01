@@ -250,8 +250,10 @@ export function createRustRetriever({
       await configure(rpc);
       const health = await rpc.request("health", {});
       const stats = health?.stats || null;
+      // 文件被手删 / 被清理工具删掉时，health 里的旧统计仍可能等于源规模；必须看文件在不在。
       const upToDate =
-        !force && stats && Number(stats.chunks) === Number(sourceChunks) && Number(stats.vectors) === Number(sourceVectors);
+        !force && fs.existsSync(rustDbFile) && stats
+        && Number(stats.chunks) === Number(sourceChunks) && Number(stats.vectors) === Number(sourceVectors);
       if (upToDate) return { rebuilt: false, health, db: rustDbFile };
       const report = await rpc.request(
         "index.rebuild",

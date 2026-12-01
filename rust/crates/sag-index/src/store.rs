@@ -79,6 +79,8 @@ pub struct IndexStore {
     pub path: PathBuf,
     /// 查询期 df / IDF 缓存：同一 term 只 COUNT 一次（900 chunks × 24 term ≈ 首查询多花 1ms）
     df_cache: std::collections::HashMap<String, u32>,
+    /// `fts5vocab('row')` 是否可用；`None` 表示还没试过
+    vocab_ready: Option<bool>,
 }
 
 fn get_meta(conn: &Connection, table: &str, key: &str) -> Result<Option<String>, rusqlite::Error> {
@@ -120,6 +122,7 @@ pub fn open(path: &Path) -> Result<IndexStore, IndexError> {
         conn,
         path: path.to_path_buf(),
         df_cache: std::collections::HashMap::new(),
+        vocab_ready: None,
     })
 }
 
@@ -316,6 +319,7 @@ pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, Index
             conn,
             path: target.to_path_buf(),
             df_cache: std::collections::HashMap::new(),
+            vocab_ready: None,
         }
     };
 
@@ -444,6 +448,7 @@ impl IndexStore {
         tx.commit().map_err(|e| e.to_string())?;
         // 源规模变化会改变 df / IDF，旧缓存立刻失效。
         self.df_cache.clear();
+        self.vocab_ready = None;
         Ok(inserted)
     }
 
@@ -595,6 +600,7 @@ impl IndexStore {
         .ok();
         tx.commit().map_err(|e| e.to_string())?;
         self.df_cache.clear();
+        self.vocab_ready = None;
         Ok(chunks.len())
     }
 
@@ -671,6 +677,7 @@ impl IndexStore {
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         self.df_cache.clear();
+        self.vocab_ready = None;
         Ok(removed)
     }
 
@@ -719,6 +726,29 @@ impl IndexStore {
         )?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// 确认 `fts5vocab` 可用（只建一次虚表，不读整表）；不可用就回落 COUNT。
+    fn ensure_vocab(&self) -> bool {
+        if self
+            .conn
+            .prepare("SELECT doc FROM chunk_vocab WHERE term = ?1")
+            .is_ok()
+        {
+            return true;
+        }
+        if self
+            .conn
+            .execute_batch(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS chunk_vocab USING fts5vocab(chunk_fts, 'row');",
+            )
+            .is_err()
+        {
+            return false;
+        }
+        self.conn
+            .prepare("SELECT doc FROM chunk_vocab WHERE term = ?1")
+            .is_ok()
     }
 
     pub fn integrity_check(&self) -> Result<String, IndexError> {
@@ -861,6 +891,28 @@ impl CandidateSource for IndexStore {
         if let Some(value) = self.df_cache.get(term) {
             return Ok(*value);
         }
+        // 优先用 FTS5 词表（fts5vocab 'row'）：一次 group-by 就能拿到整份词表的 df，
+        // 比逐词 COUNT(*) 快一个量级；SQLite 没编 fts5vocab 时回落 COUNT。
+        if self.vocab_ready.is_none() {
+            self.vocab_ready = Some(self.ensure_vocab());
+        }
+        if self.vocab_ready == Some(true) {
+            // 逐词走词表索引：只读一行，不把整份词表塞进内存（900 chunks 时词表 ~1 万条，
+            // 每次新连接都整表加载反而比 COUNT 慢一个量级）。
+            use rusqlite::OptionalExtension;
+            let value: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT doc FROM chunk_vocab WHERE term = ?1",
+                    [term],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let value = value.unwrap_or(0).max(0) as u32;
+            self.df_cache.insert(term.to_string(), value);
+            return Ok(value);
+        }
         let expr = format!("\"{}\"", term.replace('"', ""));
         let count: i64 = self
             .conn
@@ -932,6 +984,37 @@ mod tests {
         assert!((cosine(&a, &b) - 1.0).abs() < 1e-9);
         let c = [0.0f32, 1.0, 0.0];
         assert!(cosine(&a, &c).abs() < 1e-9);
+    }
+
+    #[test]
+    fn doc_freq_uses_vocab_and_invalidates_after_write() {
+        let dir = std::env::temp_dir().join(format!("sagd-df-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("kb2.db");
+        let mut store = open(&path).unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO chunks(id, doc_id, page_no, text, source_type, source_id)
+                 VALUES(1, 'seed', 1, '知识库检索方案用于验证词汇统计', 'doc', 'seed')",
+                [],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO chunk_fts(rowid, bigram) VALUES(1, ?1)",
+                ["知识 识库 库检 检索 检索"],
+            )
+            .unwrap();
+        assert_eq!(store.doc_freq("知识").unwrap(), 1);
+        // 写入走 upsert_wiki_source：旧词表缓存必须失效
+        store
+            .upsert_wiki_source("page", "p1", "标题", "知识库检索方案用于验证词汇统计")
+            .unwrap();
+        assert_eq!(store.doc_freq("知识").unwrap(), 2);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
