@@ -43,6 +43,8 @@ const DEFAULTS: Partial<Record<keyof SettingsModel, unknown>> = {
   shellPath: "", terminalFontSize: 12, terminalScrollback: 5000, autoDetectDevServerUrl: true,
   previewHomeUrl: "http://localhost:5173/", elementScreenshots: true, previewIgnoreCertErrors: false, previewPermissionSites: "", previewAgentControl: true, contextDetail: "standard", worktreeMode: "auto",
   knowledgeCloudIndex: false,
+  knowledgeEngine: "node", knowledgeRetrieval: "hybrid", knowledgeDecisionProvider: "heuristic-uncalibrated",
+  knowledgeRemoteDecision: false, knowledgeSagShadow: false, knowledgeCascadeLow: 0, knowledgeCascadeHigh: 0,
   dshEnv: "",
   imEnabled: false, imTelegramToken: "", imTelegramAllow: "", imWebhookUrl: "", imWebhookToken: "", imInboundPort: 0, imAllowIds: "",
   personaDatasetDir: "",
@@ -91,6 +93,11 @@ const SEARCH_INDEX: { section: Section; title: string; hint?: string; k?: string
   { section: "preview", title: "默认地址", k: "previewHomeUrl", hint: "预览标签默认打开的 URL" },
   { section: "preview", title: "保存截图", k: "elementScreenshots", hint: "拾取元素时截图" },
   { section: "data", title: "云端向量索引", k: "knowledgeCloudIndex", hint: "开启后资料正文分块会发往 Ark embedding" },
+  { section: "data", title: "检索内核", k: "knowledgeEngine", hint: "node = 单轮；rust = SAG2 多跳 + 拒答" },
+  { section: "data", title: "检索策略", k: "knowledgeRetrieval", hint: "仅 Rust 内核生效" },
+  { section: "data", title: "决策 provider", k: "knowledgeDecisionProvider", hint: "host 会把候选片段发给外部模型" },
+  { section: "data", title: "远程决策", k: "knowledgeRemoteDecision", hint: "总开关；默认关" },
+  { section: "data", title: "影子对比", k: "knowledgeSagShadow", hint: "双跑只记指标，不改返回" },
   { section: "preview", title: "上下文详细度", k: "contextDetail", hint: "注入 Chat 的 UI 上下文详略" },
   { section: "preview", title: "忽略证书校验", k: "previewIgnoreCertErrors", hint: "自签名 https 的 dev server" },
   { section: "preview", title: "Agent 可操作预览", k: "previewAgentControl", hint: "browser_* 工具：导航 / 点击 / 输入 / 截图" },
@@ -834,6 +841,54 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
                     } catch (err) { notify(String((err as Error)?.message || err)); }
                   }}
                 >复制数据</button>
+              </Row>
+            </Card>
+            <Card title="知识检索">
+              <Row title="检索内核" hint="node = 单轮 FTS + 向量；rust = SAG2 多跳 + 拒答闸门（需内置 sagd，缺失时自动回退 node）">
+                <select
+                  className="settings-control"
+                  value={settings.knowledgeEngine || "node"}
+                  onChange={(e) => void set({ knowledgeEngine: e.target.value as "node" | "rust" })}
+                >
+                  <option value="node">node（默认）</option>
+                  <option value="rust">rust（SAG2）</option>
+                </select>
+              </Row>
+              <Row title="检索策略" hint="仅 rust 内核生效；hybrid = 单轮，sag2-local = 多跳 + 决策">
+                <select
+                  className="settings-control"
+                  value={settings.knowledgeRetrieval || "hybrid"}
+                  onChange={(e) => void set({ knowledgeRetrieval: e.target.value as "hybrid" | "sag2-local" })}
+                >
+                  <option value="hybrid">hybrid（单轮）</option>
+                  <option value="sag2-local">sag2-local（多跳）</option>
+                </select>
+              </Row>
+              <Row title="决策 provider" hint="未校准 heuristic 最快；host 由 Node 调外部模型，必须先在本地校准集上过 ECE/Brier 闸门">
+                <select
+                  className="settings-control"
+                  value={settings.knowledgeDecisionProvider || "heuristic-uncalibrated"}
+                  onChange={(e) => void set({ knowledgeDecisionProvider: e.target.value as "heuristic-uncalibrated" | "heuristic" | "host" })}
+                >
+                  <option value="heuristic-uncalibrated">heuristic（未校准）</option>
+                  <option value="heuristic">heuristic（校准产物）</option>
+                  <option value="host">host（Node 回调远程模型）</option>
+                </select>
+              </Row>
+              <Row
+                title="远程决策"
+                hint="总开关：开启后 Rust 只发候选片段，由 Node 用你配置的模型判断必要性；关闭时一律本地 heuristic"
+              >
+                <Toggle
+                  value={Boolean(settings.knowledgeRemoteDecision)}
+                  onChange={async (v) => {
+                    if (v && !(await confirmDialog("开启后，检索问题与候选片段会发送给外部模型（Ark / 自建）。确认开启？"))) return;
+                    void set({ knowledgeRemoteDecision: v });
+                  }}
+                />
+              </Row>
+              <Row title="影子对比" hint="Node 结果照常返回，Rust 结果只记对比指标（不含问题正文）">
+                <Toggle value={Boolean(settings.knowledgeSagShadow)} onChange={(v) => void set({ knowledgeSagShadow: v })} />
               </Row>
             </Card>
             <Card title="出网边界">

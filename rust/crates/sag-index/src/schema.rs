@@ -96,11 +96,36 @@ CREATE TABLE IF NOT EXISTS sag_runs (
 CREATE INDEX IF NOT EXISTS sag_runs_created ON sag_runs(created_at);
 "#;
 
+/// v5：`kb2.db` / `kb.db` 上补齐 source_type / source_id 两列（ALTER 不能重复执行）。
+pub fn migrate_source_columns(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    let columns: Vec<String> = conn
+        .prepare("PRAGMA table_info(chunks)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if !columns.iter().any(|name| name == "source_type") {
+        conn.execute_batch(
+            "ALTER TABLE chunks ADD COLUMN source_type TEXT NOT NULL DEFAULT 'doc';",
+        )?;
+    }
+    if !columns.iter().any(|name| name == "source_id") {
+        conn.execute_batch("ALTER TABLE chunks ADD COLUMN source_id TEXT;")?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS chunks_source ON chunks(source_type, source_id);",
+    )?;
+    Ok(())
+}
+
 /// 需要从源库搬运的列：显式列出，避免 `SELECT *` 受源库列顺序影响。
 pub const DOCUMENT_COLUMNS: &str = "id, kb, uri, title, kind, mime, parser, engine, file_hash, \
      pages_total, status, index_mode, error_code, error_text, created_at, indexed_at, deleted_at";
 
+/// v5 之前的老库：chunk 只有这七列。搬运时由 `migrate_source_columns` 后统一按 V5 列写。
 pub const CHUNK_COLUMNS: &str = "id, doc_id, page_no, heading, char_start, char_end, text";
+
+/// v5 起 chunk 还带这几列；搬运时用显式列名，源库没有就补默认值。
+pub const CHUNK_COLUMNS_V5: &str =
+    "id, doc_id, page_no, heading, char_start, char_end, text, source_type, source_id";
 
 pub const CITATION_COLUMNS: &str =
     "id, from_kind, from_id, to_kind, to_id, doc_id, page_no, chunk_id, quote, locator, created_at";

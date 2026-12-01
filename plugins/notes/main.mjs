@@ -15,6 +15,37 @@ import { buildMergedDraft, findCitationCandidates, findMergeCandidates } from ".
 
 let ctx;
 let seq = 0;
+/** Wiki → 统一索引（Rust SAG2）的同步队列：页面保存不能因为索引不可用而失败。 */
+const indexQueue = new Map();
+let indexTimer = null;
+function queueSync(kind, item, removed = false) {
+  if (!item?.id || (kind !== "page" && kind !== "source")) return;
+  if (!ctx?.knowledge?.syncWikiSource) return;
+  indexQueue.set(`${kind}:${item.id}`, { kind, id: item.id, title: item.title || "", removed });
+  if (indexTimer) return;
+  indexTimer = setTimeout(() => { indexTimer = null; void flushSync(); }, 800);
+}
+async function flushSync() {
+  const entries = [...indexQueue.values()];
+  indexQueue.clear();
+  for (const entry of entries) {
+    try {
+      if (entry.removed) await ctx.knowledge.removeWikiSource({ kind: entry.kind, id: entry.id });
+      else {
+        const page = entry.kind === "page"
+          ? data.pages.find((p) => p.id === entry.id)
+          : data.sources.find((x) => x.id === entry.id);
+        if (!page) { await ctx.knowledge.removeWikiSource({ kind: entry.kind, id: entry.id }); continue; }
+        await ctx.knowledge.syncWikiSource({
+          kind: entry.kind,
+          id: entry.id,
+          title: page.title || "",
+          content: `${page.title || ""}\n${page.content || ""}`,
+        });
+      }
+    } catch { /* 索引失败不影响页面本身；下次保存会重试 */ }
+  }
+}
 let data = {
   version: 2,
   sources: [],
@@ -267,6 +298,7 @@ function updateSearchEntry(kind, item) {
   const entry = searchEntry(kind, item);
   const idx = searchCache.findIndex((x) => x.kind === kind && x.id === item.id);
   if (idx >= 0) searchCache[idx] = entry; else searchCache.unshift(entry);
+  queueSync(kind, item);
   searchDirty = true;
   backlinkIndex = null;
   if (searchCache) rebuildBacklinkIndex();
@@ -278,6 +310,7 @@ function removeSearchEntry(kind, id) {
   }
   if (!searchCache) { searchDirty = true; return; }
   searchCache = searchCache.filter((x) => !(x.kind === kind && x.id === id));
+  if (kind === "page" || kind === "source") queueSync(kind, { id }, true);
   searchDirty = true;
   backlinkIndex = null;
   if (searchCache) rebuildBacklinkIndex();
@@ -807,6 +840,18 @@ export async function activate(context) {
   ctx = context;
   await load();
 
+  // 启动 / 切换检索内核后：把当前页面与资料推一遍统一索引（engine=node 时内部直接跳过）。
+  // 不阻塞 activate；失败只记日志，页面本身照常可用。
+  void (async () => {
+    try {
+      if (!data.pages.length && !data.sources.length) return;
+      const res = await ctx.knowledge.syncAll({
+        pages: data.pages.map((page) => ({ id: page.id, title: page.title, content: `${page.title}\n${page.content}` })),
+        sources: data.sources.map((source) => ({ id: source.id, title: source.title, content: `${source.title}\n${source.content}` })),
+      });
+      if (res?.ok && res.synced) addLog("wiki.index", `${res.synced} 源进统一索引`);
+    } catch { /* 索引不可用不影响 Wiki 本身 */ }
+  })();
   ctx.api.handle("wiki.status", async () => ({ pages: data.pages.length, sources: data.sources.length, drafts: data.pages.filter((p) => p.status === "draft").length, stale: data.pages.filter((p) => p.status === "stale").length, suggestions: (data.suggestions || []).filter((s) => s.status === "pending").length, vaultPath: data.vaultPath }));
   ctx.api.handle("wiki.list", async () => ({
     pages: data.pages.map(pageSummary),
@@ -888,6 +933,39 @@ export async function activate(context) {
       answer: `根据 Wiki 页面：\n\n${lines.join("\n")}`,
       citations: ranked.map(({ page }) => ({ id: page.id, title: page.title })),
     };
+  });
+  /** 统一索引检索（Rust SAG2）：资料 + 页面同一份索引，按 sourceType 分开。失败回退本地 searchAll。 */
+  ctx.api.handle("wiki.searchUnified", async ({ query, limit = 6, scope = "pages" } = {}) => {
+    const q = String(query || "").trim();
+    if (!q) return { hits: [], engine: "local" };
+    const sourceTypes = scope === "all" ? ["page", "source", "doc"] : scope === "sources" ? ["source"] : ["page"];
+    const res = await ctx.knowledge.searchWiki(q, { limit, sourceTypes });
+    if (res?.ok && Array.isArray(res.hits)) {
+      return {
+        engine: "rust",
+        found: res.found,
+        degraded: res.degraded ?? null,
+        hits: res.hits.map((hit) => ({
+          kind: hit.source_type === "page" ? "page" : hit.source_type === "source" ? "source" : "doc",
+          id: hit.source_id || hit.doc_id,
+          title: hit.heading || "",
+          snippet: String(hit.text || "").slice(0, 160),
+          chunkId: hit.chunk_id,
+        })),
+      };
+    }
+    return { engine: "local", hits: searchAll(q, limit).map((hit) => ({ kind: hit.kind, id: hit.id, title: hit.title, snippet: hit.snippet })) };
+  });
+  /** Wiki 统一索引的规模；engine=node 时返回 available=false，UI 据此不显示。 */
+  ctx.api.handle("wiki.indexStats", async () => ctx.knowledge.wikiIndexStats());
+  /** 把全部页面 / 资料推一遍（切换检索内核或首次启用时调用）。 */
+  ctx.api.handle("wiki.reindexAll", async () => {
+    const res = await ctx.knowledge.syncWikiAll({
+      pages: data.pages.map((page) => ({ id: page.id, title: page.title, content: `${page.title}\n${page.content}` })),
+      sources: data.sources.map((source) => ({ id: source.id, title: source.title, content: `${source.title}\n${source.content}` })),
+    });
+    addLog("wiki.reindex", `${res.synced || 0} 源 → ${res.reason || "rust"}`);
+    return res;
   });
   ctx.api.handle("wiki.unlinked", async ({ id: pageId } = {}) => {
     const page = data.pages.find((p) => p.id === pageId || p.slug === pageId);

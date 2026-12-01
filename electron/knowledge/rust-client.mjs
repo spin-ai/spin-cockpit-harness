@@ -16,7 +16,7 @@ import path from "node:path";
 import { spawn as nodeSpawn } from "node:child_process";
 
 export const PROTOCOL = "sagd/1";
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 export const DEFAULT_TIMEOUT_MS = 8000;
 export const DEFAULT_START_TIMEOUT_MS = 4000;
 export const DEFAULT_MAX_RESTARTS = 3;

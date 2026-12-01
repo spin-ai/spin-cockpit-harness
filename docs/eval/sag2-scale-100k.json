@@ -1,0 +1,39 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-01T11:56:13.632Z",
+    "chunks": 100000,
+    "vectors": false,
+    "dim": 0,
+    "queries": 12,
+    "reps": 2,
+    "dbBytes": 279785472,
+    "buildMs": 20609,
+    "note": "合成语料 + hashed-bigram 伪向量；只测延迟/体积/内存，不代表检索质量"
+  },
+  "node": {
+    "fts": {
+      "p50": 221.01,
+      "p95": 244.7,
+      "mean": 227.15
+    },
+    "hybrid": null
+  },
+  "rust": {
+    "available": true,
+    "binary": "/root/spin-cockpit-harness/resources/bin/linux-x64/sagd",
+    "binaryBytes": 3167344,
+    "indexBytes": 281292800,
+    "rebuildMs": 46615,
+    "rssMb": 93,
+    "hybrid": {
+      "p50": 227.09,
+      "p95": 258.71,
+      "mean": 232.74
+    },
+    "sag2": {
+      "p50": 235.46,
+      "p95": 261.02,
+      "mean": 242.92
+    }
+  }
+}

@@ -66,6 +66,11 @@ pub fn run(args: &CalibrateArgs) -> Result<serde_json::Value, String> {
                     continue;
                 }
                 let df = store.doc_freq(&token).map_err(|e| e.to_string())? as f64;
+                // 与运行时 query_stats_of 同一口径：df=0 的 token 不进 IDF，
+                // 否则分词边界 bigram 会以最高 IDF 混进「稀有词覆盖率」。
+                if df == 0.0 {
+                    continue;
+                }
                 map.insert(token, (1.0 + corpus_chunks as f64 / (1.0 + df)).ln());
             }
             idf_by_query.insert(pair.query_id.clone(), map);

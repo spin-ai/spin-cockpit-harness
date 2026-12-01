@@ -15,7 +15,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { openKnowledgeDb, stats } from "./db.mjs";
+import { openKnowledgeDb, stats, unpackVector } from "./db.mjs";
 import { pageImage } from "./pageimage.mjs";
 import { ingestFile, ingestText, removeDocument, markStale, hashFile } from "./ingest.mjs";
 import { search as runSearch } from "./search.mjs";
@@ -23,6 +23,7 @@ import { embed as arkEmbed, chat as arkChat, resolveArkKey, probe as arkProbe, M
 import { createEngineConfigStore } from "./engines/config.mjs";
 import { createEngineRegistry } from "./engines/registry.mjs";
 import { compareResults, createRustRetriever, createShadowLog, resolveSagConfig } from "./sag2.mjs";
+import { createHostDecisionHandler } from "./decision.mjs";
 
 const ANSWER_SYSTEM = `你是资料检索助手。只能根据给出的候选片段回答，不允许使用片段之外的知识。
 规则：
@@ -37,33 +38,63 @@ export function createKnowledge({
   engineSeal, engineOpen, engineFetchImpl, engineConfig,
   // 检索引擎：默认 node（零回归）；rust 需要 resources/bin 下的 sagd，失败自动回退
   engine, sag, sagdBin, sagSpawn, sagShadowFile,
+  // 远程决策回调：provider=host 时 sagd 会发 decision.evaluate 过来；
+  // 默认接 Ark listwise（密钥与出网开关都在 Node），测试可注入 chat
+  decisionChat, decisionModel,
+  // 向量补齐：测试注入假 embedding；生产留空走 Ark
+  embedImpl,
 } = {}) {
   const root = dir || path.join(process.cwd(), ".knowledge");
   fs.mkdirSync(root, { recursive: true });
   const db = openKnowledgeDb(path.join(root, "kb.db"));
-  const sagConfig = resolveSagConfig({ engine, sag });
+  // engine / sag 允许传函数：设置页改完即时生效，不用重建 store
+  const sagConfigOf = () => resolveSagConfig({ engine, sag });
   let rustRetriever = null;
-  const shadowLog = sagConfig.shadow
+  const initialSag = sagConfigOf();
+  const shadowLog = initialSag.shadow
     ? createShadowLog({ file: sagShadowFile ?? path.join(root, "sag-shadow.jsonl"), logger })
     : null;
   const getRust = () => {
     if (!rustRetriever) {
+      // provider=host 时才需要回调；其它 provider 不注册，避免误把候选发出去。
+      const current = sagConfigOf();
+      const onDecisionCall = current.provider === "host" && current.remote
+        ? createHostDecisionHandler({
+            chat: decisionChat || arkChat,
+            key: keyOf,
+            model: decisionModel || MODELS.fast,
+            logger,
+          })
+        : undefined;
       rustRetriever = createRustRetriever({
         root,
         sourceDbFile: path.join(root, "kb.db"),
         binary: sagdBin,
         spawnImpl: sagSpawn,
+        onDecisionCall,
         logger,
-        sag: {
-          strategy: sagConfig.strategy === "hybrid" ? "sag2-local" : sagConfig.strategy,
-          provider: sagConfig.provider,
-          remote: sagConfig.remote,
-          budget: sagConfig.budget,
-          tau: sagConfig.tau,
-          calibration: sagConfig.calibration,
-          expansion: sagConfig.expansion,
-          limit: sagConfig.limit,
-          trace: sagConfig.trace,
+        // 向量补齐：只有开了云向量且 key 可用时才传，重建后由 Node 补 Wiki 页面 chunk 的向量
+        embed: embedImpl
+          ? (texts) => embedImpl(texts)
+          : canEmbed()
+            ? (texts) => arkEmbed(texts, { key: keyOf(), model: MODELS.embed })
+            : undefined,
+        // 传函数：设置页改了策略 / provider 后，下次 ensureIndex 自动重配，不用重启 sidecar
+        sag: () => {
+          const live = sagConfigOf();
+          return {
+            strategy: live.strategy === "hybrid" ? "hybrid" : live.strategy,
+            provider: live.provider,
+            remote: live.remote,
+            budget: live.budget,
+            tau: live.tau,
+            calibration: live.calibration,
+            cascadeLow: live.cascadeLow,
+            cascadeHigh: live.cascadeHigh,
+            expansion: live.expansion,
+            limit: live.limit,
+            trace: live.trace,
+          };
         },
       });
     }
@@ -73,6 +104,21 @@ export function createKnowledge({
     const now = stats(db);
     return { sourceChunks: now.chunks, sourceVectors: now.vectors };
   };
+  /**
+   * 启动预热（可选）：首次查询前把 sagd 与 kb2.db 准备好，避免第一条查询多付
+   * ~4ms 冷启动 + ~300ms 全量重建。失败只记日志，不影响任何检索路径。
+   */
+  const warmUp = async () => {
+    try {
+      const current = sagConfigOf();
+      if (current.engine !== "rust") return { ok: false, reason: "engine=node" };
+      const info = await getRust().ensureIndex({ ...indexStats() });
+      return { ok: true, rebuilt: Boolean(info?.rebuilt), binary: getRust().binary };
+    } catch (error) {
+      logger?.warn?.(`[knowledge] sagd 预热失败：${error.code || "error"} ${error.message}`);
+      return { ok: false, reason: error.code || "error", message: error.message };
+    }
+  };
   /** 影子运行：只记指标与 chunk id，不记问题正文（默认落 userData/knowledge/sag-shadow.jsonl）。 */
   function recordShadow(query, nodeResult, rustResult, elapsed) {
     if (!shadowLog) return;
@@ -81,8 +127,8 @@ export function createKnowledge({
       queryHash: crypto.hash("sha256", String(query || "")).slice(0, 16),
       nodeMs: Number(elapsed.nodeMs.toFixed(2)),
       rustMs: Number(elapsed.rustMs.toFixed(2)),
-      strategy: sagConfig.strategy,
-      ...compareResults(nodeResult, rustResult, sagConfig.limit),
+      strategy: sagConfigOf().strategy,
+      ...compareResults(nodeResult, rustResult, sagConfigOf().limit),
     });
   }
   const filesDir = path.join(root, "files");
@@ -105,6 +151,40 @@ export function createKnowledge({
   const parseDocument = (file, { engine } = {}) => registry.parse({ file, engine });
 
   const canEmbed = () => Boolean(embedOn() && keyOf());
+
+  /**
+   * P4：资料摄入后镜像到 Rust 索引（documents + chunks + 向量）。
+   * Node 依然是唯一写者；镜像失败只记日志，不把摄入结果判成失败。
+   */
+  async function mirrorDocument(docId, { vectors } = {}) {
+    if (!docId || sagConfigOf().engine !== "rust") return null;
+    const doc = db
+      .prepare(
+        `SELECT id, kb, uri, title, kind, mime, parser, engine, file_hash, pages_total, status,
+                index_mode, error_code, error_text, created_at, indexed_at, deleted_at
+         FROM documents WHERE id = ?`
+      )
+      .get(String(docId));
+    if (!doc) return null;
+    const chunks = db
+      .prepare(
+        "SELECT page_no, heading, char_start, char_end, text FROM chunks WHERE doc_id = ? ORDER BY id"
+      )
+      .all(String(docId));
+    let chunkVectors = vectors;
+    if (!chunkVectors) {
+      const rows = db
+        .prepare("SELECT v.vec FROM chunk_vec v JOIN chunks c ON c.id = v.chunk_id WHERE c.doc_id = ? ORDER BY c.id")
+        .all(String(docId));
+      chunkVectors = rows.map((row) => Array.from(unpackVector(row.vec)));
+    }
+    try {
+      return await getRust().upsertDocument({ document: doc, chunks, vectors: chunkVectors });
+    } catch (error) {
+      logger?.warn?.(`[knowledge] 资料镜像失败：${error.code || "error"} ${error.message}`);
+      return { ok: false, reason: error.code || "error", message: error.message };
+    }
+  }
 
   async function queryVector(queryText) {
     if (!canEmbed()) return null;
@@ -131,16 +211,22 @@ export function createKnowledge({
       }
     }
 
+    // 测试 / 评测可以显式给查询向量（跳过 embedding 调用）
+    if (Array.isArray(opts.queryVecOverride) && opts.queryVecOverride.length) {
+      queryVec = Float32Array.from(opts.queryVecOverride);
+      degraded = null;
+    }
     const searchOpts = { ...opts, docIds, queryVec, mode: queryVec ? "hybrid" : "fts" };
     const runNode = () => runSearch(db, query, searchOpts);
 
-    if (sagConfig.engine === "rust") {
+    const current = sagConfigOf();
+    if (current.engine === "rust") {
       const started = Date.now();
       try {
         const rust = await getRust().search(query, {
           ...searchOpts,
-          limit: opts.limit ?? sagConfig.limit,
-          strategy: sagConfig.strategy,
+          limit: opts.limit ?? current.limit,
+          strategy: current.strategy,
           ...indexStats(),
         });
         const rustMs = Date.now() - started;
@@ -168,8 +254,8 @@ export function createKnowledge({
         const started = Date.now();
         const rust = await getRust().search(query, {
           ...searchOpts,
-          limit: opts.limit ?? sagConfig.limit,
-          strategy: sagConfig.strategy,
+          limit: opts.limit ?? current.limit,
+          strategy: current.strategy,
           ...indexStats(),
         });
         recordShadow(query, res, rust, { nodeMs: 0, rustMs: Date.now() - started });
@@ -371,13 +457,31 @@ export function createKnowledge({
       params.push(Math.max(1, Math.min(1000, Number(limit) || 200)));
       return db.prepare(sql).all(...params);
     },
-    ingestFile: (file, opts = {}) => ingestFile(
-      db,
-      { ...file, source: file.source },
-      { embed: canEmbed(), arkKey: keyOf(), parse: parseDocument, ...opts }
-    ),
-    ingestText: (doc, opts = {}) => ingestText(db, doc, { embed: canEmbed(), arkKey: keyOf(), ...opts }),
-    remove: (docId) => removeDocument(db, docId),
+    ingestFile: async (file, opts = {}) => {
+      const res = await ingestFile(
+        db,
+        { ...file, source: file.source },
+        { embed: canEmbed(), arkKey: keyOf(), parse: parseDocument, ...opts }
+      );
+      await mirrorDocument(res?.docId, { vectors: opts.vectors });
+      return res;
+    },
+    ingestText: async (doc, opts = {}) => {
+      const res = await ingestText(db, doc, { embed: canEmbed(), arkKey: keyOf(), ...opts });
+      await mirrorDocument(res?.docId, { vectors: opts.vectors });
+      return res;
+    },
+    remove: async (docId) => {
+      const res = removeDocument(db, docId);
+      if (sagConfigOf().engine === "rust") {
+        try {
+          await getRust().removeDocument(String(docId));
+        } catch (error) {
+          logger?.warn?.(`[knowledge] 资料删除镜像失败：${error.code || "error"} ${error.message}`);
+        }
+      }
+      return res;
+    },
     engines: () => ({ ...engineConfigStore.public(), engines: registry.list() }),
     probeEngine: (name) => registry.probe(String(name || "")),
     setEngineConfig: ({ name, patch, defaultEngine, fallbackEngine } = {}) => {
@@ -404,14 +508,110 @@ export function createKnowledge({
     markStale: (docId) => markStale(db, docId),
     hashFile,
     /** Rust 检索状态：不可用/未启动都如实给出，不阻塞 UI。 */
-    sagStatus: () => ({
-      config: { ...sagConfig, budget: { ...sagConfig.budget } },
+    sagStatus: () => {
+      const current = sagConfigOf();
+      return {
+      config: { ...current, budget: { ...current.budget } },
       rust: rustRetriever ? rustRetriever.status() : { available: null, state: "idle" },
       shadow: shadowLog ? { file: shadowLog.file, entries: shadowLog.entries().length } : null,
-    }),
+      };
+    },
     /** 影子对比记录（内存环 + 落盘）；不包含问题正文。 */
     sagShadow: () => shadowLog?.entries() ?? [],
     sagClearShadow: () => shadowLog?.clear(),
+    warmUp,
+    /**
+     * Wiki 页面 / 资料进统一索引（v5）：Node 是唯一调用方，Rust 只写 chunks + chunk_fts。
+     * 失败返回 false，不抛给 Notes 插件（页面保存不能因为索引不可用而失败）。
+     */
+    syncWikiSource: async ({ kind = "page", id, title = "", content = "" } = {}) => {
+      if (!id) return { ok: false, reason: "missing-id" };
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node" };
+      try {
+        const res = await getRust().syncWikiSource({
+          sourceType: kind === "source" ? "source" : "page",
+          sourceId: String(id),
+          title: String(title || ""),
+          markdown: String(content || ""),
+        });
+        return { ok: true, ...res };
+      } catch (error) {
+        logger?.warn?.(`[knowledge] wiki 页面同步失败：${error.code || "error"} ${error.message}`);
+        return { ok: false, reason: error.code || "error", message: error.message };
+      }
+    },
+    removeWikiSource: async ({ kind = "page", id } = {}) => {
+      if (!id) return { ok: false, reason: "missing-id" };
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node" };
+      try {
+        const res = await getRust().removeWikiSource({
+          sourceType: kind === "source" ? "source" : "page",
+          sourceId: String(id),
+        });
+        return { ok: true, ...res };
+      } catch (error) {
+        return { ok: false, reason: error.code || "error", message: error.message };
+      }
+    },
+    /** Wiki 统一索引的规模（页面 / 资料各多少源、多少 chunk）。 */
+    wikiIndexStats: async () => {
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node" };
+      try {
+        return { ok: true, ...(await getRust().wikiIndexStats()) };
+      } catch (error) {
+        return { ok: false, reason: error.code || "error", message: error.message };
+      }
+    },
+    /** 索引里还差多少向量（0 = 齐全；未开云向量时恒为 0）。 */
+    vectorGap: async () => {
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node", gap: 0 };
+      try {
+        return { ok: true, gap: await getRust().vectorGap() };
+      } catch (error) {
+        return { ok: false, reason: error.code || "error", message: error.message, gap: -1 };
+      }
+    },
+    /** 全量对齐：Notes 把当前所有页面 / 资料推一遍（启动与切 engine 时用）。 */
+    syncWikiAll: async ({ pages = [], sources = [] } = {}) => {
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node", synced: 0 };
+      let synced = 0;
+      const failed = [];
+      for (const [kind, list] of [["page", pages], ["source", sources]]) {
+        for (const item of list || []) {
+          const res = await (async () => {
+            try {
+              await getRust().syncWikiSource({
+                sourceType: kind,
+                sourceId: String(item.id),
+                title: String(item.title || ""),
+                markdown: String(item.content || ""),
+              });
+              return { ok: true };
+            } catch (error) {
+              return { ok: false, message: error.message };
+            }
+          })();
+          if (res.ok) synced += 1;
+          else failed.push({ kind, id: item.id, message: res.message });
+        }
+      }
+      return { ok: failed.length === 0, synced, failed: failed.slice(0, 10), total: pages.length + sources.length };
+    },
+    /** 页面 / 资料候选（统一索引，scope=pages|sources|all）。 */
+    searchWiki: async (query, { limit = 6, sourceTypes = ["page"] } = {}) => {
+      if (sagConfigOf().engine !== "rust") return { ok: false, reason: "engine=node", hits: [] };
+      try {
+        const res = await getRust().search(query, {
+          limit,
+          strategy: sagConfigOf().strategy,
+          sourceTypes,
+          ...indexStats(),
+        });
+        return { ok: true, ...res };
+      } catch (error) {
+        return { ok: false, reason: error.code || "error", hits: [], message: error.message };
+      }
+    },
     /** 显式重建 Rust 影子索引（kb2.db 永远可删、可重建）。 */
     sagRebuild: async () => getRust().ensureIndex({ ...indexStats(), force: true }),
     close: () => {

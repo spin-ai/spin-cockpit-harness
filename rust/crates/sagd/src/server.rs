@@ -11,10 +11,11 @@
 
 use sag_core::sag2::{run, SagConfig, Strategy};
 use sag_core::{Decision, DecisionError, DecisionModel, DecisionRequest, Scope};
-use sag_decision::{Artifact, HeuristicModel, LogisticModel, ProviderKind};
-use sag_index::{
-    cache_key, fts5_available, open, query_hash, rebuild_from, sha256_hex, IndexStore, RunRecord,
+use sag_decision::{
+    Artifact, CascadeDecider, CircuitBreaker, HeuristicModel, LogisticModel, ProviderKind,
+    ResilientDecider,
 };
+use sag_index::{cache_key, fts5_available, open, query_hash, sha256_hex, IndexStore, RunRecord};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::{self, BufRead, BufReader, StdoutLock, Write};
@@ -53,6 +54,11 @@ struct State {
     calibration: Option<Artifact>,
     cache_ttl_secs: i64,
     cache_max: i64,
+    /// 远程 provider 的熔断器：3 次失败 / p95 超预算 → 5 分钟直接走 heuristic
+    breaker: CircuitBreaker,
+    /// 级联：只用 heuristic 筛出不确定候选再送远程（0 = 关闭）
+    cascade_low: f32,
+    cascade_high: f32,
     model: String,
     prompt_version: String,
     started: Instant,
@@ -97,6 +103,15 @@ fn parse_scope(params: &Value) -> Scope {
             .map(|s| s.to_string()),
         doc_ids: params
             .get("docIds")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        source_types: params
+            .get("sourceTypes")
             .and_then(|v| v.as_array())
             .map(|a| {
                 a.iter()
@@ -318,7 +333,7 @@ fn hello(state: &State) -> Value {
         "tokenizer": sag_core::TOKENIZER_VERSION,
         "chunker": sag_core::CHUNKER_VERSION,
         "fts5": state.fts5,
-        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.calibrated", "decision.host"],
+        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.calibrated", "decision.host", "answerability"],
     })
 }
 
@@ -424,6 +439,45 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
         if let Some(v) = as_usize(budget.get("expansionTerms")) {
             state.config.expansion_terms = v.min(16);
         }
+        if let Some(v) = budget.get("answerability").and_then(|v| v.as_bool()) {
+            state.config.answerability = v;
+        }
+        if let Some(v) = as_usize(budget.get("laterHopSlots")) {
+            state.config.later_hop_slots = v.min(4);
+        }
+        if let Some(v) = budget.get("dynamicHops").and_then(|v| v.as_bool()) {
+            state.config.dynamic_hops = v;
+        }
+        if let Some(v) = as_usize(budget.get("smallCorpusChunks")) {
+            state.config.small_corpus_chunks = v.max(1);
+        }
+        if let Some(v) = budget.get("queryVariants").and_then(|v| v.as_bool()) {
+            state.config.query_variants = v;
+        }
+        if let Some(v) = budget.get("rareQuery").and_then(|v| v.as_bool()) {
+            state.config.rare_query = v;
+        }
+        if let Some(v) = budget.get("rareQuerySelective").and_then(|v| v.as_bool()) {
+            state.config.rare_query_selective = v;
+        }
+        if let Some(v) = as_usize(budget.get("rareQueryMinClauses")) {
+            state.config.rare_query_min_clauses = v.clamp(1, 8);
+        }
+        if let Some(v) = as_f64(budget.get("rareQueryWeight")) {
+            state.config.rare_query_weight = v.clamp(0.0, 2.0);
+        }
+        if let Some(v) = as_usize(budget.get("rareQuerySlots")) {
+            state.config.rare_query_slots = v.min(4);
+        }
+        if let Some(v) = as_f64(budget.get("answerabilityFloor")) {
+            state.config.answerability_floor = v.clamp(0.0, 100.0);
+        }
+        if let Some(v) = as_f64(budget.get("latinOovThreshold")) {
+            state.config.latin_oov_threshold = v.clamp(0.0, 1.0);
+        }
+    }
+    if let Some(v) = params.get("answerability").and_then(|v| v.as_bool()) {
+        state.config.answerability = v;
     }
     if let Some(tau) = as_f64(params.get("tau")) {
         state.config.tau = (tau as f32).clamp(0.0, 1.0);
@@ -436,6 +490,12 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
     }
     if let Some(v) = as_usize(params.get("limit")) {
         state.config.limit = v.clamp(1, 100);
+    }
+    if let Some(v) = as_f64(params.get("cascadeLow")) {
+        state.cascade_low = (v as f32).clamp(0.0, 1.0);
+    }
+    if let Some(v) = as_f64(params.get("cascadeHigh")) {
+        state.cascade_high = (v as f32).clamp(0.0, 1.0);
     }
     if let Some(v) = params.get("cacheTtlDays").and_then(|v| v.as_i64()) {
         state.cache_ttl_secs = v.max(0) * 24 * 3600;
@@ -451,10 +511,24 @@ fn configure(state: &mut State, params: &Value) -> Result<Value, RpcError> {
             "maxDecisions": state.config.max_decisions,
             "deadlineMs": state.config.deadline_ms,
             "expansionTerms": state.config.expansion_terms,
+            "answerability": state.config.answerability,
+            "queryVariants": state.config.query_variants,
+            "dynamicHops": state.config.dynamic_hops,
+            "smallCorpusChunks": state.config.small_corpus_chunks,
+            "rareQuery": state.config.rare_query,
+            "rareQuerySelective": state.config.rare_query_selective,
+            "rareQueryMinClauses": state.config.rare_query_min_clauses,
+            "rareQueryWeight": state.config.rare_query_weight,
+            "rareQuerySlots": state.config.rare_query_slots,
+            "laterHopSlots": state.config.later_hop_slots,
+            "answerabilityFloor": state.config.answerability_floor,
+            "latinOovThreshold": state.config.latin_oov_threshold,
         },
         "tau": state.config.tau,
         "expansion": state.config.expansion,
         "limit": state.config.limit,
+        "cascade": { "low": state.cascade_low, "high": state.cascade_high },
+        "breaker": state.breaker.snapshot(),
     }))
 }
 
@@ -477,8 +551,11 @@ fn index_rebuild(state: &mut State, params: &Value) -> Result<Value, RpcError> {
         .map(|s| s.to_string())
         .or_else(|| state.db_path.as_ref().map(|p| p.display().to_string()))
         .ok_or_else(|| RpcError::new("no-index", "没有目标库：先 index.open 或传 to"))?;
-    let report = rebuild_from(std::path::Path::new(from), std::path::Path::new(&to))
-        .map_err(|e| RpcError::new("rebuild-failed", e.to_string()))?;
+    let report = {
+        let _guard = sag_index::index_guard();
+        sag_index::rebuild_from(std::path::Path::new(from), std::path::Path::new(&to))
+            .map_err(|e| RpcError::new("rebuild-failed", e.to_string()))?
+    };
     let (store, cache) = open_both(&to)?;
     state.store = Some(store);
     state.cache_store = Some(cache);
@@ -486,8 +563,233 @@ fn index_rebuild(state: &mut State, params: &Value) -> Result<Value, RpcError> {
     Ok(serde_json::to_value(report).unwrap_or(Value::Null))
 }
 
+fn index_wiki_upsert(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let source_type = params
+        .get("sourceType")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.upsert 需要 sourceType"))?;
+    if source_type != "page" && source_type != "source" {
+        return Err(RpcError::new(
+            "bad-params",
+            format!("sourceType 只能是 page / source（收到 {source_type}）"),
+        ));
+    }
+    let source_id = params
+        .get("sourceId")
+        .and_then(|v| v.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.upsert 需要 sourceId"))?;
+    let title = params.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let markdown = params
+        .get("markdown")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let chunks = {
+        let _guard = sag_index::index_guard();
+        let mut store =
+            sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+        store
+            .upsert_wiki_source(source_type, source_id, title, markdown)
+            .map_err(|e| RpcError::new("index-failed", e))?
+    };
+    Ok(json!({
+        "sourceType": source_type,
+        "sourceId": source_id,
+        "chunks": chunks,
+        "removed": chunks == 0,
+    }))
+}
+
+fn index_wiki_remove(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let source_type = params
+        .get("sourceType")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.remove 需要 sourceType"))?;
+    let source_id = params
+        .get("sourceId")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.remove 需要 sourceId"))?;
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    {
+        let _guard = sag_index::index_guard();
+        let mut store =
+            sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+        // 空正文 = 删除：不留半份
+        store
+            .upsert_wiki_source(source_type, source_id, "", "")
+            .map_err(|e| RpcError::new("index-failed", e))?;
+    }
+    Ok(json!({ "sourceType": source_type, "sourceId": source_id, "removed": true }))
+}
+
+/// v5：Node 侧 embedding 的结果写回索引。只收 `{dim, rows: [[chunkId, [f32...]]]}`，
+/// 不接受任意 SQL；写完后回报还差多少 chunk（`gap=0` 即向量齐全）。
+fn index_vectors_put(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let dim = as_usize(params.get("dim"))
+        .filter(|value| *value > 0)
+        .ok_or_else(|| RpcError::new("bad-params", "index.vectors.put 需要 dim"))?;
+    let rows = params
+        .get("rows")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| RpcError::new("bad-params", "index.vectors.put 需要 rows"))?;
+    let mut parsed: Vec<(i64, Vec<f32>)> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let pair = row
+            .as_array()
+            .filter(|pair| pair.len() == 2)
+            .ok_or_else(|| RpcError::new("bad-params", "rows 每项必须是 [chunkId, [f32...]]"))?;
+        let chunk_id = pair[0]
+            .as_i64()
+            .ok_or_else(|| RpcError::new("bad-params", "chunkId 必须是整数"))?;
+        let vector = pair[1]
+            .as_array()
+            .ok_or_else(|| RpcError::new("bad-params", "向量必须是数组"))?
+            .iter()
+            .map(|value| value.as_f64().unwrap_or(0.0) as f32)
+            .collect::<Vec<f32>>();
+        parsed.push((chunk_id, vector));
+    }
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let _guard = sag_index::index_guard();
+    let mut store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let written = store
+        .put_vectors(dim, &parsed)
+        .map_err(|e| RpcError::new("vector-failed", e))?;
+    let gap = store
+        .vector_gap()
+        .map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    Ok(json!({ "written": written, "received": parsed.len(), "gap": gap }))
+}
+
+/// P4：Node 摄入资料后把 documents + chunks 镜像到索引（单写者仍是 Node，Rust 只做镜像写）。
+///
+/// 入参：`{document, chunks: [[page_no, heading, char_start, char_end, text]]}`；
+/// 向量随 chunk 写（`vectors: [[chunkIndex, [f32...]]]`，可选）。
+fn index_doc_upsert(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let document = params
+        .get("document")
+        .ok_or_else(|| RpcError::new("bad-params", "index.doc.upsert 需要 document"))?;
+    let doc_id = document
+        .get("id")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| RpcError::new("bad-params", "document.id 必填"))?;
+    let chunks = params
+        .get("chunks")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| RpcError::new("bad-params", "index.doc.upsert 需要 chunks"))?;
+    let mut parsed: Vec<(i64, i64, String, i64, i64, String)> = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let item = chunk
+            .as_array()
+            .filter(|item| item.len() == 5)
+            .ok_or_else(|| {
+                RpcError::new(
+                    "bad-params",
+                    "chunks 每项是 [page_no, heading, start, end, text]",
+                )
+            })?;
+        parsed.push((
+            0,
+            item[0].as_i64().unwrap_or(0),
+            item[1].as_str().unwrap_or("").to_string(),
+            item[2].as_i64().unwrap_or(0),
+            item[3].as_i64().unwrap_or(0),
+            item[4].as_str().unwrap_or("").to_string(),
+        ));
+    }
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let _guard = sag_index::index_guard();
+    let mut store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    store
+        .upsert_document(document)
+        .map_err(|e| RpcError::new("db-error", e))?;
+    let written = store
+        .upsert_doc_chunks(doc_id, &parsed)
+        .map_err(|e| RpcError::new("index-failed", e))?;
+    Ok(json!({ "docId": doc_id, "chunks": written }))
+}
+
+fn index_doc_remove(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let doc_id = params
+        .get("docId")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| RpcError::new("bad-params", "index.doc.remove 需要 docId"))?;
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let _guard = sag_index::index_guard();
+    let mut store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let removed = store
+        .remove_document(doc_id)
+        .map_err(|e| RpcError::new("index-failed", e))?;
+    Ok(json!({ "docId": doc_id, "removed": removed }))
+}
+
+/// 某个 Wiki 来源里还没向量的 chunk：Node 拿这里的 `text` 去算 embedding 再回写。
+fn index_wiki_vectors(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let source_type = params
+        .get("sourceType")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.vectors 需要 sourceType"))?;
+    let source_id = params
+        .get("sourceId")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| RpcError::new("bad-params", "index.wiki.vectors 需要 sourceId"))?;
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let _guard = sag_index::index_guard();
+    let store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let pending = store
+        .pending_vectors(Some(source_type), Some(source_id))
+        .map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    Ok(json!({
+        "plan": pending.into_iter().map(|(id, text)| json!({"chunkId": id, "text": text})).collect::<Vec<_>>(),
+    }))
+}
+
+fn index_wiki_stats(state: &mut State) -> Result<Value, RpcError> {
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let stats = store
+        .source_stats()
+        .map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let mut by_type: std::collections::BTreeMap<String, (usize, i64)> =
+        std::collections::BTreeMap::new();
+    for (kind, _id, count) in &stats {
+        let entry = by_type.entry(kind.clone()).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += *count;
+    }
+    Ok(json!({
+        "sources": stats.into_iter().map(|(kind, id, n)| json!({"sourceType": kind, "sourceId": id, "chunks": n})).collect::<Vec<_>>(),
+        "byType": by_type.into_iter().map(|(kind, (sources, chunks))| (kind, json!({"sources": sources, "chunks": chunks}))).collect::<serde_json::Map<String, Value>>(),
+    }))
+}
+
 fn search(
     state: &mut State,
+    store: &mut IndexStore,
     params: &Value,
     reader: &mut StdinReader,
     writer: &mut StdoutLock<'static>,
@@ -518,6 +820,9 @@ fn search(
     if let Some(tau) = as_f64(params.get("tau")) {
         config.tau = (tau as f32).clamp(0.0, 1.0);
     }
+    if let Some(v) = params.get("answerability").and_then(|v| v.as_bool()) {
+        config.answerability = v;
+    }
     if let Some(budget) = params.get("budget") {
         if let Some(v) = as_usize(budget.get("maxHops")) {
             config.max_hops = v.clamp(0, 4);
@@ -531,15 +836,47 @@ fn search(
         if let Some(v) = as_usize(budget.get("deadlineMs")) {
             config.deadline_ms = v.clamp(50, 30_000) as u64;
         }
+        if let Some(v) = budget.get("answerability").and_then(|v| v.as_bool()) {
+            config.answerability = v;
+        }
+        if let Some(v) = as_usize(budget.get("laterHopSlots")) {
+            config.later_hop_slots = v.min(4);
+        }
+        if let Some(v) = budget.get("dynamicHops").and_then(|v| v.as_bool()) {
+            config.dynamic_hops = v;
+        }
+        if let Some(v) = as_usize(budget.get("smallCorpusChunks")) {
+            config.small_corpus_chunks = v.max(1);
+        }
+        if let Some(v) = budget.get("queryVariants").and_then(|v| v.as_bool()) {
+            config.query_variants = v;
+        }
+        if let Some(v) = budget.get("rareQuery").and_then(|v| v.as_bool()) {
+            config.rare_query = v;
+        }
+        if let Some(v) = budget.get("rareQuerySelective").and_then(|v| v.as_bool()) {
+            config.rare_query_selective = v;
+        }
+        if let Some(v) = as_usize(budget.get("rareQueryMinClauses")) {
+            config.rare_query_min_clauses = v.clamp(1, 8);
+        }
+        if let Some(v) = as_f64(budget.get("rareQueryWeight")) {
+            config.rare_query_weight = v.clamp(0.0, 2.0);
+        }
+        if let Some(v) = as_usize(budget.get("rareQuerySlots")) {
+            config.rare_query_slots = v.min(4);
+        }
+        if let Some(v) = as_f64(budget.get("answerabilityFloor")) {
+            config.answerability_floor = v.clamp(0.0, 100.0);
+        }
+        if let Some(v) = as_f64(budget.get("latinOovThreshold")) {
+            config.latin_oov_threshold = v.clamp(0.0, 1.0);
+        }
     }
 
     let provider = state.provider;
     let qhash = query_hash(&query);
     let db_path = state.db_path.clone();
-    let store = state
-        .store
-        .as_mut()
-        .ok_or_else(|| RpcError::new("no-index", "索引未打开：先 index.open 或 index.rebuild"))?;
     let cache = state
         .cache_store
         .as_ref()
@@ -579,8 +916,19 @@ fn search(
         }
         ProviderKind::Host => {
             let host = HostDecider::new(reader, writer);
+            let resilient = ResilientDecider::new(&host, &state.breaker);
+            let decider: Box<dyn sag_core::DecisionModel> =
+                if state.cascade_high > state.cascade_low {
+                    Box::new(CascadeDecider::new(
+                        &resilient,
+                        state.cascade_low,
+                        state.cascade_high,
+                    ))
+                } else {
+                    Box::new(ResilientDecider::new(&host, &state.breaker))
+                };
             let host_cache = CacheDecider {
-                inner: &host,
+                inner: decider.as_ref(),
                 cache: base.cache,
                 provider: "host".to_string(),
                 model: state.model.clone(),
@@ -590,7 +938,7 @@ fn search(
                 hits: RefCell::new(0),
                 misses: RefCell::new(0),
             };
-            let first = run(
+            let mut outcome = run(
                 store,
                 &host_cache,
                 &query,
@@ -600,22 +948,19 @@ fn search(
             )
             .map_err(|e| RpcError::new("search-failed", e))?;
             let failed = matches!(
-                first.degraded.as_deref(),
+                outcome.degraded.as_deref(),
                 Some("decision-error") | Some("decision-timeout")
             );
             if failed {
-                // 远程/回调失败 → heuristic 重跑一次（缓存同样生效），不把检索拖死
+                // 回调失败（或已熔断）→ 用 heuristic 重跑一次，不把检索拖死
                 let mut retry = run(store, &base, &query, &config, &scope, query_vec.as_deref())
                     .map_err(|e| RpcError::new("search-failed", e))?;
-                retry.degraded = first.degraded.clone();
-                cache_hits += host_cache.hits.borrow().to_owned();
-                cache_misses += host_cache.misses.borrow().to_owned();
-                retry
-            } else {
-                cache_hits += host_cache.hits.borrow().to_owned();
-                cache_misses += host_cache.misses.borrow().to_owned();
-                first
+                retry.degraded = outcome.degraded.clone();
+                outcome = retry;
             }
+            cache_hits += host_cache.hits.borrow().to_owned();
+            cache_misses += host_cache.misses.borrow().to_owned();
+            outcome
         }
         ProviderKind::Remote => {
             if !state.allow_remote {
@@ -630,6 +975,23 @@ fn search(
     };
     cache_hits += base.hits.borrow().to_owned();
     cache_misses += base.misses.borrow().to_owned();
+    // 开发期排查：SAG_DEBUG=1 时把每跳的候选 / 决策 / 接受数打到 stderr，
+    // 只看得到统计，不打印正文（trace_content 才是带正文的开关）。
+    if std::env::var("SAG_DEBUG").is_ok() {
+        eprintln!(
+            "[sag] q={} strategy={} provider={} hops={} cand={:?} decisions={} accepted={} expanded={:?} rare={:?} degraded={:?}",
+            qhash,
+            config.strategy.as_str(),
+            provider.as_str(),
+            result.trace.hops,
+            result.trace.candidates_per_hop,
+            result.trace.decisions,
+            result.trace.accepted,
+            result.trace.expanded,
+            result.trace.rare_terms,
+            result.degraded
+        );
+    }
 
     let trace_json = if config.trace_content || trace_wanted {
         Some(serde_json::to_string(&result.trace).unwrap_or_default())
@@ -675,6 +1037,7 @@ fn search(
             "latencyMs": result.trace.latency_ms,
             "cacheHits": cache_hits,
             "cacheMisses": cache_misses,
+            "breaker": state.breaker.snapshot(),
             "db": db_path.map(|p| p.display().to_string()),
         },
         "trace": trace_value,
@@ -707,7 +1070,23 @@ fn dispatch(
             Ok(json!({ "db": path, "stats": stats }))
         }
         "index.rebuild" => index_rebuild(state, params),
-        "search.query" => search(state, params, reader, writer),
+        "index.wiki.upsert" => index_wiki_upsert(state, params),
+        "index.wiki.remove" => index_wiki_remove(state, params),
+        "index.wiki.stats" => index_wiki_stats(state),
+        "index.vectors.put" => index_vectors_put(state, params),
+        "index.wiki.vectors" => index_wiki_vectors(state, params),
+        "index.doc.upsert" => index_doc_upsert(state, params),
+        "index.doc.remove" => index_doc_remove(state, params),
+        "search.query" => {
+            // 每次请求临时打开索引：避免把 &mut store 借给决策回调期间的整条调用链
+            // （回调走 stdio，生命周期太长）；904 chunks 的 open 是微秒级。
+            let path = state.db_path.clone().ok_or_else(|| {
+                RpcError::new("no-index", "索引未打开：先 index.open 或 index.rebuild")
+            })?;
+            let mut store =
+                sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+            search(state, &mut store, params, reader, writer)
+        }
         "shutdown" => Ok(json!({ "ok": true })),
         "" => Err(RpcError::new("bad-request", "缺少 method")),
         other => Err(RpcError::new(
@@ -734,6 +1113,9 @@ pub fn serve(db: Option<String>) -> Result<(), String> {
         calibration: None,
         cache_ttl_secs: 7 * 24 * 3600,
         cache_max: 50_000,
+        breaker: CircuitBreaker::new(),
+        cascade_low: 0.0,
+        cascade_high: 0.0,
         model: "heuristic".to_string(),
         prompt_version: "heuristic/v1".to_string(),
         started,

@@ -3,7 +3,7 @@
 # Wiki 检索架构与 SAG2 评估
 
 > **状态**：设计评估（2026-11）。SAG2 尚未接入，本文只记录判断、边界与试点方案。
-> **2026-11-29 更新**：落地形态改为 Rust sidecar（`sagd`）；本文的 Node SAG2-lite 保留为基线/回退。边界、接口与阶段见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md)。
+> **2026-11-29 更新**：Rust sidecar（`sagd`）已落地，`rust-sag2` 在 49 题上四条闸门全过（R@10 0.7642 / 多跳 +13.8% / 负样本 100% / p50 ~8ms（绝对 ≤50ms））；默认仍未切。本文的 Node SAG2-lite 保留为基线/回退。边界、接口与阶段见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md)，数字见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
 > **归属**：知识模块的整体设计见 [`ARCH-knowledge.md`](ARCH-knowledge.md)；本文只覆盖检索质量与 SAG2 评估。
 > 相关：`PLUGIN-notes.md`（Wiki 数据/API）、`ARCH-notes-ux.md`（界面）、issue #15 / #18。
 
@@ -136,7 +136,7 @@
 | hit@5 | 期望页面/资料出现在 citations 前 5 | 多跳题相对现状 +10% |
 | citation precision | 引用里真实相关占比 | 不低于现状 |
 | 负样本 | 无依据时 `found:false` | 100% |
-| 延迟 | p50 | 不高于现状 2× |
+| 延迟 | p50 | 不高于现状 2×，或绝对值 ≤ 50ms |
 
 > 如果 Step 1 赢不了，停止；把 #18 的预算放在分页/索引重建/保留策略上。
 

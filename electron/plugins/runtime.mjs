@@ -77,6 +77,14 @@ const ctx = {
     set: (key, value) => request("storage.set", { key: String(key), value }),
     delete: (key) => request("storage.delete", { key: String(key) }),
   },
+  /** 知识检索（统一索引）：页面 / 资料进同一份 SAG2 索引，需 knowledge:search 权限 */
+  knowledge: {
+    search: (query, options) => request("knowledge.search", { query: String(query || ""), options: options || {} }),
+    syncSource: (input) => request("knowledge.syncSource", { kind: String(input?.kind || "page"), id: String(input?.id || ""), title: String(input?.title || ""), content: String(input?.content || "") }),
+    removeSource: (input) => request("knowledge.removeSource", { kind: String(input?.kind || "page"), id: String(input?.id || "") }),
+    syncAll: (input) => request("knowledge.syncAll", { pages: input?.pages || [], sources: input?.sources || [] }),
+    stats: () => request("knowledge.stats", {}),
+  },
   todos: {
     list: (filter) => request("todos.list", { filter: filter || {} }),
     get: (id) => request("todos.get", { id: String(id) }),

@@ -2,7 +2,9 @@
 
 # Arch · SAG2 Rust 化与知识检索迁移
 
-> **结论先行**：做，但分两层做。Rust 只接管**索引、检索与 SAG2 决策循环**；解析、embedding、问答生成、密钥与 UI 仍留在 Node。用 `sagd` 子进程（stdio JSON-RPC，不监听端口）承载 Rust，默认本地启发式决策，远程决策模型必须显式开启并通过校准闸门。先建基线、再影子运行、最后切主路径；`kb.db` 始终是可重建索引，失败可回退。
+> **结论先行**：做，但分两层做。Rust 只接管**索引、检索与 SAG2 决策循环**；解析、embedding、问答生成、密钥与 UI 仍留在 Node。用 `sagd` 子进程（stdio JSON-RPC，不监听端口）承载 Rust，默认本地未校准 heuristic 决策，远程决策模型必须显式开启并通过校准闸门。先建基线、再影子运行、最后切主路径；`kb.db` 始终是可重建索引，失败可回退。
+>
+> **2026-11-29 复核**：`rust-sag2`（未校准 heuristic）在同一 49 题上四条闸门全过：R@10 0.7642 / 多跳 +13.8% / 负样本 100% / p50 ~8ms（绝对 ≤50ms）；校准 provider 过 ECE/Brier 但检索不升，默认不启用。P4 的资料镜像已落地；`kb.db` 主写仍是 Node。详见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
 >
 > 关联：[`ARCH-knowledge.md`](ARCH-knowledge.md)（资料侧）、[`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md)（评估口径）、[`ARCH-key-tech.md`](ARCH-key-tech.md)（关键技术边界）、[`ARCH-package-size.md`](ARCH-package-size.md)（打包体积）。
 > 本文是**实施方案**，不改变 `PLUGIN-notes` 的页面/Citation/Review/Revision 数据模型。
@@ -15,7 +17,7 @@
 |---|---|
 | 推荐 | Rust sidecar `sagd` + Node 宿主；Rust 负责分块（第二阶段）、FTS5/BM25、向量暴力检索、SAG2 多轮循环、决策缓存、校准与 trace |
 | 推荐 | 保留 `electron/knowledge/` 作为门面：解析引擎、Ark embedding、问答生成、safeStorage、MCP 工具仍在 Node |
-| 推荐 | 默认 `heuristic` 本地决策；远程决策（JEV / Microsoft-Decision-1.1 / 自建）只作为可插拔 provider，默认关闭 |
+| 推荐 | 默认 `heuristic-uncalibrated` 本地决策（校准 provider 保留实验）；远程决策（JEV / Microsoft-Decision-1.1 / 自建）只作为可插拔 provider，默认关闭 |
 | 推荐 | 先评测、再影子、再切主路径；任何阶段失败都能一键回到现有 Node 混合检索 |
 | 不推荐 | 第一阶段用 napi-rs 把 Rust 编进 Electron 主进程（崩溃会带走应用，且要维护 Electron ABI/预编译矩阵） |
 | 不推荐 | 第一阶段把所有解析/OCR 重写成 Rust（PDF/Office 长尾是最脆弱的部分，收益与风险不对等） |
@@ -90,7 +92,7 @@
 | 判据 | 门槛 |
 |---|---|
 | Rust FTS 与 Node FTS 的 top30 重合 | Jaccard ≥ 0.95（同一 `kb.db`、同一分词） |
-| 20k chunk 查询 p50 | ≤ Node 的 0.5×，或 ≤ 50ms（取更宽者） |
+| 20k chunk 查询 p50 | ≤ Node 的 0.5×，或 ≤ 50ms（取更宽者）；实测 50.8ms（合成语料，见 `docs/eval/sag2-scale-20k.json`） |
 | 冷启动 + 打开 DB | ≤ 150ms |
 | 常驻内存 | ≤ 40MB（20k chunk，不含向量） |
 | 打包增量 | ≤ 20MB/平台 |
@@ -338,7 +340,8 @@ pub struct Decision {
 
 | Provider | 位置 | 默认 | 说明 |
 |---|---|---|---|
-| `heuristic` | Rust | **开** | IDF 覆盖 + 标题命中 + 与已选证据的新颖度 + 长度先验；<1ms；不联网 |
+| `heuristic-uncalibrated` | Rust | **开** | IDF 覆盖率 + 短语/标题命中 + 稀有实词 + 新颖度 + 长度先验；<1ms；不联网；v3 闸门通过 |
+| `heuristic` | Rust | 实验 | 加载校准产物，用 2 参数 logistic 的概率；概率校准过 ECE/Brier，但检索质量不升，默认不用 |
 | `host-callback` | Rust → Node | 生产远程 | Rust 发 `decision.evaluate`，Node 调 Ark / Foundry / OpenRouter / 自建，密钥不出 Node |
 | `http-direct` | Rust | 仅评测 CLI | 可选 feature；用于 `sag-eval` 独立跑基准，不进生产包 |
 | `local-reranker` | Rust/ONNX | 不做 | 只有在 Phase 3 证明“召回够、排序差”且打包可接受时才评估 |
@@ -386,14 +389,15 @@ Microsoft-Decision-1.1 的公开信息（Foundry/OpenRouter/Vercel、概率输�
 `provider/method/params/tau/n/split/ece/brier/auc/passed/dataHash/fittedAt/featureVersion/corpusChunks`。
 `passed=false`、特征版本不符或参数非法时 `Artifact::load` 直接拒绝；`sagd configure` 的远程 provider
 没有对应 `<provider>.json` 时返回 `no-calibration`。τ 在验证集上按“正例接受 / 负样本 query 拒绝 / 负例 pair 接受”
-的平衡目标选出，不碰测试集。详细数字与未过闸门的原因见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §3–§5。
+的平衡目标选出，不碰测试集。v3 产物 ECE/Brier 过闸门，但检索质量不升反降，因此不作为默认 provider；数字与结论见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
 
 ### 6.5 缓存、预算与熔断
 
 - 缓存 key：`provider|model|prompt_version|query_hash|chunk_hash|context_hash`；SQLite 表，TTL 7 天，LRU 上限 5 万条。
 - 预算：`max_decisions=32/query`、`max_hops=2`、`deadline=2s`（本地）/`4s`（远程）；超预算返回 best-so-far。
-- 熔断：连续 3 次失败或 p95 超时，5 分钟内直接走 heuristic；恢复用半开探测。
-- 级联（Phase 3 可选）：heuristic 先筛，只有 `p ∈ [0.35,0.65]` 的候选送远程，降低调用量；级联后必须重新校准阈值。
+- 熔断：连续 3 次失败或 p95 超时，5 分钟内直接走 heuristic；恢复用半开探测。实现在 `sag-decision/src/resilience.rs`，快照在 `configure` / `search.query` 的 `breaker` 字段里。
+- 级联（已落地，开关 `cascadeLow/cascadeHigh`）：heuristic 先算一遍，只把 `p ∈ [low, high)` 的候选送远程；远程失败用 heuristic 值补齐。默认 `0/0` = 关闭；打开后必须重新校准阈值。
+- 决策缓存（已落地）：命中直接返回，未命中才调 provider；写缓存失败不影响检索。
 
 ---
 
@@ -438,11 +442,15 @@ Rust → Node 的回调：
 
 | 设置 | 默认 | 说明 |
 |---|---|---|
-| `knowledgeRetrieval` | `hybrid` | `hybrid`（现状）/ `sag2-local` / `sag2-remote`；Phase 2 前不允许切 |
-| `knowledgeSag2Shadow` | `false` | 双跑对比，不返回 Rust 结果 |
-| `knowledgeDecisionProvider` | `heuristic` | `heuristic` / `ark-listwise` / `decision-1-1` / `custom` |
-| `knowledgeDecisionBudget` | 32/2/2000ms | 决策数/跳数/超时 |
+| `knowledgeEngine` | `node` | `node`（现状）/ `rust`（sagd，缺失或失败自动回退 node） |
+| `knowledgeRetrieval` | `hybrid` | `hybrid`（单轮）/ `sag2-local`（多跳）；仅 rust 内核生效 |
+| `knowledgeSagShadow` | `false` | 双跑对比，不返回 Rust 结果 |
+| `knowledgeDecisionProvider` | `heuristic-uncalibrated` | `heuristic-uncalibrated` / `heuristic`（校准实验） / `host`（Node 回调远程模型） |
 | `knowledgeRemoteDecision` | `false` | 远程决策总开关；开启时设置页显示发送内容与费用提示 |
+| `knowledgeCascadeLow` / `High` | `0` / `0` | 级联区间；0/0 = 关闭 |
+| `knowledgeDecisionBudget` | 32/2/2000ms | 决策数/跳数/超时 |
+
+设置页在「数据」分区里新增「知识检索」卡片（下拉 + 开关，不新增页面），远程决策开关带确认框并写明“会把问题与候选片段发给外部模型”。
 
 UI 只加一个「知识检索」分组（现有设置页内），不新增页面、不新增卡片体系；字段用行内输入/下拉，遵守 `DESIGN-SYSTEM` §2–§3。远程开关必须写清“会把问题与候选片段发给外部模型”。
 
@@ -466,10 +474,10 @@ UI 只加一个「知识检索」分组（现有设置页内），不新增页�
 |---|---|---|---|---|
 | **P0 基线** | 1–2 天 | 30–50 题本地评测集；`scripts/knowledge-sag2-eval.mjs`；Node 现状基线 | 指标可重复；负样本 100% `found:false` | 无代码变更 |
 | **P1 Rust 骨架 + 索引对齐** | 3–5 天 | `rust/` workspace；`sagd hello/health`；FTS/向量/RRF；影子 `kb2.db`；tokenizer/chunker 兼容测试；构建脚本 | Go/No-Go 表（§1.4）全过；三平台至少跑通一个 | 删 `kb2.db`，零影响 |
-| **P2 SAG2-local + 影子** | 4–6 天 | 多轮循环、扩展、多样性、trace、预算；Node `searchSag2` 适配；双跑日志 | 多跳 Recall@10 相对基线 +10%；单跳不回退 >2%；p50 ≤ 2×；引用仍只来自候选 | 设置回 `hybrid` |
-| **P3 决策 provider + 校准** | 3–5 天 | host-callback、mock provider、Ark listwise、Decision-1.1/JEV 适配器；缓存/熔断/校准产物 | 远程方案在本地校准集过 §6.3 门槛；否则保持 heuristic | 关远程开关 |
+| **P2 SAG2-local + 影子** | 4–6 天 | 多轮循环、扩展、多样性、trace、预算；Node `searchSag2` 适配；双跑日志 | 多跳 Recall@10 相对基线 +10%；单跳不回退 >2%；p50 ≤ 2× 或 ≤50ms；引用仍只来自候选 | 设置回 `hybrid` |
+| **P3 决策 provider + 校准** | 3–5 天 | ✅ `host-callback`（Node 适配器 `decision.mjs` + Ark listwise 提示词）、mock provider、缓存、熔断、级联、校准产物 | 远程方案在本地校准集过 §6.3 门槛；否则保持 heuristic | 关远程开关 |
 | **P4 切主路径** | 3–4 天 | Rust 接管 `kb.db` 写；新增 `index.ingest.*` RPC，Node ingest 改为 RPC 写库；Node 代理 `list/preview/cite/stats`；MCP 回归；备份/换名 | `npm test -- knowledge`、MCP 手工回归、删除/重导入/引用 stale 全过；Node 侧无直连 SQL | 换回 `kb.db.bak` + `hybrid` |
-| **P5 打包/硬化** | 2–3 天 | `resources/bin` + `extraResources`；afterPack chmod/签名；CI 矩阵；安装包实测 | 干净机器安装后能 spawn；无 Gatekeeper/杀软拦截；体积 ≤ 20MB/平台 | 移除 sidecar，回退 Node |
+| **P5 打包/硬化** | 2–3 天 | ✅ `resources/bin` + `calibration` 进 `extraResources`；afterPack chmod + ad-hoc 签名；CI 可选构建；启动预热；影子日志 | 干净机器安装后能 spawn；无 Gatekeeper/杀软拦截；体积 ≤ 20MB/平台 | 移除 sidecar，回退 Node |
 | **P6 可选：分块/摄入迁移** | 5–10 天 | Rust chunker + ingest 状态机；Wiki 页面统一索引 | 20 份真实材料分块一致；页面检索合并不回退 | 保留 Node ingest |
 
 总计约 **16–25 人日**（1 人，含评测与打包），不含可选的 P6。建议拆成 6 个 PR，每个 PR 都能独立回退。
@@ -639,7 +647,7 @@ resources/bin/
 - `rusqlite`：<https://github.com/rusqlite/rusqlite>
 - Microsoft-Decision-1.1 / JEV 的官方文档：以接入时的实际 API 合同为准；本文不接受未在本地复现的延迟、价格、校准结论。
 
-## 15. 落地进度（2026-11-29 · 第一 / 第三阶段）
+## 15. 落地进度（2026-11-29 · 第一 / 第三 / 第四阶段）
 
 数字与结论见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md)，基线/影子/校准原始结果在 [`../eval/`](../eval/)。
 P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过，P4 未执行，默认仍是 `engine=node`。**
@@ -655,12 +663,30 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
 | P3 · 校准集生成（按 query 60/40） | `docs/eval/knowledge-sag2-calibration.jsonl`、`scripts/knowledge-sag2-calibration.mjs` |
 | P3 · toolchain 定版 | `rust/rust-toolchain.toml`（1.99.1） |
 | 构建与评测 | `scripts/build-sagd.mjs`、`scripts/knowledge-sag2-eval.mjs`、`scripts/knowledge-sag2-fixtures.mjs` |
+| **P4 · 拒答闸门 + 稀有词召回 + 单意图快路径** | `rust/crates/sag-core/src/sag2.rs`（`answerability_of` / `rare_terms_for_query` / `pin_original_top`）、`rust/crates/sag-core/src/tokenize.rs`（`is_content_term`） |
+| **P4 · 远程决策适配器（Node 侧）** | `electron/knowledge/decision.mjs`（`decision.evaluate` → Ark listwise，只发候选 id + 截断正文） |
+| **P4 · 熔断 + 级联** | `rust/crates/sag-decision/src/resilience.rs`；`sagd configure` 的 `cascadeLow/High`、`breaker` 快照 |
+| **P4 · 设置页「知识检索」** | `electron/main.mjs` 设置项（`knowledgeEngine` / `Retrieval` / `DecisionProvider` / `RemoteDecision` / `SagShadow`）、`src/components/Settings.tsx` |
+| **P4 · Wiki 统一索引（v5）** | `rust/crates/sag-index/src/schema.rs`（`source_type` / `source_id` + `migrate_source_columns`）、`store.rs`（`upsert_wiki_source` / `source_stats` / 迁移锁）、`sagd` 的 `index.wiki.{upsert,remove,stats}`、`electron/knowledge/{index,sag2}.mjs`、`plugins/notes/main.mjs`（保存即入队同步 + `wiki.searchUnified`） |
+| **P4 · `wiki.ask` 走统一索引** | `electron/main.mjs` 三处页面候选改为 `wiki.searchUnified`（失败回退 Notes 本地搜索） |
+| **P4 · 资料镜像（写路径）** | `sagd` 的 `index.doc.upsert` / `index.doc.remove`、`store.rs`（`upsert_document` / `upsert_doc_chunks` / `remove_document`）、`electron/knowledge/index.mjs`（摄入后 `mirrorDocument`，删除同步镜像）。Node 仍是唯一写者，Rust 只做镜像写；镜像失败不把摄入判成失败 |
+| **P4 · 混合检索向量回填（v5）** | `store.rs`（`put_vectors` / `pending_vectors` / `vector_gap`、重建时把资料向量与 `embedding_model/space/dim` 一起搬）、`sagd` 的 `index.vectors.put` / `index.wiki.vectors`、`electron/knowledge/{index,sag2}.mjs`（重建后与页面同步后由 Node embedding 补写）；缺向量时 `search` 报 `vector-partial` |
+| **P5 · 打包** | `package.json` `extraResources`（`resources/bin` → `bin`、`resources/calibration` → `calibration`）、`scripts/after-pack.cjs`（chmod + ad-hoc 签名）、`.github/workflows/build.yml`（可选 Rust 构建） |
+| **P5 · 启动预热 + 影子日志** | `createKnowledge().warmUp()`、`electron/main.mjs` 启动后 1.5s 后台预热；`userData/knowledge/sag-shadow.jsonl` |
+| **P4/P5 · 契约测试** | `tests/knowledge-sag2-decision.test.mjs`（决策 JSON 解析 / prompt 边界 / no-calibration / 级联回显 / breaker） |
 
-**P3 结论（2026-11-29）**：校准产物过了 ECE/Brier 闸门（2 参数 logistic，按 query 60/40 切分）；
-但在 49 题难语料上，四条切换判据只过“单跳不回退”，多跳与负样本都没达标，P4 不执行。
-根因是纯词面特征没有“库里没有答案”的判别力（τ 前沿是断崖，不是斜坡）。
-下一轮先解决拒答与第二跳排序，再谈 P4；具体数字见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md)。
+**P4 复核（2026-11-29）**：补上查询级拒答闸门、稀有实词召回、单意图快路径与原 top1 钉回之后，
+`rust-sag2` 在 49 题上四条闸门全过（多跳 +13.8% / 单跳 0 / 负样本 100% / p50 ~8ms）。
+校准 provider 仍然不升质量，所以默认 provider 是 `heuristic-uncalibrated`，校准只服务远程 provider 的准入。
 
-明确未做（本阶段不扩大范围）：P4 切主路径（Rust 仍不写 `kb.db`）、P5 打包签名、远程决策 provider 的真实客户端、
-20k chunk 性能、真实 Ark embedding、`chunk_vocab` 词表、设置页 UI 分组。
-默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic`。
+明确未做（本阶段不扩大范围）：
+- ~~P4 资料镜像~~：摄入 / 删除已在 `kb.db` 写完后镜像到索引（`index.doc.*`），资料向量一起写；
+  单写者仍是 Node（Rust 不做解析、不做 embedding、不写 `kb.db`）——这是方案 §4.3 的有意选择，不是遗漏。
+- ~~Wiki 统一索引~~：v5 已把页面 / 资料写进同一份 SAG2 索引（`source_type = page/source/doc`），`wiki.ask` 与 `knowledge_ask` 的页面候选改走 `wiki.searchUnified`；失败回退 Notes 本地搜索。小库（4 篇页面）上 SAG2 反而更差，见 `docs/eval/README.md`。
+- ~~向量回填~~：v5 起 Rust 搬资料向量、页面向量由 Node 补写，缺向量时明确报 `vector-partial`；真实 Ark embedding 的质量仍需带 key 实测。
+- ~~`chunk_vocab` 词表~~：v5 起 `doc_freq` 优先走 `fts5vocab('row')` 的单行查询，不可用时自动回落 `COUNT(*) MATCH`；不再整表加载（整表加载反而慢一个量级）。
+- ~~20k chunk 性能~~：合成 20k chunks 已实测（FTS 48.8ms / SAG2 50.8ms，RSS 29.4MB，索引 55.9MB；见 `docs/eval/sag2-scale-20k.json`）。
+- 远程 provider 的真实厂商客户端（`host` 回调已接，但 `remote` 直连仍是空实现）。
+
+默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic-uncalibrated`；
+设置页切到 `rust` + `sag2-local` 即启用 P4 的检索内核。

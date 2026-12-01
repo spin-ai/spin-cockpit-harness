@@ -1835,7 +1835,16 @@ function startWikiMcpServer() {
         const extra = [];
         if (scope !== "docs") {
           try {
-            const pageHits = await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(args.question || ""), limit: 4 });
+            // 统一索引优先：页面与资料同一份 SAG2 索引（多跳 + 拒答）；
+            // engine=node 或索引不可用时回退 Notes 的本地 searchAll。
+            const unified = await pluginHost.invoke("ai.cockpit.notes", "wiki.searchUnified", {
+              query: String(args.question || ""),
+              limit: 4,
+              scope: "pages",
+            });
+            const pageHits = unified?.hits?.length
+              ? unified.hits
+              : await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(args.question || ""), limit: 4 });
             for (const hit of (pageHits || []).slice(0, 4)) {
               const page = await pluginHost.invoke("ai.cockpit.notes", "wiki.getPage", { id: hit.id });
               if (page?.content) extra.push({ id: page.id, title: page.title || hit.title, text: String(page.content) });
@@ -2175,6 +2184,15 @@ const SETTINGS_SPEC = {
   contextDetail: { kind: "enum", values: ["compact", "standard"], fallback: "standard" },
   // 云端向量索引（Ark embedding）：默认关，开了才会把正文分块发出去
   knowledgeCloudIndex: { kind: "boolean", fallback: false },
+  // 检索内核：node = 现状（单轮 FTS+向量+RRF）；rust = sagd（SAG2 多跳 + 拒答闸门）
+  knowledgeEngine: { kind: "enum", values: ["node", "rust"], fallback: "node" },
+  knowledgeRetrieval: { kind: "enum", values: ["hybrid", "sag2-local"], fallback: "hybrid" },
+  knowledgeDecisionProvider: { kind: "enum", values: ["heuristic-uncalibrated", "heuristic", "host"], fallback: "heuristic-uncalibrated" },
+  knowledgeRemoteDecision: { kind: "boolean", fallback: false },
+  knowledgeSagShadow: { kind: "boolean", fallback: false },
+  // 级联：只用 heuristic 筛出不确定候选再送远程（0/0 = 关闭）
+  knowledgeCascadeLow: { kind: "number", min: 0, max: 1, fallback: 0 },
+  knowledgeCascadeHigh: { kind: "number", min: 0, max: 1, fallback: 0 },
   superAgentEnabled: { kind: "boolean", fallback: true },
   maxSupervisorRuns: { kind: "number", min: 1, max: 4, fallback: 1 },
   maxMissionChildren: { kind: "number", min: 1, max: 12, fallback: 4 },
@@ -5789,6 +5807,16 @@ function knowledge() {
       // 云端向量默认关闭；开关读设置（函数形式，改完即时生效）
       embed: () => store?.state?.settings?.knowledgeCloudIndex === true,
       arkKey: () => arkKeyFromSettings(),
+      // 检索内核：默认 node（零回归）；设置里切 rust 后走 sagd，失败自动回退
+      engine: () => store?.state?.settings?.knowledgeEngine || "node",
+      sag: () => ({
+        strategy: store?.state?.settings?.knowledgeRetrieval || "hybrid",
+        provider: store?.state?.settings?.knowledgeDecisionProvider || "heuristic-uncalibrated",
+        remote: store?.state?.settings?.knowledgeRemoteDecision === true,
+        shadow: store?.state?.settings?.knowledgeSagShadow === true,
+        cascadeLow: store?.state?.settings?.knowledgeCascadeLow,
+        cascadeHigh: store?.state?.settings?.knowledgeCascadeHigh,
+      }),
       // 引擎密钥同样走本机密钥文件；老值（safeStorage 的裸 base64）只读一次
       engineSeal: (value) => secretCrypto().seal(value),
       engineOpen: (value) => {
@@ -5905,6 +5933,31 @@ async function deliverHandoffFromOneToOne({ from, handoff, turn, threadId = "", 
 }
 
 const actions = {
+  /**
+   * 插件侧的知识检索桥（只有内置 Wiki 有 `knowledge:search` 权限）：
+   * 页面 / 资料进同一份 SAG2 索引，写入由 Notes 触发、Rust 执行；Node 只转发。
+   */
+  knowledge: {
+    search: (query, options = {}) => knowledge().searchWiki(String(query || ""), {
+      limit: Number(options.limit) || 6,
+      sourceTypes: Array.isArray(options.sourceTypes) ? options.sourceTypes.map(String) : ["page"],
+    }),
+    syncSource: (input = {}) => knowledge().syncWikiSource({
+      kind: String(input.kind || "page"),
+      id: String(input.id || ""),
+      title: String(input.title || ""),
+      content: String(input.content || ""),
+    }),
+    removeSource: (input = {}) => knowledge().removeWikiSource({
+      kind: String(input.kind || "page"),
+      id: String(input.id || ""),
+    }),
+    syncAll: (input = {}) => knowledge().syncWikiAll({
+      pages: (Array.isArray(input.pages) ? input.pages : []).map((page) => ({ id: page.id, title: page.title, content: page.content })),
+      sources: (Array.isArray(input.sources) ? input.sources : []).map((source) => ({ id: source.id, title: source.title, content: source.content })),
+    }),
+    stats: () => knowledge().wikiIndexStats(),
+  },
   /** 助手状态：有没有 key、用哪个模型、清单多少项、会话 thread（面板空态 / 缺 key 引导用） */
   assistantStatus: () => {
     const thread = (store.state.threads || []).find((t) => t.kind === "assistant") || null;
@@ -6111,13 +6164,28 @@ const actions = {
     if (!query) return { hits: [], ftsCount: 0, vecCount: 0 };
     return knowledge().search(String(query), { limit: Number(limit) || 8, kb, docIds: Array.isArray(docIds) ? docIds : undefined });
   },
+  /** 当前检索配置 + sagd 状态：设置页与排障用，不可用时如实报告。 */
+  knowledgeSagStatus: async () => knowledge().sagStatus(),
+  knowledgeSagShadow: async () => knowledge().sagShadow(),
+  knowledgeSagClearShadow: async () => knowledge().sagClearShadow(),
+  knowledgeSagRebuild: async () => knowledge().sagRebuild(),
+  knowledgeWarmUp: async () => knowledge().warmUp(),
+  /** 索引完整性：还差多少向量、Rust 状态（设置页与排障用）。 */
+  knowledgeVectorGap: async () => knowledge().vectorGap(),
   knowledgeAsk: async ({ question, limit, kb, docIds, scope = "all" } = {}) => {
     if (!question) throw new Error("缺少 question");
     // 页面侧候选：与资料侧共用一个编号空间，回答可以同时引用页面与页码
     const extra = [];
     if (scope !== "docs" && pluginHost) {
       try {
-        const pageHits = await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(question), limit: 4 });
+        const unified = await pluginHost.invoke("ai.cockpit.notes", "wiki.searchUnified", {
+          query: String(question),
+          limit: 4,
+          scope: "pages",
+        });
+        const pageHits = unified?.hits?.length
+          ? unified.hits
+          : await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(question), limit: 4 });
         for (const hit of (pageHits || []).slice(0, 4)) {
           const page = await pluginHost.invoke("ai.cockpit.notes", "wiki.getPage", { id: hit.id });
           if (!page?.content) continue;
@@ -7811,7 +7879,10 @@ const actions = {
       const key = arkKeyFromSettings();
       if (question && key) {
         try {
-          const hits = await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: question, limit: 6 });
+          const unified = await pluginHost.invoke("ai.cockpit.notes", "wiki.searchUnified", { query: question, limit: 6, scope: "pages" });
+          const hits = unified?.hits?.length
+            ? unified.hits
+            : await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: question, limit: 6 });
           const pages = [];
           for (const hit of hits || []) {
             if (hit.kind !== "page") continue;
@@ -7831,6 +7902,7 @@ const actions = {
             answer: cited.length ? res.text : `知识库里没有能支撑这个问题的内容。\n\n${res.text}`,
             citations: cited.map((p) => ({ id: p.id, title: p.title })),
             via: "model",
+            engine: unified?.engine || "local",
             model: res.model,
           };
         } catch (err) {
@@ -10908,6 +10980,8 @@ app.whenReady().then(async () => {
   // 启动时扫一次到期事实（只标 stale，不删）：否则复核队列要等进「人物」页才出现。
   // 注入本来就按 expires_at 排除了过期项，这次扫描只是让人一打开就能看到待复核。
   try { persona().sweep(); } catch { /* 人物库不可用不影响启动 */ }
+  // Rust 检索预热：放在后台，不阻塞首屏；失败只记日志（设置里 engine=node 时直接跳过）
+  setTimeout(() => { void knowledge().warmUp().catch(() => {}); }, 1500);
   // 索引与 harness.db 对不上（首次 / 删过会话 / 事件滚动淘汰过）就补差量
   try {
     const res = ensureTranscriptIndex();

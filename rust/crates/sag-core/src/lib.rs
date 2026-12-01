@@ -40,15 +40,29 @@ pub struct Evidence {
     pub page_no: i64,
     pub heading: String,
     pub text: String,
+    /// `doc`（资料）/ `page`（Wiki 页面）/ `source`（Wiki 资料原文）
+    #[serde(default = "default_source_type")]
+    pub source_type: String,
+    #[serde(default)]
+    pub source_id: Option<String>,
     pub score: f64,
     pub sources: Vec<String>,
 }
 
-/// 检索范围（库 / 指定资料）。v1 只有这两个过滤条件，与 Node `ftsSearch` 一致。
+fn default_source_type() -> String {
+    "doc".to_string()
+}
+
+/// 检索范围（库 / 指定资料 / 来源类型）。
+///
+/// v5 起 `source_types` 用来把 Wiki 页面与资料分到同一份索引里再分开检索；
+/// 空数组 = 全部来源（与 Node `ftsSearch` 的行为一致）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scope {
     pub kb: Option<String>,
     pub doc_ids: Vec<String>,
+    #[serde(default)]
+    pub source_types: Vec<String>,
 }
 
 /// 候选来源（由 `sag-index` 实现；单测用内存实现）。
@@ -64,6 +78,10 @@ pub trait CandidateSource {
     /// 词项出现在多少个 chunk 里（FTS5 的 chunk 频率，用于扩展词的 IDF）。
     fn doc_freq(&mut self, term: &str) -> Result<u32, String>;
     fn chunk_count(&mut self) -> Result<usize, String>;
+    /// 还没有向量的 chunk 数（默认 0：内存实现 / 单测不在意向量完整性）。
+    fn vector_gap(&mut self) -> Result<i64, String> {
+        Ok(0)
+    }
 }
 
 /// 决策层的输入：问题 + 已接受证据摘要 + 本跳候选。

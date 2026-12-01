@@ -123,9 +123,9 @@ async function main() {
     check("默认 engine=node", base.engine === "node", base.engine);
     check("默认 strategy=hybrid", base.strategy === "hybrid", base.strategy);
     check("默认 shadow=false", base.shadow === false);
-    check("默认 provider=heuristic", base.provider === "heuristic");
+    check("默认 provider=heuristic-uncalibrated", base.provider === "heuristic-uncalibrated", base.provider);
     const remoteWithoutFlag = resolveSagConfig({ sag: { provider: "host" } });
-    check("远程 provider 未显式开启时退回 heuristic", remoteWithoutFlag.provider === "heuristic", remoteWithoutFlag.provider);
+    check("远程 provider 未显式开启时退回 heuristic-uncalibrated", remoteWithoutFlag.provider === "heuristic-uncalibrated", remoteWithoutFlag.provider);
     const remoteWithFlag = resolveSagConfig({ sag: { provider: "host", remote: true } });
     check("显式开启后才允许 host", remoteWithFlag.provider === "host" && remoteWithFlag.remote === true);
     const envCfg = resolveSagConfig({}, { COCKPIT_KNOWLEDGE_ENGINE: "rust", COCKPIT_KNOWLEDGE_RETRIEVAL: "sag2-local" });
@@ -252,16 +252,126 @@ async function main() {
     check("命中带页号与标题", Boolean(res.hits[0]?.heading) && Number.isFinite(Number(res.hits[0]?.chunk_id)));
     const status = kb.sagStatus();
     check("sagd 健康状态可读", status.rust.state === "ready" && status.rust.hello?.fts5 === true, status.rust.state);
-    check("shadows 索引 chunk 数与 Node 一致", status.rust.hello?.schema === 4);
+    check("shadows 索引 schema 为当前版本", status.rust.hello?.schema >= 4, String(status.rust.hello?.schema));
     const kb2 = path.join(dir, "kb2.db");
     check("kb2.db 已建（可删可重建）", fs.existsSync(kb2), `${fs.statSync(kb2).size} bytes`);
     const rebuilt = await kb.sagRebuild();
     check("sagRebuild 走 index.rebuild", rebuilt.rebuilt === true, `chunks=${rebuilt.report?.chunks}`);
+    // 关掉旧 sidecar 再删文件：旧连接占着 inode 时删文件会让 SQLite 报 disk I/O（这是测试顺序问题）
+    kb.close();
+    await new Promise((resolve) => setTimeout(resolve, 250));
     fs.rmSync(kb2, { force: true });
     const kb3 = createKnowledge({ dir, embed: false, engine: "rust", sag: { strategy: "sag2-local" }, logger: { warn() {} } });
     const res2 = await kb3.search("只读工具");
-    check("删掉 kb2.db 后仍能检索（重建）", res2.engine === "rust" && res2.hits.length > 0, `${res2.hits.length} hits`);
+    check("删掉 kb2.db 后仍能检索（重建）", res2.engine === "rust" && res2.hits.length > 0, `${res2.hits.length} hits / ${res2.engine} / ${res2.degraded ?? "ok"}`);
     kb3.close();
+  }
+
+  /**
+   * v5：Wiki 页面 / 资料与资料 chunks 共用一份索引（source_type 区分）。
+   * 这是「LLM Wiki 接进 SAG2」的最小契约：同一次检索里能同时召回页面与资料，
+   * 也能按来源过滤；页面删除后不再被召回。
+   */
+  console.log("\n[5.5] Wiki 统一索引（v5）");
+  const unifiedBin = resolveSagdBinary({ env: {} });
+  if (!unifiedBin) {
+    skip("Wiki 统一索引", "未构建 sagd");
+  } else {
+    const dir = fs.mkdtempSync(path.join(tmp, "unified-"));
+    const kb = createKnowledge({ dir, embed: false, engine: "rust", sag: { strategy: "sag2-local" }, logger: { warn() {} } });
+    await kb.ingestText({ title: "资料", markdown: "# 检索方案\n\n采用 hybrid 检索：FTS5 关键词 + 向量召回，再按 RRF 排序。\n" });
+    const pageRes = await kb.syncWikiSource({
+      kind: "page",
+      id: "pg_1",
+      title: "Wiki 检索",
+      content: "Wiki 检索\n\n## 结论\n页面里也写到了 hybrid 检索与 RRF 融合。\n",
+    });
+    check("页面写入统一索引", pageRes.ok && pageRes.chunks > 0, `chunks=${pageRes.chunks}`);
+    const sourceRes = await kb.syncWikiSource({ kind: "source", id: "src_1", title: "网页剪藏", content: "网页剪藏\n\nRRF 排序取前 8 条。\n" });
+    check("资料原文写入统一索引", sourceRes.ok && sourceRes.chunks > 0, `chunks=${sourceRes.chunks}`);
+
+    const pagesOnly = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["page"] });
+    check("scope=pages 只回页面", pagesOnly.hits.length > 0 && pagesOnly.hits.every((hit) => hit.source_type === "page"), pagesOnly.hits.map((hit) => hit.source_type).join(","));
+    const docsOnly = await kb.search("hybrid 检索", { limit: 8, sourceTypes: ["doc"] });
+    check("scope=doc 只回资料", docsOnly.hits.length > 0 && docsOnly.hits.every((hit) => hit.source_type === "doc"), docsOnly.hits.map((hit) => hit.source_type).join(","));
+    const all = await kb.search("RRF 融合", { limit: 12, sourceTypes: [] });
+    check("scope=all 同时回页面与资料", new Set(all.hits.map((hit) => hit.source_type)).size >= 2, [...new Set(all.hits.map((hit) => hit.source_type))].join(","));
+    check("命中带 sourceId（引用回填用）", all.hits.every((hit) => hit.source_type === "doc" || Boolean(hit.source_id)));
+
+    const stats = await kb.wikiIndexStats();
+    check("index.wiki.stats 报告来源规模", stats.ok && stats.byType?.page?.chunks > 0 && stats.byType?.source?.chunks > 0, JSON.stringify(stats.byType));
+
+    await kb.syncWikiSource({ kind: "page", id: "pg_1", title: "Wiki 检索", content: "" });
+    const afterDelete = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["page"] });
+    check("空正文 = 从索引删除", afterDelete.hits.length === 0, `${afterDelete.hits.length} hits`);
+
+    const syncAll = await kb.syncWikiAll({
+      pages: [{ id: "pg_2", title: "首页", content: "首页\n\n知识库入口与设置。" }],
+      sources: [{ id: "src_2", title: "剪藏二", content: "剪藏二\n\n终端与预览。" }],
+    });
+    check("syncWikiAll 全量对齐", syncAll.ok && syncAll.synced === 2, JSON.stringify({ synced: syncAll.synced, failed: syncAll.failed }));
+
+    // engine=node 时必须明确「未启用」，而不是静默写坏索引
+    const nodeKb = createKnowledge({ dir: path.join(dir, "node-kb"), embed: false, logger: { warn() {} } });
+    const off = await nodeKb.syncWikiSource({ kind: "page", id: "pg_x", title: "x", content: "y" });
+    check("engine=node 时同步返回未启用", off.ok === false && off.reason === "engine=node", off.reason);
+    nodeKb.close();
+    kb.close();
+  }
+
+  console.log("\n[5.6] 向量回填（v5）");
+  if (!unifiedBin) {
+    skip("向量回填", "未构建 sagd");
+  } else {
+    const dir = fs.mkdtempSync(path.join(tmp, "vector-"));
+    let calls = 0;
+    const fakeEmbed = async (texts) => {
+      calls += 1;
+      return {
+        vectors: texts.map((text, idx) => Float32Array.from({ length: 8 }, (_, i) => ((text.length + i + idx) % 7) / 7)),
+        dim: 8,
+        model: "test-embed",
+      };
+    };
+    const kb = createKnowledge({
+      dir,
+      embed: false,
+      engine: "rust",
+      sag: { strategy: "sag2-local" },
+      logger: { warn() {} },
+      embedImpl: fakeEmbed,
+    });
+    await kb.ingestText({ title: "资料", markdown: "# 检索方案\n\n采用 hybrid 检索：FTS5 关键词 + 向量召回，再按 RRF 排序。\n" });
+    const page = await kb.syncWikiSource({ kind: "page", id: "pg_v", title: "Wiki", content: "Wiki\n\n页面里也写到了 hybrid 检索与 RRF 融合。\n" });
+    check("页面同步后触发 embedding", page.ok && calls >= 1, `calls=${calls}`);
+    const { DatabaseSync } = await import("node:sqlite");
+    await kb.close();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const db = new DatabaseSync(path.join(dir, "kb2.db"), { readOnly: true });
+    const vectors = db.prepare("SELECT chunk_id, dim FROM chunk_vec").all();
+    const pageChunks = db.prepare("SELECT id FROM chunks WHERE source_type='page'").all().map((row) => row.id);
+    const dim = db.prepare("SELECT v FROM meta WHERE k='embedding_dim'").get()?.v;
+    db.close();
+    check("页面 chunk 的向量已写回索引", pageChunks.length > 0 && pageChunks.every((id) => vectors.some((row) => row.chunk_id === id)), `page=${pageChunks.join(",")} vectors=${vectors.length}`);
+    check("embedding_dim 记录到 meta", String(dim) === "8", String(dim));
+  }
+
+  console.log("\n[5.7] 资料镜像（P4：Node 写 kb.db，Rust 镜像 chunks）");
+  if (!unifiedBin) {
+    skip("资料镜像", "未构建 sagd");
+  } else {
+    const dir = fs.mkdtempSync(path.join(tmp, "mirror-"));
+    const kb = createKnowledge({ dir, embed: false, engine: "rust", sag: { strategy: "sag2-local" }, logger: { warn() {} } });
+    const a = await kb.ingestText({ title: "甲", markdown: "# 甲\n\n知识库检索用 RRF 融合关键词与向量召回。\n" });
+    const b = await kb.ingestText({ title: "乙", markdown: "# 乙\n\n主题建模用 LDA 与聚类。\n" });
+    check("两份资料都摄入成功", a.ok && b.ok, `${a.chunks}/${b.chunks} chunks`);
+    const hit = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["doc"] });
+    check("Rust 能检索到镜像后的资料", hit.engine === "rust" && hit.hits.length > 0, `${hit.hits.length} hits`);
+    await kb.remove(a.docId);
+    const gone = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["doc"] });
+    check("删除镜像后不再召回", gone.hits.length === 0, `${gone.hits.length} hits`);
+    const other = await kb.search("主题建模", { limit: 8, sourceTypes: ["doc"] });
+    check("其它资料不受影响", other.hits.length > 0, `${other.hits.length} hits`);
     kb.close();
   }
 
@@ -323,7 +433,7 @@ async function main() {
     check("校准产物已过闸门（passed）", artifact.passed === true);
     check("校准产物 τ 在 (0,1)", artifact.tau > 0.05 && artifact.tau < 0.95, String(artifact.tau));
     check("校准产物 featureVersion/语料规模与当前语料一致",
-      artifact.featureVersion === "evidence-necessity/v2" && artifact.corpusChunks === chunks.length,
+      artifact.featureVersion === "evidence-necessity/v3" && artifact.corpusChunks === chunks.length,
       `${artifact.featureVersion} · ${artifact.corpusChunks} vs ${chunks.length}`);
     const { createHash } = await import("node:crypto");
     check("校准产物 dataHash 与数据集一致",
