@@ -301,6 +301,14 @@ async function main() {
     const stats = await kb.wikiIndexStats();
     check("index.wiki.stats 报告来源规模", stats.ok && stats.byType?.page?.chunks > 0 && stats.byType?.source?.chunks > 0, JSON.stringify(stats.byType));
 
+    // 统一 ask：不调模型（无 key）也要把页面候选标成 kind=page + page_id
+    const asked = await kb.ask("RRF 融合", { limit: 4, sourceTypes: ["page"] });
+    check(
+      "统一 ask 的页面候选带 page_id",
+      asked.hits.some((hit) => hit.kind === "page" && hit.page_id === "pg_1"),
+      asked.hits.map((hit) => `${hit.kind}:${hit.page_id || hit.doc_id}`).join(","),
+    );
+
     await kb.syncWikiSource({ kind: "page", id: "pg_1", title: "Wiki 检索", content: "" });
     const afterDelete = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["page"] });
     check("空正文 = 从索引删除", afterDelete.hits.length === 0, `${afterDelete.hits.length} hits`);
