@@ -305,8 +305,8 @@ pub fn rebuild_from(source: &Path, target: &Path) -> Result<RebuildReport, Index
                 "chunks={chunks} 与 chunk_fts={fts_rows} 不一致"
             )));
         }
-        // 影子库刚灌完数据：VACUUM + checkpoint 后再报体积（与 Node 的 kb.db 同口径比较）
-        conn.execute_batch("VACUUM")?;
+        // 只 checkpoint 再报体积。VACUUM 在 10 万 chunk 上能占掉重建时间的绝大部分，
+        // 而体积数字只是报告字段，不值得为了它阻塞整次重建。
         let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
             r.get::<_, i64>(0)
         })?;

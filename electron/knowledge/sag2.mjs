@@ -258,7 +258,8 @@ export function createRustRetriever({
       const report = await rpc.request(
         "index.rebuild",
         { from: sourceDbFile, to: rustDbFile },
-        { timeoutMs: 60_000 },
+        // 重建是 O(chunks) 的 FTS 重建；10 万 chunk 在低配机上可能 1–2 分钟
+        { timeoutMs: Math.max(60_000, Math.min(300_000, Number(sourceChunks) * 2)) },
       );
       // rebuild 会重开索引连接并清掉 provider / 预算，必须重配后再返回健康状态
       await configure(rpc);
