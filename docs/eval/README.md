@@ -19,6 +19,8 @@
 | `sag2-rust-p4-wiki.json` | Wiki 页面语料上的 `node-fts` vs `rust-sag2` 结果（v5 统一索引落地后实测） |
 | `sag2-rust-p3.json` | P3 首轮结果（v2）：904 chunks 上四条路径 + 闸门 + τ 敏感性（历史） |
 | `sag2-rust-p3-v3.json` | **2026-11-29 复核（v3）**：同语料/同题集；`rust-sag2` 四条闸门全过，校准 provider 仍为实验 |
+| `sag2-scale-20k.json` | **20k chunk 规模基准**（合成语料，无向量）：Node FTS 45.6ms / Rust hybrid 48.8ms / SAG2 50.8ms，索引 55.9MB |
+| `sag2-scale-20k-vec.json` | **20k chunk + 256 维伪向量**：Node hybrid 280.5ms / Rust hybrid 80.1ms / SAG2 82.1ms，索引 83.2MB |
 | `sag2-rust-baseline-wiki.json` | P0 Node 基线（wiki 语料，带质量指标） |
 | `sag2-rust-baseline-arch.json` | P1 规模语料基线（只测延迟/体积） |
 | `sag2-rust-results.json` | P2 结果（wiki 34 题：Node + Rust sidecar + 影子） |
@@ -73,21 +75,36 @@ node scripts/knowledge-sag2-eval.mjs --configs node-fts,node-hybrid-sim \
 
 | 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 3 跳 R@10 | 负样本 | p50 | p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `node-fts`（生产默认） | 0.6911 | 0.7276 | 0.6715 | 0.5702 | 0.2917 | 0 | 1.98 ms | 2.60 ms |
-| `rust-fts` | 0.6911 | 0.7276 | 0.6715 | 0.5702 | 0.2917 | 0 | 5.08 ms | 7.67 ms |
-| **`rust-sag2`（未校准，默认）** | **0.7236** | **0.7642** | **0.6746** | **0.6491** | **0.5417** | **1** | **9.40 ms** | 23.50 ms |
-| `rust-sag2-cal`（校准，实验） | 0.6585 | 0.6911 | 0.6264 | 0.4912 | 0.2917 | 1 | 7.59 ms | 21.56 ms |
+| `node-fts`（生产默认） | 0.6911 | 0.7276 | 0.6715 | 0.5702 | 0.2917 | 0 | 1.99 ms | 3.16 ms |
+| `rust-fts` | 0.6911 | 0.7276 | 0.6715 | 0.5702 | 0.2917 | 0 | 5.16 ms | 7.79 ms |
+| **`rust-sag2`（未校准，默认）** | **0.7236** | **0.7642** | **0.6746** | **0.6491** | **0.5417** | **1** | **6.99 ms** | 24.97 ms |
+| `rust-sag2-cal`（校准，实验） | 0.6992 | 0.7520 | 0.6467 | 0.6228 | 0.4167 | 1 | 7.79 ms | 27.94 ms |
 
-`rust-sag2` 对 `node-fts` 的四条闸门：多跳 **+13.8%**（复跑区间 +13.8% ~ +19.3%）✅ / 单跳 0.0% ✅ / 负样本 **100%** ✅ / p50 **9.40 ms（绝对 ≤50ms）** ✅。
+`rust-sag2` 对 `node-fts` 的四条闸门：多跳 **+13.8%**（复跑区间 +13.8% ~ +19.3%）✅ / 单跳 0.0% ✅ / 负样本 **100%** ✅ / p50 **6.99 ms（绝对 ≤50ms）** ✅。
 
 **Wiki 页面语料（v5 统一索引）** 另一组结果：`node-fts` R@10 0.9444 / 多跳 0.8889 / 负样本 100%，
 `rust-sag2` R@10 0.75 / 多跳 0.5 / 负样本 100%。**小库上 SAG2 明显更差**（4 篇页面、4 个 chunk，
 第二跳候选只有 2 个，扩展空间不足）；这组数字只说明「页面能进同一索引并被检索」，不作为切换依据。
-校准产物 v3：ECE 0.0478 / Brier 0.1157 / AUC 0.7629 / τ 0.1460；概率校准过闸门，但检索质量不升反降，
+校准产物 v3：ECE 0.0329 / Brier 0.1163 / AUC 0.7456 / τ 0.1225；概率校准过闸门，但检索质量不升反降，
 所以默认 provider 为 `heuristic-uncalibrated`，校准只用于远程 provider 的准入与实验。
 
 **语料规模灰度（2026-11-30，本机 linux-x64 / 907 chunks）**：34 篇 ingest 314 ms（含 Rust 重建），
 首次查询 344 ms（含 sidecar 冷启动 + 索引对齐），稳态 p50 5 ms / p95 7 ms（907 chunks 时），`kb2.db` 2.57 MB。
+
+## 5. 规模基准（20k chunks · 合成语料）
+
+脚本：`node scripts/sag2-scale-bench.mjs --chunks 20000 [--vectors]`；只测延迟/体积/内存，语料是合成的，**不代表检索质量**。
+
+| 配置 | p50 | p95 | 说明 |
+|---|---:|---:|---|
+| Node FTS（无向量） | 45.6 ms | 53.2 ms | 20k chunks / 57.3MB kb.db |
+| Rust hybrid（无向量） | 48.8 ms | 57.8 ms | 20k chunks / 55.9MB 索引 / RSS 29.4MB |
+| Rust SAG2（无向量） | 50.8 ms | 64.0 ms | 多跳 + 决策，仍接近 50ms 目标 |
+| Node hybrid（256 维伪向量） | 280.5 ms | 334.8 ms | JS 暴力 cosine |
+| Rust hybrid（256 维伪向量） | 80.1 ms | 95.5 ms | Rust 暴力 cosine，约 Node 的 1/3.5 |
+| Rust SAG2（256 维伪向量） | 82.1 ms | 101.1 ms | 多跳 + 向量 |
+
+结论：20k 以内不急着上 ANN/int8；超过 10 万且 p95 不达标再评估 `sqlite-vec` / 量化。向量是 hashed-bigram 伪向量，真实 Ark embedding 的质量仍需带 key 实测。
 
 **历史（v2）**：`rust-sag2` 0.7317 / 多跳 −1.5% / 负样本 12.5%；校准 0.7114 / 多跳 −8.9% / 负样本 25%。
 v2 的结论是“不切主路径”；v3 只在未校准路径上过了闸门，P4 仍未执行。

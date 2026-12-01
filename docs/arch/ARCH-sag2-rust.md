@@ -4,7 +4,7 @@
 
 > **结论先行**：做，但分两层做。Rust 只接管**索引、检索与 SAG2 决策循环**；解析、embedding、问答生成、密钥与 UI 仍留在 Node。用 `sagd` 子进程（stdio JSON-RPC，不监听端口）承载 Rust，默认本地未校准 heuristic 决策，远程决策模型必须显式开启并通过校准闸门。先建基线、再影子运行、最后切主路径；`kb.db` 始终是可重建索引，失败可回退。
 >
-> **2026-11-29 复核**：`rust-sag2`（未校准 heuristic）在同一 49 题上四条闸门全过：R@10 0.7642 / 多跳 +13.8% / 负样本 100% / p50 7.2ms（绝对 ≤50ms）；校准 provider 过 ECE/Brier 但检索不升，默认不启用。P4 仍未执行。详见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
+> **2026-11-29 复核**：`rust-sag2`（未校准 heuristic）在同一 49 题上四条闸门全过：R@10 0.7642 / 多跳 +13.8% / 负样本 100% / p50 ~8ms（绝对 ≤50ms）；校准 provider 过 ECE/Brier 但检索不升，默认不启用。P4 的资料镜像已落地；`kb.db` 主写仍是 Node。详见 [`EVAL-sag2-rust.md`](EVAL-sag2-rust.md) §0。
 >
 > 关联：[`ARCH-knowledge.md`](ARCH-knowledge.md)（资料侧）、[`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md)（评估口径）、[`ARCH-key-tech.md`](ARCH-key-tech.md)（关键技术边界）、[`ARCH-package-size.md`](ARCH-package-size.md)（打包体积）。
 > 本文是**实施方案**，不改变 `PLUGIN-notes` 的页面/Citation/Review/Revision 数据模型。
@@ -92,7 +92,7 @@
 | 判据 | 门槛 |
 |---|---|
 | Rust FTS 与 Node FTS 的 top30 重合 | Jaccard ≥ 0.95（同一 `kb.db`、同一分词） |
-| 20k chunk 查询 p50 | ≤ Node 的 0.5×，或 ≤ 50ms（取更宽者） |
+| 20k chunk 查询 p50 | ≤ Node 的 0.5×，或 ≤ 50ms（取更宽者）；实测 50.8ms（合成语料，见 `docs/eval/sag2-scale-20k.json`） |
 | 冷启动 + 打开 DB | ≤ 150ms |
 | 常驻内存 | ≤ 40MB（20k chunk，不含向量） |
 | 打包增量 | ≤ 20MB/平台 |
@@ -676,7 +676,7 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
 | **P4/P5 · 契约测试** | `tests/knowledge-sag2-decision.test.mjs`（决策 JSON 解析 / prompt 边界 / no-calibration / 级联回显 / breaker） |
 
 **P4 复核（2026-11-29）**：补上查询级拒答闸门、稀有实词召回、单意图快路径与原 top1 钉回之后，
-`rust-sag2` 在 49 题上四条闸门全过（多跳 +13.8% / 单跳 0 / 负样本 100% / p50 7.2ms）。
+`rust-sag2` 在 49 题上四条闸门全过（多跳 +13.8% / 单跳 0 / 负样本 100% / p50 ~8ms）。
 校准 provider 仍然不升质量，所以默认 provider 是 `heuristic-uncalibrated`，校准只服务远程 provider 的准入。
 
 明确未做（本阶段不扩大范围）：
@@ -685,7 +685,7 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
 - ~~Wiki 统一索引~~：v5 已把页面 / 资料写进同一份 SAG2 索引（`source_type = page/source/doc`），`wiki.ask` 与 `knowledge_ask` 的页面候选改走 `wiki.searchUnified`；失败回退 Notes 本地搜索。小库（4 篇页面）上 SAG2 反而更差，见 `docs/eval/README.md`。
 - ~~向量回填~~：v5 起 Rust 搬资料向量、页面向量由 Node 补写，缺向量时明确报 `vector-partial`；真实 Ark embedding 的质量仍需带 key 实测。
 - ~~`chunk_vocab` 词表~~：v5 起 `doc_freq` 优先走 `fts5vocab('row')` 的单行查询，不可用时自动回落 `COUNT(*) MATCH`；不再整表加载（整表加载反而慢一个量级）。
-- 20k chunk 性能。
+- ~~20k chunk 性能~~：合成 20k chunks 已实测（FTS 48.8ms / SAG2 50.8ms，RSS 29.4MB，索引 55.9MB；见 `docs/eval/sag2-scale-20k.json`）。
 - 远程 provider 的真实厂商客户端（`host` 回调已接，但 `remote` 直连仍是空实现）。
 
 默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic-uncalibrated`；
