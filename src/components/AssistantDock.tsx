@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ElementContext, Message, State } from "../types";
 import { EmptyState } from "./EmptyState";
-import { SparklesIcon, XIcon } from "./Icons";
+import { ArrowUpRightIcon, XIcon } from "./Icons";
 import { Splitter } from "./Splitter";
 import { ChatComposer } from "./chat/ChatComposer";
 import { ChatMessage, RichText, copyText } from "./chat/transcript";
@@ -13,8 +13,8 @@ import { useT } from "../i18n";
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
 /**
- * 小龙侧栏：任何页面都能拉开，问「某项设置在哪 / 现在是啥 / 改了会怎样」，
- * 也可以让模型提议变更 —— 但只看 diff，点「应用」才落盘，应用后可撤销。
+ * 小龙侧栏：任何页面都能拉开。它是全局助手（原「小A同学」）：讲页面 / 用法 /
+ * 设置，也能对设置给出变更预览 —— 只看 diff，点「应用」才落盘，应用后可撤销。
  *
  * 它是 Chat 的一条**专用会话**，不是第二套聊天框：
  *  - 消息来自 `state.messages`（threads.kind = "assistant"），关掉再打开还在；
@@ -43,11 +43,45 @@ type Status = { hasKey?: boolean; model?: string; threadId?: string };
 
 const SUGGESTIONS = [
   "主题在哪改？现在是什么值？",
-  "怎么配置模型密钥？",
-  "并发上限改成 2 会怎样？",
+  "项目页怎么用？",
+  "把主题改成暗色",
 ];
 
 const ASSISTANT_BOT_ID = "assistant";
+
+const SETTINGS_SECTIONS: Record<string, string> = {
+  通用: "general", 外观: "appearance", 执行: "execution", 主机: "hosts",
+  终端: "terminal", 预览: "preview", 即时通信: "im", 统计: "stats",
+  插件: "plugins", 数据: "data", 快捷键: "shortcuts", 说明: "about",
+};
+const SETTINGS_FOCUS: Record<string, string> = {
+  主题: "theme", 界面语言: "uiLanguage", 界面缩放: "uiScale", 聊天字号: "chatFontSize",
+  任务默认模型: "model", 推理强度: "effort", 环境变量与密钥: "dshEnv",
+};
+
+function settingsTargetOf(text: string) {
+  const match = String(text || "").match(/设置\s*(?:→|->|›|>)\s*([^\s→，。；;、]+)(?:\s*(?:→|->|›|>)\s*([^\s，。；;、]+))?/);
+  if (!match) return null;
+  const sectionLabel = match[1].trim().replace(/[「」“”"']/g, "");
+  const section = SETTINGS_SECTIONS[sectionLabel];
+  if (!section) return null;
+  const rowLabel = match[2]?.trim().replace(/[「」“”"']/g, "") || "";
+  return { section, sectionLabel, rowLabel, focus: SETTINGS_FOCUS[rowLabel] || "" };
+}
+
+/** 回答里出现「设置 → 分区 → 行」时，给一个真能跳过去的按钮。 */
+function SettingsJump({ text, onOpen }: { text: string; onOpen: () => void }) {
+  const target = settingsTargetOf(text);
+  if (!target) return null;
+  const label = ["设置", target.sectionLabel, target.rowLabel].filter(Boolean).join(" · ");
+  return (
+    <div className="assistant-jump">
+      <button className="btn tiny" onClick={onOpen} title={`打开${label}`} aria-label={`打开${label}`}>
+        <ArrowUpRightIcon size={13} />打开 {target.sectionLabel}{target.rowLabel ? ` · ${target.rowLabel}` : ""}
+      </button>
+    </div>
+  );
+}
 
 export function AssistantDock({ open, width, onClose, onResize, screen, context, state, act, now, notify }: {
   open: boolean;
@@ -159,8 +193,9 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
       </div>
       <aside className="assistant-dock" aria-label={t("assistant.title", "小龙")} style={{ width }}>
         <div className="assistant-head">
-          <SparklesIcon size={15} />
+          <span className="assistant-mark" aria-hidden>龙</span>
           <b>{t("assistant.title", "小龙")}</b>
+          <span className="assistant-head-sub">{t("assistant.sub", "设置助手")}</span>
           <button className="icon-btn" title={t("assistant.close", "关闭")} aria-label={t("assistant.close", "关闭")} onClick={onClose}><XIcon size={15} /></button>
         </div>
 
@@ -180,6 +215,17 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
                 onCopy={() => void copyMessage(message)}
                 onRetry={() => undefined}
               />
+              {message.role === "agent" && !message.meta?.proposal && (
+                <SettingsJump
+                  text={message.content}
+                  onOpen={() => {
+                    const target = settingsTargetOf(message.content);
+                    if (!target) return;
+                    onClose();
+                    window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: target.section, focus: target.focus } }));
+                  }}
+                />
+              )}
               {Boolean(message.meta?.proposal) && message.role === "agent" && (
                 <SettingsProposalCard
                   proposal={message.meta?.proposal as SettingsProposal}
@@ -209,13 +255,13 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
               <EmptyState
                 compact
                 mark="龙"
-                title={t("assistant.empty.title", "问设置、直接改")}
+                title={t("assistant.empty.title", "问设置，或直接改")}
                 desc={status?.hasKey === false
-                  ? t("assistant.empty.noKey", "小龙需要一个模型密钥才能回答。")
-                  : t("assistant.empty.desc", "问「在哪改 / 现在是什么值 / 改了会怎样」，也可以让我直接给变更预览。改完能撤销。")}
+                  ? t("assistant.empty.noKey", "小龙走火山 Ark，需要 ARK_API_KEY 才能回答。")
+                  : t("assistant.empty.desc", "问某项设置在哪、现在什么值；也可以直接说要改什么，我会先给预览。")}
               />
               {status?.hasKey === false ? (
-                <button className="btn tiny primary" onClick={openKeySettings}>{t("assistant.empty.goSettings", "去设置里配置模型密钥")}</button>
+                <button className="btn tiny primary" onClick={openKeySettings}>{t("assistant.empty.goSettings", "去设置里填 ARK_API_KEY")}</button>
               ) : (
                 <div className="chat-empty-hints">
                   {SUGGESTIONS.map((text) => (
@@ -255,7 +301,7 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
             onChange={setDraft}
             onSend={() => void send()}
             inputRef={inputRef}
-            placeholder={t("assistant.placeholder", "问「某项设置在哪儿、现在是什么值」，或直接说「把并发上限改成 2」")}
+            placeholder={t("assistant.placeholder", "问设置项，或直接说改什么…")}
             ariaLabel={t("assistant.ask", "问小龙")}
             sending={sending}
             sendDisabled={!draft.trim()}
@@ -267,12 +313,6 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
                 <span className="mono ellipsis" title={context.selector}>{context.selector.slice(0, 60)}</span>
               </div>
             )}
-            chips={(
-              <span className="ds-tag" title={t("assistant.scope", "问的是这个应用自己的设置；消息记在 Chat 的同一条会话里")}>
-                <SparklesIcon size={11} /> {t("assistant.scopeTag", "设置")}
-              </span>
-            )}
-            note={t("assistant.note", "密钥只显示已配置 / 未配置 · 应用后可撤销")}
             onKeyDown={(event) => {
               if (event.key !== "Escape") return false;
               if (draft) { setDraft(""); return true; }

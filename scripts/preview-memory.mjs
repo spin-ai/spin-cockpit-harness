@@ -120,7 +120,9 @@ const MOCK = String.raw`
     action: async (type, payload) => {
       calls.push({ type, payload });
       let result = {};
-      if (type === "memoryOverview") result = overview;
+      // 首屏是工作台（BotConsole）：给一份最小快照，否则它会在部分数据上渲染报错
+      if (type === "botSnapshot") result = { bots: [], turns: [], chats: [], recentTodos: [], botItems: [], botWorkspaces: [], recent: {}, counts: {} };
+      else if (type === "memoryOverview") result = overview;
       else if (type === "memoryEntryList") result = entries.filter((x) => x.layer === payload?.layer && x.status === "active" && !x.invalidAt);
       else if (type === "memoryEntryArchived") result = archived;
       else if (type === "memoryNoteList") result = notes;
@@ -140,7 +142,14 @@ const MOCK = String.raw`
     onQuickCaptureSubmit: () => () => {},
   };
   const proxy = new Proxy(api, {
-    get: (t, key) => (key in t ? t[key] : (typeof key === "string" ? async () => ({}) : undefined)),
+    // 订阅类方法（on*）必须返回一个 unsubscribe 函数：返回 Promise 的话，
+    // 组件 unmount 时调 offX() 会抛 offX is not a function（踩过：onBotMessage）
+    get: (t, key) => {
+      if (key in t) return t[key];
+      if (typeof key !== "string") return undefined;
+      if (/^on[A-Z]/.test(key)) return () => () => {};
+      return async () => ({});
+    },
   });
   window.harness = proxy;
   window.__calls = calls;
@@ -283,7 +292,7 @@ check("过期观察标「已过期」并说明不注入", qitems.includes("已�
 check("未过期观察显示剩余寿命（短形式，完整日期在 title）", qitems.includes("至 ") && qitems.includes("已到期"));
 
 // ── Dream：merge / correct 标签 + 两笔预算 ─────────────────────
-await clickText(".kv-tabs button", "Dream");
+await clickText(".tabs button", "Dream");
 // 复核块是右栏第一块：按内容找，别用 .pr-block（左边层级块也是这个 class）
 const dreamText = await ev(`([...document.querySelectorAll(".pr-block")].find((b) => b.textContent.includes("复核"))?.textContent || "")`);
 check("Dream 建议出现「合并」与「校正」", dreamText.includes("合并") && dreamText.includes("校正"));
@@ -355,7 +364,14 @@ check("暗色可切换", (await setTheme("dark")) === "dark", "dark");
 const darkShot = await shot(path.join(OUT, "memory-dark.png"));
 // 再截一张 Dream 建议页（合并 / 校正 / 两笔预算都在右栏）
 await setTheme("light");
-await clickText(".kv-tabs button", "Dream");
+// 换主题会让整页重渲染，右栏 tab 可能已经不在了：先确保回到记忆页再点
+await run(`
+  const rail = [...document.querySelectorAll(".rail-btn")].find((b) => b.textContent.includes("记忆"));
+  if (!document.querySelector(".pr-entries")) rail?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  let t0 = Date.now();
+  while (Date.now() - t0 < 8000 && !document.querySelector(".pr-entries")) await new Promise((r) => setTimeout(r, 80));
+  return true;`);
+await clickText(".tabs button", "Dream");
 const dreamShot = await shot(path.join(OUT, "memory-dream-light.png"));
 await setTheme("dark");
 const dreamDark = await shot(path.join(OUT, "memory-dream-dark.png"));

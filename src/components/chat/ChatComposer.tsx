@@ -38,7 +38,7 @@ export function ChatComposer({
   chips?: ReactNode;
   /** 右栏次要动作（附件 / ⋯ 菜单），发送按钮由这里渲染 */
   actions?: ReactNode;
-  /** 底下一行小字（助手：密钥只显示已配置 / 未配置） */
+  /** 底下一行小字（低频说明，不要放操作或教程） */
   note?: string;
   /** 额外键盘处理：返回 true 表示已经处理（不再走 Enter 发送） */
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean | void;

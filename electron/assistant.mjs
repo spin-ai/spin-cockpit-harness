@@ -1,5 +1,5 @@
 /**
- * 配置助手：设置清单 / 脱敏快照 / 模型输出解析 / 变更预览。
+ * 小龙（全局助手）：应用地图 / 设置清单 / 脱敏快照 / 变更预览。
  *
  * 这个模块是**纯函数**（不 import electron），所以主进程和 tests 都能直接用：
  *   - 清单（SETTINGS_CATALOG）是助手知道「有哪些设置、在哪、改了会怎样」的唯一事实源；
@@ -33,6 +33,23 @@ export const DESTRUCTIVE_KEYS = new Set([
 ]);
 
 /**
+ * 应用地图：小龙是全局助手，先要能回答「这个功能在哪」。
+ * 这里只放稳定入口；具体数据（项目 / 任务 / 运行）由主进程按需注入，不混进静态表。
+ */
+export const APP_MAP = [
+  { label: "机器人", path: "左侧栏 → 机器人", desc: "机器人库、群聊、会话、任务监视" },
+  { label: "工作台", path: "左侧栏 → 工作台", desc: "任务 / 对话 / 终端 / 文件 / 预览" },
+  { label: "项目", path: "左侧栏 → 项目", desc: "项目、需求、任务和交付" },
+  { label: "场景", path: "左侧栏 → 场景", desc: "场景编排与协调" },
+  { label: "记忆", path: "左侧栏 → 记忆", desc: "长期记忆与 Dream 整理" },
+  { label: "知识库", path: "左侧栏 → 知识库", desc: "Wiki、资料导入、检索与引用" },
+  { label: "人物", path: "左侧栏 → 人物", desc: "人物画像、语料与人格" },
+  { label: "插件", path: "左侧栏 → 插件", desc: "插件市场、内置 / 社区插件、打开面板" },
+  { label: "说明", path: "左侧栏 → 说明", desc: "使用说明与 Super Agent 用法" },
+  { label: "设置", path: "左侧栏 → 设置", desc: "通用 / 外观 / 执行 / 主机 / 终端 / 预览 / 即时通信 / 统计 / 插件 / 数据" },
+];
+
+/**
  * 设置清单：键 → 人在设置页看到的位置 + 一句话作用 + 生效时机。
  * `internal: true` 表示由流程写入、不给人改；`writable: false` 表示助手不能改。
  */
@@ -51,6 +68,7 @@ export const SETTINGS_CATALOG = [
   { key: "dshHome", section: "执行", label: "DSH_HOME", hint: "dsh 配置目录", effect: "下一次启动 run 生效" },
   { key: "dshEnv", section: "执行", label: "模型密钥 / 环境变量", hint: "KEY=VALUE 每行一条，注入本地 dsh（DEEPSEEK_API_KEY 等）", effect: "下一次 run 生效，无需重启", secret: true },
   { key: "model", section: "执行", label: "默认模型", hint: "ACP model option 的值", effect: "下一次 run 生效；会话级模型覆盖它" },
+  { key: "assistantModel", section: "执行", label: "小龙模型", hint: "Ark 模型：deepseek-v4-flash / doubao-seed-2.1-turbo", effect: "下一轮小龙生效" },
   { key: "effort", section: "执行", label: "推理强度（effort）", hint: "ACP reasoning_effort", effect: "下一次 run 生效" },
   { key: "superAgentEnabled", section: "执行", label: "启用 Mission 模式", hint: "Super Agent 主管：计划 → 子任务 → 汇总", effect: "立即影响新任务能否走 Mission" },
   { key: "maxSupervisorRuns", section: "执行", label: "Supervisor 并发", hint: "同时几个主管会话", effect: "下一次调度生效" },
@@ -224,18 +242,23 @@ export const ASSISTANT_TOOL_META = Object.freeze({
  * 助手这一轮的 system prompt：设置清单（唯一事实源）+ 当前页面 + 行为边界。
  * 会话历史由调用方拼在 messages 里，这里不重复。
  */
-export function assistantSystemPrompt({ brief = "", where = "", contextBlock = "" } = {}) {
+export function assistantSystemPrompt({ brief = "", where = "", contextBlock = "", appState = "" } = {}) {
+  const appMap = APP_MAP.map((page) => `- ${page.label}：${page.path}｜${page.desc}`).join("\n");
   return [
-    "你是 Cockpit Harness 桌面应用的配置助手。你只帮用户理解和修改这个应用自己的设置，不改代码、不动项目文件。",
+    "你是 Cockpit Harness 桌面应用的全局助手，名字叫「小龙」。你了解整个应用的页面、功能和操作路径；设置只是你能直接改的一部分。",
+    "你可以回答任何页面的用法、入口和当前设置；但不能假装已经派活、停 run、改项目或改代码——这些只能给路径 / 方案，等用户确认。",
     "",
     "规则：",
-    "1. 先给结论，再给「在哪」：用「设置 → 分区 → 行标题」的写法；不要泛泛介绍产品。",
-    "2. 当前值以 settings.read 的返回为准；下面那份清单是目录（可能比实际旧一点），拿不准就读一次。",
+    "1. 先给结论，再给「在哪」：设置用「设置 → 分区 → 行标题」的写法，其他页面用「左侧栏 → 页面」的写法；不要泛泛介绍产品。",
+    "2. 下面清单就是本轮开始时的主进程快照；优先直接回答，只有快照里没有或用户明确要求刷新时才调用 settings.read。",
     "3. 要改设置时调用 settings.propose 给出精确 key 与新值，不要只说「你可以去设置里改」。",
     "4. 密钥类（清单里标「密钥·只读」）只显示已配置 / 未配置：你不能读明文、不能写，也不要猜测或复述。",
     "5. 一次最多 4 项变更；拿不准就只解释、不提案。用户点「应用」才会落盘，应用后可以撤销。",
     "6. 破坏性变更（放宽审批、信任自签名、清站点授权、开云索引 / 桌面操作）会被标出来并要求二次确认——照实说，不要承诺「已经改好」。",
+    "7. 用户问项目 / 任务 / 运行 / 机器人的状态时，先说明你看到的是当前应用快照；不要编造具体标题或数字。",
     "",
+    `【应用地图】\n${appMap}`,
+    appState ? `【应用现状】\n${appState}` : "",
     where ? `【用户在哪】\n${where}` : "",
     contextBlock ? `【界面上下文】\n${contextBlock}` : "",
     brief ? `【设置清单（key / 分区 / 行标题 / 生效时机）】\n${brief}` : "",

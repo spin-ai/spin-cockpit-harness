@@ -17,7 +17,7 @@ protocol.registerSchemesAsPrivileged([{
 import { fileURLToPath } from "node:url";
 import { formatToolContent, normalizeToolStatus, toolFamily, toolOutputText } from "./tool-format.mjs";
 import { openDb, DEFAULT_SETTINGS } from "./db.mjs";
-import { normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
+import { levelsOf, normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
 import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
 import { safeStorage } from "electron";
 import { AcpClient, dshPathEnv } from "./acp.mjs";
@@ -30,6 +30,7 @@ import { handoffPrompt, peerMentionNote, resolveHandoffTarget } from "./bot/peer
 import { runsToStopForCancel } from "./bot/hands.mjs";
 import { notifyAllowed, notifyDecision } from "./bot/notify.mjs";
 import { TIDY_MAX_ARCHIVE, planTidy } from "./bot/tidy.mjs";
+import { LINEAR_QUERY, eventRowsFromLinear, parseLinearJson } from "./bot/linear.mjs";
 import { botTemplate, templateSummaries } from "./bot/templates.mjs";
 import { eventRowsFromGh, parseGhJson } from "./bot/github.mjs";
 import { newWebhookToken, webhookEvent } from "./bot/webhook.mjs";
@@ -62,6 +63,19 @@ import { pageImage as renderPageImage } from "./knowledge/pageimage.mjs";
 import { MAX_DOC_BYTES, officeKind, renderOffice } from "./doc-preview.mjs";
 import { browserScreenshot, clearActivePreview, runBrowserTool, setActivePreview } from "./browser-tools.mjs";
 import { allows, describePermission, grant as grantPreviewPermission, listSites, originOf as previewOrigin, revoke as revokePreviewPermission } from "./preview-permissions.mjs";
+import { createSecretStore } from "./secret-store.mjs";
+
+/**
+ * 默认**完全不碰登录钥匙串**（`electron/secret-store.mjs` 用 userData/secret.key 存密钥）。
+ *
+ * 为什么连 Chromium 的那份也要关掉：Electron 的 OSCrypt（cookie / safeStorage 共用）一初始化就会去问钥匙串，
+ * 而钥匙串 ACL 认应用签名身份 —— 本地包每换一次签名就要重新输一遍登录密码。
+ * 实测：带上这个开关后，重装 / 换渲染层都不会再弹（2026-11-30）。
+ * 代价：Chromium 自己的 cookie 用固定的 mock key 加密（同用户进程可解），预览站点的登录态会失效一次。
+ * 想继续用钥匙串：`COCKPIT_SECRET_STORE=keychain`（那时不能带这个开关，否则 safeStorage 也用 mock key）。
+ */
+const USE_KEYCHAIN = process.env.COCKPIT_SECRET_STORE === "keychain";
+if (!USE_KEYCHAIN) app.commandLine.appendSwitch("use-mock-keychain");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appIconPath = app.isPackaged ? path.join(process.resourcesPath, "icon.png") : path.join(__dirname, "../resources/icon.png");
@@ -2123,7 +2137,7 @@ function now() { return Date.now(); }
 
 const SETTINGS_SPEC = {
   defaultView: { kind: "enum", values: ["workspace", "projects", "stats", "hosts"], fallback: "workspace" },
-  theme: { kind: "enum", values: ["system", "light", "paper", "vslight", "dark", "vsdark", "midnight", "forest", "graphite", "monokai", "onedark", "solarized", "dracula"], fallback: "system" },
+  theme: { kind: "enum", values: ["system", "light", "paper", "ink", "xuan", "stone", "dawn", "clay", "dark", "midnight", "forest", "graphite", "inkdark", "pine", "violet"], fallback: "system" },
   uiLanguage: { kind: "enum", values: ["zh", "en"], fallback: "zh" },
   chatFontSize: { kind: "number", min: 11, max: 16, fallback: 13 },
   uiScale: { kind: "number", min: 0, max: 150, fallback: 0 },   // 0 = 自动（跟随屏幕分辨率）
@@ -2152,6 +2166,7 @@ const SETTINGS_SPEC = {
   dshHome: { kind: "string", fallback: "", max: 1000 },
   model: { kind: "string", fallback: "", max: 200 },
   effort: { kind: "string", fallback: "", max: 50 },
+  assistantModel: { kind: "enum", values: ["deepseek-v4-flash", "doubao-seed-2.1-turbo"], fallback: "doubao-seed-2.1-turbo" },
   terminalFontSize: { kind: "number", min: 10, max: 18, fallback: 12 },
   terminalScrollback: { kind: "number", min: 1000, max: 50000, fallback: 5000 },
   shellPath: { kind: "string", fallback: "", max: 1000 },
@@ -2187,19 +2202,123 @@ const SETTINGS_SPEC = {
   worktreeKeepDays: { kind: "number", min: 0, max: 90, fallback: 7 },
 };
 
-/** 凭据只在本机加密存放：dshEnv 里通常有 API key */
+/**
+ * 凭据只在本机加密存放：dshEnv 里通常有 API key。
+ *
+ * 默认后端是**本机密钥文件**（`electron/secret-store.mjs`：AES-256-GCM + 0600 的 secret.key），
+ * 不是 `safeStorage`。原因见 secret-store.mjs 顶部：钥匙串按应用签名身份认 ACL，本地构建每换一次包
+ * 身份就变，于是每次重装都弹「请输入登录密码」，点「始终允许」也记不住。
+ * 想继续用钥匙串：`COCKPIT_SECRET_STORE=keychain`。
+ */
+const SECRETS_IN_KEYCHAIN = USE_KEYCHAIN;
+let secretStore = null;
+function secretCrypto() {
+  if (!secretStore) {
+    secretStore = createSecretStore({
+      dir: app.getPath("userData"),
+      log: (line) => console.log(line),
+      // 老版本留在钥匙串里的值：解一次给迁移用（之后不再出现）
+      legacyOpen: (value) => {
+        if (!safeStorage.isEncryptionAvailable()) return "";
+        const raw = String(value ?? "");
+        return safeStorage.decryptString(Buffer.from(raw.startsWith("enc:") ? raw.slice(4) : raw, "base64"));
+      },
+    });
+  }
+  return secretStore;
+}
 function encSecret(text) {
   const value = String(text ?? "");
   if (!value) return "";
-  try {
-    if (value.startsWith("enc:") || !safeStorage.isEncryptionAvailable()) return value;
-    return `enc:${safeStorage.encryptString(value).toString("base64")}`;
-  } catch { return value; }
+  if (value.startsWith("enc:") || value.startsWith("enc2:")) return value;
+  if (SECRETS_IN_KEYCHAIN) {
+    try { return safeStorage.isEncryptionAvailable() ? `enc:${safeStorage.encryptString(value).toString("base64")}` : value; } catch { return value; }
+  }
+  return secretCrypto().seal(value);
 }
 function decSecret(text) {
   const value = String(text ?? "");
-  if (!value.startsWith("enc:")) return value;
-  try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(value.slice(4), "base64")) : ""; } catch { return ""; }
+  if (!value.startsWith("enc:") && !value.startsWith("enc2:")) return value;
+  return secretCrypto().open(value);
+}
+
+/**
+ * 把老版本留在钥匙串里的密钥搬进本机密钥文件（一次性）。
+ *
+ * 每条 `enc:` 每读一次都会弹一次钥匙串密码，而重装后签名一变就得重弹；迁移完这条路径不再碰钥匙串。
+ * 用户拒绝授权时保持原样（读取时返回空），并在日志里说清楚有几条没搬成。
+ */
+function migrateLegacySecrets() {
+  if (SECRETS_IN_KEYCHAIN) return 0;
+  // 先看有没有老值，再决定要不要初始化 safeStorage（isEncryptionAvailable 本身就会碰钥匙串）
+  const hasLegacy = (value) => {
+    if (typeof value === "string") return value.startsWith("enc:");
+    if (Array.isArray(value)) return value.some(hasLegacy);
+    if (value && typeof value === "object") return Object.values(value).some(hasLegacy);
+    return false;
+  };
+  let legacyLeft = hasLegacy(store.state.settings) || (store.state.pluginKv || []).some((row) => hasLegacy(row.value));
+  // 引擎配置是单独文件：`v1:` 但还不是 `v1:enc2:` 的也算老值
+  if (!legacyLeft) {
+    try {
+      const raw = fs.readFileSync(path.join(app.getPath("userData"), "knowledge", "engines.json"), "utf8");
+      legacyLeft = /"v1:(?!enc2:)/.test(raw);
+    } catch { /* 没有这个文件就不管 */ }
+  }
+  if (!legacyLeft) return 0;
+  if (!safeStorage.isEncryptionAvailable()) return 0;
+  const cipher = secretCrypto();
+  let migrated = 0;
+  let failed = 0;
+  const conv = (value) => {
+    if (typeof value === "string" && value.startsWith("enc:")) {
+      try {
+        const plain = safeStorage.decryptString(Buffer.from(value.slice(4), "base64"));
+        migrated += 1;
+        return cipher.seal(plain);
+      } catch { failed += 1; return value; }
+    }
+    if (Array.isArray(value)) return value.map(conv);
+    if (value && typeof value === "object") {
+      for (const k of Object.keys(value)) value[k] = conv(value[k]);
+      return value;
+    }
+    return value;
+  };
+  conv(store.state.settings);
+  for (const row of store.state.pluginKv || []) row.value = conv(row.value);
+  // 知识库引擎配置是单独的文件，密钥段写成 `v1:<seal(...)>`
+  try {
+    const file = path.join(app.getPath("userData"), "knowledge", "engines.json");
+    if (fs.existsSync(file)) {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+      let touched = 0;
+      const walk = (node) => {
+        if (!node || typeof node !== "object") return;
+        for (const [key, value] of Object.entries(node)) {
+          if (typeof value === "string" && value.startsWith("v1:") && !value.startsWith("v1:enc2:")) {
+            try {
+              node[key] = `v1:${cipher.seal(safeStorage.decryptString(Buffer.from(value.slice(3), "base64")))}`;
+              touched += 1;
+            } catch { failed += 1; }
+          } else if (value && typeof value === "object") {
+            walk(value);
+          }
+        }
+      };
+      walk(raw);
+      if (touched) fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+      migrated += touched;
+    }
+  } catch (err) {
+    console.warn(`[secrets] 迁移引擎密钥失败：${String(err?.message || err)}`);
+  }
+  if (migrated) {
+    store.persist();
+    console.log(`[secrets] 已把 ${migrated} 条钥匙串密钥搬到本机密钥文件（之后不再弹钥匙串密码）`);
+  }
+  if (failed) console.warn(`[secrets] 还有 ${failed} 条旧密钥没迁移（钥匙串未授权？）：读取时是空，可在设置里重填`);
+  return migrated;
 }
 
 /**
@@ -4427,6 +4546,7 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
         botId: bot.id,
         title: args.title, body: args.body, status: args.status,
         waitingOn: args.waitingOn ?? args.waiting_on, ask: args.ask, links: args.links, stale: args.stale,
+        attachments: args.attachments,
       });
       if (!res.ok) return { error: res.error, code: res.code };
       broadcastBot(bot.id, ["items"], { counts: true });
@@ -4446,10 +4566,19 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
     case "item_comment": {
       const bot = ctx?.bot;
       if (!bot) return { error: "缺少 bot 上下文" };
-      const res = items().comment({ botId: bot.id, item: args.item, text: args.text, kind: args.kind === "answer" ? "answer" : "comment" });
+      const res = items().comment({
+        botId: bot.id, item: args.item, text: args.text,
+        kind: args.kind === "answer" ? "answer" : "comment",
+        attachments: args.attachments,
+      });
       if (!res.ok) return { error: res.error, code: res.code };
       broadcastBot(bot.id, ["items"], { counts: true });
-      return { ok: true, item: { id: res.item.id, label: `#${res.item.seq}`, title: res.item.title }, comment: res.event.text };
+      return {
+        ok: true,
+        item: { id: res.item.id, label: `#${res.item.seq}`, title: res.item.title },
+        comment: res.event.text,
+        attachments: (res.event.attachments || []).map((a) => a.name),
+      };
     }
     case "item_list": {
       const bot = ctx?.bot;
@@ -4716,6 +4845,8 @@ const botNotifyLog = [];
 let botUnread = 0;
 let githubPollTimer = null;
 let githubPollBusy = false;
+let linearPollBusy = false;
+let linearPollTimer = null;
 let webhookServer = null;
 let webhookPort = 0;
 
@@ -4814,6 +4945,64 @@ async function pollGithubEvents() {
   } finally {
     githubPollBusy = false;
   }
+}
+
+/**
+ * Linear 轮询：和 GitHub 同一套"只读拉取 → 事件行 → botEvents"，key 从设置的环境变量里取。
+ * 没 key / 没开 / 网络失败都静默跳过——bot 不该因为外部服务抖动而报错。
+ */
+async function pollLinearEvents() {
+  if (linearPollBusy) return;
+  const key = linearKeyFromSettings();
+  if (!key) return;
+  linearPollBusy = true;
+  try {
+    const bots = (store.state.bots || []).filter((b) => b.policy?.linear?.enabled);
+    if (!bots.length) return;
+    let issues = [];
+    try {
+      const res = await fetch("https://api.linear.app/graphql", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: key },
+        body: JSON.stringify({ query: LINEAR_QUERY }),
+        signal: AbortSignal.timeout(15000),
+      });
+      issues = parseLinearJson(await res.text());
+    } catch (err) {
+      console.warn(`[bot] linear poll failed: ${String(err?.message || err)}`);
+      return;
+    }
+    for (const bot of bots) {
+      const rows = eventRowsFromLinear({ botId: bot.id, issues });
+      const existing = new Set((store.state.botEvents || []).filter((e) => e.botId === bot.id).map((e) => e.key));
+      let added = false;
+      for (const row of rows) {
+        if (existing.has(row.key)) continue;
+        store.state.botEvents.push(row);
+        added = true;
+      }
+      if (added) {
+        store.state.botEvents = (store.state.botEvents || []).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 500);
+        store.persist();
+        broadcast();
+      }
+    }
+  } finally {
+    linearPollBusy = false;
+  }
+}
+
+/** Linear token：设置 → 环境变量与密钥里写 LINEAR_API_KEY，没有就回落进程环境 */
+function linearKeyFromSettings() {
+  const env = parseEnvText(decSecret(store?.state?.settings?.dshEnv || ""));
+  return String(env.LINEAR_API_KEY || process.env.LINEAR_API_KEY || "").trim();
+}
+
+function startLinearPoll() {
+  if (linearPollTimer) return;
+  setTimeout(() => void pollLinearEvents(), 25_000).unref?.();
+  linearPollTimer = setInterval(() => void pollLinearEvents(), 5 * 60_000);
+  linearPollTimer.unref?.();
 }
 
 function startGithubPoll() {
@@ -5421,7 +5610,7 @@ function arkKeyFromSettings() {
   return String(env.ARK_API_KEY || "").trim() || (resolveArkKeyFor() || "");
 }
 
-/* ── 配置助手（docs/arch/ARCH-assistant.md）────────────────────────
+/* ── 小龙（全局助手；docs/arch/ARCH-assistant.md）──────────────────
  * 助手是 Chat 的一条**专用会话**（threads.kind = "assistant"、固定 id）：
  *  - 消息走 messages 表（关掉再打开还在），回合账走 bot_turns（同一张 turn 表）；
  *  - 流式走现有 harness:bot-delta / bot-tool / bot-phase（按 botId 分片，不新增频道）；
@@ -5431,7 +5620,7 @@ function arkKeyFromSettings() {
 const ASSISTANT_THREAD_ID = "th-assistant";
 /** 流式频道与回合账上的归属（不是 state.bots 里的机器人，不参与群聊 / 主动开口） */
 const ASSISTANT_BOT_ID = "assistant";
-const ASSISTANT_NAME = "配置助手";
+const ASSISTANT_NAME = "小龙";
 
 /** 当前页面 / 项目 / 面板：给助手「用户在哪儿问的」这一点上下文 */
 function assistantScreenText(screen = {}) {
@@ -5442,6 +5631,68 @@ function assistantScreenText(screen = {}) {
   if (screen.todoKey || screen.todoTitle) lines.push(`当前任务：${[screen.todoKey, screen.todoTitle].filter(Boolean).join(" ")}`);
   if (screen.threadTitle) lines.push(`当前会话：${screen.threadTitle}`);
   return lines.join("\n");
+}
+
+/** 全局入口地图：本地快答用，和 assistant.mjs 的 APP_MAP 保持同一组入口 */
+const QUICK_PAGES = [
+  { label: "机器人", path: "左侧栏 → 机器人", keywords: ["机器人", "bot"], desc: "机器人库、群聊、会话、任务监视" },
+  { label: "工作台", path: "左侧栏 → 工作台", keywords: ["工作台", "终端", "对话"], desc: "任务 / 对话 / 终端 / 文件 / 预览" },
+  { label: "项目", path: "左侧栏 → 项目", keywords: ["项目"], desc: "项目、需求、任务和交付" },
+  { label: "场景", path: "左侧栏 → 场景", keywords: ["场景"], desc: "场景编排与协调" },
+  { label: "记忆", path: "左侧栏 → 记忆", keywords: ["记忆"], desc: "长期记忆与 Dream 整理" },
+  { label: "知识库", path: "左侧栏 → 知识库", keywords: ["知识库", "wiki", "资料"], desc: "Wiki、资料导入、检索与引用" },
+  { label: "人物", path: "左侧栏 → 人物", keywords: ["人物", "画像"], desc: "人物画像、语料与人格" },
+  { label: "插件", path: "左侧栏 → 插件", keywords: ["插件", "插件市场"], desc: "插件市场、内置 / 社区插件、打开面板" },
+  { label: "说明", path: "左侧栏 → 说明", keywords: ["说明", "用法"], desc: "使用说明与 Super Agent 用法" },
+  { label: "设置", path: "左侧栏 → 设置", keywords: ["设置"], desc: "通用 / 外观 / 执行 / 主机 / 终端 / 预览 / 即时通信 / 统计 / 插件 / 数据" },
+];
+
+/** 当前应用的轻量状态：只给计数，不把项目/任务正文塞进 prompt */
+function assistantAppState() {
+  const state = store?.state || {};
+  const projects = Array.isArray(state.projects) ? state.projects.length : 0;
+  const todos = Array.isArray(state.todos) ? state.todos.filter((t) => t.status !== "done" && t.status !== "cancelled").length : 0;
+  const bots = Array.isArray(state.bots) ? state.bots.length : 0;
+  const running = Array.isArray(state.runs) ? state.runs.filter((r) => ["running", "queued", "pending"].includes(String(r.status || ""))).length : 0;
+  return `项目 ${projects} 个 · 未完成任务 ${todos} 条 · 机器人 ${bots} 个 · 运行中 / 排队 ${running} 个`;
+}
+
+/**
+ * 本地快答：只处理「在哪 / 当前值 / 入口 / 怎么用」这类只读问题。
+ * 命中就不走模型——这是小龙最明显的延迟来源（一次模型 + 一次 settings.read）。
+ * 改设置、派活、停 run 等动作一律返回 null，继续走模型 + 工具 + 确认。
+ */
+function quickAssistantAnswer(question, snapshot) {
+  const q = String(question || "").replace(/\s+/g, "").trim();
+  if (!q) return null;
+  if (/(改成|改为|设为|设置为|调成|关掉|关闭|开启|打开.*设置|派活|改派|停.*run|执行|运行|应用|撤销|删除|新建|创建)/i.test(q)) return null;
+  if (!/(在哪|哪里|哪儿|入口|怎么用|怎么配置|怎么打开|什么值|当前值|现在.*(多少|什么|是)|是什么)/.test(q)) return null;
+
+  const score = (item) => {
+    let n = 0;
+    if (q.includes(item.label)) n += 4;
+    if (q.includes(item.key)) n += 3;
+    for (let i = 0; i < q.length - 1; i += 1) {
+      const gram = q.slice(i, i + 2);
+      if (gram.length === 2 && item.label.includes(gram)) n += 1;
+      if (gram.length === 2 && item.hint.includes(gram)) n += 0.5;
+    }
+    return n;
+  };
+  const hits = (snapshot || [])
+    .map((item) => ({ item, score: score(item) }))
+    .filter((row) => row.score >= 2)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((row) => row.item);
+  if (hits.length) {
+    const lines = hits.map((item) => `- ${item.label}：设置 → ${item.section} → ${item.label}；当前值 ${item.value}${item.hint ? `（${item.hint}）` : ""}`);
+    return `${hits.length > 1 ? "涉及这几项设置：" : "在设置里："}\n${lines.join("\n")}\n${hits[0].effect ? `生效：${hits[0].effect}` : ""}`.trim();
+  }
+
+  const page = QUICK_PAGES.find((p) => q.includes(p.label) || (p.keywords || []).some((k) => q.includes(k)));
+  if (page) return `入口：${page.path}。${page.desc}。`;
+  return null;
 }
 
 /** 脱敏快照：dshEnv 先解密只为取变量名，值不出主进程 */
@@ -5475,8 +5726,8 @@ function assistantThread() {
 function assistantHistory(threadId) {
   return (store.state.messages || [])
     .filter((m) => m.threadId === threadId && (m.role === "user" || m.role === "agent") && m.content && !m.supersededBy)
-    .slice(-10)
-    .map((m) => ({ role: m.role === "agent" ? "assistant" : "user", content: String(m.content).slice(0, 2000) }));
+    .slice(-6)
+    .map((m) => ({ role: m.role === "agent" ? "assistant" : "user", content: String(m.content).slice(0, 1200) }));
 }
 
 /**
@@ -5512,7 +5763,7 @@ function assistantToolRun() {
         note: plan.rows.length ? "这只是提议：用户点「应用」才落盘，应用后能撤销。" : "没有可应用的变更。",
       };
     }
-    return { error: `工具 ${name} 不可用：配置助手只有 settings.read / settings.propose` };
+    return { error: `工具 ${name} 不可用：小龙当前只有 settings.read / settings.propose` };
   };
 }
 
@@ -5566,12 +5817,13 @@ function knowledge() {
         cascadeLow: store?.state?.settings?.knowledgeCascadeLow,
         cascadeHigh: store?.state?.settings?.knowledgeCascadeHigh,
       }),
-      engineSeal: (value) => (safeStorage.isEncryptionAvailable()
-        ? safeStorage.encryptString(value).toString("base64")
-        : value),
-      engineOpen: (value) => (safeStorage.isEncryptionAvailable()
-        ? safeStorage.decryptString(Buffer.from(value, "base64"))
-        : value),
+      // 引擎密钥同样走本机密钥文件；老值（safeStorage 的裸 base64）只读一次
+      engineSeal: (value) => secretCrypto().seal(value),
+      engineOpen: (value) => {
+        const raw = String(value ?? "");
+        if (raw.startsWith("enc2:") || raw.startsWith("enc:")) return secretCrypto().open(raw);
+        try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(raw, "base64")) : ""; } catch { return ""; }
+      },
     });
   }
   return knowledgeStore;
@@ -5711,14 +5963,14 @@ const actions = {
     const thread = (store.state.threads || []).find((t) => t.kind === "assistant") || null;
     return {
       hasKey: Boolean(arkKeyFromSettings()),
-      model: MODELS.fast,
+      model: store.state.settings?.assistantModel || "doubao-seed-2.1-turbo",
       catalog: assistantBrief().snapshot.length,
       threadId: thread?.id || ASSISTANT_THREAD_ID,
       messages: thread ? (store.state.messages || []).filter((m) => m.threadId === thread.id && !m.supersededBy).length : 0,
     };
   },
   /**
-   * 发一句话给配置助手：落 user 消息 → 工具循环（settings.read / settings.propose）
+   * 发一句话给小龙：落 user 消息 → 本地快答 / 工具循环（settings.read / settings.propose）
    * → 落 agent 消息（提议挂在 meta 上）→ 写一条 bot_turn 审计。
    *
    * 缺 key / 模型失败都**不 throw**：问题与失败原因都进会话（关掉再打开还看得到），
@@ -5731,17 +5983,27 @@ const actions = {
     const lastUser = [...(store.state.messages || [])].reverse().find((m) => m.threadId === thread.id && m.role === "user");
     const question = retry ? String(lastUser?.content || "").slice(0, 2000) : String(text || "").trim().slice(0, 2000);
     if (!question) return { ok: false, code: "empty", message: "先写一句要问什么" };
+    const startedAt = Date.now();
     if (!retry) store.addMessage(thread.id, null, "user", "text", question);
+    const brief = assistantBrief();
+    const assistantModel = String(store.state.settings?.assistantModel || "").trim() || "doubao-seed-2.1-turbo";
+    const quick = quickAssistantAnswer(question, brief.snapshot);
+    if (quick) {
+      const msg = store.addMessage(thread.id, null, "agent", "text", quick);
+      thread.updatedAt = now();
+      store.addEvent("assistant.quick", `assistant.quick ${redactSecrets(question.slice(0, 60)).text}`);
+      store.persist();
+      return { ok: true, messageId: msg.id, answer: quick, quick: true };
+    }
     if (!key) {
       const hint = "设置 → 执行 → 模型密钥 / 环境变量里加一行 ARK_API_KEY=…";
       store.addMessage(thread.id, null, "system", "error", `还没有配置模型密钥，助手没法回答。${hint}`);
       return { ok: false, code: "no-key", message: "还没有配置模型密钥，助手没法回答", hint };
     }
-    const brief = assistantBrief();
     const where = assistantScreenText(screen);
     const contextBlock = context ? formatContext(context, "compact") : "";
     const messages = [
-      { role: "system", content: assistantSystemPrompt({ brief: brief.text, where, contextBlock }) },
+      { role: "system", content: assistantSystemPrompt({ brief: brief.text, where, contextBlock, appState: assistantAppState() }) },
       ...history,
       { role: "user", content: question },
     ];
@@ -5753,7 +6015,7 @@ const actions = {
         tools: ASSISTANT_TOOLS,
         toolMeta: ASSISTANT_TOOL_META,
         actor: null, actorId: ASSISTANT_BOT_ID,
-        model: MODELS.fast, maxTokens: 900, maxRounds: 3, effort: "quick",
+        model: assistantModel, maxTokens: 900, effort: "quick",
         chatStream: arkChatStream, key: () => arkKeyFromSettings(), now,
         runTool: assistantToolRun(),
         onDelta: (delta) => sendDelta(base, delta),
@@ -5772,8 +6034,8 @@ const actions = {
         input: question, inputRole: "user", reply: answer, decision: "replied",
         threadId: thread.id, createdAt: now(),
         cost: {
-          tokens: res?.usage?.total_tokens ?? null, ms: 0,
-          ttftMs: res?.ttft ?? null, model: res?.model || MODELS.fast,
+          tokens: res?.usage?.total_tokens ?? null, ms: Math.max(0, Date.now() - startedAt),
+          ttftMs: res?.ttft ?? null, model: res?.model || assistantModel,
           rounds: res?.rounds?.used ?? null, toolCalls: res?.rounds?.calls ?? null,
         },
         tools: (res?.toolTrace || []).slice(0, 40),
@@ -5785,6 +6047,7 @@ const actions = {
       store.state.botTurns = [...(store.state.botTurns || []), turn].slice(-300);
       thread.updatedAt = now();
       store.addEvent("assistant.ask", `assistant.ask ${proposal ? `${proposal.rows.length} 项建议` : "只解释"} · ${redactSecrets(question.slice(0, 60)).text}`);
+      console.log(`[assistant] ${question.slice(0, 32)} · model ${assistantModel} · prompt ${messages.reduce((n, m) => n + String(m.content || "").length, 0)} chars · rounds ${res?.rounds?.used ?? "?"} · ttft ${res?.ttft ?? "?"}ms · total ${Math.max(0, Date.now() - startedAt)}ms`);
       store.persist();
       return { ok: true, messageId: msg.id, answer, proposal };
     } catch (err) {
@@ -8092,6 +8355,16 @@ const actions = {
     store.persist(); broadcast();
     return { ok: true, issue: it };
   },
+  /** 需求层级裁剪：写进项目的 requirementLevels（空数组 = 回到四层全开）。 */
+  requirementLevels: ({ projectId = "", levels = [] } = {}) => {
+    const project = projectId ? store.state.projects.find((p) => p.id === projectId) : activeProject();
+    if (!project) throw new Error("项目不存在");
+    const next = (Array.isArray(levels) ? levels : []).map(normalizeLevel).filter(Boolean);
+    project.requirementLevels = next.length ? [...new Set(next)] : undefined;
+    store.persist();
+    broadcast();
+    return { ok: true, levels: levelsOf(project) };
+  },
   requirementCreate: ({ projectId = "", level = "rr", parentId = null, title = "", body = "" } = {}) => {
     const normalized = normalizeLevel(level);
     if (!normalized) throw new Error(`未知需求层级：${level}`);
@@ -8099,7 +8372,7 @@ const actions = {
     if (!project) throw new Error("项目不存在");
     const parent = parentId ? (store.state.requirements || []).find((r) => r.id === parentId) : null;
     if (parentId && !parent) throw new Error("父需求不存在");
-    const parentCheck = validateParent({ level: normalized, parent, projectId: project.id });
+    const parentCheck = validateParent({ level: normalized, parent, projectId: project.id, levels: levelsOf(project) });
     if (!parentCheck.ok) throw new Error(parentCheck.error);
     const cleanTitle = String(title || "").trim().replace(/\s+/g, " ").slice(0, 200);
     if (!cleanTitle) throw new Error("标题不能为空");
@@ -10702,6 +10975,8 @@ app.whenReady().then(async () => {
     onTranscript: (row) => { memory().transcriptPut(row); },
   });
   seed();
+  // 钥匙串 → 本机密钥文件（一次性；失败就保持原样，不影响启动）
+  try { migrateLegacySecrets(); } catch (err) { console.warn(`[secrets] 迁移失败：${String(err?.message || err)}`); }
   // 启动时扫一次到期事实（只标 stale，不删）：否则复核队列要等进「人物」页才出现。
   // 注入本来就按 expires_at 排除了过期项，这次扫描只是让人一打开就能看到待复核。
   try { persona().sweep(); } catch { /* 人物库不可用不影响启动 */ }
@@ -10790,6 +11065,7 @@ app.whenReady().then(async () => {
   try { bots(); } catch (err) { console.warn(`[bot] seed failed: ${String(err?.message || err)}`); }
   try { startBotTick(); } catch (err) { console.warn(`[bot] tick start failed: ${String(err?.message || err)}`); }
   try { startGithubPoll(); } catch (err) { console.warn(`[bot] github poll start failed: ${String(err?.message || err)}`); }
+  try { startLinearPoll(); } catch (err) { console.warn(`[bot] linear poll start failed: ${String(err?.message || err)}`); }
   try { startWebhookServer(); } catch (err) { console.warn(`[bot] webhook start failed: ${String(err?.message || err)}`); }
   // 启动后清一次旧 worktree（默认保留 7 天，0 = 不清），避免目录无限堆
   setTimeout(() => {

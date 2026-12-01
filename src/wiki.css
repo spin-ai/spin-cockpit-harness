@@ -9,7 +9,7 @@
   --wiki-accent-soft:oklch(0.945 0.022 255);--wiki-code:oklch(0.94 0.018 85);
   --wiki-serif:"Source Serif 4","Iowan Old Style","Apple Garamond",Baskerville,"Songti SC",Georgia,serif;
   flex:1;min-height:0;display:grid;grid-template-columns:236px minmax(0,1fr) 214px;gap:0;
-  border:1px solid var(--wiki-rule);border-radius:999px;overflow:hidden;background:var(--wiki-bg)
+  border:1px solid var(--wiki-rule);border-radius:var(--radius);overflow:hidden;background:var(--wiki-bg)
 }
 :root[data-mode="dark"] .git-wiki{
   --wiki-bg:oklch(0.17 0.008 50);--wiki-paper:oklch(0.205 0.008 50);

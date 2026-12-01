@@ -37,22 +37,41 @@ export function levelIndex(level) {
   return REQUIREMENT_LEVELS.indexOf(normalizeLevel(level));
 }
 
-/** IR 是 root；SR 的父层是 IR；US 的父层是 SR。 */
-export function parentLevelOf(level) {
-  const index = levelIndex(level);
-  return index > 0 ? REQUIREMENT_LEVELS[index - 1] : null;
+/** 默认四层全开。项目可以把中间层关掉（裁剪），关掉后父子关系按**启用层的相邻关系**校验。 */
+export const DEFAULT_LEVELS = ["rr", "ir", "sr", "us"];
+
+/** 项目启用的层：项目没写就是四层全开；写坏了（空数组 / 未知值）回落到默认。 */
+export function levelsOf(project) {
+  const raw = project?.requirementLevels;
+  const list = Array.isArray(raw) ? raw : [];
+  const kept = list.map(normalizeLevel).filter(Boolean);
+  const unique = [...new Set(kept)].sort((a, b) => levelIndex(a) - levelIndex(b));
+  return unique.length ? unique : DEFAULT_LEVELS.slice();
 }
 
-export function nextLevelOf(level) {
-  const index = levelIndex(level);
-  return index >= 0 ? REQUIREMENT_LEVELS[index + 1] || null : null;
+/** 父层 = 启用链里上一层（关掉 SR 后 US 的父层就是 IR）。 */
+export function parentLevelOf(level, levels = DEFAULT_LEVELS) {
+  const chain = levels?.length ? levels : DEFAULT_LEVELS;
+  const index = chain.indexOf(normalizeLevel(level));
+  return index > 0 ? chain[index - 1] : null;
+}
+
+/** 下一层 = 启用链里下一层。 */
+export function nextLevelOf(level, levels = DEFAULT_LEVELS) {
+  const chain = levels?.length ? levels : DEFAULT_LEVELS;
+  const index = chain.indexOf(normalizeLevel(level));
+  return index >= 0 ? chain[index + 1] || null : null;
 }
 
 /** 父节点必须存在、同项目、且正好是上一级；root 层不允许父节点。 */
-export function validateParent({ level, parent, projectId }) {
+export function validateParent({ level, parent, projectId, levels }) {
   const normalized = normalizeLevel(level);
   if (!normalized) return { ok: false, error: "未知需求层级" };
-  const expected = parentLevelOf(normalized);
+  const chain = levels?.length ? levels : DEFAULT_LEVELS;
+  if (!chain.includes(normalized)) {
+    return { ok: false, error: `${REQUIREMENT_LEVEL_LABEL[normalized]} 这一层在本项目里已关（裁剪），不能新建` };
+  }
+  const expected = parentLevelOf(normalized, chain);
   if (!expected) {
     if (parent) return { ok: false, error: `${REQUIREMENT_LEVEL_LABEL[normalized]} 是根层，不能挂父需求` };
     return { ok: true };

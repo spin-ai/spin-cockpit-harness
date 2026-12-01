@@ -79,6 +79,7 @@ export const DEFAULT_SETTINGS = {
   dshHome: "",
   model: "",
   effort: "",
+  assistantModel: "doubao-seed-2.1-turbo", // 小龙走 Ark；只影响小龙
   terminalFontSize: 12,           // 10–18
   terminalScrollback: 5000,       // 1000–50000
   shellPath: "",                  // 空 = $SHELL / powershell
@@ -167,6 +168,8 @@ export async function openDb(dir, { onTranscript } = {}) {
     "ALTER TABLE projects ADD COLUMN milestones TEXT",
     // 周报里手写的部分：一句话进展覆盖 / 手工进展 / 手工问题 / 说明覆盖
     "ALTER TABLE projects ADD COLUMN report TEXT",
+    // 需求层级裁剪（JSON 数组）：关掉中间层后父子关系按启用层相邻校验
+    "ALTER TABLE projects ADD COLUMN requirement_levels TEXT",
     "ALTER TABLE requirements ADD COLUMN plan_start INTEGER",
     "ALTER TABLE requirements ADD COLUMN plan_end INTEGER",
     "ALTER TABLE agents ADD COLUMN alias TEXT",
@@ -312,6 +315,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     goal: r.goal || "",
     milestones: J(r.milestones, []),
     report: J(r.report, null) || undefined,
+    requirementLevels: Array.isArray(J(r.requirement_levels, null)) ? J(r.requirement_levels, null) : undefined,
   }));
   state.requirements = rows("SELECT * FROM requirements").map((r) => ({
     id: r.id, projectId: r.project_id, key: r.key, level: r.level,
@@ -539,8 +543,8 @@ export async function openDb(dir, { onTranscript } = {}) {
         JSON.stringify(h.caps || []), h.lastProbe ?? null, h.latencyMs ?? null, h.maxConcurrency || 0, h.defaultCwd || "", h.probeError ?? null],
     );
     for (const p of state.projects) run(
-      "INSERT INTO projects (id,name,path,desc,color,status,created_at,last_opened_at,alias,goal,milestones,report) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-      [p.id, p.name, p.path, p.desc || "", p.color || "slate", p.status || "in_progress", p.createdAt || Date.now(), p.lastOpenedAt || 0, p.alias || "", p.goal || "", JSON.stringify(p.milestones || []), p.report ? JSON.stringify(p.report) : null]);
+      "INSERT INTO projects (id,name,path,desc,color,status,created_at,last_opened_at,alias,goal,milestones,report,requirement_levels) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [p.id, p.name, p.path, p.desc || "", p.color || "slate", p.status || "in_progress", p.createdAt || Date.now(), p.lastOpenedAt || 0, p.alias || "", p.goal || "", JSON.stringify(p.milestones || []), p.report ? JSON.stringify(p.report) : null, p.requirementLevels?.length ? JSON.stringify(p.requirementLevels) : null]);
     for (const l of state.requirementLinks || []) run(
       "INSERT INTO requirement_links (id,from_id,to_id,kind,created_at) VALUES (?,?,?,?,?)",
       [l.id, l.fromId, l.toId, l.kind || "relates", l.createdAt || Date.now()],

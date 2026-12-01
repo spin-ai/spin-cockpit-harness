@@ -155,6 +155,10 @@ const CREDENTIAL_KEY = /token|secret|passw|api[_-]?key|apikey|signature|auth|ses
 export function linkCarriesCredential(url) {
   const s = String(url ?? "").trim();
   if (!s) return false;
+  // URL userinfo：`https://user:token@host/...` 是 GitHub / git 最典型的凭据泄漏形态。
+  // 只有 `:password` 才算凭据——`https://user@host` 只是用户名，不拦。
+  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)@/i.exec(s);
+  if (authority && authority[1].includes(":")) return true;
   const cut = s.search(/[?#]/);
   const path = cut < 0 ? s : s.slice(0, cut);
   if (cut < 0) return containsSecretLike(path);

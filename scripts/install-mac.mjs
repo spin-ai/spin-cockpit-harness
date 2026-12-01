@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { signWithFallback } from "./dev-signing.mjs";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const APP_NAME = "Cockpit Harness.app";
@@ -109,17 +110,16 @@ try {
 // 未签名包：去掉隔离属性，避免双击被拦
 spawnSync("xattr", ["-dr", "com.apple.quarantine", DEST], { encoding: "utf8" });
 
-// 补一次 ad-hoc 签名。electron-builder 跳过签名时（identity 为 null），Electron 自带的
-// linker-signed 签名和重打后的资源对不上，`spctl` 会报 “code has no resources but signature
-// indicates they must be present”，macOS 因此缓存不了校验结果，新拷贝的 700MB+ 包首次启动要
-// 重新验一遍完整性（表现就是“启动中”卡很久）。
-const sign = spawnSync("codesign", ["--force", "--deep", "--sign", "-", DEST], { encoding: "utf8" });
-if (sign.status !== 0) {
-  console.log(`[install] ad-hoc 签名失败（不影响运行，但首次启动会慢）：${String(sign.stderr || "").trim().split("\n")[0]}`);
-} else {
-  const verify = spawnSync("codesign", ["--verify", "--deep", "--strict", DEST], { encoding: "utf8" });
-  console.log(verify.status === 0 ? "[install] ad-hoc 签名 OK" : `[install] 签名校验未过：${String(verify.stderr || "").trim().split("\n")[0]}`);
-}
+// 重签：electron-builder 跳过签名时（identity 为 null），Electron 自带的 linker-signed 签名
+// 和重打后的资源对不上，`spctl` 会报 “code has no resources but signature indicates they must be
+// present”，macOS 缓存不了校验结果，新拷贝的 700MB+ 包首次启动要重新验一遍完整性（“启动中”卡很久）。
+//
+// 而且**签名身份必须稳定**：钥匙串里 safeStorage 的加密密钥按应用签名认人，ad-hoc 签名的身份
+// 就是本次构建的 CDHash，换个包就换一个人 —— 表现就是每次重装都弹一次「请输入登录密码」。
+// `dev-signing.mjs` 用一张本地自签名证书签，身份变成「证书 + bundle id」，重装多少次都不变。
+const signed = signWithFallback(DEST);
+if (!signed.ok) console.log(`[install] ${signed.message}`);
+else if (signed.requirement) console.log(`[install] ${signed.requirement}`);
 
 const version = plist(DEST, "CFBundleShortVersionString") || "unknown";
 const dsh = path.join(DEST, "Contents", "Resources", "dsh", "dsh");

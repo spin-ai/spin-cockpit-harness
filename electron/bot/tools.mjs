@@ -28,6 +28,7 @@ const fn = (name, description, properties = {}, required = []) => ({
 const str = (description) => ({ type: "string", description });
 const int = (description) => ({ type: "integer", description });
 const bool = (description) => ({ type: "boolean", description });
+const paths = (description) => ({ type: "array", items: { type: "string" }, description });
 
 export const BOT_READ_TOOLS = [
   fn("memory_search", "检索长期记忆（条目 + 待确认观察）。返回标题、层级与片段，用来回答“你还记得…”。", {
@@ -132,6 +133,7 @@ export const BOT_SELF_TOOLS = [
     mode: str("alongside（到点就跑，默认）/ in-chat（等这一轮说完）"),
   }, ["name", "instruction"]),
   fn("item_add", "在**你自己的台账**里记一条待办（不是聊天记录）。一件活一行，带状态；需要他拍板时带 ask（问题 + 选项）。重复的劳动先 item_list 看有没有现成的。", {
+    attachments: paths("附件：绝对路径数组（最多 5 个；只记路径，不搬文件也不读内容）"),
     title: str("一句话说清这条活（≤120 字）"),
     body: str("背景 / 结论 / 做到什么算完"),
     status: str("planned / working / waiting / needs_you / done / canceled，默认 planned"),
@@ -152,9 +154,10 @@ export const BOT_SELF_TOOLS = [
   }, ["item"]),
   fn("item_comment", "在台账的一条上留一句（结论 / 证据 / 答案）。答案是普通评论，不再开新的状态机。", {
     item: str("item 编号（#3）或 id"),
-    text: str("一句话，带证据（path:line / 链接 / 命令输出）"),
+    text: str("一句话，带证据（path:line / 链接 / 命令输出）；只带附件时可为空"),
     kind: str("comment（默认）/ answer（回答它挂着的问题）"),
-  }, ["item", "text"]),
+    attachments: paths("附件：绝对路径数组（最多 5 个；只记路径，不搬文件也不读内容）"),
+  }, ["item"]),
   fn("item_list", "看自己台账里的活（默认只看未结束的，50 条一页）。回答「我手上还有什么 / 哪些在等人」。", {
     status: str("按状态过滤：planned / working / waiting / needs_you / done / canceled"),
     page: int("第几页，默认 1"),

@@ -27,7 +27,8 @@ export interface Project {
   /** 里程碑：项目汇总里的横向时间轴 */
   milestones?: ProjectMilestone[];
   /** 汇总页手写的部分：一句话进展覆盖 / 手工进展行 / 手工问题行 / 说明覆盖 */
-  report?: ProjectReport;
+  report?: ProjectReport;  /** 需求层级裁剪：启用的层（缺省四层全开；关掉中间层后父子按启用层相邻校验） */
+  requirementLevels?: RequirementLevel[];
 }
 export type RequirementLevel = "rr" | "ir" | "sr" | "us";
 export type RequirementStatus = "draft" | "reviewing" | "approved" | "done" | "rejected" | "obsolete" | "in_progress" | "verifying";
@@ -202,6 +203,19 @@ export interface Bot {
   channels?: string[];
   policy?: BotPolicy;
   budget?: { tokensPerTurn?: number; tokensPerHour?: number };
+  /** 只读自查（look-around）：定时扫工作区 / 台账 / 失败的运行，只在有异常时开口 */
+  lookAround?: {
+    enabled?: boolean;
+    /** 每隔多少分钟扫一次（15~1440） */
+    everyMinutes?: number;
+    /** 每天最多几次（1~24） */
+    maxPerDay?: number;
+    /** 上次扫的时间 / 当天计数（运行状态，不由人改） */
+    lastAt?: number;
+    dayKey?: string;
+    countToday?: number;
+    lastFound?: boolean;
+  };
   status?: "active" | "paused";
   /** 静音到什么时候（epoch ms） */
   mutedUntil?: number;
@@ -445,7 +459,7 @@ export interface Message { id: string; threadId: string; todoId: string | null; 
 export interface Artifact { id: string; todoId: string; runId: string; kind: string; title: string; origin: string; ref: string; deepLink: string; createdAt: number; }
 export interface Event { id: string; ts: number; type: string; text: string; }
 export interface ContextState { dataset?: string; selection?: string[]; figure?: string; canvasElement?: string; activeFile?: string; updatedAt?: number; stale?: boolean; source?: string; }
-export type ThemeMode = "system" | "light" | "paper" | "vslight" | "dark" | "vsdark" | "midnight" | "forest" | "graphite" | "monokai" | "onedark" | "solarized" | "dracula";
+export type ThemeMode = "system" | "light" | "paper" | "ink" | "xuan" | "stone" | "dawn" | "clay" | "dark" | "midnight" | "forest" | "graphite" | "inkdark" | "pine" | "violet";
 export interface Settings {
   /** 启动视图：统计 / 主机已收进设置，老值 stats|hosts 读到时落成 settings */
   defaultView: "workspace" | "projects" | "settings";
@@ -468,6 +482,8 @@ export interface Settings {
   dshEnv: string;
   model: string;
   effort: string;
+  /** 小龙走的 Ark 模型；只影响小龙，不影响任务 dsh */
+  assistantModel?: string;
   terminalFontSize: number;
   terminalScrollback: number;
   shellPath: string;

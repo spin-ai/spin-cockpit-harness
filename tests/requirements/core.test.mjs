@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   M0_STATUSES, gapFor, keyPrefix, nextRequirementKey, normalizeAcceptance,
-  requiredFieldsFor, statusGate, validateParent,
+  levelsOf, nextLevelOf, parentLevelOf, requiredFieldsFor, statusGate, validateParent,
 } from "../../electron/requirements/core.mjs";
 
 const project = { id: "p1", alias: "cmh" };
@@ -51,3 +51,23 @@ assert.equal(gapFor({ ...sr, acceptance: [{ text: "a", done: false }] }, { child
 assert.equal(gapFor({ ...us, acceptance: [] }, { children: [] }).label, "缺验收");
 
 console.log("requirements core: passed");
+
+// 裁剪：关掉 SR 后 US 直接挂 IR（父子按启用层的相邻关系）
+{
+  const irNode = { ...ir };
+  const skip = validateParent({ level: "us", parent: irNode, projectId: "p1", levels: ["rr", "ir", "us"] });
+  assert.equal(skip.ok, true, "关掉 SR 时 US 可以挂在 IR 下");
+
+  const strict = validateParent({ level: "us", parent: irNode, projectId: "p1" });
+  assert.equal(strict.ok, false, "四层全开时 US 仍必须挂 SR");
+
+  const closed = validateParent({ level: "sr", parent: irNode, projectId: "p1", levels: ["rr", "ir", "us"] });
+  assert.equal(closed.ok, false, "已关的层不能新建");
+
+  assert.equal(parentLevelOf("us", ["rr", "ir", "us"]), "ir");
+  assert.equal(nextLevelOf("ir", ["rr", "ir", "us"]), "us");
+  assert.deepEqual(levelsOf({}), ["rr", "ir", "sr", "us"], "项目没配就是四层全开");
+  assert.deepEqual(levelsOf({ requirementLevels: ["rr", "ir", "us"] }), ["rr", "ir", "us"]);
+  assert.deepEqual(levelsOf({ requirementLevels: ["us", "rr"] }), ["rr", "us"], "乱序按层级排好");
+  assert.deepEqual(levelsOf({ requirementLevels: [] }), ["rr", "ir", "sr", "us"], "空数组回落到默认");
+}

@@ -15,8 +15,8 @@ import path from "node:path";
 import { NOON, test } from "./_harness.mjs";
 import { openDb } from "../../electron/db.mjs";
 import {
-  ITEM_PAGE_SIZE, applyItemSet, createItems, isSnoozed, isStale, itemCounts, itemLabel,
-  normalizeAsk, normalizeItem, pageItems, snoozeUntil,
+  ITEM_ATTACH_MAX, ITEM_PAGE_SIZE, applyItemSet, createItems, isSnoozed, isStale, itemCounts, itemLabel,
+  normalizeAsk, normalizeAttachments, normalizeItem, pageItems, snoozeUntil,
 } from "../../electron/bot/items.mjs";
 
 const fakeStore = () => ({ state: { botItems: [], botItemLinks: [], botItemEvents: [] }, seq: 0, persist() {}, nextId(p) { this.seq += 1; return `${p}${this.seq}`; } });
@@ -195,4 +195,24 @@ await test("落库：三张表在 openDb → flush → 重开后逐字段一致"
     again.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+await test("附件：只收绝对路径、去重、上限 5 个；只有附件也算有效评论", () => {
+  const store = fakeStore();
+  const api = createItems({ store });
+  const add = api.add({ botId: "b1", title: "带附件的活", attachments: [{ path: "/tmp/r.pdf" }, { path: "rel/x.txt" }, "/tmp/a.png", "/tmp/r.pdf"] });
+  assert.equal(add.ok, true);
+  const created = store.state.botItemEvents.find((e) => e.kind === "created");
+  assert.deepEqual(created.attachments.map((a) => a.name), ["r.pdf", "a.png"], "相对路径被丢掉，重复只留一条");
+
+  const onlyFile = api.comment({ botId: "b1", item: "#1", text: "", attachments: [{ path: "/tmp/shot.png" }] });
+  assert.equal(onlyFile.ok, true, "只有附件没有文字也算一条评论");
+  assert.equal(onlyFile.event.text, "");
+  assert.equal(onlyFile.event.attachments[0].name, "shot.png");
+
+  const none = api.comment({ botId: "b1", item: "#1", text: "" });
+  assert.equal(none.ok, false, "既没文字也没附件要拒");
+
+  const many = normalizeAttachments(Array.from({ length: 9 }, (_, i) => `/tmp/f${i}.txt`));
+  assert.equal(many.length, ITEM_ATTACH_MAX, "超过上限截断");
 });

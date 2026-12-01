@@ -31,6 +31,8 @@
     "smoke:dsh": "node scripts/smoke-dsh.mjs",
     "postinstall": "electron-builder install-app-deps && node scripts/fix-pty-perms.mjs",
     "install:mac": "node scripts/install-mac.mjs",
+    "sign:setup": "node scripts/dev-signing.mjs --setup",
+    "sign:local": "node scripts/dev-signing.mjs --sign '/Applications/Cockpit Harness.app'",
     "install:renderer": "node scripts/install-renderer.mjs",
     "build:sagd": "node scripts/build-sagd.mjs",
     "eval:knowledge": "node scripts/knowledge-sag2-eval.mjs --corpus arch",

@@ -47,6 +47,7 @@ type Policy = { maxTurnsPerHour?: number; minGapMs?: number; quietHours?: [numbe
   notify?: { proactive?: boolean; needPermission?: boolean; taskDone?: boolean; failed?: boolean };
   standing?: { enabled?: boolean; maxRunsPerHour?: number };
   github?: { enabled?: boolean };
+  linear?: { enabled?: boolean };
   webhook?: { enabled?: boolean; token?: string } };
 type Bot = {
   id: string; name: string; avatar?: string; avatarClass?: string;
@@ -57,6 +58,8 @@ type Bot = {
   projectId?: string | null; hostId?: string | null; team?: string;
   plan?: { goal?: string; steps?: { text: string; status: string }[]; updatedAt?: number } | null;
   policy?: Policy; budget?: { tokensPerTurn?: number; tokensPerHour?: number };
+  /** 只读自查：定时扫工作区 / 台账 / 失败的运行，只在有异常时开口 */
+  lookAround?: { enabled?: boolean; everyMinutes?: number; maxPerDay?: number; lastAt?: number; dayKey?: string; countToday?: number; lastFound?: boolean };
   status?: "active" | "paused"; mutedUntil?: number;
   createdAt?: number; updatedAt?: number;
 };
@@ -216,7 +219,7 @@ type ItemRow = {
 type ItemsPage = { rows: ItemRow[]; total: number; page: number; size: number; pages: number; counts: Record<string, number> };
 type ItemDetail = ItemRow & {
   links?: { id: string; kind: string; ref: string; title?: string }[];
-  events?: { id: string; kind: string; text: string; author?: string; at: number }[];
+  events?: { id: string; kind: string; text: string; author?: string; at: number; attachments?: { name: string; path: string }[] }[];
 };
 
 const ITEM_STATUS_LABEL: Record<string, string> = {
@@ -360,7 +363,12 @@ function ItemsPanel({ botId, act, notify, refresh }: { botId: string; act: Act; 
               {(detail.events || []).slice(-4).map((ev) => (
                 <div className="bot-item-event tiny faint" key={ev.id}>
                   <span className="mono">{botTime(ev.at)}</span>
-                  <span>{ev.author === "owner" ? "你" : "它"}：{ev.text}</span>
+                  <span>
+                    {ev.author === "owner" ? "你" : "它"}{ev.text ? `：${ev.text}` : "："}
+                    {(ev.attachments || []).map((a) => (
+                      <span className="bot-item-file" key={a.path} title={a.path}>{a.name}</span>
+                    ))}
+                  </span>
                 </div>
               ))}
             </div>
@@ -988,7 +996,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   // 「分配到的任务」：Bot.executorAgentId → Agent，任务来自 state.todos（与场景同一投影）
-  const botEntity = snapshot?.bots.find((b) => b.id === botId);
+  const botEntity = (Array.isArray(snapshot?.bots) ? snapshot.bots : []).find((b) => b.id === botId);
   const assigned = useMemo(
     () => assignmentsForBot(state?.todos ?? [], state?.delegations, { executorAgentId: botEntity?.executorAgentId ?? null }),
     [state?.todos, state?.delegations, botEntity?.executorAgentId],
@@ -1127,7 +1135,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const pendingCountRef = useRef(0);
   const setPending = (n: number) => { pendingCountRef.current = n; setPendingCount(n); };
 
-  const turnCount = snapshot?.turns?.length ?? 0;
+  const turnCount = Array.isArray(snapshot?.turns) ? snapshot.turns.length : 0;
   const streamText = streaming?.text?.length ?? 0;
   /** 群聊的流式长度：自己那句 + 每个成员的增量，用来触发贴底滚动 */
   const groupStreamText = groupStream.reduce((n, s) => n + s.text.length, 0) + (pendingOwner?.text.length ?? 0);
@@ -1158,11 +1166,14 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
       ]);
       if (next) {
         setSnapshot(next);
+        // bots / turns 可能是部分数据（主进程出错、老版本、preview mock）：先归一化成数组，
+        // 否则 `next.bots[0]` 会在 useState updater 里抛错，把整个控制台连根挂掉（踩过）
+        const nextBots = Array.isArray(next.bots) ? next.bots : [];
         // 选中的还在就用它（群聊也算）；被删了才退回 initialBotId / 第一个 bot
         setBotId((current) => {
-          if (current && (next.bots.some((b) => b.id === current) || groupIdsRef.current.has(current))) return current;
-          if (initialBotId && next.bots.some((b) => b.id === initialBotId)) return initialBotId;
-          return next.bots[0]?.id || "";
+          if (current && (nextBots.some((b) => b.id === current) || groupIdsRef.current.has(current))) return current;
+          if (initialBotId && nextBots.some((b) => b.id === initialBotId)) return initialBotId;
+          return nextBots[0]?.id || "";
         });
       }
       if (ov) setMemoryOverview(ov);
@@ -1315,7 +1326,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
 
   const groups = state?.botGroups ?? [];
   const botMatched = (() => {
-    const all = snapshot?.bots ?? [];
+    const all = Array.isArray(snapshot?.bots) ? snapshot.bots : [];
     const q = botQuery.trim().toLowerCase();
     if (!q) return { bots: all, groups, empty: false };
     const bots = all.filter((b) => {
@@ -1402,7 +1413,10 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     const raf = requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
     return () => cancelAnimationFrame(raf);
   }, [contentKey, botId, openThreadId, groupThreadId]);
-  const bot = useMemo(() => (isGroup ? null : snapshot?.bots.find((b) => b.id === botId) ?? snapshot?.bots[0] ?? null), [snapshot, botId, isGroup]);
+  const bot = useMemo(() => {
+    const list = Array.isArray(snapshot?.bots) ? snapshot.bots : [];
+    return isGroup ? null : list.find((b) => b.id === botId) ?? list[0] ?? null;
+  }, [snapshot, botId, isGroup]);
 
   useEffect(() => {
     if (!bot?.id) { setRevisions([]); return; }
@@ -2305,7 +2319,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
    * 直接建一个占位名、切到人格卡、把「名字」输入框聚焦，改完失焦即保存。
    */
   const create = () => {
-    const index = (snapshot?.bots.length || 0) + 1;
+    const index = (Array.isArray(snapshot?.bots) ? snapshot.bots.length : 0) + 1;
     const name = `新 bot ${index}`;
     void run("create", async () => {
       const created = (await act("botSave", { name, avatar: "B" })) as Bot | null;
@@ -2337,7 +2351,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     );
   }
 
-  if (!snapshot.bots.length) {
+  if (!Array.isArray(snapshot.bots) ? true : !snapshot.bots.length) {
     return (
       <div className="page bot-page">
         <PageHeader title={t("page.bots")} actions={onBackToBots ? <button className="btn ghost" onClick={onBackToBots} title="回到机器人配置页" aria-label="回到机器人配置页"><ChevronLeftIcon size={14} /></button> : undefined} />
@@ -2563,6 +2577,54 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     </div>
                   ))
                   : <p className="bot-note">还没有自动化。加一条：它会在到点时自己开口，跑过的每一次都记在会话里。</p>}
+                {/* 只读自查：借 ORCA 的 look-around —— 定时扫自己的工作区，只在有异常时开口 */}
+                <div className="bot-label" style={{ marginTop: 12 }}>只读自查（不改文件、不跑命令）</div>
+                <div className="bot-field">
+                  <span>定时扫一遍工作区 / 台账 / 失败的运行，只在有异常时开口</span>
+                  <label className="bot-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(bot?.lookAround?.enabled)}
+                      disabled={Boolean(busy)}
+                      onChange={(e) => void savePatch({ lookAround: { ...(bot?.lookAround || {}), enabled: e.target.checked } })}
+                    />
+                    <span>开启</span>
+                  </label>
+                </div>
+                {bot?.lookAround?.enabled ? (
+                  <div className="row gap8" style={{ marginTop: 4 }}>
+                    <label className="bot-num">
+                      <span>每隔（分钟）</span>
+                      <input
+                        type="number" min={15} max={1440} step={15}
+                        defaultValue={bot?.lookAround?.everyMinutes || 240}
+                        onBlur={(e) => {
+                          const everyMinutes = Math.max(15, Math.min(1440, Number(e.target.value) || 240));
+                          if (everyMinutes !== bot?.lookAround?.everyMinutes) void savePatch({ lookAround: { ...(bot?.lookAround || {}), everyMinutes } });
+                        }}
+                      />
+                    </label>
+                    <label className="bot-num">
+                      <span>每天最多</span>
+                      <input
+                        type="number" min={1} max={24}
+                        defaultValue={bot?.lookAround?.maxPerDay || 4}
+                        onBlur={(e) => {
+                          const maxPerDay = Math.max(1, Math.min(24, Number(e.target.value) || 4));
+                          if (maxPerDay !== bot?.lookAround?.maxPerDay) void savePatch({ lookAround: { ...(bot?.lookAround || {}), maxPerDay } });
+                        }}
+                      />
+                    </label>
+                  </div>
+                ) : null}
+                {bot?.lookAround?.lastAt ? (
+                  <p className="bot-note">
+                    上次自查 {new Date(bot.lookAround.lastAt).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                    {bot.lookAround.lastFound ? " · 发现异常并已开口" : " · 没有异常"}
+                    {bot.lookAround.dayKey === new Date().toISOString().slice(0, 10) ? ` · 今日 ${bot.lookAround.countToday}/${bot.lookAround.maxPerDay}` : ""}
+                  </p>
+                ) : null}
+
                 <div className="row" style={{ marginTop: 10, gap: 8 }}>
                   <button className="btn tiny" disabled={Boolean(busy)} onClick={() => startRoutine("daily")}><PlusIcon size={12} /> 每天</button>
                   <button className="btn tiny" disabled={Boolean(busy)} onClick={() => startRoutine("every")}><PlusIcon size={12} /> 每隔</button>
@@ -2846,6 +2908,19 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   </button>
                 </div>
                 <div className="bot-mem-row">
+                  <span className="mono">Linear 指派</span>
+                  <span className="ellipsis">只读拉「指派给我且未完成」的 issue；先在设置 → 执行里配 LINEAR_API_KEY</span>
+                  <button
+                    className={`btn tiny ${bot?.policy?.linear?.enabled ? "primary" : ""}`}
+                    role="switch"
+                    aria-checked={Boolean(bot?.policy?.linear?.enabled)}
+                    aria-label="Linear 事件"
+                    onClick={() => void savePolicy({ linear: { enabled: !bot?.policy?.linear?.enabled } })}
+                  >
+                    {bot?.policy?.linear?.enabled ? "开" : "关"}
+                  </button>
+                </div>
+                <div className="bot-mem-row">
                   <span className="mono">Webhook 入站</span>
                   <span className="ellipsis">本机 127.0.0.1；外部服务 POST 一条事件</span>
                   <button
@@ -3031,7 +3106,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   <button className="danger" onClick={remove}>删除当前机器人</button>
                   {onBackToBots && <button onClick={onBackToBots}>回到机器人配置</button>}
                 </RowMenu>
-                <button className="btn tiny primary" disabled={Boolean(busy)} onClick={() => void tick()} title="跑一次决策">{busy === "tick" ? "…" : "决策"}</button>
+                <button className="btn tiny" disabled={Boolean(busy)} onClick={() => void tick()} title="跑一次决策">{busy === "tick" ? "…" : "决策"}</button>
               </div>
               <div className="bot-chats-tools">
                 <input
@@ -3156,14 +3231,16 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   );
                 })}
               </div>
-              <div className="bot-upnext">
-                <div className="bot-label">工作区</div>
-                {(() => {
-                  const all = (state?.botWorkspaces || []).filter((w) => w.botId === bot?.id);
-                  const mine = all.filter((w) => w.status !== "released");
-                  const released = all.filter((w) => w.status === "released");
-                  if (!mine.length && !released.length) return <p className="bot-note">还没有交到你手上的工作区。项目右键 / 终端右键可「交给机器人」。</p>;
-                  return [
+              {(() => {
+                const all = (state?.botWorkspaces || []).filter((w) => w.botId === bot?.id);
+                const mine = all.filter((w) => w.status !== "released");
+                const released = all.filter((w) => w.status === "released");
+                // 没有任何工作区时整段不渲染：空标题既占位又没有信息
+                if (!mine.length && !released.length) return null;
+                return (
+                  <div className="bot-upnext">
+                    <div className="bot-label">工作区</div>
+                    {[
                     ...(mine.length ? mine.map((w) => (
                     <div key={w.id}>
                     {wsGoalEdit?.id === w.id && (
@@ -3233,9 +3310,10 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                         </span>
                       </div>
                     )) : []),
-                  ];
-                })()}
-              </div>
+                  ]}
+                  </div>
+                );
+              })()}
               <ul className="bot-chat-list">
                 {chats.map((chat) => (
                   <li key={chat.id}>
@@ -3346,15 +3424,20 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
               <span className="spacer" />
             </div>
           )}
-          {!isGroup && openThreadId && (
+          {!isGroup && openThreadId && (() => { const threadTitle = chats.find((c) => c.id === openThreadId)?.title || "会话"; return (
             <div className="bot-chat-bar">
               <button className="btn tiny" onClick={() => setOpenThreadId(null)} title="返回会话列表" aria-label="返回会话列表">
                 <ChevronLeftIcon size={14} />
               </button>
               <span className={`bot-avatar ${bot?.avatarClass || "a"}`} aria-hidden="true">{bot?.avatar || (bot?.name || "机").slice(0, 1)}</span>
               <b className="ellipsis">{bot?.name || "机器人"}</b>
-              <span className="bot-chat-bar-sep" aria-hidden="true">·</span>
-              <span className="bot-chat-bar-thread ellipsis" title="会话名">{chats.find((c) => c.id === openThreadId)?.title || "会话"}</span>
+              {/* 会话名默认就是机器人名：相同就不再重复一遍（标题栏里出现两次同名很怪） */}
+              {threadTitle && threadTitle !== (bot?.name || "机器人") && (
+                <>
+                  <span className="bot-chat-bar-sep" aria-hidden="true">·</span>
+                  <span className="bot-chat-bar-thread ellipsis" title="会话名">{threadTitle}</span>
+                </>
+              )}
               <span className="spacer" />
               <button className="btn tiny" onClick={newChat} disabled={Boolean(busy)}><PlusIcon size={12} /> {t("bot.newChat", "新会话")}</button>
               <RowMenu title="会话操作">
@@ -3364,7 +3447,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 <button className="danger" onClick={() => { const c = chats.find((x) => x.id === openThreadId); if (c) removeChat(c); }}>删除会话</button>
               </RowMenu>
             </div>
-          )}
+          )})()}
           <div className="bot-chat-tabs">
             <button className={chatView === "chat" ? "on" : ""} onClick={() => setChatView("chat")}>{t("bot.chat", "对话")}</button>
             <button className={chatView === "trajectory" ? "on" : ""} onClick={() => setChatView("trajectory")}>{t("bot.trajectory", "轨迹")}</button>
@@ -3897,7 +3980,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
           )}
           {/* 上下文账：上一轮塞进 system 的量 + 记忆用了预算的几成；到 80% 用琥珀文字提醒（不做进度条）。
               不给模型窗口的假百分比：窗口未知就不编；点它去轨迹看这一轮的上下文构成。 */}
-          {!isGroup && lastContext && (
+          {!isGroup && lastContext && (lastContext.chars || 0) > 0 && (
             <button
               className={`ds-context${(lastContext.memoryUsedPct || 0) >= 80 ? " warn" : ""}`}
               title={[
@@ -4076,7 +4159,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 aria-checked={!bot?.model}
                 onClick={() => { setModelMenu(null); void savePatch({ model: "" }); }}
               >
-                <b>默认模型</b><span>跟随全局设置（当前 deepseek-v4-flash）</span>
+                <b>默认模型</b><span>跟随全局设置（当前 {state?.settings?.model || "deepseek-v4-flash"}）</span>
               </button>
             </div>,
             document.body,

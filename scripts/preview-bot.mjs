@@ -236,7 +236,14 @@ const MOCK = String.raw`
     onQuickCaptureSubmit: () => () => {}, onImPaired: () => () => {},
   };
   const proxy = new Proxy(api, {
-    get: (t, key) => (key in t ? t[key] : (typeof key === "string" ? async () => ({}) : undefined)),
+    // 订阅类方法（on*）必须返回一个 unsubscribe 函数：返回 Promise 的话，
+    // 组件 unmount 时调 offX() 会抛 offX is not a function（踩过：onBotMessage）
+    get: (t, key) => {
+      if (key in t) return t[key];
+      if (typeof key !== "string") return undefined;
+      if (/^on[A-Z]/.test(key)) return () => () => {};
+      return async () => ({});
+    },
   });
   window.harness = proxy;
   window.__calls = calls;

@@ -541,7 +541,7 @@ export function TaskPane({ mode = "bot", state, selectedId, now, act, onSelect, 
                   )}
                   <div className="row between gap6 tiny muted">
                     <span className="ellipsis">{projectName(t)}{agentOf(state.agents, t.agentId) ? ` · ${agentOf(state.agents, t.agentId)!.name}` : ""}</span>
-                    <span className="mono">{elapsed(t, state, now)}</span>
+                    {elapsed(t, state, now) && <span className="mono">{elapsed(t, state, now)}</span>}
                   </div>
                   <WorktreeLine todo={t} state={state} act={act} />
                   <QuickActions
@@ -839,7 +839,7 @@ function projectName(todo: Todo) {
 }
 function elapsed(todo: Todo, state: State, now: number) {
   const run = activeRun(todo, state.runs) ?? lastRun(todo, state.runs);
-  if (!run) return "—";
+  if (!run) return ""; // 没跑过就不占位：空值「—」在行尾是噪音
   return duration(run, now);
 }
 

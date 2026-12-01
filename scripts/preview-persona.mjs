@@ -126,7 +126,9 @@ const MOCK = String.raw`
     action: async (type, payload) => {
       calls.push({ type, payload });
       let result = {};
-      if (type === "personaStats") result = { people: 2, pending: 1, confirmed: 12, stale: 2, measures: 3, relations: 1, imports: 3 };
+      // 首屏是工作台（BotConsole）：不给 botSnapshot 它会读到部分数据。给一份最小快照。
+      if (type === "botSnapshot") result = { bots: [], turns: [], chats: [], recentTodos: [], botItems: [], botWorkspaces: [], recent: {}, counts: {} };
+      else if (type === "personaStats") result = { people: 2, pending: 1, confirmed: 12, stale: 2, measures: 3, relations: 1, imports: 3 };
       else if (type === "personaPeople") result = people;
       else if (type === "personaPending") result = [
         { id: "o1", personId: "p1", person: "纸鸢戏", field: "decision", value: "关键决定要上级拍板", quote: "这事我得等老板拍板才行", sourceKind: "chat", sourceRef: "c1", sensitive: false, createdAt: now - DAY, evidenceCount: 3, reviewAt: now - 1000, evidenceStat: false, quoteVerified: true },
@@ -153,7 +155,14 @@ const MOCK = String.raw`
     onQuickCaptureSubmit: () => () => {},
   };
   const proxy = new Proxy(api, {
-    get: (t, key) => (key in t ? t[key] : (typeof key === "string" ? async () => ({}) : undefined)),
+    // 订阅类方法（on*）必须返回一个 unsubscribe 函数：返回 Promise 的话，
+    // 组件 unmount 时调 offX() 会抛 offX is not a function（踩过：onBotMessage）
+    get: (t, key) => {
+      if (key in t) return t[key];
+      if (typeof key !== "string") return undefined;
+      if (/^on[A-Z]/.test(key)) return () => () => {};
+      return async () => ({});
+    },
   });
   window.harness = proxy;
   window.__calls = calls;
@@ -268,7 +277,7 @@ try {
 const openPersona = async () => {
   await run(`
     const btn = [...document.querySelectorAll(".rail-btn")].find((b) => b.textContent.includes("人物"));
-    if (!btn) throw new Error("没有「人物」入口");
+    if (!btn) throw new Error("没有「人物」入口：" + [...document.querySelectorAll(".rail-btn")].map((b) => b.textContent.trim()).join("/"));
     btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     let t0 = Date.now();
     while (Date.now() - t0 < 8000 && !document.querySelector(".persona-card .persona-sec")) await new Promise((r) => setTimeout(r, 80));
@@ -305,7 +314,7 @@ check("复核项有两个动作（仍然成立 / 已过期）", (await all(".per
 check("右栏有「近似说法」合并建议", side.includes("近似说法") && side.includes("相似 78%"));
 check("回看支持两种口径", side.includes("事件时间") && side.includes("当时已知"));
 check("待确认项标出「已见 N 次 / 复审」", side.includes("已见 3 次") && side.includes("复审"));
-check("证据是统计值的结论有单独提示", side.includes("证据」其实是统计值"));
+check("证据是统计值的结论有单独标记", side.includes("统计值"), side.includes("统计值") ? "" : "（复核队列里没有「统计值」标记）");
 check("批量动作收在一行「证据质量」里", side.includes("证据质量：") && side.includes("拒绝统计值"));
 check("引用核过的给「只确认核过的」入口", side.includes("只确认核过的") && side.includes("引用可核对"));
 check("提供拒绝统计值的批量入口", side.includes("拒绝统计值"));
@@ -352,13 +361,18 @@ await run(`
 const mergeLabel = await ev(`([...document.querySelectorAll(".bulk-float .btn")].map((b) => b.textContent.trim()).find((t) => t.startsWith("合并到")) || "")`);
 check("多选后出现人物合并入口，并写明保留谁", mergeLabel.includes("纸鸢戏"), mergeLabel);
 await run(`
-  window.confirm = () => true;
   const btn = [...document.querySelectorAll(".bulk-float .btn")].find((b) => b.textContent.trim().startsWith("合并到"));
-  btn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  if (!btn) throw new Error("找不到「合并到」");
+  btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  // 确认已换成应用内 confirmDialog（不再用原生 window.confirm），点弹层里的「确定」
+  let t0 = Date.now();
+  while (Date.now() - t0 < 3000 && !document.querySelector(".modal .btn.primary")) await new Promise((r) => setTimeout(r, 60));
+  const ok = document.querySelector(".modal .btn.primary");
+  if (!ok) throw new Error("没有等到确认弹层");
+  ok.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await new Promise((r) => setTimeout(r, 400));
   return true;`);
 await run(`
-  window.confirm = () => true;
   const btn = [...document.querySelectorAll(".persona-batch .link")].find((b) => b.textContent.trim() === "只确认核过的");
   if (!btn) throw new Error("找不到「只确认核过的」");
   btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));

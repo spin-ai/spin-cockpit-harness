@@ -38,6 +38,9 @@ export const ITEM_LINKS_MAX = 6;
 export const ITEM_EVENTS_KEEP = 2000;
 export const ITEM_SNOOZE_MAX_MS = 366 * 24 * 60 * 60 * 1000;
 export const ITEM_STALE_DAYS = [3, 5, 7, 14];
+/** 一条评论最多带几个附件 / 单个路径长度上限（附件只存路径，不搬文件） */
+export const ITEM_ATTACH_MAX = 5;
+export const ITEM_ATTACH_PATH_MAX = 400;
 const DAY = 24 * 60 * 60 * 1000;
 
 const clip = (s, n) => {
@@ -299,9 +302,29 @@ export function pageItems(items = [], { page = 1, size = ITEM_PAGE_SIZE, status 
   };
 }
 
+/**
+ * 附件归一化：只存 { name, path }，不搬文件、不读内容。
+ * 路径必须是绝对路径（相对路径在不同 cwd 下会指到别处），名字取 basename。
+ */
+export function normalizeAttachments(input, { max = ITEM_ATTACH_MAX } = {}) {
+  const list = Array.isArray(input) ? input : [];
+  const out = [];
+  for (const raw of list) {
+    const path = String(typeof raw === "string" ? raw : raw?.path || "").trim().slice(0, ITEM_ATTACH_PATH_MAX);
+    if (!path || !path.startsWith("/")) continue;
+    const name = String((typeof raw === "object" && raw?.name) || path.split("/").filter(Boolean).at(-1) || "").slice(0, 120);
+    if (out.some((a) => a.path === path)) continue;
+    out.push({ name, path });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /** 一次写只发一条通知：事件行（comment / status / snooze / link / created） */
-export function itemEvent({ itemId, botId, kind = "comment", text = "", author = "bot", at = Date.now() } = {}) {
-  return { id: "", itemId: String(itemId || ""), botId: String(botId || ""), kind, text: String(text).slice(0, 2000), author, at };
+export function itemEvent({ itemId, botId, kind = "comment", text = "", author = "bot", at = Date.now(), attachments = [] } = {}) {
+  const files = normalizeAttachments(attachments);
+  const row = { id: "", itemId: String(itemId || ""), botId: String(botId || ""), kind, text: String(text).slice(0, 2000), author, at };
+  return files.length ? { ...row, attachments: files } : row;
 }
 
 /* --------------------------------------------------------------- 读写（store） */
@@ -347,7 +370,9 @@ export function createItems({ store, now = () => Date.now() } = {}) {
     const item = { ...res.item, id: nextId("it") };
     itemsOf().push(item);
     for (const link of res.links) linksOf().push({ id: nextId("il"), itemId: item.id, ...link, createdAt: now() });
-    pushEvent({ itemId: item.id, botId: id, kind: "created", text: `新建：${item.title}` });
+    // 建条时就带附件（产物 / 截图），和评论里的附件同一种存法
+    const files = normalizeAttachments(input?.attachments);
+    pushEvent({ itemId: item.id, botId: id, kind: "created", text: `新建：${item.title}`, attachments: files });
     persist();
     return { ok: true, item, links: res.links };
   }
@@ -370,17 +395,19 @@ export function createItems({ store, now = () => Date.now() } = {}) {
   }
 
   /** 留一条评论（答案也是普通评论：一条普通评论，不是一个新状态机） */
-  function comment({ botId, item: ref, text, author = "bot", kind = "comment" } = {}) {
+  function comment({ botId, item: ref, text, author = "bot", kind = "comment", attachments = [] } = {}) {
     const target = find(botId, ref);
     if (!target) return { ok: false, code: "item_missing", error: `找不到 item ${ref || "（空）"}` };
+    const files = normalizeAttachments(attachments);
     const body = String(text || "").trim().slice(0, 2000);
-    if (!body) return { ok: false, code: "item_comment", error: "评论不能为空" };
+    // 只有附件没有文字也算一条有效评论（「给你看这个」就是全部意思）
+    if (!body && !files.length) return { ok: false, code: "item_comment", error: "评论不能为空" };
     target.updatedAt = now();
     // 有人在 comments 里回答 ask：把卡片标成 answered（答案就是这条评论）
     if (kind === "answer" && target.ask) {
       target.ask = { ...target.ask, status: "answered", answer: body.slice(0, 500), answeredAt: now() };
     }
-    const ev = pushEvent({ itemId: target.id, botId: target.botId, kind: author === "owner" ? "owner" : kind, text: body, author });
+    const ev = pushEvent({ itemId: target.id, botId: target.botId, kind: author === "owner" ? "owner" : kind, text: body, author, attachments: files });
     persist();
     return { ok: true, item: target, event: ev };
   }
