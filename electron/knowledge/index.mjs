@@ -15,7 +15,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { openKnowledgeDb, stats } from "./db.mjs";
+import { openKnowledgeDb, stats, unpackVector } from "./db.mjs";
 import { pageImage } from "./pageimage.mjs";
 import { ingestFile, ingestText, removeDocument, markStale, hashFile } from "./ingest.mjs";
 import { search as runSearch } from "./search.mjs";
@@ -151,6 +151,40 @@ export function createKnowledge({
   const parseDocument = (file, { engine } = {}) => registry.parse({ file, engine });
 
   const canEmbed = () => Boolean(embedOn() && keyOf());
+
+  /**
+   * P4：资料摄入后镜像到 Rust 索引（documents + chunks + 向量）。
+   * Node 依然是唯一写者；镜像失败只记日志，不把摄入结果判成失败。
+   */
+  async function mirrorDocument(docId, { vectors } = {}) {
+    if (!docId || sagConfigOf().engine !== "rust") return null;
+    const doc = db
+      .prepare(
+        `SELECT id, kb, uri, title, kind, mime, parser, engine, file_hash, pages_total, status,
+                index_mode, error_code, error_text, created_at, indexed_at, deleted_at
+         FROM documents WHERE id = ?`
+      )
+      .get(String(docId));
+    if (!doc) return null;
+    const chunks = db
+      .prepare(
+        "SELECT page_no, heading, char_start, char_end, text FROM chunks WHERE doc_id = ? ORDER BY id"
+      )
+      .all(String(docId));
+    let chunkVectors = vectors;
+    if (!chunkVectors) {
+      const rows = db
+        .prepare("SELECT v.vec FROM chunk_vec v JOIN chunks c ON c.id = v.chunk_id WHERE c.doc_id = ? ORDER BY c.id")
+        .all(String(docId));
+      chunkVectors = rows.map((row) => Array.from(unpackVector(row.vec)));
+    }
+    try {
+      return await getRust().upsertDocument({ document: doc, chunks, vectors: chunkVectors });
+    } catch (error) {
+      logger?.warn?.(`[knowledge] 资料镜像失败：${error.code || "error"} ${error.message}`);
+      return { ok: false, reason: error.code || "error", message: error.message };
+    }
+  }
 
   async function queryVector(queryText) {
     if (!canEmbed()) return null;
@@ -423,13 +457,31 @@ export function createKnowledge({
       params.push(Math.max(1, Math.min(1000, Number(limit) || 200)));
       return db.prepare(sql).all(...params);
     },
-    ingestFile: (file, opts = {}) => ingestFile(
-      db,
-      { ...file, source: file.source },
-      { embed: canEmbed(), arkKey: keyOf(), parse: parseDocument, ...opts }
-    ),
-    ingestText: (doc, opts = {}) => ingestText(db, doc, { embed: canEmbed(), arkKey: keyOf(), ...opts }),
-    remove: (docId) => removeDocument(db, docId),
+    ingestFile: async (file, opts = {}) => {
+      const res = await ingestFile(
+        db,
+        { ...file, source: file.source },
+        { embed: canEmbed(), arkKey: keyOf(), parse: parseDocument, ...opts }
+      );
+      await mirrorDocument(res?.docId, { vectors: opts.vectors });
+      return res;
+    },
+    ingestText: async (doc, opts = {}) => {
+      const res = await ingestText(db, doc, { embed: canEmbed(), arkKey: keyOf(), ...opts });
+      await mirrorDocument(res?.docId, { vectors: opts.vectors });
+      return res;
+    },
+    remove: async (docId) => {
+      const res = removeDocument(db, docId);
+      if (sagConfigOf().engine === "rust") {
+        try {
+          await getRust().removeDocument(String(docId));
+        } catch (error) {
+          logger?.warn?.(`[knowledge] 资料删除镜像失败：${error.code || "error"} ${error.message}`);
+        }
+      }
+      return res;
+    },
     engines: () => ({ ...engineConfigStore.public(), engines: registry.list() }),
     probeEngine: (name) => registry.probe(String(name || "")),
     setEngineConfig: ({ name, patch, defaultEngine, fallbackEngine } = {}) => {

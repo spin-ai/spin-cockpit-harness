@@ -1,8 +1,8 @@
 {
   "meta": {
-    "generatedAt": "2026-11-30T15:37:52.094Z",
+    "generatedAt": "2026-12-01T10:49:28.847Z",
     "branch": "main",
-    "commit": "c7404ca",
+    "commit": "58f3d68",
     "corpus": {
       "name": "docs/eval/wiki-pages",
       "files": 4,
@@ -11,7 +11,7 @@
       "vectors": 0,
       "dbBytes": 73728,
       "walBytes": 0,
-      "buildMs": 11
+      "buildMs": 19
     },
     "queries": 8,
     "limit": 8,
@@ -36,11 +36,11 @@
           "vectors": 0
         },
         "strategy": "sag2-local",
-        "uptime_ms": 56,
+        "uptime_ms": 51,
         "version": "0.1.0"
       },
       "rssMb": 5.6,
-      "binaryBytes": 3099024,
+      "binaryBytes": 3165360,
       "indexBytes": 106496,
       "rebuilt": true,
       "rebuildReport": {
@@ -48,11 +48,13 @@
         "chunks": 4,
         "degraded": null,
         "documents": 4,
-        "elapsed_ms": 28,
-        "fts_rows": 4,
+        "elapsedMs": 24,
+        "ftsRows": 4,
         "integrity": "ok",
         "source": "<tmp>/kb.db",
         "target": "<tmp>/rust-base/kb2.db",
+        "vectorPlan": null,
+        "vectorState": "ready",
         "vectors": 0
       },
       "calibration": null,
@@ -63,11 +65,12 @@
       "provider": "heuristic-uncalibrated",
       "remote": false,
       "state": "ready",
-      "pid": 160147,
+      "pid": 173021,
       "restarts": 1,
       "lastError": null,
       "stderrTail": [
-        "[sagd] listening on stdio (protocol sagd/1)"
+        "[sagd] listening on stdio (protocol ",
+        "sagd/1)"
       ],
       "hello": {
         "chunker": "chunk/1",
@@ -86,26 +89,26 @@
         "tokenizer": "bigram/1",
         "version": "0.1.0"
       },
-      "coldStartMs": 164
+      "coldStartMs": 27
     },
     "rustCalibrated": {
       "available": true,
       "bin": "<repo>/resources/bin/linux-x64/sagd",
       "health": {
         "calibration": {
-          "auc": 0.77,
-          "brier": 0.1152503852668926,
-          "dataHash": "sha256:5d988d17e9671bd380e6d027fccfeb48c9aa888247d08df0b38985e1ed867345",
-          "ece": 0.048038882876455184,
-          "fittedAt": "2026-11-30T14:53:20.402Z",
+          "auc": 0.7686301369863013,
+          "brier": 0.11527395181793434,
+          "dataHash": "sha256:26fa25ad02ef6258490359078441d8671243734a3082d7cafebbcdd3b2710f5b",
+          "ece": 0.0480451621309728,
+          "fittedAt": "2026-12-01T10:48:52.207Z",
           "method": "logistic-2p",
           "n": 444,
           "params": {
-            "a": 2.662206680232872,
-            "b": -2.406312912676717
+            "a": 2.6619731628592165,
+            "b": -2.4063580237009545
           },
           "provider": "heuristic",
-          "tau": 0.14602141082286835
+          "tau": 0.146012544631958
         },
         "db": "<tmp>/rust-cal/kb2.db",
         "fts5": true,
@@ -121,11 +124,11 @@
           "vectors": 0
         },
         "strategy": "sag2-local",
-        "uptime_ms": 50,
+        "uptime_ms": 55,
         "version": "0.1.0"
       },
-      "rssMb": 5.6,
-      "binaryBytes": 3099024,
+      "rssMb": 5.7,
+      "binaryBytes": 3165360,
       "indexBytes": 106496,
       "rebuilt": true,
       "rebuildReport": {
@@ -133,11 +136,13 @@
         "chunks": 4,
         "degraded": null,
         "documents": 4,
-        "elapsed_ms": 30,
-        "fts_rows": 4,
+        "elapsedMs": 32,
+        "ftsRows": 4,
         "integrity": "ok",
         "source": "<tmp>/kb.db",
         "target": "<tmp>/rust-cal/kb2.db",
+        "vectorPlan": null,
+        "vectorState": "ready",
         "vectors": 0
       },
       "calibration": "<repo>/resources/calibration/heuristic.json",
@@ -148,7 +153,7 @@
       "provider": "heuristic",
       "remote": false,
       "state": "ready",
-      "pid": 160149,
+      "pid": 173023,
       "restarts": 1,
       "lastError": null,
       "stderrTail": [
@@ -171,24 +176,24 @@
         "tokenizer": "bigram/1",
         "version": "0.1.0"
       },
-      "coldStartMs": 164
+      "coldStartMs": 27
     },
     "calibration": "resources/calibration/heuristic.json",
-    "tau": 0.14602141082286835,
+    "tau": 0.146012544631958,
     "calibrationArtifact": {
-      "auc": 0.77,
-      "brier": 0.1152503852668926,
-      "dataHash": "sha256:5d988d17e9671bd380e6d027fccfeb48c9aa888247d08df0b38985e1ed867345",
-      "ece": 0.048038882876455184,
-      "fittedAt": "2026-11-30T14:53:20.402Z",
+      "auc": 0.7686301369863013,
+      "brier": 0.11527395181793434,
+      "dataHash": "sha256:26fa25ad02ef6258490359078441d8671243734a3082d7cafebbcdd3b2710f5b",
+      "ece": 0.0480451621309728,
+      "fittedAt": "2026-12-01T10:48:52.207Z",
       "method": "logistic-2p",
       "n": 444,
       "params": {
-        "a": 2.662206680232872,
-        "b": -2.406312912676717
+        "a": 2.6619731628592165,
+        "b": -2.4063580237009545
       },
       "provider": "heuristic",
-      "tau": 0.14602141082286835
+      "tau": 0.146012544631958
     },
     "tauSweep": null,
     "gates": {
@@ -217,9 +222,9 @@
             "pass": true
           },
           "latencyP50": {
-            "value": 3.2,
-            "baseline": 0.84,
-            "ratio": 3.8095,
+            "value": 2.86,
+            "baseline": 0.9,
+            "ratio": 3.1778,
             "threshold": 2,
             "absoluteLimitMs": 50,
             "pass": true
@@ -233,9 +238,9 @@
       "available": true,
       "note": "现有 Node 检索，FTS5(bigram) + 相邻合并；embed=false 时的生产默认路径",
       "latency": {
-        "p50": 0.84,
-        "p95": 1.05,
-        "mean": 0.82
+        "p50": 0.9,
+        "p95": 1.08,
+        "mean": 0.83
       },
       "quality": {
         "recall5": 0.9444,
@@ -287,7 +292,7 @@
           "id": "w02",
           "type": "single",
           "query": "值班交接要求写什么？",
-          "latencyMs": 0.84,
+          "latencyMs": 0.9,
           "hits": 1,
           "topChunkIds": [
             3
@@ -303,7 +308,7 @@
           "id": "w03",
           "type": "single",
           "query": "云成本超支要注意什么？",
-          "latencyMs": 0.79,
+          "latencyMs": 0.74,
           "hits": 1,
           "topChunkIds": [
             1
@@ -336,7 +341,7 @@
           "id": "w05",
           "type": "multi",
           "query": "灰度放量的判据和回滚步骤分别在哪个页面？",
-          "latencyMs": 1.05,
+          "latencyMs": 1.08,
           "hits": 2,
           "topChunkIds": [
             4,
@@ -353,7 +358,7 @@
           "id": "w06",
           "type": "hop3",
           "query": "放量判据、回滚动作、值班要求三者怎么写？",
-          "latencyMs": 0.91,
+          "latencyMs": 0.93,
           "hits": 2,
           "topChunkIds": [
             4,
@@ -370,7 +375,7 @@
           "id": "n01",
           "type": "negative",
           "query": "Kubernetes GPU 推理集群怎么部署",
-          "latencyMs": 0.58,
+          "latencyMs": 0.51,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -384,7 +389,7 @@
           "id": "n02",
           "type": "negative",
           "query": "世界杯冠军是哪个队",
-          "latencyMs": 0.35,
+          "latencyMs": 0.4,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -400,9 +405,9 @@
       "available": true,
       "note": "sagd：SAG2 决策循环（手写 heuristic 权重，未校准；消融基线）",
       "latency": {
-        "p50": 3.2,
-        "p95": 3.76,
-        "mean": 3.2
+        "p50": 2.86,
+        "p95": 4.51,
+        "mean": 3.21
       },
       "quality": {
         "recall5": 0.75,
@@ -437,7 +442,7 @@
           "id": "w01",
           "type": "single",
           "query": "金丝雀错误率降到多少才允许全量？",
-          "latencyMs": 2.75,
+          "latencyMs": 4.19,
           "hits": 2,
           "topChunkIds": [
             2,
@@ -463,17 +468,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 0,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a22d1af896_5"
+            "traceId": "sag_1a231394dcb_5"
           }
         },
         {
           "id": "w02",
           "type": "single",
           "query": "值班交接要求写什么？",
-          "latencyMs": 3.29,
+          "latencyMs": 4.51,
           "hits": 1,
           "topChunkIds": [
             3
@@ -501,14 +506,14 @@
             "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a22d1af8a0_8"
+            "traceId": "sag_1a231394dd9_8"
           }
         },
         {
           "id": "w03",
           "type": "single",
           "query": "云成本超支要注意什么？",
-          "latencyMs": 3.69,
+          "latencyMs": 2.83,
           "hits": 1,
           "topChunkIds": [
             1
@@ -536,14 +541,14 @@
             "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a22d1af8ac_b"
+            "traceId": "sag_1a231394de2_b"
           }
         },
         {
           "id": "w04",
           "type": "multi",
           "query": "金丝雀错误率异常时先做什么，之后执行什么？",
-          "latencyMs": 3.2,
+          "latencyMs": 3.21,
           "hits": 2,
           "topChunkIds": [
             4,
@@ -569,17 +574,17 @@
             "decisionProvider": "heuristic",
             "decisions": 2,
             "hops": 1,
-            "latencyMs": 1,
+            "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a22d1af8b6_e"
+            "traceId": "sag_1a231394dec_e"
           }
         },
         {
           "id": "w05",
           "type": "multi",
           "query": "灰度放量的判据和回滚步骤分别在哪个页面？",
-          "latencyMs": 3.76,
+          "latencyMs": 3.06,
           "hits": 1,
           "topChunkIds": [
             4
@@ -604,17 +609,17 @@
             "decisionProvider": "heuristic",
             "decisions": 2,
             "hops": 1,
-            "latencyMs": 1,
+            "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a22d1af8c1_11"
+            "traceId": "sag_1a231394df5_11"
           }
         },
         {
           "id": "w06",
           "type": "hop3",
           "query": "放量判据、回滚动作、值班要求三者怎么写？",
-          "latencyMs": 3.55,
+          "latencyMs": 2.86,
           "hits": 0,
           "topChunkIds": [],
           "recall5": 0,
@@ -640,14 +645,14 @@
             "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a22d1af8cc_14"
+            "traceId": "sag_1a231394dfe_14"
           }
         },
         {
           "id": "n01",
           "type": "negative",
           "query": "Kubernetes GPU 推理集群怎么部署",
-          "latencyMs": 2.89,
+          "latencyMs": 2.44,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -673,14 +678,14 @@
             "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a22d1af8d5_17"
+            "traceId": "sag_1a231394e06_17"
           }
         },
         {
           "id": "n02",
           "type": "negative",
           "query": "世界杯冠军是哪个队",
-          "latencyMs": 2.5,
+          "latencyMs": 2.58,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -706,7 +711,7 @@
             "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a22d1af8dc_1a"
+            "traceId": "sag_1a231394e0e_1a"
           }
         }
       ],
@@ -735,9 +740,9 @@
             "pass": true
           },
           "latencyP50": {
-            "value": 3.2,
-            "baseline": 0.84,
-            "ratio": 3.8095,
+            "value": 2.86,
+            "baseline": 0.9,
+            "ratio": 3.1778,
             "threshold": 2,
             "absoluteLimitMs": 50,
             "pass": true

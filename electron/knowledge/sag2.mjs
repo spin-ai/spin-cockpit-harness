@@ -301,6 +301,52 @@ export function createRustRetriever({
     return written;
   }
 
+  /**
+   * P4：资料摄入后把 documents + chunks 镜像到索引（Node 仍是唯一写者）。
+   * `chunks` 带向量时一并写入；失败只返回 error，不影响 Node 侧摄入结果。
+   */
+  async function upsertDocument({ document, chunks = [], vectors = [] } = {}) {
+    const rpc = getClient();
+    await rpc.start();
+    await ensureFreshIndex(rpc);
+    const res = await rpc.request("index.doc.upsert", {
+      document,
+      chunks: chunks.map((chunk) => [
+        Number(chunk.page_no ?? 1),
+        String(chunk.heading || ""),
+        Number(chunk.char_start ?? 0),
+        Number(chunk.char_end ?? 0),
+        String(chunk.text || ""),
+      ]),
+    });
+    if (Array.isArray(vectors) && vectors.length) {
+      try {
+        const gap = await rpc.request("index.wiki.vectors", { sourceType: "doc", sourceId: document.id });
+        const plan = Array.isArray(gap?.plan) ? gap.plan : [];
+        if (plan.length) {
+          const dim = vectors[0]?.length || 0;
+          const rows = plan
+            .map((item) => {
+              const match = chunks.findIndex((chunk) => String(chunk.text || "") === item.text);
+              const vector = match >= 0 ? vectors[match] : null;
+              return vector && vector.length === dim ? [item.chunkId, Array.from(vector)] : null;
+            })
+            .filter(Boolean);
+          if (rows.length) await rpc.request("index.vectors.put", { dim, rows }, { timeoutMs: 30_000 });
+        }
+      } catch (error) {
+        logger?.warn?.(`[knowledge] 资料向量镜像失败：${error.code || "error"} ${error.message}`);
+      }
+    }
+    return res;
+  }
+
+  async function removeDocument(docId) {
+    const rpc = getClient();
+    await rpc.start();
+    return rpc.request("index.doc.remove", { docId });
+  }
+
   /** 重建后还缺多少向量（0 = 向量齐全；未开启云向量时恒为 0）。 */
   async function vectorGap() {
     const rpc = getClient();
@@ -429,6 +475,8 @@ export function createRustRetriever({
     syncWikiSource,
     removeWikiSource,
     wikiIndexStats,
+    upsertDocument,
+    removeDocument,
     vectorGap,
     status,
     close,

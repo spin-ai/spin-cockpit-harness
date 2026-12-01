@@ -354,6 +354,25 @@ async function main() {
     check("embedding_dim 记录到 meta", String(dim) === "8", String(dim));
   }
 
+  console.log("\n[5.7] 资料镜像（P4：Node 写 kb.db，Rust 镜像 chunks）");
+  if (!unifiedBin) {
+    skip("资料镜像", "未构建 sagd");
+  } else {
+    const dir = fs.mkdtempSync(path.join(tmp, "mirror-"));
+    const kb = createKnowledge({ dir, embed: false, engine: "rust", sag: { strategy: "sag2-local" }, logger: { warn() {} } });
+    const a = await kb.ingestText({ title: "甲", markdown: "# 甲\n\n知识库检索用 RRF 融合关键词与向量召回。\n" });
+    const b = await kb.ingestText({ title: "乙", markdown: "# 乙\n\n主题建模用 LDA 与聚类。\n" });
+    check("两份资料都摄入成功", a.ok && b.ok, `${a.chunks}/${b.chunks} chunks`);
+    const hit = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["doc"] });
+    check("Rust 能检索到镜像后的资料", hit.engine === "rust" && hit.hits.length > 0, `${hit.hits.length} hits`);
+    await kb.remove(a.docId);
+    const gone = await kb.search("RRF 融合", { limit: 8, sourceTypes: ["doc"] });
+    check("删除镜像后不再召回", gone.hits.length === 0, `${gone.hits.length} hits`);
+    const other = await kb.search("主题建模", { limit: 8, sourceTypes: ["doc"] });
+    check("其它资料不受影响", other.hits.length > 0, `${other.hits.length} hits`);
+    kb.close();
+  }
+
   console.log("\n[6] fixture 与 Node 实现同步");
   {
     const drift = spawnSync(process.execPath, [path.join(ROOT, "scripts/knowledge-sag2-fixtures.mjs"), "--check"], {

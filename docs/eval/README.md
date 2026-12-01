@@ -45,7 +45,7 @@ node scripts/knowledge-sag2-eval.mjs --configs node-fts,node-hybrid-sim \
 
 ## 2. 语料
 
-- **P3 主语料**：`docs/arch/ARCH-*.md`（34 篇，653 179 bytes，906 chunks）。题集 gold 覆盖 34 篇文档中的
+- **P3 主语料**：`docs/arch/ARCH-*.md`（34 篇，654 870 bytes，908 chunks）。题集 gold 覆盖 34 篇文档中的
   18 篇；3 跳题刻意跨章节。它比 wiki 语料大一档，基线 R@10 从 0.9464 降到 0.7358。
 - **P0 对照语料**：`resources/wiki/*.md`（17 篇产品 Wiki 原文，95 KB，158 chunks）。
 - 私有真实资料不放进仓库：按方案 §9.1 留在 `userData/knowledge/eval/`，用同一脚本的
@@ -69,16 +69,16 @@ node scripts/knowledge-sag2-eval.mjs --configs node-fts,node-hybrid-sim \
 
 ## 4. 复核（v3 · 2026-11-29）
 
-906 chunks / 索引 2 801 664 bytes / 建库 ~320 ms：
+908 chunks / 索引 2 809 856 bytes / 建库 ~320 ms：
 
 | 配置 | R@5 | R@10 | MRR@10 | 多跳 R@10 | 3 跳 R@10 | 负样本 | p50 | p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `node-fts`（生产默认） | 0.6911 | 0.7276 | 0.6715 | 0.5702 | 0.2917 | 0 | 2.02 ms | 3.31 ms |
 | `rust-fts` | 0.6911 | 0.7276 | 0.6715 | 0.5702 | 0.2917 | 0 | 5.14 ms | 7.98 ms |
-| **`rust-sag2`（未校准，默认）** | **0.7236** | **0.7642** | **0.6746** | **0.6491** | **0.5417** | **1** | **7.22 ms** | 22.18 ms |
+| **`rust-sag2`（未校准，默认）** | **0.7236** | **0.7642** | **0.6746** | **0.6491** | **0.5417** | **1** | **8.12 ms** | ~24 ms |
 | `rust-sag2-cal`（校准，实验） | 0.6585 | 0.6911 | 0.6264 | 0.4912 | 0.2917 | 1 | 6.42 ms | 25.04 ms |
 
-`rust-sag2` 对 `node-fts` 的四条闸门：多跳 **+13.8%**（复跑区间 +13.8% ~ +19.3%）✅ / 单跳 0.0% ✅ / 负样本 **100%** ✅ / p50 **7.22 ms（绝对 ≤50ms）** ✅。
+`rust-sag2` 对 `node-fts` 的四条闸门：多跳 **+13.8%**（复跑区间 +13.8% ~ +19.3%）✅ / 单跳 0.0% ✅ / 负样本 **100%** ✅ / p50 **8.12 ms（绝对 ≤50ms）** ✅。
 
 **Wiki 页面语料（v5 统一索引）** 另一组结果：`node-fts` R@10 0.9444 / 多跳 0.8889 / 负样本 100%，
 `rust-sag2` R@10 0.75 / 多跳 0.5 / 负样本 100%。**小库上 SAG2 明显更差**（4 篇页面、4 个 chunk，
@@ -87,7 +87,7 @@ node scripts/knowledge-sag2-eval.mjs --configs node-fts,node-hybrid-sim \
 所以默认 provider 为 `heuristic-uncalibrated`，校准只用于远程 provider 的准入与实验。
 
 **语料规模灰度（2026-11-30，本机 linux-x64 / 907 chunks）**：34 篇 ingest 314 ms（含 Rust 重建），
-首次查询 344 ms（含 sidecar 冷启动 + 索引对齐），稳态 p50 5 ms / p95 7 ms，`kb2.db` 2.57 MB。
+首次查询 344 ms（含 sidecar 冷启动 + 索引对齐），稳态 p50 5 ms / p95 7 ms（907 chunks 时），`kb2.db` 2.57 MB。
 
 **历史（v2）**：`rust-sag2` 0.7317 / 多跳 −1.5% / 负样本 12.5%；校准 0.7114 / 多跳 −8.9% / 负样本 25%。
 v2 的结论是“不切主路径”；v3 只在未校准路径上过了闸门，P4 仍未执行。

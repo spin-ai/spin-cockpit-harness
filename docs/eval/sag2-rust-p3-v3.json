@@ -1,17 +1,17 @@
 {
   "meta": {
-    "generatedAt": "2026-12-01T08:20:27.466Z",
+    "generatedAt": "2026-12-01T10:49:04.477Z",
     "branch": "main",
-    "commit": "ad82646",
+    "commit": "58f3d68",
     "corpus": {
       "name": "arch",
       "files": 34,
-      "bytes": 654395,
-      "chunks": 907,
+      "bytes": 654870,
+      "chunks": 908,
       "vectors": 0,
-      "dbBytes": 2805760,
+      "dbBytes": 2809856,
       "walBytes": 0,
-      "buildMs": 337
+      "buildMs": 324
     },
     "queries": 49,
     "limit": 8,
@@ -28,7 +28,7 @@
         "provider": "heuristic-uncalibrated",
         "stats": {
           "chunker": "chunk/1",
-          "chunks": 907,
+          "chunks": 908,
           "dim": 0,
           "documents": 34,
           "schema": 5,
@@ -36,20 +36,20 @@
           "vectors": 0
         },
         "strategy": "sag2-local",
-        "uptime_ms": 273,
+        "uptime_ms": 274,
         "version": "0.1.0"
       },
-      "rssMb": 11.6,
-      "binaryBytes": 3138544,
+      "rssMb": 11.1,
+      "binaryBytes": 3165360,
       "indexBytes": 2572288,
       "rebuilt": true,
       "rebuildReport": {
         "bytes": 2572288,
-        "chunks": 907,
+        "chunks": 908,
         "degraded": null,
         "documents": 34,
-        "elapsedMs": 246,
-        "ftsRows": 907,
+        "elapsedMs": 247,
+        "ftsRows": 908,
         "integrity": "ok",
         "source": "<tmp>/kb.db",
         "target": "<tmp>/rust-base/kb2.db",
@@ -65,7 +65,7 @@
       "provider": "heuristic-uncalibrated",
       "remote": false,
       "state": "ready",
-      "pid": 170820,
+      "pid": 172864,
       "restarts": 1,
       "lastError": null,
       "stderrTail": [
@@ -88,26 +88,26 @@
         "tokenizer": "bigram/1",
         "version": "0.1.0"
       },
-      "coldStartMs": 33
+      "coldStartMs": 36
     },
     "rustCalibrated": {
       "available": true,
       "bin": "<repo>/resources/bin/linux-x64/sagd",
       "health": {
         "calibration": {
-          "auc": 0.77,
-          "brier": 0.11523770638229494,
-          "dataHash": "sha256:b8d933dfe62c67cc8280ca08a87a7798aa9fd246c7b12062842c923429cbbd98",
-          "ece": 0.04797027882819921,
-          "fittedAt": "2026-11-30T15:40:42.305Z",
+          "auc": 0.7686301369863013,
+          "brier": 0.11527395181793434,
+          "dataHash": "sha256:26fa25ad02ef6258490359078441d8671243734a3082d7cafebbcdd3b2710f5b",
+          "ece": 0.0480451621309728,
+          "fittedAt": "2026-12-01T10:48:52.207Z",
           "method": "logistic-2p",
           "n": 444,
           "params": {
-            "a": 2.663259859744847,
-            "b": -2.406613507790613
+            "a": 2.6619731628592165,
+            "b": -2.4063580237009545
           },
           "provider": "heuristic",
-          "tau": 0.146017387509346
+          "tau": 0.146012544631958
         },
         "db": "<tmp>/rust-cal/kb2.db",
         "fts5": true,
@@ -115,7 +115,7 @@
         "provider": "heuristic",
         "stats": {
           "chunker": "chunk/1",
-          "chunks": 907,
+          "chunks": 908,
           "dim": 0,
           "documents": 34,
           "schema": 5,
@@ -123,20 +123,20 @@
           "vectors": 0
         },
         "strategy": "sag2-local",
-        "uptime_ms": 322,
+        "uptime_ms": 289,
         "version": "0.1.0"
       },
-      "rssMb": 11,
-      "binaryBytes": 3138544,
+      "rssMb": 10.9,
+      "binaryBytes": 3165360,
       "indexBytes": 2572288,
       "rebuilt": true,
       "rebuildReport": {
         "bytes": 2572288,
-        "chunks": 907,
+        "chunks": 908,
         "degraded": null,
         "documents": 34,
-        "elapsedMs": 270,
-        "ftsRows": 907,
+        "elapsedMs": 267,
+        "ftsRows": 908,
         "integrity": "ok",
         "source": "<tmp>/kb.db",
         "target": "<tmp>/rust-cal/kb2.db",
@@ -152,7 +152,7 @@
       "provider": "heuristic",
       "remote": false,
       "state": "ready",
-      "pid": 170822,
+      "pid": 172866,
       "restarts": 1,
       "lastError": null,
       "stderrTail": [
@@ -175,24 +175,24 @@
         "tokenizer": "bigram/1",
         "version": "0.1.0"
       },
-      "coldStartMs": 33
+      "coldStartMs": 36
     },
     "calibration": "resources/calibration/heuristic.json",
-    "tau": 0.146017387509346,
+    "tau": 0.146012544631958,
     "calibrationArtifact": {
-      "auc": 0.77,
-      "brier": 0.11523770638229494,
-      "dataHash": "sha256:b8d933dfe62c67cc8280ca08a87a7798aa9fd246c7b12062842c923429cbbd98",
-      "ece": 0.04797027882819921,
-      "fittedAt": "2026-11-30T15:40:42.305Z",
+      "auc": 0.7686301369863013,
+      "brier": 0.11527395181793434,
+      "dataHash": "sha256:26fa25ad02ef6258490359078441d8671243734a3082d7cafebbcdd3b2710f5b",
+      "ece": 0.0480451621309728,
+      "fittedAt": "2026-12-01T10:48:52.207Z",
       "method": "logistic-2p",
       "n": 444,
       "params": {
-        "a": 2.663259859744847,
-        "b": -2.406613507790613
+        "a": 2.6619731628592165,
+        "b": -2.4063580237009545
       },
       "provider": "heuristic",
-      "tau": 0.146017387509346
+      "tau": 0.146012544631958
     },
     "tauSweep": null,
     "gates": {
@@ -222,8 +222,8 @@
           },
           "latencyP50": {
             "value": 5.22,
-            "baseline": 2,
-            "ratio": 2.61,
+            "baseline": 1.93,
+            "ratio": 2.7047,
             "threshold": 2,
             "absoluteLimitMs": 50,
             "pass": true
@@ -255,9 +255,9 @@
             "pass": true
           },
           "latencyP50": {
-            "value": 6.84,
-            "baseline": 2,
-            "ratio": 3.42,
+            "value": 8.12,
+            "baseline": 1.93,
+            "ratio": 4.2073,
             "threshold": 2,
             "absoluteLimitMs": 50,
             "pass": true
@@ -289,9 +289,9 @@
             "pass": true
           },
           "latencyP50": {
-            "value": 10.05,
-            "baseline": 2,
-            "ratio": 5.025,
+            "value": 8.13,
+            "baseline": 1.93,
+            "ratio": 4.2124,
             "threshold": 2,
             "absoluteLimitMs": 50,
             "pass": true
@@ -305,9 +305,9 @@
       "available": true,
       "note": "现有 Node 检索，FTS5(bigram) + 相邻合并；embed=false 时的生产默认路径",
       "latency": {
-        "p50": 2,
-        "p95": 3.1,
-        "mean": 2.02
+        "p50": 1.93,
+        "p95": 2.99,
+        "mean": 1.97
       },
       "quality": {
         "recall5": 0.6911,
@@ -348,14 +348,14 @@
           "id": "s01",
           "type": "single",
           "query": "SAG2 的决策缓存 key 由哪些字段拼成？",
-          "latencyMs": 2.63,
+          "latencyMs": 1.79,
           "hits": 8,
           "topChunkIds": [
             668,
             529,
             689,
             563,
-            840,
+            841,
             675,
             90,
             338
@@ -371,16 +371,16 @@
           "id": "s02",
           "type": "single",
           "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？",
-          "latencyMs": 2.05,
+          "latencyMs": 2.03,
           "hits": 8,
           "topChunkIds": [
             661,
-            699,
+            700,
             658,
-            840,
+            841,
             667,
             96,
-            842,
+            843,
             360
           ],
           "recall5": 0,
@@ -394,7 +394,7 @@
           "id": "s03",
           "type": "single",
           "query": "决策预算用尽时返回什么？",
-          "latencyMs": 1.84,
+          "latencyMs": 1.8,
           "hits": 8,
           "topChunkIds": [
             423,
@@ -417,15 +417,15 @@
           "id": "s04",
           "type": "single",
           "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？",
-          "latencyMs": 2.27,
+          "latencyMs": 1.94,
           "hits": 8,
           "topChunkIds": [
             679,
-            709,
+            710,
             675,
             525,
-            687,
-            826,
+            648,
+            827,
             121,
             449
           ],
@@ -440,13 +440,13 @@
           "id": "s05",
           "type": "single",
           "query": "查询扩展的词只能从哪里取？",
-          "latencyMs": 1.54,
+          "latencyMs": 1.51,
           "hits": 8,
           "topChunkIds": [
             659,
-            836,
+            837,
             643,
-            839,
+            840,
             658,
             610,
             398,
@@ -463,7 +463,7 @@
           "id": "s06",
           "type": "single",
           "query": "索引 schema 升到第几版？",
-          "latencyMs": 1.22,
+          "latencyMs": 1.28,
           "hits": 8,
           "topChunkIds": [
             237,
@@ -486,16 +486,16 @@
           "id": "s07",
           "type": "single",
           "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？",
-          "latencyMs": 1.97,
+          "latencyMs": 1.93,
           "hits": 8,
           "topChunkIds": [
             643,
             378,
-            834,
+            835,
             482,
-            847,
+            848,
             380,
-            831,
+            832,
             696
           ],
           "recall5": 1,
@@ -512,11 +512,11 @@
           "latencyMs": 2.13,
           "hits": 8,
           "topChunkIds": [
-            836,
-            766,
+            837,
+            767,
             679,
             574,
-            831,
+            832,
             638,
             376,
             692
@@ -532,13 +532,13 @@
           "id": "s09",
           "type": "single",
           "query": "WADE worktree 的 pre-push 钩子什么时候才允许推送？",
-          "latencyMs": 2,
+          "latencyMs": 2.12,
           "hits": 8,
           "topChunkIds": [
             283,
-            796,
-            733,
-            870,
+            797,
+            734,
+            871,
             271,
             448,
             166,
@@ -555,15 +555,15 @@
           "id": "s10",
           "type": "single",
           "query": "Git 页为什么不提供一键 --no-verify？",
-          "latencyMs": 1.88,
+          "latencyMs": 1.67,
           "hits": 8,
           "topChunkIds": [
             283,
             1,
-            838,
-            799,
+            839,
+            800,
             6,
-            761,
+            762,
             191,
             205
           ],
@@ -578,16 +578,16 @@
           "id": "s11",
           "type": "single",
           "query": "pptx 几何门禁的职责边界是什么？",
-          "latencyMs": 1.7,
+          "latencyMs": 1.84,
           "hits": 8,
           "topChunkIds": [
             620,
             650,
             627,
-            848,
+            849,
             625,
             71,
-            835,
+            836,
             120
           ],
           "recall5": 1,
@@ -601,15 +601,15 @@
           "id": "s12",
           "type": "single",
           "query": "主机和统计为什么不在左侧 rail 上？",
-          "latencyMs": 1.73,
+          "latencyMs": 2.47,
           "hits": 8,
           "topChunkIds": [
             290,
             1,
-            799,
+            800,
             20,
             104,
-            700,
+            701,
             6,
             191
           ],
@@ -624,7 +624,7 @@
           "id": "s13",
           "type": "single",
           "query": "打包后 app.asar 从多大降到多大？",
-          "latencyMs": 1.47,
+          "latencyMs": 1.94,
           "hits": 8,
           "topChunkIds": [
             286,
@@ -647,17 +647,17 @@
           "id": "s14",
           "type": "single",
           "query": "终端快捷命令存在哪里、怎么分组？",
-          "latencyMs": 2.82,
+          "latencyMs": 1.88,
           "hits": 8,
           "topChunkIds": [
-            799,
+            800,
             8,
             480,
-            882,
+            883,
             16,
-            789,
+            790,
             257,
-            701
+            702
           ],
           "recall5": 1,
           "recall10": 1,
@@ -670,14 +670,14 @@
           "id": "s15",
           "type": "single",
           "query": "视觉解析插件会把图片落盘吗？",
-          "latencyMs": 3.08,
+          "latencyMs": 1.71,
           "hits": 8,
           "topChunkIds": [
-            890,
+            891,
             568,
-            898,
+            899,
             334,
-            902,
+            903,
             394,
             569,
             343
@@ -693,7 +693,7 @@
           "id": "s16",
           "type": "single",
           "query": "Rust 二进制的体积目标是多少？",
-          "latencyMs": 1.62,
+          "latencyMs": 1.52,
           "hits": 8,
           "topChunkIds": [
             319,
@@ -703,7 +703,7 @@
             508,
             672,
             266,
-            843
+            844
           ],
           "recall5": 1,
           "recall10": 1,
@@ -716,7 +716,7 @@
           "id": "m01",
           "type": "multi",
           "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？",
-          "latencyMs": 2.24,
+          "latencyMs": 2.25,
           "hits": 8,
           "topChunkIds": [
             664,
@@ -725,8 +725,8 @@
             14,
             686,
             563,
-            850,
-            762
+            851,
+            763
           ],
           "recall5": 1,
           "recall10": 1,
@@ -739,7 +739,7 @@
           "id": "m02",
           "type": "multi",
           "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？",
-          "latencyMs": 2.07,
+          "latencyMs": 2.08,
           "hits": 8,
           "topChunkIds": [
             342,
@@ -762,11 +762,11 @@
           "id": "m03",
           "type": "multi",
           "query": "SAG2 写入为什么要求单写者，备份要保留多久？",
-          "latencyMs": 1.89,
+          "latencyMs": 1.93,
           "hits": 8,
           "topChunkIds": [
             650,
-            792,
+            793,
             648,
             394,
             424,
@@ -785,17 +785,17 @@
           "id": "m04",
           "type": "multi",
           "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？",
-          "latencyMs": 2.22,
+          "latencyMs": 2.15,
           "hits": 8,
           "topChunkIds": [
             639,
             563,
-            674,
+            696,
             23,
             317,
             678,
             60,
-            762
+            763
           ],
           "recall5": 1,
           "recall10": 1,
@@ -808,17 +808,17 @@
           "id": "m05",
           "type": "multi",
           "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？",
-          "latencyMs": 2.03,
+          "latencyMs": 1.93,
           "hits": 8,
           "topChunkIds": [
             646,
             343,
             482,
             1,
-            809,
+            810,
             420,
             639,
-            891
+            892
           ],
           "recall5": 0.5,
           "recall10": 0.5,
@@ -831,14 +831,14 @@
           "id": "m06",
           "type": "multi",
           "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？",
-          "latencyMs": 2.18,
+          "latencyMs": 2.27,
           "hits": 8,
           "topChunkIds": [
-            884,
+            885,
             441,
-            855,
+            856,
             5,
-            859,
+            860,
             6,
             129,
             1
@@ -854,14 +854,14 @@
           "id": "m07",
           "type": "multi",
           "query": "记忆四层和人物画像的数据边界怎么划？",
-          "latencyMs": 1.84,
+          "latencyMs": 1.85,
           "hits": 8,
           "topChunkIds": [
             516,
             60,
             382,
             66,
-            777,
+            778,
             428,
             330,
             58
@@ -877,13 +877,13 @@
           "id": "m08",
           "type": "multi",
           "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？",
-          "latencyMs": 2.18,
+          "latencyMs": 2.44,
           "hits": 8,
           "topChunkIds": [
             303,
             194,
             313,
-            804,
+            805,
             672,
             257,
             312,
@@ -900,17 +900,17 @@
           "id": "m09",
           "type": "multi",
           "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？",
-          "latencyMs": 3.32,
+          "latencyMs": 2.99,
           "hits": 8,
           "topChunkIds": [
             573,
             6,
             567,
-            890,
+            891,
             1,
-            799,
-            727,
-            791
+            800,
+            728,
+            792
           ],
           "recall5": 1,
           "recall10": 1,
@@ -923,7 +923,7 @@
           "id": "m10",
           "type": "multi",
           "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？",
-          "latencyMs": 2.31,
+          "latencyMs": 2.26,
           "hits": 8,
           "topChunkIds": [
             562,
@@ -932,7 +932,7 @@
             534,
             170,
             6,
-            799,
+            800,
             554
           ],
           "recall5": 0.5,
@@ -946,16 +946,16 @@
           "id": "m11",
           "type": "multi",
           "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？",
-          "latencyMs": 2.51,
+          "latencyMs": 2.54,
           "hits": 8,
           "topChunkIds": [
-            869,
+            870,
             441,
-            884,
+            885,
             206,
-            745,
-            887,
-            756,
+            746,
+            888,
+            757,
             294
           ],
           "recall5": 0.5,
@@ -969,16 +969,16 @@
           "id": "h01",
           "type": "hop3",
           "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？",
-          "latencyMs": 2.39,
+          "latencyMs": 2.13,
           "hits": 8,
           "topChunkIds": [
             675,
-            842,
+            843,
             645,
-            830,
+            831,
             640,
             339,
-            831,
+            832,
             35
           ],
           "recall5": 0.3333333333333333,
@@ -992,7 +992,7 @@
           "id": "h02",
           "type": "hop3",
           "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？",
-          "latencyMs": 2.48,
+          "latencyMs": 2.35,
           "hits": 8,
           "topChunkIds": [
             379,
@@ -1001,7 +1001,7 @@
             655,
             340,
             640,
-            839,
+            840,
             256
           ],
           "recall5": 0.3333333333333333,
@@ -1015,15 +1015,15 @@
           "id": "h03",
           "type": "hop3",
           "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？",
-          "latencyMs": 2.28,
+          "latencyMs": 2.19,
           "hits": 8,
           "topChunkIds": [
             676,
-            773,
+            774,
             684,
-            905,
-            770,
-            844,
+            906,
+            771,
+            845,
             310,
             685
           ],
@@ -1038,17 +1038,17 @@
           "id": "h04",
           "type": "hop3",
           "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？",
-          "latencyMs": 2.21,
+          "latencyMs": 2.11,
           "hits": 8,
           "topChunkIds": [
             662,
             181,
-            696,
-            700,
-            835,
+            701,
+            836,
             303,
             73,
-            668
+            668,
+            421
           ],
           "recall5": 0.3333333333333333,
           "recall10": 0.3333333333333333,
@@ -1061,15 +1061,15 @@
           "id": "h05",
           "type": "hop3",
           "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？",
-          "latencyMs": 2.41,
+          "latencyMs": 2.35,
           "hits": 8,
           "topChunkIds": [
-            855,
+            856,
             441,
             518,
-            848,
+            849,
             543,
-            888,
+            889,
             534,
             151
           ],
@@ -1084,7 +1084,7 @@
           "id": "h06",
           "type": "hop3",
           "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？",
-          "latencyMs": 2.02,
+          "latencyMs": 2.03,
           "hits": 8,
           "topChunkIds": [
             518,
@@ -1092,7 +1092,7 @@
             397,
             301,
             517,
-            845,
+            846,
             680,
             338
           ],
@@ -1107,7 +1107,7 @@
           "id": "h07",
           "type": "hop3",
           "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？",
-          "latencyMs": 2.34,
+          "latencyMs": 3.43,
           "hits": 8,
           "topChunkIds": [
             616,
@@ -1117,7 +1117,7 @@
             569,
             533,
             438,
-            700
+            701
           ],
           "recall5": 0,
           "recall10": 0,
@@ -1130,11 +1130,11 @@
           "id": "h08",
           "type": "hop3",
           "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？",
-          "latencyMs": 3.25,
+          "latencyMs": 3.47,
           "hits": 8,
           "topChunkIds": [
             129,
-            838,
+            839,
             127,
             518,
             142,
@@ -1153,15 +1153,15 @@
           "id": "x01",
           "type": "mixed",
           "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？",
-          "latencyMs": 3.1,
+          "latencyMs": 2.03,
           "hits": 8,
           "topChunkIds": [
             649,
-            727,
+            728,
             692,
             320,
-            684,
             420,
+            684,
             160,
             335
           ],
@@ -1176,17 +1176,17 @@
           "id": "x02",
           "type": "mixed",
           "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？",
-          "latencyMs": 1.99,
+          "latencyMs": 1.96,
           "hits": 8,
           "topChunkIds": [
             335,
             654,
             371,
-            907,
+            908,
             387,
             657,
             628,
-            765
+            766
           ],
           "recall5": 1,
           "recall10": 1,
@@ -1199,17 +1199,17 @@
           "id": "x03",
           "type": "mixed",
           "query": "MMR 的 lambda=0.7 什么时候才启用？",
-          "latencyMs": 1.73,
+          "latencyMs": 1.72,
           "hits": 8,
           "topChunkIds": [
             660,
-            812,
-            891,
+            813,
+            892,
             92,
             415,
             175,
             581,
-            809
+            810
           ],
           "recall5": 1,
           "recall10": 1,
@@ -1222,7 +1222,7 @@
           "id": "x04",
           "type": "mixed",
           "query": "Ark embedding / chat 为什么留在 Node？",
-          "latencyMs": 1.75,
+          "latencyMs": 1.64,
           "hits": 8,
           "topChunkIds": [
             646,
@@ -1245,7 +1245,7 @@
           "id": "x05",
           "type": "mixed",
           "query": "DeckCraft 在 pptx 管线里扮演什么角色？",
-          "latencyMs": 1.72,
+          "latencyMs": 1.73,
           "hits": 8,
           "topChunkIds": [
             624,
@@ -1254,7 +1254,7 @@
             559,
             630,
             548,
-            792,
+            793,
             256
           ],
           "recall5": 1,
@@ -1268,17 +1268,17 @@
           "id": "x06",
           "type": "mixed",
           "query": "为什么 uv / Python sidecar 不进安装包？",
-          "latencyMs": 1.65,
+          "latencyMs": 1.56,
           "hits": 8,
           "topChunkIds": [
-            905,
+            906,
             649,
-            835,
-            773,
-            844,
+            836,
+            774,
+            845,
             684,
             310,
-            799
+            800
           ],
           "recall5": 0,
           "recall10": 0,
@@ -1291,10 +1291,10 @@
           "id": "n01",
           "type": "negative",
           "query": "How to deploy a Kubernetes GPU inference cluster",
-          "latencyMs": 1.01,
+          "latencyMs": 0.99,
           "hits": 8,
           "topChunkIds": [
-            844,
+            845,
             48,
             95,
             344,
@@ -1314,7 +1314,7 @@
           "id": "n02",
           "type": "negative",
           "query": "2025 年世界杯冠军是哪个队",
-          "latencyMs": 0.94,
+          "latencyMs": 1.03,
           "hits": 8,
           "topChunkIds": [
             39,
@@ -1337,17 +1337,17 @@
           "id": "n03",
           "type": "negative",
           "query": "rustfmt max_width 默认值是多少",
-          "latencyMs": 1.49,
+          "latencyMs": 1.56,
           "hits": 8,
           "topChunkIds": [
-            731,
+            732,
             229,
-            751,
+            752,
             249,
             146,
-            708,
+            709,
             574,
-            711
+            712
           ],
           "recall5": null,
           "recall10": null,
@@ -1360,17 +1360,17 @@
           "id": "n04",
           "type": "negative",
           "query": "React Server Components streaming internals",
-          "latencyMs": 1.22,
+          "latencyMs": 1.55,
           "hits": 8,
           "topChunkIds": [
             158,
-            824,
+            825,
             497,
-            816,
-            786,
+            817,
+            787,
             498,
-            760,
-            825
+            761,
+            826
           ],
           "recall5": null,
           "recall10": null,
@@ -1383,13 +1383,13 @@
           "id": "n05",
           "type": "negative",
           "query": "PostgreSQL 的 pgvector HNSW 参数怎么调",
-          "latencyMs": 1.82,
+          "latencyMs": 1.59,
           "hits": 8,
           "topChunkIds": [
-            771,
+            772,
             4,
-            825,
-            891,
+            826,
+            892,
             17,
             110,
             251,
@@ -1406,13 +1406,13 @@
           "id": "n06",
           "type": "negative",
           "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别",
-          "latencyMs": 1.67,
+          "latencyMs": 1.74,
           "hits": 8,
           "topChunkIds": [
             255,
             5,
             90,
-            891,
+            892,
             129,
             205,
             170,
@@ -1429,12 +1429,12 @@
           "id": "n07",
           "type": "negative",
           "query": "Kafka 消费组 rebalance 协议怎么实现",
-          "latencyMs": 1.36,
+          "latencyMs": 1.35,
           "hits": 8,
           "topChunkIds": [
             494,
             440,
-            734,
+            735,
             505,
             544,
             338,
@@ -1452,11 +1452,11 @@
           "id": "n08",
           "type": "negative",
           "query": "Unity DOTS Job System 的调度开销",
-          "latencyMs": 1.24,
+          "latencyMs": 1.66,
           "hits": 8,
           "topChunkIds": [
             89,
-            742,
+            743,
             349,
             688,
             442,
@@ -1478,8 +1478,8 @@
       "note": "sagd：同一份索引，FTS5 + 相邻合并（单轮，用于和 node-fts 对齐）",
       "latency": {
         "p50": 5.22,
-        "p95": 7.18,
-        "mean": 5.36
+        "p95": 8.86,
+        "mean": 5.86
       },
       "quality": {
         "recall5": 0.6911,
@@ -1520,14 +1520,14 @@
           "id": "s01",
           "type": "single",
           "query": "SAG2 的决策缓存 key 由哪些字段拼成？",
-          "latencyMs": 5.23,
+          "latencyMs": 5.3,
           "hits": 8,
           "topChunkIds": [
             668,
             529,
             689,
             563,
-            840,
+            841,
             675,
             90,
             338
@@ -1552,26 +1552,26 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 1,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ccf7_5"
+            "traceId": "sag_1a23138dd9f_5"
           }
         },
         {
           "id": "s02",
           "type": "single",
           "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？",
-          "latencyMs": 5.19,
+          "latencyMs": 5.31,
           "hits": 8,
           "topChunkIds": [
             661,
-            699,
+            700,
             658,
-            840,
+            841,
             667,
             96,
-            842,
+            843,
             360
           ],
           "recall5": 0,
@@ -1597,14 +1597,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd06_8"
+            "traceId": "sag_1a23138ddb0_8"
           }
         },
         {
           "id": "s03",
           "type": "single",
           "query": "决策预算用尽时返回什么？",
-          "latencyMs": 4.57,
+          "latencyMs": 4.84,
           "hits": 8,
           "topChunkIds": [
             423,
@@ -1639,22 +1639,22 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd15_b"
+            "traceId": "sag_1a23138ddc0_b"
           }
         },
         {
           "id": "s04",
           "type": "single",
           "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？",
-          "latencyMs": 5.06,
+          "latencyMs": 6.88,
           "hits": 8,
           "topChunkIds": [
             679,
-            709,
+            710,
             675,
             525,
-            687,
-            826,
+            648,
+            827,
             121,
             449
           ],
@@ -1678,23 +1678,23 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd23_e"
+            "traceId": "sag_1a23138ddd1_e"
           }
         },
         {
           "id": "s05",
           "type": "single",
           "query": "查询扩展的词只能从哪里取？",
-          "latencyMs": 7.94,
+          "latencyMs": 3.93,
           "hits": 8,
           "topChunkIds": [
             659,
-            836,
+            837,
             643,
-            839,
+            840,
             658,
             610,
             398,
@@ -1723,14 +1723,14 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd3a_11"
+            "traceId": "sag_1a23138dddf_11"
           }
         },
         {
           "id": "s06",
           "type": "single",
           "query": "索引 schema 升到第几版？",
-          "latencyMs": 4.19,
+          "latencyMs": 3.48,
           "hits": 8,
           "topChunkIds": [
             237,
@@ -1765,23 +1765,23 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd47_14"
+            "traceId": "sag_1a23138ddeb_14"
           }
         },
         {
           "id": "s07",
           "type": "single",
           "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？",
-          "latencyMs": 4.84,
+          "latencyMs": 4.52,
           "hits": 8,
           "topChunkIds": [
             643,
             378,
-            834,
+            835,
             482,
-            847,
+            848,
             380,
-            831,
+            832,
             696
           ],
           "recall5": 1,
@@ -1807,21 +1807,21 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd55_17"
+            "traceId": "sag_1a23138ddf8_17"
           }
         },
         {
           "id": "s08",
           "type": "single",
           "query": "SAG2 建库阶段有没有调用模型，成本是多少？",
-          "latencyMs": 5.02,
+          "latencyMs": 5.07,
           "hits": 8,
           "topChunkIds": [
-            836,
-            766,
+            837,
+            767,
             679,
             574,
-            831,
+            832,
             638,
             376,
             692
@@ -1849,7 +1849,7 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd63_1a"
+            "traceId": "sag_1a23138de0b_1a"
           }
         },
         {
@@ -1860,9 +1860,9 @@
           "hits": 8,
           "topChunkIds": [
             283,
-            796,
-            733,
-            870,
+            797,
+            734,
+            871,
             271,
             448,
             166,
@@ -1888,25 +1888,25 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd73_1d"
+            "traceId": "sag_1a23138de1b_1d"
           }
         },
         {
           "id": "s10",
           "type": "single",
           "query": "Git 页为什么不提供一键 --no-verify？",
-          "latencyMs": 6.81,
+          "latencyMs": 5.06,
           "hits": 8,
           "topChunkIds": [
             283,
             1,
-            838,
-            799,
+            839,
+            800,
             6,
-            761,
+            762,
             191,
             205
           ],
@@ -1933,23 +1933,23 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cd8e_20"
+            "traceId": "sag_1a23138de2d_20"
           }
         },
         {
           "id": "s11",
           "type": "single",
           "query": "pptx 几何门禁的职责边界是什么？",
-          "latencyMs": 6.22,
+          "latencyMs": 4.41,
           "hits": 8,
           "topChunkIds": [
             620,
             650,
             627,
-            848,
+            849,
             625,
             71,
-            835,
+            836,
             120
           ],
           "recall5": 1,
@@ -1972,25 +1972,25 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cda1_23"
+            "traceId": "sag_1a23138de3b_23"
           }
         },
         {
           "id": "s12",
           "type": "single",
           "query": "主机和统计为什么不在左侧 rail 上？",
-          "latencyMs": 4.52,
+          "latencyMs": 4.38,
           "hits": 8,
           "topChunkIds": [
             290,
             1,
-            799,
+            800,
             20,
             104,
-            700,
+            701,
             6,
             191
           ],
@@ -2017,14 +2017,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cdaf_26"
+            "traceId": "sag_1a23138de48_26"
           }
         },
         {
           "id": "s13",
           "type": "single",
           "query": "打包后 app.asar 从多大降到多大？",
-          "latencyMs": 3.83,
+          "latencyMs": 3.64,
           "hits": 8,
           "topChunkIds": [
             286,
@@ -2059,24 +2059,24 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cdbb_29"
+            "traceId": "sag_1a23138de54_29"
           }
         },
         {
           "id": "s14",
           "type": "single",
           "query": "终端快捷命令存在哪里、怎么分组？",
-          "latencyMs": 4.55,
+          "latencyMs": 4.49,
           "hits": 8,
           "topChunkIds": [
-            799,
+            800,
             8,
             480,
-            882,
+            883,
             16,
-            789,
+            790,
             257,
-            701
+            702
           ],
           "recall5": 1,
           "recall10": 1,
@@ -2098,24 +2098,24 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 3,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cdc8_2c"
+            "traceId": "sag_1a23138de61_2c"
           }
         },
         {
           "id": "s15",
           "type": "single",
           "query": "视觉解析插件会把图片落盘吗？",
-          "latencyMs": 6.01,
+          "latencyMs": 7.77,
           "hits": 8,
           "topChunkIds": [
-            890,
+            891,
             568,
-            898,
+            899,
             334,
-            902,
+            903,
             394,
             569,
             343
@@ -2140,17 +2140,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cddb_2f"
+            "traceId": "sag_1a23138de75_2f"
           }
         },
         {
           "id": "s16",
           "type": "single",
           "query": "Rust 二进制的体积目标是多少？",
-          "latencyMs": 4.22,
+          "latencyMs": 6.72,
           "hits": 8,
           "topChunkIds": [
             319,
@@ -2160,7 +2160,7 @@
             508,
             672,
             266,
-            843
+            844
           ],
           "recall5": 1,
           "recall10": 1,
@@ -2182,17 +2182,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 1,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cde8_32"
+            "traceId": "sag_1a23138de8f_32"
           }
         },
         {
           "id": "m01",
           "type": "multi",
           "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？",
-          "latencyMs": 5.22,
+          "latencyMs": 7.71,
           "hits": 8,
           "topChunkIds": [
             664,
@@ -2201,8 +2201,8 @@
             14,
             686,
             563,
-            850,
-            762
+            851,
+            763
           ],
           "recall5": 1,
           "recall10": 1,
@@ -2224,17 +2224,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 4,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cdf7_35"
+            "traceId": "sag_1a23138dea5_35"
           }
         },
         {
           "id": "m02",
           "type": "multi",
           "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？",
-          "latencyMs": 7.82,
+          "latencyMs": 7.92,
           "hits": 8,
           "topChunkIds": [
             342,
@@ -2266,21 +2266,21 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 5,
+            "latencyMs": 4,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce0f_38"
+            "traceId": "sag_1a23138debc_38"
           }
         },
         {
           "id": "m03",
           "type": "multi",
           "query": "SAG2 写入为什么要求单写者，备份要保留多久？",
-          "latencyMs": 7.18,
+          "latencyMs": 7.63,
           "hits": 8,
           "topChunkIds": [
             650,
-            792,
+            793,
             648,
             394,
             424,
@@ -2308,27 +2308,27 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce28_3b"
+            "traceId": "sag_1a23138ded4_3b"
           }
         },
         {
           "id": "m04",
           "type": "multi",
           "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？",
-          "latencyMs": 5.44,
+          "latencyMs": 8.32,
           "hits": 8,
           "topChunkIds": [
             639,
             563,
-            674,
+            696,
             23,
             317,
             678,
             60,
-            762
+            763
           ],
           "recall5": 1,
           "recall10": 1,
@@ -2350,27 +2350,27 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce38_3e"
+            "traceId": "sag_1a23138deec_3e"
           }
         },
         {
           "id": "m05",
           "type": "multi",
           "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？",
-          "latencyMs": 5.01,
+          "latencyMs": 7.24,
           "hits": 8,
           "topChunkIds": [
             646,
             343,
             482,
             1,
-            809,
+            810,
             420,
             639,
-            891
+            892
           ],
           "recall5": 0.5,
           "recall10": 0.5,
@@ -2392,24 +2392,24 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce48_41"
+            "traceId": "sag_1a23138df03_41"
           }
         },
         {
           "id": "m06",
           "type": "multi",
           "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？",
-          "latencyMs": 5.28,
+          "latencyMs": 8.1,
           "hits": 8,
           "topChunkIds": [
-            884,
+            885,
             441,
-            855,
+            856,
             5,
-            859,
+            860,
             6,
             129,
             1
@@ -2434,24 +2434,24 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 4,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce57_44"
+            "traceId": "sag_1a23138df1a_44"
           }
         },
         {
           "id": "m07",
           "type": "multi",
           "query": "记忆四层和人物画像的数据边界怎么划？",
-          "latencyMs": 6.99,
+          "latencyMs": 7.64,
           "hits": 8,
           "topChunkIds": [
             516,
             60,
             382,
             66,
-            777,
+            778,
             428,
             330,
             58
@@ -2479,20 +2479,20 @@
             "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce6a_47"
+            "traceId": "sag_1a23138df32_47"
           }
         },
         {
           "id": "m08",
           "type": "multi",
           "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？",
-          "latencyMs": 5.43,
+          "latencyMs": 8.31,
           "hits": 8,
           "topChunkIds": [
             303,
             194,
             313,
-            804,
+            805,
             672,
             257,
             312,
@@ -2518,27 +2518,27 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 4,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce7f_4a"
+            "traceId": "sag_1a23138df4a_4a"
           }
         },
         {
           "id": "m09",
           "type": "multi",
           "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？",
-          "latencyMs": 5.04,
+          "latencyMs": 8.59,
           "hits": 8,
           "topChunkIds": [
             573,
             6,
             567,
-            890,
+            891,
             1,
-            799,
-            727,
-            791
+            800,
+            728,
+            792
           ],
           "recall5": 1,
           "recall10": 1,
@@ -2560,17 +2560,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 4,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce8e_4d"
+            "traceId": "sag_1a23138df63_4d"
           }
         },
         {
           "id": "m10",
           "type": "multi",
           "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？",
-          "latencyMs": 5.45,
+          "latencyMs": 10.08,
           "hits": 8,
           "topChunkIds": [
             562,
@@ -2579,7 +2579,7 @@
             534,
             170,
             6,
-            799,
+            800,
             554
           ],
           "recall5": 0.5,
@@ -2602,26 +2602,26 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 3,
+            "latencyMs": 5,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ce9e_50"
+            "traceId": "sag_1a23138df82_50"
           }
         },
         {
           "id": "m11",
           "type": "multi",
           "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？",
-          "latencyMs": 5.29,
+          "latencyMs": 10.84,
           "hits": 8,
           "topChunkIds": [
-            869,
+            870,
             441,
-            884,
+            885,
             206,
-            745,
-            887,
-            756,
+            746,
+            888,
+            757,
             294
           ],
           "recall5": 0.5,
@@ -2644,26 +2644,26 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 5,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ceaf_53"
+            "traceId": "sag_1a23138dfa3_53"
           }
         },
         {
           "id": "h01",
           "type": "hop3",
           "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？",
-          "latencyMs": 7.04,
+          "latencyMs": 8.86,
           "hits": 8,
           "topChunkIds": [
             675,
-            842,
+            843,
             645,
-            830,
+            831,
             640,
             339,
-            831,
+            832,
             35
           ],
           "recall5": 0.3333333333333333,
@@ -2686,17 +2686,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 12,
+            "latencyMs": 4,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cec3_56"
+            "traceId": "sag_1a23138dfc0_56"
           }
         },
         {
           "id": "h02",
           "type": "hop3",
           "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？",
-          "latencyMs": 5.84,
+          "latencyMs": 5.28,
           "hits": 8,
           "topChunkIds": [
             379,
@@ -2705,7 +2705,7 @@
             655,
             340,
             640,
-            839,
+            840,
             256
           ],
           "recall5": 0.3333333333333333,
@@ -2731,22 +2731,22 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cedf_59"
+            "traceId": "sag_1a23138dfd2_59"
           }
         },
         {
           "id": "h03",
           "type": "hop3",
           "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？",
-          "latencyMs": 5.27,
+          "latencyMs": 4.89,
           "hits": 8,
           "topChunkIds": [
             676,
-            773,
+            774,
             684,
-            905,
-            770,
-            844,
+            906,
+            771,
+            845,
             310,
             685
           ],
@@ -2773,24 +2773,24 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ceef_5c"
+            "traceId": "sag_1a23138dfe1_5c"
           }
         },
         {
           "id": "h04",
           "type": "hop3",
           "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？",
-          "latencyMs": 5.18,
+          "latencyMs": 5.1,
           "hits": 8,
           "topChunkIds": [
             662,
             181,
-            696,
-            700,
-            835,
+            701,
+            836,
             303,
             73,
-            668
+            668,
+            421
           ],
           "recall5": 0.3333333333333333,
           "recall10": 0.3333333333333333,
@@ -2815,22 +2815,22 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0ceff_5f"
+            "traceId": "sag_1a23138dff0_5f"
           }
         },
         {
           "id": "h05",
           "type": "hop3",
           "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？",
-          "latencyMs": 6.75,
+          "latencyMs": 6.35,
           "hits": 8,
           "topChunkIds": [
-            855,
+            856,
             441,
             518,
-            848,
+            849,
             543,
-            888,
+            889,
             534,
             151
           ],
@@ -2854,17 +2854,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 4,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf11_62"
+            "traceId": "sag_1a23138e002_62"
           }
         },
         {
           "id": "h06",
           "type": "hop3",
           "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？",
-          "latencyMs": 4.98,
+          "latencyMs": 5.8,
           "hits": 8,
           "topChunkIds": [
             518,
@@ -2872,7 +2872,7 @@
             397,
             301,
             517,
-            845,
+            846,
             680,
             338
           ],
@@ -2899,14 +2899,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf22_65"
+            "traceId": "sag_1a23138e018_65"
           }
         },
         {
           "id": "h07",
           "type": "hop3",
           "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？",
-          "latencyMs": 6.03,
+          "latencyMs": 5.22,
           "hits": 8,
           "topChunkIds": [
             616,
@@ -2916,7 +2916,7 @@
             569,
             533,
             438,
-            700
+            701
           ],
           "recall5": 0,
           "recall10": 0,
@@ -2941,18 +2941,18 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf35_68"
+            "traceId": "sag_1a23138e027_68"
           }
         },
         {
           "id": "h08",
           "type": "hop3",
           "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？",
-          "latencyMs": 5.6,
+          "latencyMs": 5.34,
           "hits": 8,
           "topChunkIds": [
             129,
-            838,
+            839,
             127,
             518,
             142,
@@ -2983,22 +2983,22 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf46_6b"
+            "traceId": "sag_1a23138e037_6b"
           }
         },
         {
           "id": "x01",
           "type": "mixed",
           "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？",
-          "latencyMs": 5,
+          "latencyMs": 4.88,
           "hits": 8,
           "topChunkIds": [
             649,
-            727,
+            728,
             692,
             320,
-            684,
             420,
+            684,
             160,
             335
           ],
@@ -3025,24 +3025,24 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf56_6e"
+            "traceId": "sag_1a23138e046_6e"
           }
         },
         {
           "id": "x02",
           "type": "mixed",
           "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？",
-          "latencyMs": 7.02,
+          "latencyMs": 4.92,
           "hits": 8,
           "topChunkIds": [
             335,
             654,
             371,
-            907,
+            908,
             387,
             657,
             628,
-            765
+            766
           ],
           "recall5": 1,
           "recall10": 1,
@@ -3064,27 +3064,27 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 5,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf69_71"
+            "traceId": "sag_1a23138e056_71"
           }
         },
         {
           "id": "x03",
           "type": "mixed",
           "query": "MMR 的 lambda=0.7 什么时候才启用？",
-          "latencyMs": 4.55,
+          "latencyMs": 5.21,
           "hits": 8,
           "topChunkIds": [
             660,
-            812,
-            891,
+            813,
+            892,
             92,
             415,
             175,
             581,
-            809
+            810
           ],
           "recall5": 1,
           "recall10": 1,
@@ -3109,14 +3109,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf77_74"
+            "traceId": "sag_1a23138e06b_74"
           }
         },
         {
           "id": "x04",
           "type": "mixed",
           "query": "Ark embedding / chat 为什么留在 Node？",
-          "latencyMs": 4.79,
+          "latencyMs": 5.26,
           "hits": 8,
           "topChunkIds": [
             646,
@@ -3151,14 +3151,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf85_77"
+            "traceId": "sag_1a23138e07a_77"
           }
         },
         {
           "id": "x05",
           "type": "mixed",
           "query": "DeckCraft 在 pptx 管线里扮演什么角色？",
-          "latencyMs": 5.44,
+          "latencyMs": 4.37,
           "hits": 8,
           "topChunkIds": [
             624,
@@ -3167,7 +3167,7 @@
             559,
             630,
             548,
-            792,
+            793,
             256
           ],
           "recall5": 1,
@@ -3193,24 +3193,24 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cf98_7a"
+            "traceId": "sag_1a23138e088_7a"
           }
         },
         {
           "id": "x06",
           "type": "mixed",
           "query": "为什么 uv / Python sidecar 不进安装包？",
-          "latencyMs": 4.6,
+          "latencyMs": 4.36,
           "hits": 8,
           "topChunkIds": [
-            905,
+            906,
             649,
-            835,
-            773,
-            844,
+            836,
+            774,
+            845,
             684,
             310,
-            799
+            800
           ],
           "recall5": 0,
           "recall10": 0,
@@ -3232,20 +3232,20 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cfa6_7d"
+            "traceId": "sag_1a23138e096_7d"
           }
         },
         {
           "id": "n01",
           "type": "negative",
           "query": "How to deploy a Kubernetes GPU inference cluster",
-          "latencyMs": 5.25,
+          "latencyMs": 3.12,
           "hits": 8,
           "topChunkIds": [
-            844,
+            845,
             48,
             95,
             344,
@@ -3253,48 +3253,6 @@
             52,
             519,
             43
-          ],
-          "recall5": null,
-          "recall10": null,
-          "rr": null,
-          "negativePass": false,
-          "degraded": "no-vector",
-          "sag": {
-            "accepted": 8,
-            "breaker": {
-              "failures": 0,
-              "fallbackUsed": 0,
-              "p95Ms": null,
-              "remoteUsed": 0,
-              "state": "closed"
-            },
-            "cacheHits": 0,
-            "cacheMisses": 0,
-            "db": "<tmp>/rust-base/kb2.db",
-            "decisionProvider": "heuristic",
-            "decisions": 0,
-            "hops": 0,
-            "latencyMs": 1,
-            "provider": "heuristic-uncalibrated",
-            "strategy": "hybrid",
-            "traceId": "sag_1a230b0cfb6_80"
-          }
-        },
-        {
-          "id": "n02",
-          "type": "negative",
-          "query": "2025 年世界杯冠军是哪个队",
-          "latencyMs": 3.33,
-          "hits": 8,
-          "topChunkIds": [
-            39,
-            137,
-            84,
-            184,
-            315,
-            38,
-            422,
-            179
           ],
           "recall5": null,
           "recall10": null,
@@ -3319,24 +3277,66 @@
             "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cfc1_83"
+            "traceId": "sag_1a23138e0a1_80"
+          }
+        },
+        {
+          "id": "n02",
+          "type": "negative",
+          "query": "2025 年世界杯冠军是哪个队",
+          "latencyMs": 6,
+          "hits": 8,
+          "topChunkIds": [
+            39,
+            137,
+            84,
+            184,
+            315,
+            38,
+            422,
+            179
+          ],
+          "recall5": null,
+          "recall10": null,
+          "rr": null,
+          "negativePass": false,
+          "degraded": "no-vector",
+          "sag": {
+            "accepted": 8,
+            "breaker": {
+              "failures": 0,
+              "fallbackUsed": 0,
+              "p95Ms": null,
+              "remoteUsed": 0,
+              "state": "closed"
+            },
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "db": "<tmp>/rust-base/kb2.db",
+            "decisionProvider": "heuristic",
+            "decisions": 0,
+            "hops": 0,
+            "latencyMs": 2,
+            "provider": "heuristic-uncalibrated",
+            "strategy": "hybrid",
+            "traceId": "sag_1a23138e0b0_83"
           }
         },
         {
           "id": "n03",
           "type": "negative",
           "query": "rustfmt max_width 默认值是多少",
-          "latencyMs": 4.04,
+          "latencyMs": 4.06,
           "hits": 8,
           "topChunkIds": [
-            731,
+            732,
             229,
-            751,
+            752,
             249,
             146,
-            708,
+            709,
             574,
-            711
+            712
           ],
           "recall5": null,
           "recall10": null,
@@ -3358,27 +3358,27 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 1,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cfcd_86"
+            "traceId": "sag_1a23138e0bd_86"
           }
         },
         {
           "id": "n04",
           "type": "negative",
           "query": "React Server Components streaming internals",
-          "latencyMs": 3.57,
+          "latencyMs": 4.18,
           "hits": 8,
           "topChunkIds": [
             158,
-            824,
+            825,
             497,
-            816,
-            786,
+            817,
+            787,
             498,
-            760,
-            825
+            761,
+            826
           ],
           "recall5": null,
           "recall10": null,
@@ -3403,20 +3403,20 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cfd8_89"
+            "traceId": "sag_1a23138e0cc_89"
           }
         },
         {
           "id": "n05",
           "type": "negative",
           "query": "PostgreSQL 的 pgvector HNSW 参数怎么调",
-          "latencyMs": 4.61,
+          "latencyMs": 4.72,
           "hits": 8,
           "topChunkIds": [
-            771,
+            772,
             4,
-            825,
-            891,
+            826,
+            892,
             17,
             110,
             251,
@@ -3442,23 +3442,23 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cfe5_8c"
+            "traceId": "sag_1a23138e0d9_8c"
           }
         },
         {
           "id": "n06",
           "type": "negative",
           "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别",
-          "latencyMs": 5.63,
+          "latencyMs": 4.48,
           "hits": 8,
           "topChunkIds": [
             255,
             5,
             90,
-            891,
+            892,
             129,
             205,
             170,
@@ -3487,19 +3487,19 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0cff6_8f"
+            "traceId": "sag_1a23138e0e7_8f"
           }
         },
         {
           "id": "n07",
           "type": "negative",
           "query": "Kafka 消费组 rebalance 协议怎么实现",
-          "latencyMs": 6.76,
+          "latencyMs": 4.04,
           "hits": 8,
           "topChunkIds": [
             494,
             440,
-            734,
+            735,
             505,
             544,
             338,
@@ -3526,21 +3526,21 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 1,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0d00a_92"
+            "traceId": "sag_1a23138e0f3_92"
           }
         },
         {
           "id": "n08",
           "type": "negative",
           "query": "Unity DOTS Job System 的调度开销",
-          "latencyMs": 3.71,
+          "latencyMs": 7.44,
           "hits": 8,
           "topChunkIds": [
             89,
-            742,
+            743,
             349,
             688,
             442,
@@ -3568,10 +3568,10 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 1,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "hybrid",
-            "traceId": "sag_1a230b0d016_95"
+            "traceId": "sag_1a23138e108_95"
           }
         }
       ],
@@ -3601,8 +3601,8 @@
           },
           "latencyP50": {
             "value": 5.22,
-            "baseline": 2,
-            "ratio": 2.61,
+            "baseline": 1.93,
+            "ratio": 2.7047,
             "threshold": 2,
             "absoluteLimitMs": 50,
             "pass": true
@@ -3614,9 +3614,9 @@
       "available": true,
       "note": "sagd：SAG2 决策循环（手写 heuristic 权重，未校准；消融基线）",
       "latency": {
-        "p50": 6.84,
-        "p95": 23.4,
-        "mean": 11.62
+        "p50": 8.12,
+        "p95": 24.1,
+        "mean": 11.96
       },
       "quality": {
         "recall5": 0.7236,
@@ -3657,14 +3657,14 @@
           "id": "s01",
           "type": "single",
           "query": "SAG2 的决策缓存 key 由哪些字段拼成？",
-          "latencyMs": 5.02,
+          "latencyMs": 5.46,
           "hits": 7,
           "topChunkIds": [
             668,
             529,
             689,
             563,
-            840,
+            841,
             675,
             90
           ],
@@ -3691,22 +3691,22 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d044_9b"
+            "traceId": "sag_1a23138e13c_9b"
           }
         },
         {
           "id": "s02",
           "type": "single",
           "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？",
-          "latencyMs": 21.96,
+          "latencyMs": 17.28,
           "hits": 6,
           "topChunkIds": [
             661,
-            840,
+            841,
             679,
             96,
             645,
-            803
+            804
           ],
           "recall5": 0,
           "recall10": 0,
@@ -3731,14 +3731,14 @@
             "latencyMs": 13,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d07a_9e"
+            "traceId": "sag_1a23138e167_9e"
           }
         },
         {
           "id": "s03",
           "type": "single",
           "query": "决策预算用尽时返回什么？",
-          "latencyMs": 4.83,
+          "latencyMs": 4.94,
           "hits": 8,
           "topChunkIds": [
             423,
@@ -3773,22 +3773,22 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d093_a1"
+            "traceId": "sag_1a23138e181_a1"
           }
         },
         {
           "id": "s04",
           "type": "single",
           "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？",
-          "latencyMs": 7.67,
+          "latencyMs": 6.42,
           "hits": 8,
           "topChunkIds": [
             679,
-            709,
+            710,
             675,
             525,
-            687,
-            826,
+            648,
+            827,
             121,
             449
           ],
@@ -3815,20 +3815,20 @@
             "latencyMs": 4,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d0a7_a4"
+            "traceId": "sag_1a23138e194_a4"
           }
         },
         {
           "id": "s05",
           "type": "single",
           "query": "查询扩展的词只能从哪里取？",
-          "latencyMs": 5.35,
+          "latencyMs": 5.64,
           "hits": 8,
           "topChunkIds": [
             659,
-            836,
+            837,
             643,
-            839,
+            840,
             658,
             610,
             398,
@@ -3857,14 +3857,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d0b8_a7"
+            "traceId": "sag_1a23138e1a9_a7"
           }
         },
         {
           "id": "s06",
           "type": "single",
           "query": "索引 schema 升到第几版？",
-          "latencyMs": 5,
+          "latencyMs": 4.13,
           "hits": 8,
           "topChunkIds": [
             237,
@@ -3899,23 +3899,23 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d0c8_aa"
+            "traceId": "sag_1a23138e1b6_aa"
           }
         },
         {
           "id": "s07",
           "type": "single",
           "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？",
-          "latencyMs": 5.4,
+          "latencyMs": 5.03,
           "hits": 8,
           "topChunkIds": [
             643,
             378,
-            834,
+            835,
             482,
-            847,
+            848,
             380,
-            831,
+            832,
             696
           ],
           "recall5": 1,
@@ -3941,24 +3941,24 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d0d8_ad"
+            "traceId": "sag_1a23138e1c4_ad"
           }
         },
         {
           "id": "s08",
           "type": "single",
           "query": "SAG2 建库阶段有没有调用模型，成本是多少？",
-          "latencyMs": 19.54,
+          "latencyMs": 21.67,
           "hits": 8,
           "topChunkIds": [
-            836,
-            766,
+            837,
+            767,
             376,
             692,
-            830,
+            831,
             691,
             419,
-            695
+            675
           ],
           "recall5": 1,
           "recall10": 1,
@@ -3983,20 +3983,20 @@
             "latencyMs": 15,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d10a_b0"
+            "traceId": "sag_1a23138e1f8_b0"
           }
         },
         {
           "id": "s09",
           "type": "single",
           "query": "WADE worktree 的 pre-push 钩子什么时候才允许推送？",
-          "latencyMs": 6.24,
+          "latencyMs": 5.92,
           "hits": 8,
           "topChunkIds": [
             283,
-            796,
-            733,
-            870,
+            797,
+            734,
+            871,
             271,
             448,
             166,
@@ -4022,25 +4022,25 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 3,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d12a_b3"
+            "traceId": "sag_1a23138e216_b3"
           }
         },
         {
           "id": "s10",
           "type": "single",
           "query": "Git 页为什么不提供一键 --no-verify？",
-          "latencyMs": 5.31,
+          "latencyMs": 4.97,
           "hits": 8,
           "topChunkIds": [
             283,
             1,
-            838,
-            799,
+            839,
+            800,
             6,
-            761,
+            762,
             191,
             205
           ],
@@ -4067,23 +4067,23 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d13b_b6"
+            "traceId": "sag_1a23138e225_b6"
           }
         },
         {
           "id": "s11",
           "type": "single",
           "query": "pptx 几何门禁的职责边界是什么？",
-          "latencyMs": 6.84,
+          "latencyMs": 4.9,
           "hits": 8,
           "topChunkIds": [
             620,
             650,
             627,
-            848,
+            849,
             625,
             71,
-            835,
+            836,
             120
           ],
           "recall5": 1,
@@ -4106,25 +4106,25 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d14f_b9"
+            "traceId": "sag_1a23138e235_b9"
           }
         },
         {
           "id": "s12",
           "type": "single",
           "query": "主机和统计为什么不在左侧 rail 上？",
-          "latencyMs": 5,
+          "latencyMs": 5.49,
           "hits": 8,
           "topChunkIds": [
             290,
             1,
-            799,
+            800,
             20,
             104,
-            700,
+            701,
             6,
             191
           ],
@@ -4151,14 +4151,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d15e_bc"
+            "traceId": "sag_1a23138e248_bc"
           }
         },
         {
           "id": "s13",
           "type": "single",
           "query": "打包后 app.asar 从多大降到多大？",
-          "latencyMs": 4.16,
+          "latencyMs": 4.73,
           "hits": 8,
           "topChunkIds": [
             286,
@@ -4193,24 +4193,24 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d16b_bf"
+            "traceId": "sag_1a23138e258_bf"
           }
         },
         {
           "id": "s14",
           "type": "single",
           "query": "终端快捷命令存在哪里、怎么分组？",
-          "latencyMs": 23.4,
+          "latencyMs": 23.28,
           "hits": 8,
           "topChunkIds": [
-            799,
+            800,
             8,
             480,
-            882,
+            883,
             16,
-            789,
+            790,
             257,
-            701
+            702
           ],
           "recall5": 1,
           "recall10": 1,
@@ -4232,24 +4232,24 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 15,
+            "latencyMs": 24,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d1a1_c2"
+            "traceId": "sag_1a23138e288_c2"
           }
         },
         {
           "id": "s15",
           "type": "single",
           "query": "视觉解析插件会把图片落盘吗？",
-          "latencyMs": 5.37,
+          "latencyMs": 4.83,
           "hits": 8,
           "topChunkIds": [
-            890,
+            891,
             568,
-            898,
+            899,
             334,
-            902,
+            903,
             394,
             569,
             343
@@ -4277,14 +4277,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d1be_c5"
+            "traceId": "sag_1a23138e2ac_c5"
           }
         },
         {
           "id": "s16",
           "type": "single",
           "query": "Rust 二进制的体积目标是多少？",
-          "latencyMs": 4.67,
+          "latencyMs": 5.01,
           "hits": 8,
           "topChunkIds": [
             319,
@@ -4294,7 +4294,7 @@
             508,
             672,
             266,
-            843
+            844
           ],
           "recall5": 1,
           "recall10": 1,
@@ -4316,17 +4316,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d1cd_c8"
+            "traceId": "sag_1a23138e2bc_c8"
           }
         },
         {
           "id": "m01",
           "type": "multi",
           "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？",
-          "latencyMs": 26.87,
+          "latencyMs": 23.25,
           "hits": 8,
           "topChunkIds": [
             664,
@@ -4334,7 +4334,7 @@
             687,
             14,
             674,
-            850,
+            851,
             506,
             563
           ],
@@ -4358,21 +4358,21 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 16,
+            "latencyMs": 15,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d213_cb"
+            "traceId": "sag_1a23138e2f3_cb"
           }
         },
         {
           "id": "m02",
           "type": "multi",
           "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？",
-          "latencyMs": 16.89,
+          "latencyMs": 21.18,
           "hits": 8,
           "topChunkIds": [
             342,
-            900,
+            901,
             87,
             644,
             105,
@@ -4403,24 +4403,24 @@
             "latencyMs": 13,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d252_ce"
+            "traceId": "sag_1a23138e338_ce"
           }
         },
         {
           "id": "m03",
           "type": "multi",
           "query": "SAG2 写入为什么要求单写者，备份要保留多久？",
-          "latencyMs": 13.69,
+          "latencyMs": 20.77,
           "hits": 8,
           "topChunkIds": [
             650,
             394,
-            792,
+            793,
             424,
             97,
             696,
-            835,
-            717
+            836,
+            718
           ],
           "recall5": 0.5,
           "recall10": 0.5,
@@ -4442,26 +4442,26 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 9,
+            "latencyMs": 12,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d2a1_d1"
+            "traceId": "sag_1a23138e389_d1"
           }
         },
         {
           "id": "m04",
           "type": "multi",
           "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？",
-          "latencyMs": 24.26,
+          "latencyMs": 25.05,
           "hits": 8,
           "topChunkIds": [
             639,
             563,
-            674,
+            696,
             317,
             678,
             60,
-            762,
+            763,
             436
           ],
           "recall5": 1,
@@ -4484,17 +4484,17 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 16,
+            "latencyMs": 21,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d2df_d4"
+            "traceId": "sag_1a23138e3c8_d4"
           }
         },
         {
           "id": "m05",
           "type": "multi",
           "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？",
-          "latencyMs": 17.45,
+          "latencyMs": 16.23,
           "hits": 8,
           "topChunkIds": [
             646,
@@ -4502,7 +4502,7 @@
             650,
             482,
             1,
-            809,
+            810,
             420,
             639
           ],
@@ -4526,24 +4526,24 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 13,
+            "latencyMs": 12,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d316_d7"
+            "traceId": "sag_1a23138e405_d7"
           }
         },
         {
           "id": "m06",
           "type": "multi",
           "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？",
-          "latencyMs": 18.02,
+          "latencyMs": 18.22,
           "hits": 8,
           "topChunkIds": [
-            858,
-            441,
-            855,
-            5,
             859,
+            441,
+            856,
+            5,
+            860,
             6,
             129,
             442
@@ -4568,24 +4568,24 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 14,
+            "latencyMs": 15,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d35b_da"
+            "traceId": "sag_1a23138e441_da"
           }
         },
         {
           "id": "m07",
           "type": "multi",
           "query": "记忆四层和人物画像的数据边界怎么划？",
-          "latencyMs": 21.01,
+          "latencyMs": 24.1,
           "hits": 8,
           "topChunkIds": [
             516,
             382,
             665,
             60,
-            777,
+            778,
             428,
             330,
             58
@@ -4613,14 +4613,14 @@
             "latencyMs": 17,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d3a1_dd"
+            "traceId": "sag_1a23138e489_dd"
           }
         },
         {
           "id": "m08",
           "type": "multi",
           "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？",
-          "latencyMs": 16.69,
+          "latencyMs": 21.53,
           "hits": 8,
           "topChunkIds": [
             303,
@@ -4628,7 +4628,7 @@
             311,
             194,
             313,
-            804,
+            805,
             8,
             649
           ],
@@ -4655,24 +4655,24 @@
             "latencyMs": 13,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d3e0_e0"
+            "traceId": "sag_1a23138e4ca_e0"
           }
         },
         {
           "id": "m09",
           "type": "multi",
           "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？",
-          "latencyMs": 20,
+          "latencyMs": 16.26,
           "hits": 8,
           "topChunkIds": [
             573,
-            890,
+            891,
             6,
             570,
             1,
-            799,
-            727,
-            791
+            800,
+            728,
+            792
           ],
           "recall5": 1,
           "recall10": 1,
@@ -4694,17 +4694,17 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 14,
+            "latencyMs": 12,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d419_e3"
+            "traceId": "sag_1a23138e4fd_e3"
           }
         },
         {
           "id": "m10",
           "type": "multi",
           "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？",
-          "latencyMs": 20.9,
+          "latencyMs": 18.6,
           "hits": 8,
           "topChunkIds": [
             537,
@@ -4736,26 +4736,26 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 16,
+            "latencyMs": 15,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d454_e6"
+            "traceId": "sag_1a23138e541_e6"
           }
         },
         {
           "id": "m11",
           "type": "multi",
           "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？",
-          "latencyMs": 21.65,
+          "latencyMs": 22.08,
           "hits": 8,
           "topChunkIds": [
-            869,
+            870,
             441,
-            887,
+            888,
             206,
-            745,
-            879,
-            756,
+            746,
+            880,
+            757,
             294
           ],
           "recall5": 0.5,
@@ -4781,22 +4781,24 @@
             "latencyMs": 18,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d49b_e9"
+            "traceId": "sag_1a23138e589_e9"
           }
         },
         {
           "id": "h01",
           "type": "hop3",
           "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？",
-          "latencyMs": 16.01,
-          "hits": 6,
+          "latencyMs": 17.63,
+          "hits": 8,
           "topChunkIds": [
             675,
-            830,
+            831,
             676,
-            842,
+            843,
             667,
-            35
+            35,
+            70,
+            62
           ],
           "recall5": 0.3333333333333333,
           "recall10": 0.3333333333333333,
@@ -4804,7 +4806,7 @@
           "negativePass": null,
           "degraded": null,
           "sag": {
-            "accepted": 6,
+            "accepted": 8,
             "breaker": {
               "failures": 0,
               "fallbackUsed": 0,
@@ -4818,17 +4820,17 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 12,
+            "latencyMs": 13,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d4e3_ec"
+            "traceId": "sag_1a23138e5c8_ec"
           }
         },
         {
           "id": "h02",
           "type": "hop3",
           "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？",
-          "latencyMs": 21.4,
+          "latencyMs": 26.48,
           "hits": 8,
           "topChunkIds": [
             379,
@@ -4837,7 +4839,7 @@
             650,
             347,
             639,
-            839,
+            840,
             256
           ],
           "recall5": 0.6666666666666666,
@@ -4863,18 +4865,18 @@
             "latencyMs": 16,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d524_ef"
+            "traceId": "sag_1a23138e60f_ef"
           }
         },
         {
           "id": "h03",
           "type": "hop3",
           "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？",
-          "latencyMs": 13.14,
+          "latencyMs": 17.28,
           "hits": 5,
           "topChunkIds": [
-            770,
-            905,
+            771,
+            906,
             684,
             60,
             639
@@ -4899,21 +4901,21 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 9,
+            "latencyMs": 11,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d573_f2"
+            "traceId": "sag_1a23138e65f_f2"
           }
         },
         {
           "id": "h04",
           "type": "hop3",
           "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？",
-          "latencyMs": 16.97,
+          "latencyMs": 12.47,
           "hits": 8,
           "topChunkIds": [
             662,
-            835,
+            836,
             303,
             73,
             421,
@@ -4941,27 +4943,27 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 13,
+            "latencyMs": 9,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d59f_f5"
+            "traceId": "sag_1a23138e68a_f5"
           }
         },
         {
           "id": "h05",
           "type": "hop3",
           "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？",
-          "latencyMs": 21.35,
+          "latencyMs": 18.03,
           "hits": 8,
           "topChunkIds": [
-            855,
+            856,
             441,
             518,
-            848,
+            849,
             543,
-            850,
+            851,
             534,
-            733
+            734
           ],
           "recall5": 0.6666666666666666,
           "recall10": 0.6666666666666666,
@@ -4983,17 +4985,17 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 20,
+            "latencyMs": 13,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d5da_f8"
+            "traceId": "sag_1a23138e6cc_f8"
           }
         },
         {
           "id": "h06",
           "type": "hop3",
           "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？",
-          "latencyMs": 13.12,
+          "latencyMs": 19.62,
           "hits": 8,
           "topChunkIds": [
             518,
@@ -5002,7 +5004,7 @@
             397,
             517,
             338,
-            776,
+            777,
             340
           ],
           "recall5": 0.6666666666666666,
@@ -5025,27 +5027,27 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 10,
+            "latencyMs": 11,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d61b_fb"
+            "traceId": "sag_1a23138e70b_fb"
           }
         },
         {
           "id": "h07",
           "type": "hop3",
           "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？",
-          "latencyMs": 18.14,
+          "latencyMs": 18.15,
           "hits": 8,
           "topChunkIds": [
             565,
             569,
             557,
             607,
-            551,
             438,
+            551,
             599,
-            700
+            701
           ],
           "recall5": 0,
           "recall10": 0,
@@ -5067,22 +5069,22 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 12,
+            "latencyMs": 14,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d651_fe"
+            "traceId": "sag_1a23138e73c_fe"
           }
         },
         {
           "id": "h08",
           "type": "hop3",
           "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？",
-          "latencyMs": 14.92,
+          "latencyMs": 16.74,
           "hits": 8,
           "topChunkIds": [
             129,
             127,
-            838,
+            839,
             518,
             99,
             6,
@@ -5109,27 +5111,27 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 11,
+            "latencyMs": 12,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d682_101"
+            "traceId": "sag_1a23138e772_101"
           }
         },
         {
           "id": "x01",
           "type": "mixed",
           "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？",
-          "latencyMs": 15.87,
+          "latencyMs": 15.52,
           "hits": 8,
           "topChunkIds": [
             649,
             320,
-            727,
+            695,
+            728,
             687,
             420,
             160,
-            332,
-            809
+            332
           ],
           "recall5": 1,
           "recall10": 1,
@@ -5151,27 +5153,27 @@
             "decisionProvider": "heuristic",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 11,
+            "latencyMs": 12,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d6b9_104"
+            "traceId": "sag_1a23138e7b1_104"
           }
         },
         {
           "id": "x02",
           "type": "mixed",
           "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？",
-          "latencyMs": 5.87,
+          "latencyMs": 6.15,
           "hits": 8,
           "topChunkIds": [
             335,
             654,
             371,
-            907,
+            908,
             387,
             657,
             628,
-            765
+            766
           ],
           "recall5": 1,
           "recall10": 1,
@@ -5196,24 +5198,24 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d6d4_107"
+            "traceId": "sag_1a23138e7cc_107"
           }
         },
         {
           "id": "x03",
           "type": "mixed",
           "query": "MMR 的 lambda=0.7 什么时候才启用？",
-          "latencyMs": 5.37,
+          "latencyMs": 8.12,
           "hits": 8,
           "topChunkIds": [
             660,
-            812,
-            891,
+            813,
+            892,
             92,
             415,
             175,
             581,
-            809
+            810
           ],
           "recall5": 1,
           "recall10": 1,
@@ -5235,17 +5237,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 6,
+            "latencyMs": 4,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d6e4_10a"
+            "traceId": "sag_1a23138e7e3_10a"
           }
         },
         {
           "id": "x04",
           "type": "mixed",
           "query": "Ark embedding / chat 为什么留在 Node？",
-          "latencyMs": 5.94,
+          "latencyMs": 5.09,
           "hits": 8,
           "topChunkIds": [
             646,
@@ -5280,14 +5282,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d700_10d"
+            "traceId": "sag_1a23138e7f5_10d"
           }
         },
         {
           "id": "x05",
           "type": "mixed",
           "query": "DeckCraft 在 pptx 管线里扮演什么角色？",
-          "latencyMs": 5.53,
+          "latencyMs": 4.93,
           "hits": 7,
           "topChunkIds": [
             624,
@@ -5296,7 +5298,7 @@
             559,
             630,
             548,
-            792
+            793
           ],
           "recall5": 1,
           "recall10": 1,
@@ -5321,24 +5323,24 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d711_110"
+            "traceId": "sag_1a23138e804_110"
           }
         },
         {
           "id": "x06",
           "type": "mixed",
           "query": "为什么 uv / Python sidecar 不进安装包？",
-          "latencyMs": 4.84,
+          "latencyMs": 4.73,
           "hits": 8,
           "topChunkIds": [
-            905,
+            906,
             649,
-            835,
-            773,
-            844,
+            836,
+            774,
+            845,
             684,
             310,
-            799
+            800
           ],
           "recall5": 0,
           "recall10": 0,
@@ -5363,14 +5365,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d720_113"
+            "traceId": "sag_1a23138e812_113"
           }
         },
         {
           "id": "n01",
           "type": "negative",
           "query": "How to deploy a Kubernetes GPU inference cluster",
-          "latencyMs": 3.49,
+          "latencyMs": 3.17,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -5393,17 +5395,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 1,
+            "latencyMs": 0,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d72c_116"
+            "traceId": "sag_1a23138e81d_116"
           }
         },
         {
           "id": "n02",
           "type": "negative",
           "query": "2025 年世界杯冠军是哪个队",
-          "latencyMs": 3.78,
+          "latencyMs": 3.59,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -5426,17 +5428,17 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 1,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d738_119"
+            "traceId": "sag_1a23138e828_119"
           }
         },
         {
           "id": "n03",
           "type": "negative",
           "query": "rustfmt max_width 默认值是多少",
-          "latencyMs": 4.82,
+          "latencyMs": 8.15,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -5462,14 +5464,14 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d749_11c"
+            "traceId": "sag_1a23138e83f_11c"
           }
         },
         {
           "id": "n04",
           "type": "negative",
           "query": "React Server Components streaming internals",
-          "latencyMs": 3.8,
+          "latencyMs": 3.89,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -5495,14 +5497,14 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d755_11f"
+            "traceId": "sag_1a23138e84b_11f"
           }
         },
         {
           "id": "n05",
           "type": "negative",
           "query": "PostgreSQL 的 pgvector HNSW 参数怎么调",
-          "latencyMs": 5.08,
+          "latencyMs": 4.51,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -5528,14 +5530,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d765_122"
+            "traceId": "sag_1a23138e857_122"
           }
         },
         {
           "id": "n06",
           "type": "negative",
           "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别",
-          "latencyMs": 5.9,
+          "latencyMs": 4.9,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -5561,14 +5563,14 @@
             "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d776_125"
+            "traceId": "sag_1a23138e866_125"
           }
         },
         {
           "id": "n07",
           "type": "negative",
           "query": "Kafka 消费组 rebalance 协议怎么实现",
-          "latencyMs": 4.13,
+          "latencyMs": 4.14,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -5594,14 +5596,14 @@
             "latencyMs": 1,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d783_128"
+            "traceId": "sag_1a23138e874_128"
           }
         },
         {
           "id": "n08",
           "type": "negative",
           "query": "Unity DOTS Job System 的调度开销",
-          "latencyMs": 6.79,
+          "latencyMs": 5.8,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -5624,10 +5626,10 @@
             "decisionProvider": "heuristic",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 5,
+            "latencyMs": 2,
             "provider": "heuristic-uncalibrated",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d79b_12b"
+            "traceId": "sag_1a23138e883_12b"
           }
         }
       ],
@@ -5656,9 +5658,9 @@
             "pass": true
           },
           "latencyP50": {
-            "value": 6.84,
-            "baseline": 2,
-            "ratio": 3.42,
+            "value": 8.12,
+            "baseline": 1.93,
+            "ratio": 4.2073,
             "threshold": 2,
             "absoluteLimitMs": 50,
             "pass": true
@@ -5670,9 +5672,9 @@
       "available": true,
       "note": "sagd：SAG2 + 2 参数 logistic 校准（calibration/heuristic.json，τ=0.5）",
       "latency": {
-        "p50": 10.05,
-        "p95": 23.22,
-        "mean": 11.39
+        "p50": 8.13,
+        "p95": 21.53,
+        "mean": 9.87
       },
       "quality": {
         "recall5": 0.6585,
@@ -5713,14 +5715,14 @@
           "id": "s01",
           "type": "single",
           "query": "SAG2 的决策缓存 key 由哪些字段拼成？",
-          "latencyMs": 5.63,
+          "latencyMs": 5.68,
           "hits": 7,
           "topChunkIds": [
             668,
             529,
             689,
             563,
-            840,
+            841,
             675,
             90
           ],
@@ -5747,14 +5749,14 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d7c6_5"
+            "traceId": "sag_1a23138e8b3_5"
           }
         },
         {
           "id": "s02",
           "type": "single",
           "query": "SAG2 的运行指标（跳数、决策数、接受数）落在哪张表？",
-          "latencyMs": 10.94,
+          "latencyMs": 9.06,
           "hits": 2,
           "topChunkIds": [
             661,
@@ -5780,17 +5782,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 7,
+            "latencyMs": 9,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d7e3_8"
+            "traceId": "sag_1a23138e8ca_8"
           }
         },
         {
           "id": "s03",
           "type": "single",
           "query": "决策预算用尽时返回什么？",
-          "latencyMs": 4.91,
+          "latencyMs": 4.96,
           "hits": 8,
           "topChunkIds": [
             423,
@@ -5825,22 +5827,22 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d7f6_b"
+            "traceId": "sag_1a23138e8e1_b"
           }
         },
         {
           "id": "s04",
           "type": "single",
           "query": "sagd 的冷启动加打开 DB 的时间门槛是多少？",
-          "latencyMs": 5.67,
+          "latencyMs": 5.61,
           "hits": 8,
           "topChunkIds": [
             679,
-            709,
+            710,
             675,
             525,
-            687,
-            826,
+            648,
+            827,
             121,
             449
           ],
@@ -5864,23 +5866,23 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 3,
+            "latencyMs": 4,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d807_e"
+            "traceId": "sag_1a23138e8f4_e"
           }
         },
         {
           "id": "s05",
           "type": "single",
           "query": "查询扩展的词只能从哪里取？",
-          "latencyMs": 4.56,
+          "latencyMs": 4.96,
           "hits": 8,
           "topChunkIds": [
             659,
-            836,
+            837,
             643,
-            839,
+            840,
             658,
             610,
             398,
@@ -5909,14 +5911,14 @@
             "latencyMs": 1,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d816_11"
+            "traceId": "sag_1a23138e905_11"
           }
         },
         {
           "id": "s06",
           "type": "single",
           "query": "索引 schema 升到第几版？",
-          "latencyMs": 4.23,
+          "latencyMs": 3.96,
           "hits": 8,
           "topChunkIds": [
             237,
@@ -5951,23 +5953,23 @@
             "latencyMs": 1,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d823_14"
+            "traceId": "sag_1a23138e911_14"
           }
         },
         {
           "id": "s07",
           "type": "single",
           "query": "wiki.ask 为什么拿不齐跨 3 篇资料的证据？",
-          "latencyMs": 8.15,
+          "latencyMs": 7.36,
           "hits": 8,
           "topChunkIds": [
             643,
             378,
-            834,
+            835,
             482,
-            847,
+            848,
             380,
-            831,
+            832,
             696
           ],
           "recall5": 1,
@@ -5990,24 +5992,24 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 3,
+            "latencyMs": 4,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d83a_17"
+            "traceId": "sag_1a23138e923_17"
           }
         },
         {
           "id": "s08",
           "type": "single",
           "query": "SAG2 建库阶段有没有调用模型，成本是多少？",
-          "latencyMs": 9.68,
+          "latencyMs": 9.39,
           "hits": 5,
           "topChunkIds": [
-            836,
-            766,
+            837,
+            767,
             455,
-            731,
-            709
+            732,
+            710
           ],
           "recall5": 1,
           "recall10": 1,
@@ -6029,23 +6031,23 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 7,
+            "latencyMs": 6,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d857_1a"
+            "traceId": "sag_1a23138e948_1a"
           }
         },
         {
           "id": "s09",
           "type": "single",
           "query": "WADE worktree 的 pre-push 钩子什么时候才允许推送？",
-          "latencyMs": 5.5,
+          "latencyMs": 6.49,
           "hits": 8,
           "topChunkIds": [
             283,
-            796,
-            733,
-            870,
+            797,
+            734,
+            871,
             271,
             448,
             166,
@@ -6071,25 +6073,25 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d86b_1d"
+            "traceId": "sag_1a23138e95f_1d"
           }
         },
         {
           "id": "s10",
           "type": "single",
           "query": "Git 页为什么不提供一键 --no-verify？",
-          "latencyMs": 5.99,
+          "latencyMs": 8.13,
           "hits": 8,
           "topChunkIds": [
             283,
             1,
-            838,
-            799,
+            839,
+            800,
             6,
-            761,
+            762,
             191,
             205
           ],
@@ -6113,26 +6115,26 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 3,
+            "latencyMs": 4,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d87d_20"
+            "traceId": "sag_1a23138e975_20"
           }
         },
         {
           "id": "s11",
           "type": "single",
           "query": "pptx 几何门禁的职责边界是什么？",
-          "latencyMs": 5.91,
+          "latencyMs": 4.92,
           "hits": 8,
           "topChunkIds": [
             620,
             650,
             627,
-            848,
+            849,
             625,
             71,
-            835,
+            836,
             120
           ],
           "recall5": 1,
@@ -6158,22 +6160,22 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d892_23"
+            "traceId": "sag_1a23138e986_23"
           }
         },
         {
           "id": "s12",
           "type": "single",
           "query": "主机和统计为什么不在左侧 rail 上？",
-          "latencyMs": 5.78,
+          "latencyMs": 4.8,
           "hits": 8,
           "topChunkIds": [
             290,
             1,
-            799,
+            800,
             20,
             104,
-            700,
+            701,
             6,
             191
           ],
@@ -6200,14 +6202,14 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d8a2_26"
+            "traceId": "sag_1a23138e994_26"
           }
         },
         {
           "id": "s13",
           "type": "single",
           "query": "打包后 app.asar 从多大降到多大？",
-          "latencyMs": 4.05,
+          "latencyMs": 4.03,
           "hits": 8,
           "topChunkIds": [
             286,
@@ -6242,17 +6244,17 @@
             "latencyMs": 1,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d8b0_29"
+            "traceId": "sag_1a23138e9a1_29"
           }
         },
         {
           "id": "s14",
           "type": "single",
           "query": "终端快捷命令存在哪里、怎么分组？",
-          "latencyMs": 13.52,
+          "latencyMs": 13.8,
           "hits": 1,
           "topChunkIds": [
-            799
+            800
           ],
           "recall5": 1,
           "recall10": 1,
@@ -6277,21 +6279,21 @@
             "latencyMs": 10,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d8ce_2c"
+            "traceId": "sag_1a23138e9c1_2c"
           }
         },
         {
           "id": "s15",
           "type": "single",
           "query": "视觉解析插件会把图片落盘吗？",
-          "latencyMs": 4.83,
+          "latencyMs": 5.63,
           "hits": 8,
           "topChunkIds": [
-            890,
+            891,
             568,
-            898,
+            899,
             334,
-            902,
+            903,
             394,
             569,
             343
@@ -6319,14 +6321,14 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d8e3_2f"
+            "traceId": "sag_1a23138e9da_2f"
           }
         },
         {
           "id": "s16",
           "type": "single",
           "query": "Rust 二进制的体积目标是多少？",
-          "latencyMs": 5.16,
+          "latencyMs": 4.53,
           "hits": 8,
           "topChunkIds": [
             319,
@@ -6336,7 +6338,7 @@
             508,
             672,
             266,
-            843
+            844
           ],
           "recall5": 1,
           "recall10": 1,
@@ -6358,17 +6360,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 1,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d8f3_32"
+            "traceId": "sag_1a23138e9e7_32"
           }
         },
         {
           "id": "m01",
           "type": "multi",
           "query": "默认不出网和远程决策留在 Node 分别落在哪两条边界上？",
-          "latencyMs": 26.39,
+          "latencyMs": 24.39,
           "hits": 8,
           "topChunkIds": [
             664,
@@ -6376,9 +6378,9 @@
             687,
             14,
             674,
-            850,
+            851,
             506,
-            700
+            701
           ],
           "recall5": 1,
           "recall10": 1,
@@ -6400,21 +6402,21 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 16,
+            "latencyMs": 18,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d932_35"
+            "traceId": "sag_1a23138ea1f_35"
           }
         },
         {
           "id": "m02",
           "type": "multi",
           "query": "知识库为什么说 kb.db 可以删掉、正文才是事实源？",
-          "latencyMs": 16.02,
+          "latencyMs": 12.39,
           "hits": 7,
           "topChunkIds": [
             342,
-            900,
+            901,
             644,
             72,
             363,
@@ -6441,22 +6443,22 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 12,
+            "latencyMs": 9,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d964_38"
+            "traceId": "sag_1a23138ea53_38"
           }
         },
         {
           "id": "m03",
           "type": "multi",
           "query": "SAG2 写入为什么要求单写者，备份要保留多久？",
-          "latencyMs": 9.51,
+          "latencyMs": 8.79,
           "hits": 3,
           "topChunkIds": [
             650,
             394,
-            792
+            793
           ],
           "recall5": 0.5,
           "recall10": 0.5,
@@ -6478,17 +6480,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 5,
+            "latencyMs": 6,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d98b_3b"
+            "traceId": "sag_1a23138ea78_3b"
           }
         },
         {
           "id": "m04",
           "type": "multi",
           "query": "远程决策要过哪些本地校准闸门，整条链路失败后怎么退回？",
-          "latencyMs": 19.02,
+          "latencyMs": 17.6,
           "hits": 5,
           "topChunkIds": [
             639,
@@ -6517,17 +6519,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 16,
+            "latencyMs": 14,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d9b7_3e"
+            "traceId": "sag_1a23138eaa6_3e"
           }
         },
         {
           "id": "m05",
           "type": "multi",
           "query": "为什么解析不搬进 Rust，迁移范围到底包含哪几层？",
-          "latencyMs": 10.05,
+          "latencyMs": 9.3,
           "hits": 3,
           "topChunkIds": [
             646,
@@ -6557,19 +6559,19 @@
             "latencyMs": 6,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0d9ea_41"
+            "traceId": "sag_1a23138ead7_41"
           }
         },
         {
           "id": "m06",
           "type": "multi",
           "query": "手动 Terminal 与关标签在领域状态上分别有什么不变量？",
-          "latencyMs": 13.47,
+          "latencyMs": 16.3,
           "hits": 4,
           "topChunkIds": [
-            858,
+            859,
             441,
-            855,
+            856,
             5
           ],
           "recall5": 0.5,
@@ -6592,24 +6594,24 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 10,
+            "latencyMs": 8,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0da11_44"
+            "traceId": "sag_1a23138eb0c_44"
           }
         },
         {
           "id": "m07",
           "type": "multi",
           "query": "记忆四层和人物画像的数据边界怎么划？",
-          "latencyMs": 18.01,
+          "latencyMs": 21.53,
           "hits": 8,
           "topChunkIds": [
             516,
             382,
             665,
             60,
-            777,
+            778,
             428,
             330,
             58
@@ -6634,25 +6636,25 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 14,
+            "latencyMs": 17,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0da47_47"
+            "traceId": "sag_1a23138eb3f_47"
           }
         },
         {
           "id": "m08",
           "type": "multi",
           "query": "飞书长连接带来什么部署后果，桌面进程退出时怎么处理？",
-          "latencyMs": 12.53,
+          "latencyMs": 12.41,
           "hits": 7,
           "topChunkIds": [
             303,
             462,
             311,
-            807,
+            808,
             92,
-            893,
+            894,
             364
           ],
           "recall5": 0.5,
@@ -6678,18 +6680,18 @@
             "latencyMs": 9,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0da94_4a"
+            "traceId": "sag_1a23138eb90_4a"
           }
         },
         {
           "id": "m09",
           "type": "multi",
           "query": "插件宿主为什么优先 MCP，又为什么不把插件加载进 renderer？",
-          "latencyMs": 13.03,
+          "latencyMs": 11.29,
           "hits": 5,
           "topChunkIds": [
             573,
-            890,
+            891,
             630,
             6,
             570
@@ -6717,14 +6719,14 @@
             "latencyMs": 7,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dac0_4d"
+            "traceId": "sag_1a23138ebc1_4d"
           }
         },
         {
           "id": "m10",
           "type": "multi",
           "query": "插件面板里的 Chat 为什么不属于插件，面板崩溃时影响范围多大？",
-          "latencyMs": 19.51,
+          "latencyMs": 18.82,
           "hits": 8,
           "topChunkIds": [
             537,
@@ -6734,7 +6736,7 @@
             550,
             170,
             6,
-            799
+            800
           ],
           "recall5": 0.5,
           "recall10": 0.5,
@@ -6759,19 +6761,19 @@
             "latencyMs": 15,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0daf0_50"
+            "traceId": "sag_1a23138ebf4_50"
           }
         },
         {
           "id": "m11",
           "type": "multi",
           "query": "任务 Run 的唯一创建入口是哪个，取消 Todo 时历史 Run 怎么处理？",
-          "latencyMs": 10.65,
+          "latencyMs": 10.83,
           "hits": 3,
           "topChunkIds": [
-            869,
+            870,
             441,
-            887
+            888
           ],
           "recall5": 0.5,
           "recall10": 0.5,
@@ -6796,23 +6798,23 @@
             "latencyMs": 7,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0db20_53"
+            "traceId": "sag_1a23138ec21_53"
           }
         },
         {
           "id": "h01",
           "type": "hop3",
           "query": "检索评测试点、负样本口径和切主路径判据分别要求什么？",
-          "latencyMs": 19.7,
+          "latencyMs": 18.67,
           "hits": 7,
           "topChunkIds": [
             639,
-            339,
-            830,
-            696,
             831,
-            659,
-            850
+            339,
+            832,
+            676,
+            847,
+            108
           ],
           "recall5": 0,
           "recall10": 0,
@@ -6834,17 +6836,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 14,
+            "latencyMs": 10,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0db56_56"
+            "traceId": "sag_1a23138ec52_56"
           }
         },
         {
           "id": "h02",
           "type": "hop3",
           "query": "资料从导入到被 SAG2 检索，解析引擎、分词、影子索引各自遵循什么口径？",
-          "latencyMs": 23.22,
+          "latencyMs": 23.96,
           "hits": 7,
           "topChunkIds": [
             379,
@@ -6852,7 +6854,7 @@
             339,
             650,
             347,
-            687,
+            639,
             210
           ],
           "recall5": 0.6666666666666666,
@@ -6878,24 +6880,24 @@
             "latencyMs": 20,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0db91_59"
+            "traceId": "sag_1a23138ec8d_59"
           }
         },
         {
           "id": "h03",
           "type": "hop3",
           "query": "Rust sidecar 从构建到装进安装包要经过哪些步骤、受什么体积约束？",
-          "latencyMs": 12.2,
+          "latencyMs": 11.43,
           "hits": 8,
           "topChunkIds": [
             676,
-            773,
-            905,
+            774,
+            906,
             310,
             684,
-            778,
+            779,
             459,
-            878
+            879
           ],
           "recall5": 0.3333333333333333,
           "recall10": 0.3333333333333333,
@@ -6920,14 +6922,14 @@
             "latencyMs": 8,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dbc6_5c"
+            "traceId": "sag_1a23138ecc0_5c"
           }
         },
         {
           "id": "h04",
           "type": "hop3",
           "query": "决策层从 trait 到远程回调、再到失败回落的三层设计是什么？",
-          "latencyMs": 12.93,
+          "latencyMs": 13.08,
           "hits": 3,
           "topChunkIds": [
             662,
@@ -6957,23 +6959,23 @@
             "latencyMs": 9,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dbea_5f"
+            "traceId": "sag_1a23138ece5_5f"
           }
         },
         {
           "id": "h05",
           "type": "hop3",
           "query": "工作台的 Run 归属、关视图、停止语义各由哪条不变量约束？",
-          "latencyMs": 14.68,
+          "latencyMs": 14.92,
           "hits": 7,
           "topChunkIds": [
-            851,
+            852,
             198,
-            859,
+            860,
             441,
             518,
-            882,
-            786
+            883,
+            787
           ],
           "recall5": 0.3333333333333333,
           "recall10": 0.3333333333333333,
@@ -6998,21 +7000,21 @@
             "latencyMs": 10,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dc20_62"
+            "traceId": "sag_1a23138ed13_62"
           }
         },
         {
           "id": "h06",
           "type": "hop3",
           "query": "记忆分层、知识对象、画像语料三者的边界分别怎么写？",
-          "latencyMs": 17.13,
+          "latencyMs": 18.3,
           "hits": 8,
           "topChunkIds": [
             518,
             301,
             680,
             52,
-            850,
+            851,
             506,
             382,
             397
@@ -7040,14 +7042,14 @@
             "latencyMs": 9,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dc53_65"
+            "traceId": "sag_1a23138ed4a_65"
           }
         },
         {
           "id": "h07",
           "type": "hop3",
           "query": "插件面板的分层、Host RPC 权限和失败隔离怎么串起来？",
-          "latencyMs": 14.45,
+          "latencyMs": 15.68,
           "hits": 8,
           "topChunkIds": [
             616,
@@ -7079,22 +7081,22 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 10,
+            "latencyMs": 12,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dc81_68"
+            "traceId": "sag_1a23138ed77_68"
           }
         },
         {
           "id": "h08",
           "type": "hop3",
           "query": "群聊投递、工作区交接、Agent Bridge 三条通道各自解决什么问题？",
-          "latencyMs": 14.27,
+          "latencyMs": 13.99,
           "hits": 8,
           "topChunkIds": [
             129,
             127,
-            838,
+            839,
             126,
             518,
             99,
@@ -7121,17 +7123,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 11,
+            "latencyMs": 10,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dccf_6b"
+            "traceId": "sag_1a23138edc1_6b"
           }
         },
         {
           "id": "x01",
           "type": "mixed",
           "query": "为什么 sagd sidecar 不用 napi-rs，Electron ABI 风险怎么规避？",
-          "latencyMs": 17.39,
+          "latencyMs": 16.74,
           "hits": 8,
           "topChunkIds": [
             649,
@@ -7140,8 +7142,8 @@
             692,
             335,
             346,
-            804,
-            666
+            805,
+            695
           ],
           "recall5": 1,
           "recall10": 1,
@@ -7163,27 +7165,27 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 32,
             "hops": 2,
-            "latencyMs": 12,
+            "latencyMs": 13,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd09_6e"
+            "traceId": "sag_1a23138edfa_6e"
           }
         },
         {
           "id": "x02",
           "type": "mixed",
           "query": "FTS5 的 OR 查询怎么防止 token 被当成语法？",
-          "latencyMs": 5.87,
+          "latencyMs": 5.91,
           "hits": 8,
           "topChunkIds": [
             335,
             654,
             371,
-            907,
+            908,
             387,
             657,
             628,
-            765
+            766
           ],
           "recall5": 1,
           "recall10": 1,
@@ -7208,24 +7210,24 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd24_71"
+            "traceId": "sag_1a23138ee17_71"
           }
         },
         {
           "id": "x03",
           "type": "mixed",
           "query": "MMR 的 lambda=0.7 什么时候才启用？",
-          "latencyMs": 7.24,
+          "latencyMs": 7.87,
           "hits": 8,
           "topChunkIds": [
             660,
-            812,
-            891,
+            813,
+            892,
             92,
             415,
             175,
             581,
-            809
+            810
           ],
           "recall5": 1,
           "recall10": 1,
@@ -7247,17 +7249,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 2,
+            "latencyMs": 3,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd3b_74"
+            "traceId": "sag_1a23138ee2c_74"
           }
         },
         {
           "id": "x04",
           "type": "mixed",
           "query": "Ark embedding / chat 为什么留在 Node？",
-          "latencyMs": 5.68,
+          "latencyMs": 5.4,
           "hits": 8,
           "topChunkIds": [
             646,
@@ -7292,14 +7294,14 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd4d_77"
+            "traceId": "sag_1a23138ee3e_77"
           }
         },
         {
           "id": "x05",
           "type": "mixed",
           "query": "DeckCraft 在 pptx 管线里扮演什么角色？",
-          "latencyMs": 5.48,
+          "latencyMs": 5.2,
           "hits": 7,
           "topChunkIds": [
             624,
@@ -7308,7 +7310,7 @@
             559,
             630,
             548,
-            792
+            793
           ],
           "recall5": 1,
           "recall10": 1,
@@ -7333,24 +7335,24 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd5d_7a"
+            "traceId": "sag_1a23138ee4f_7a"
           }
         },
         {
           "id": "x06",
           "type": "mixed",
           "query": "为什么 uv / Python sidecar 不进安装包？",
-          "latencyMs": 4.88,
+          "latencyMs": 4.85,
           "hits": 8,
           "topChunkIds": [
-            905,
+            906,
             649,
-            835,
-            773,
-            844,
+            836,
+            774,
+            845,
             684,
             310,
-            799
+            800
           ],
           "recall5": 0,
           "recall10": 0,
@@ -7375,14 +7377,14 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd6d_7d"
+            "traceId": "sag_1a23138ee5e_7d"
           }
         },
         {
           "id": "n01",
           "type": "negative",
           "query": "How to deploy a Kubernetes GPU inference cluster",
-          "latencyMs": 3.23,
+          "latencyMs": 3.58,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -7408,14 +7410,14 @@
             "latencyMs": 1,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd78_80"
+            "traceId": "sag_1a23138ee6b_80"
           }
         },
         {
           "id": "n02",
           "type": "negative",
           "query": "2025 年世界杯冠军是哪个队",
-          "latencyMs": 5.59,
+          "latencyMs": 6.24,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -7441,14 +7443,14 @@
             "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd87_83"
+            "traceId": "sag_1a23138ee7d_83"
           }
         },
         {
           "id": "n03",
           "type": "negative",
           "query": "rustfmt max_width 默认值是多少",
-          "latencyMs": 4.86,
+          "latencyMs": 4.72,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -7474,14 +7476,14 @@
             "latencyMs": 1,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dd9d_86"
+            "traceId": "sag_1a23138ee8b_86"
           }
         },
         {
           "id": "n04",
           "type": "negative",
           "query": "React Server Components streaming internals",
-          "latencyMs": 4.74,
+          "latencyMs": 3.82,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -7504,17 +7506,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 10,
+            "latencyMs": 1,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0ddad_89"
+            "traceId": "sag_1a23138ee97_89"
           }
         },
         {
           "id": "n05",
           "type": "negative",
           "query": "PostgreSQL 的 pgvector HNSW 参数怎么调",
-          "latencyMs": 32,
+          "latencyMs": 4.45,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -7537,17 +7539,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 15,
+            "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0de06_8c"
+            "traceId": "sag_1a23138eea4_8c"
           }
         },
         {
           "id": "n06",
           "type": "negative",
           "query": "SwiftUI 的 @StateObject 和 @ObservedObject 有什么区别",
-          "latencyMs": 17.62,
+          "latencyMs": 4.69,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -7570,17 +7572,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 5,
+            "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0de41_8f"
+            "traceId": "sag_1a23138eeb2_8f"
           }
         },
         {
           "id": "n07",
           "type": "negative",
           "query": "Kafka 消费组 rebalance 协议怎么实现",
-          "latencyMs": 21.67,
+          "latencyMs": 4.17,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -7603,17 +7605,17 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 5,
+            "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0de82_92"
+            "traceId": "sag_1a23138eebf_92"
           }
         },
         {
           "id": "n08",
           "type": "negative",
           "query": "Unity DOTS Job System 的调度开销",
-          "latencyMs": 20.64,
+          "latencyMs": 8.78,
           "hits": 0,
           "topChunkIds": [],
           "recall5": null,
@@ -7636,10 +7638,10 @@
             "decisionProvider": "heuristic-calibrated",
             "decisions": 0,
             "hops": 0,
-            "latencyMs": 7,
+            "latencyMs": 2,
             "provider": "heuristic",
             "strategy": "sag2-local",
-            "traceId": "sag_1a230b0dec0_95"
+            "traceId": "sag_1a23138eeda_95"
           }
         }
       ],
@@ -7668,9 +7670,9 @@
             "pass": true
           },
           "latencyP50": {
-            "value": 10.05,
-            "baseline": 2,
-            "ratio": 5.025,
+            "value": 8.13,
+            "baseline": 1.93,
+            "ratio": 4.2124,
             "threshold": 2,
             "absoluteLimitMs": 50,
             "pass": true

@@ -667,6 +667,76 @@ fn index_vectors_put(state: &mut State, params: &Value) -> Result<Value, RpcErro
     Ok(json!({ "written": written, "received": parsed.len(), "gap": gap }))
 }
 
+/// P4：Node 摄入资料后把 documents + chunks 镜像到索引（单写者仍是 Node，Rust 只做镜像写）。
+///
+/// 入参：`{document, chunks: [[page_no, heading, char_start, char_end, text]]}`；
+/// 向量随 chunk 写（`vectors: [[chunkIndex, [f32...]]]`，可选）。
+fn index_doc_upsert(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let document = params
+        .get("document")
+        .ok_or_else(|| RpcError::new("bad-params", "index.doc.upsert 需要 document"))?;
+    let doc_id = document
+        .get("id")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| RpcError::new("bad-params", "document.id 必填"))?;
+    let chunks = params
+        .get("chunks")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| RpcError::new("bad-params", "index.doc.upsert 需要 chunks"))?;
+    let mut parsed: Vec<(i64, i64, String, i64, i64, String)> = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let item = chunk
+            .as_array()
+            .filter(|item| item.len() == 5)
+            .ok_or_else(|| {
+                RpcError::new(
+                    "bad-params",
+                    "chunks 每项是 [page_no, heading, start, end, text]",
+                )
+            })?;
+        parsed.push((
+            0,
+            item[0].as_i64().unwrap_or(0),
+            item[1].as_str().unwrap_or("").to_string(),
+            item[2].as_i64().unwrap_or(0),
+            item[3].as_i64().unwrap_or(0),
+            item[4].as_str().unwrap_or("").to_string(),
+        ));
+    }
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let _guard = sag_index::index_guard();
+    let mut store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    store
+        .upsert_document(document)
+        .map_err(|e| RpcError::new("db-error", e))?;
+    let written = store
+        .upsert_doc_chunks(doc_id, &parsed)
+        .map_err(|e| RpcError::new("index-failed", e))?;
+    Ok(json!({ "docId": doc_id, "chunks": written }))
+}
+
+fn index_doc_remove(state: &mut State, params: &Value) -> Result<Value, RpcError> {
+    let doc_id = params
+        .get("docId")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| RpcError::new("bad-params", "index.doc.remove 需要 docId"))?;
+    let path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| RpcError::new("no-index", "索引未打开"))?;
+    let _guard = sag_index::index_guard();
+    let mut store = sag_index::open(&path).map_err(|e| RpcError::new("db-error", e.to_string()))?;
+    let removed = store
+        .remove_document(doc_id)
+        .map_err(|e| RpcError::new("index-failed", e))?;
+    Ok(json!({ "docId": doc_id, "removed": removed }))
+}
+
 /// 某个 Wiki 来源里还没向量的 chunk：Node 拿这里的 `text` 去算 embedding 再回写。
 fn index_wiki_vectors(state: &mut State, params: &Value) -> Result<Value, RpcError> {
     let source_type = params
@@ -998,6 +1068,8 @@ fn dispatch(
         "index.wiki.stats" => index_wiki_stats(state),
         "index.vectors.put" => index_vectors_put(state, params),
         "index.wiki.vectors" => index_wiki_vectors(state, params),
+        "index.doc.upsert" => index_doc_upsert(state, params),
+        "index.doc.remove" => index_doc_remove(state, params),
         "search.query" => {
             // 每次请求临时打开索引：避免把 &mut store 借给决策回调期间的整条调用链
             // （回调走 stdio，生命周期太长）；904 chunks 的 open 是微秒级。

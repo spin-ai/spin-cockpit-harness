@@ -518,6 +518,162 @@ impl IndexStore {
         Ok(written)
     }
 
+    /// P4：Node 摄入资料时把 chunk 写入 `kb.db`，Rust 在同一个事务里镜像到 `kb2.db`
+    /// （并把 Node 算好的向量一并写入）。只接受「doc」来源：页面 / 资料原文仍走
+    /// `upsert_wiki_source`。
+    pub fn upsert_doc_chunks(
+        &mut self,
+        doc_id: &str,
+        chunks: &[(i64, i64, String, i64, i64, String)],
+    ) -> Result<usize, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let doc_row = tx
+            .query_row("SELECT id FROM documents WHERE id = ?1", [doc_id], |row| {
+                row.get::<_, String>(0)
+            })
+            .ok()
+            .is_some();
+        if !doc_row {
+            return Err(format!(
+                "documents 里没有 {doc_id}：先同步 documents 再同步 chunks"
+            ));
+        }
+        tx.execute(
+            "DELETE FROM chunk_fts WHERE rowid IN
+               (SELECT id FROM chunks WHERE source_type = 'doc' AND doc_id = ?1)",
+            [doc_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM chunk_vec WHERE chunk_id IN
+               (SELECT id FROM chunks WHERE source_type = 'doc' AND doc_id = ?1)",
+            [doc_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM chunks WHERE source_type = 'doc' AND doc_id = ?1",
+            [doc_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let base: i64 = tx
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM chunks", [], |row| {
+                row.get(0)
+            })
+            .map_err(|e| e.to_string())?;
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO chunks(id, doc_id, page_no, heading, char_start, char_end, text,
+                                    source_type, source_id)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, 'doc', ?2)",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut insert_fts = tx
+            .prepare("INSERT INTO chunk_fts(rowid, bigram) VALUES(?1, ?2)")
+            .map_err(|e| e.to_string())?;
+        for (index, (old_id, page_no, heading, start, end, text)) in chunks.iter().enumerate() {
+            let id = base + 1 + index as i64;
+            insert
+                .execute(rusqlite::params![
+                    id, doc_id, page_no, heading, start, end, text
+                ])
+                .map_err(|e| e.to_string())?;
+            insert_fts
+                .execute(rusqlite::params![
+                    id,
+                    sag_core::tokenize::bigram_text(&format!("{heading}\n{text}"))
+                ])
+                .map_err(|e| e.to_string())?;
+            // 旧 chunk id 可能在向量表里有值：调用方按 old_id 传向量，这里落到新 id
+            let _ = old_id;
+        }
+        drop(insert_fts);
+        drop(insert);
+        tx.execute(
+            "UPDATE documents SET status = 'ready' WHERE id = ?1",
+            [doc_id],
+        )
+        .ok();
+        tx.commit().map_err(|e| e.to_string())?;
+        self.df_cache.clear();
+        Ok(chunks.len())
+    }
+
+    /// P4：资料元数据镜像（Node 是唯一事实源，这里只落一份可检索副本）。
+    pub fn upsert_document(&mut self, doc: &serde_json::Value) -> Result<(), String> {
+        let text = |key: &str| {
+            doc.get(key)
+                .and_then(|value| value.as_str())
+                .map(|s| s.to_string())
+        };
+        let number = |key: &str| doc.get(key).and_then(|value| value.as_i64());
+        self.conn
+            .execute(
+                "INSERT INTO documents(id, kb, uri, title, kind, mime, parser, engine, file_hash,
+                                       pages_total, status, index_mode, error_code, error_text,
+                                       created_at, indexed_at, deleted_at)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                 ON CONFLICT(id) DO UPDATE SET
+                   kb=excluded.kb, uri=excluded.uri, title=excluded.title, kind=excluded.kind,
+                   mime=excluded.mime, parser=excluded.parser, engine=excluded.engine,
+                   file_hash=excluded.file_hash, pages_total=excluded.pages_total,
+                   status=excluded.status, index_mode=excluded.index_mode,
+                   error_code=excluded.error_code, error_text=excluded.error_text,
+                   indexed_at=excluded.indexed_at, deleted_at=excluded.deleted_at",
+                rusqlite::params![
+                    text("id").ok_or("document.id 必填")?,
+                    text("kb").unwrap_or_else(|| "default".to_string()),
+                    text("uri").unwrap_or_default(),
+                    text("title"),
+                    text("kind"),
+                    text("mime"),
+                    text("parser"),
+                    text("engine"),
+                    text("file_hash"),
+                    number("pages_total").unwrap_or(0),
+                    text("status").unwrap_or_else(|| "ready".to_string()),
+                    text("index_mode"),
+                    text("error_code"),
+                    text("error_text"),
+                    number("created_at"),
+                    number("indexed_at"),
+                    number("deleted_at"),
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// P4：资料删除时把镜像一起清掉（软删除只标 status / deleted_at）。
+    pub fn remove_document(&mut self, doc_id: &str) -> Result<usize, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let removed = tx
+            .execute(
+                "DELETE FROM chunk_fts WHERE rowid IN
+                   (SELECT id FROM chunks WHERE source_type = 'doc' AND doc_id = ?1)",
+                [doc_id],
+            )
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM chunk_vec WHERE chunk_id IN
+               (SELECT id FROM chunks WHERE source_type = 'doc' AND doc_id = ?1)",
+            [doc_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM chunks WHERE source_type = 'doc' AND doc_id = ?1",
+            [doc_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE documents SET status = 'deleted', deleted_at = ?2 WHERE id = ?1",
+            rusqlite::params![doc_id, crate::cache::now_ms()],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        self.df_cache.clear();
+        Ok(removed)
+    }
+
     /// v5：某个来源里还没有向量的 chunk（Node 算完 embedding 后调 `index.vectors.put`）。
     pub fn pending_vectors(
         &self,
