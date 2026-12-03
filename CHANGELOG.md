@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+### Added（场景：ATE 测试机调试台）
+- 新舞台包 `ate`（`CoordinationTemplate` / `SCENE_TEMPLATES` / `COORDINATION_TEMPLATES` 三处同步）：器件测试机的空间语言
+- `src/office/AteStage.tsx`：测试头（DUT = 当前任务）+ 探针接触点（= 工具调用次数）+ 测试程序窗口（= 最近几条工具/思考/回复）+ handler 塔（= 在测 / 等处理 / 待命的执行体）+ 分选槽（PASS / FAIL / 复判）+ 良率
+- 与办公室共用同一套 `OfficeModel`，**不新增数据、不改调度**；2D DOM，无 three.js 装载开销
+- `OfficeLive`：非 3D 分支按模板渲染 `AteStage`，舞台区吃满可用宽高（`.ate-wrap`），图例改用状态点（不再显示走位说明）
+- 文档：ARCH-office 记该舞台的映射口径
+
+### Fixed（人物画像：先把归因和证据修对，再谈建模）
+- **归因**：`attributionOf()` 把每条发言分 `self / other / hypothetical / question`，转述（「客户要…」「他说喜欢…」「听说…」）、假设（「如果…」）、反问与句首具名主语（「张伟喜欢…」）不再记到说话人头上；观察新增 `subject` / `attributed_to`，导入结果如实报 `attributedOther`，UI 提示「跳过 N 条转述 / 假设」
+- **语料落库**：新增 `messages`（`说话人 + 时间 + 正文` 唯一）与 `observation_evidence`；重叠导出、重复导入不再把同一条消息计成多次证据（`evidence_count` 由证据明细决定）
+- **关系边**：`relations` 两端改成真实人物 id（以前写 `to_id='__self__'`，人物卡关系网永远为空），`status` 跟随来源观察的确认 / 拒绝；`source_ref` 存观察 id
+- **评测**：新增 `tests/persona-eval.test.mjs`（43 条用例 / 48 断言：归因 9、该用 8、不该用 7、证据 6、范围 6、事件与迁移 5、关系时间 3、同人异名 4），`npm test -- persona` / `npm run verify:persona` 一起跑
+- **同人异名**：`aliasSuggestions()` 出「姓氏 + 称呼」候选（命中 ≥ 2 次）与同名条目合并建议，只给建议不改库；`addAlias()` 确认后写 `aliases`（同名条目直接合并两人），往后导入自动归到同一人；人物页新增「可能是同一个人」块（复用 `kv-block` / `persona-qitem`）
+- **显式观察（持续生长，默认关）**：`watched_chats` + `observeTurn()`；只有点过「观察这个会话」的会话，IM 入站的新消息才写 `messages` 并抽事实（与导入共用 `ingestFacts`，去重 / 归因 / 关系边一致），统计每 10 条重算一次；人物页导入面板里可添加 / 停止观察
+- **语料保留**：`pruneMessages({ keepDays, maxPerSpeaker })` 按天 / 按人上限清理原文并删掉孤儿证据；`remove({ personId })` 删人时把他的语料一起带走；`stats()` 增加 `messages` / `watched` 计数
+- **关系时间维度**：`relations.valid_from/valid_to`；同类关系只能有一个当前值（新边生效时旧边收口），`asOf` 一并返回当时的关系快照；旧库已确认的边回填 `valid_from = created_at`
+- **适用范围**：`observations.scope`（`once` / `context` / `general`），由原话的时间词自动判档，同一条事实再观察到更宽的说法只能升；定向任务注入（`injectForText`）排掉 `once`，个人页预览仍可见；待确认队列标「仅本次」
+- **独立事件数**：按 `messages` 的「会话 + 自然日」去重计算，随 `pending()` 与人物卡证据返回；一场会重复三次不再等于三次印证
+- **旧库迁移**：`createPersona` 启动时把指向 `__self__` 的关系边换成本人真实 id（幂等）
+- 文档：数据模型 / 归因 / 适用范围 / 独立事件 / 关系时间 / 同人异名 / 显式观察与保留策略回填 `docs/arch/ARCH-persona.md` §1 / §3 / §4 / §5 / §6 / §10.1 / §11 / §12；差距清单 G2 / G4–G7 状态回填 `docs/arch/ARCH-persona-landscape.md` §4.3
+
 ## [0.4.0] - 2026-12-01
 
 > 0.3.0 发布时没有单独切 CHANGELOG 段，所以这一节包含自 `[0.2.0-alpha.3]` 以来累计的变更。

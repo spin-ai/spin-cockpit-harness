@@ -24,7 +24,7 @@ export const MOTION_LABEL: Record<SceneMotionTier, string> = { calm: "克制", f
 
 export interface ScenePrefs {
   name: string;
-  template: "office" | "warroom" | "carrier";
+  template: "office" | "warroom" | "carrier" | "ate";
   reviewGate: boolean;
   escalate: boolean;
   inject: boolean;

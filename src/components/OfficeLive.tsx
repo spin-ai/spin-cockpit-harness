@@ -4,6 +4,7 @@ import type { CoordinationStageView, State } from "../types";
 import { EmptyState } from "./EmptyState";
 import { buildOfficeModel, type OfficeCastMember, type OfficeModel, type OfficeTone, type OfficeZone } from "../office/model";
 import { OfficeStage, STAGE_SIZE } from "../office/OfficeStage";
+import { AteStage } from "../office/AteStage";
 import { OfficeInspector } from "../office/OfficeInspector";
 import { RobotArt } from "../office/RobotArt";
 import { XIcon } from "./Icons";
@@ -413,6 +414,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
   /** Mission 在跑时，舞台上能一键回会话，不用再去左边找任务 */
   const missionTask = displayModel.coordination.missionKey ? displayModel.lead?.task ?? null : null;
   const isWarRoom = prefs.template === "warroom";
+  const isAte = prefs.template === "ate";
   const isCarrier = prefs.template === "carrier";
   const is3D = isWarRoom || isCarrier;
   const lastWalk = selected ? lastWalkOf(selected.id) : null;
@@ -501,7 +503,16 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                     )}
                   </Suspense>
                 ) : (
-                  <div style={{ zoom: stageScale }}>
+                  <div className={`stage-zoom${isAte ? " ate-wrap" : ""}`} style={{ zoom: stageScale }}>
+                    {isAte ? (
+                      <AteStage
+                        model={displayModel}
+                        now={displayNow}
+                        selectedId={selectedId}
+                        onSelect={select}
+                        interactive
+                      />
+                    ) : (
                     <OfficeStage
                       model={displayModel}
                       now={displayNow}
@@ -515,6 +526,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                       walkFrom={walkFrom}
                       walkMs={motion.walk}
                     />
+                    )}
                   </div>
                 )}
               </div>
@@ -586,7 +598,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
             </div>
 
             <div className="legend">
-              {is3D ? (
+              {is3D || isAte ? (
                 <>
                   <span><i className="dot run" />运行</span>
                   <span><i className="dot wait" />待确认</span>
