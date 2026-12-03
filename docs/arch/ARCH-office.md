@@ -9,7 +9,7 @@
 
 **未做**：协作场景里的评审门 / 失败升级 / 角色提示注入目前只是默认值，还没有被派活链路消费。作战室与航母均已接入 three.js 3D 舞台。
 
-**2026-12-01 新增舞台包 `ate`（ATE 测试机调试台）**：器件测试机的空间语言——测试头是当前任务、探针接触点是这一轮的工具调用、机械臂是在跑的执行体、分选槽是 PASS / FAIL / 复判。2D DOM 实现（`src/office/AteStage.tsx`），与办公室同一套 `OfficeModel`，不新增数据；`COORDINATION_TEMPLATES` 已加 `ate`。
+**2026-12-01 新增舞台包 `ate`（ATE 测试机调试台）**：器件测试机的空间语言——测试头是当前任务、探针接触点是这一轮的工具调用、机械臂是在跑的执行体、分选槽是 PASS / FAIL / 复判。three.js 3D 实现（`src/office/ate-scene.ts` 命令式场景 + `Ate3D.tsx` React 外壳，与航母同一套铺法），与办公室共用同一套 `OfficeModel`，不新增数据；`COORDINATION_TEMPLATES` 已加 `ate`，机位 `overview / probe / handler / top`。
 
 ## 1. 定位
 

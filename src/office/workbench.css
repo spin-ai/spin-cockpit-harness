@@ -698,3 +698,11 @@ html[data-mode="dark"] .offp .room-meeting{box-shadow:inset 0 0 0 1px color-mix(
 .offp .carrier3d-leaders{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;overflow:visible}
 .offp .carrier3d-leaders line{stroke:rgba(255,255,255,.28);stroke-width:1;stroke-dasharray:2 3}
 .offp .carrier3d-leaders circle{fill:rgba(255,255,255,.6)}
+
+/* ── ATE 3D 舞台外壳（与航母 / 作战室同一套铺法：画布绝对定位 + 底部提示）── */
+.offp .ate3d-frame{position:relative;width:100%;height:100%;min-height:0;border:1px solid var(--border);border-radius:16px;overflow:hidden;background:var(--page-canvas);isolation:isolate}
+.offp .ate3d{position:absolute;inset:0;overflow:hidden;cursor:grab}
+.offp .ate3d:active{cursor:grabbing}
+.offp .ate3d-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.offp .ate3d-labels{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:visible}
+.offp .ate3d-hint{position:absolute;left:12px;bottom:10px;z-index:4;font-size:10.5px;color:var(--faint);background:color-mix(in srgb,var(--page-canvas) 78%,transparent);border-radius:var(--radius-sm);padding:2px 6px;pointer-events:none}

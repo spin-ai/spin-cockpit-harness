@@ -6,9 +6,9 @@
 
 ### Added（场景：ATE 测试机调试台）
 - 新舞台包 `ate`（`CoordinationTemplate` / `SCENE_TEMPLATES` / `COORDINATION_TEMPLATES` 三处同步）：器件测试机的空间语言
-- `src/office/AteStage.tsx`：测试头（DUT = 当前任务）+ 探针接触点（= 工具调用次数）+ 测试程序窗口（= 最近几条工具/思考/回复）+ handler 塔（= 在测 / 等处理 / 待命的执行体）+ 分选槽（PASS / FAIL / 复判）+ 良率
-- 与办公室共用同一套 `OfficeModel`，**不新增数据、不改调度**；2D DOM，无 three.js 装载开销
-- `OfficeLive`：非 3D 分支按模板渲染 `AteStage`，舞台区吃满可用宽高（`.ate-wrap`），图例改用状态点（不再显示走位说明）
+- `src/office/ate-scene.ts` + `Ate3D.tsx`：**three.js 3D 舞台**（命令式场景 + React 外壳，与航母同一套铺法）。测试头正面贴当前器件名，顶面放 DUT 芯片与探针排（亮几个 = 工具调用次数），右侧 handler 塔带黑栅与品牌竖条，顶部三色状态灯（在测 / 待处理 / 失败），底座带支腿脚轮与三个分选口（PASS / FAIL / 复判，数字实时），执行体名牌可点选；机位 overview / probe / handler / top，拖动环绕，亮暗主题跟随
+- 与办公室共用同一套 `OfficeModel`，**不新增数据、不改调度**；`is3D` 判定加入 ate，走同一个 `Suspense` 懒加载分支
+- 图例改用状态点（不再显示走位说明）
 - 文档：ARCH-office 记该舞台的映射口径
 
 ### Fixed（人物画像：先把归因和证据修对，再谈建模）

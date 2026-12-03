@@ -38,8 +38,10 @@ export interface ScenePrefs {
 
 export const STAGE_VIEW_LABEL: Record<CoordinationStageView, string> = {
   overview: "总览", bow: "舰首", island: "舰岛", landing: "着舰道", top: "俯视",
-  screen: "大屏", desk: "长桌", gate: "工位",
+  screen: "大屏", desk: "长桌", gate: "工位", probe: "测试头", handler: "机械手塔",
 };
+/* ATE 调试台的机位：总览 / 俯视 / 贴到测试头 / 贴到 handler 塔 */
+export const ATE_VIEWS: CoordinationStageView[] = ["overview", "probe", "handler", "top"];
 /* 每台舞台各自支持的机位；配置面板与舞台头共用这一份 */
 export const CARRIER_VIEWS: CoordinationStageView[] = ["overview", "bow", "island", "landing", "top"];
 export const WARROOM_VIEWS: CoordinationStageView[] = ["overview", "screen", "desk", "gate"];
@@ -178,7 +180,7 @@ export function SceneConfigPanel({ state, model, cast, onCast, prefs, onPrefs, o
           </div> : null}
           {prefs.template === "carrier" || prefs.template === "warroom" ? <div className="off-toggle-row"><div><b>舞台机位</b><span>{prefs.template === "carrier" ? "舰首 / 舰岛 / 着舰道 / 俯视" : "大屏 / 长桌 / 工位"}；舞台上也能拖动环绕、双击回总览</span></div>
             <select className="off-light-select" value={prefs.view ?? "overview"} onChange={(e) => onPrefs({ view: e.target.value as CoordinationStageView })} aria-label="舞台机位">
-              {(prefs.template === "carrier" ? CARRIER_VIEWS : WARROOM_VIEWS).map((v) => <option key={v} value={v}>{STAGE_VIEW_LABEL[v]}</option>)}
+              {(prefs.template === "carrier" ? CARRIER_VIEWS : (prefs.template as string) === "ate" ? ATE_VIEWS : WARROOM_VIEWS).map((v) => <option key={v} value={v}>{STAGE_VIEW_LABEL[v]}</option>)}
             </select>
           </div> : null}
           <div className="off-toggle-row"><div><b>显示真实委派</b><span>只画运行中的 delegation</span></div><button className={`off-switch ${prefs.showLinks ? "on" : ""}`} onClick={() => onPrefs({ showLinks: !prefs.showLinks })} aria-pressed={prefs.showLinks}><i /></button></div>
