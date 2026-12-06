@@ -1352,6 +1352,7 @@ body.resizing-row,body.resizing-row *{cursor:row-resize!important;user-select:no
 .composer-actions .row-menu-trigger:hover{background:var(--surface-hover);color:var(--fg)}
 /* 工作台左栏：只剩任务列表（Chat 已收进终端窗格，作为它的第一个标签） */
 .left-stack{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.left-stack > .wb-side{flex:1 1 auto;min-height:0}
 .left-stack > .todo-pane{flex:1 1 auto;min-height:0}
 .left-stack > .collapsed-pane{flex:none;height:34px;min-height:34px;flex-direction:row;justify-content:flex-start;gap:8px;padding:0 12px;border-right:0}
 .left-stack > .collapsed-pane .collapsed-label{writing-mode:horizontal-tb}
@@ -5668,3 +5669,41 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .gb-import-input{min-height:96px;border:0;box-shadow:var(--hairline);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font:12px/1.5 var(--mono);padding:8px;resize:vertical}
 .gb-import-actions{display:flex;gap:6px;flex-wrap:wrap}
 .gb-detail-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+
+/* Pilot workbench: left project tree (projects → workspaces), activity/workspaces views */
+.wb-side{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border-right:1px solid var(--border)}
+.wb-side-head{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--border)}
+.wb-tabs{display:flex;align-items:center;gap:2px;flex:1;min-width:0}
+.wb-tab{height:26px;padding:0 8px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);font-size:11px;font-weight:600;white-space:nowrap}
+.wb-tab:hover{background:var(--surface-hover);color:var(--fg-2)}
+.wb-tab.on{background:var(--surface-selected);color:var(--fg)}
+.wb-side-actions{display:flex;align-items:center;gap:var(--icon-gap);flex:none}
+.wb-scroll{flex:1;min-height:0;overflow:auto;padding:4px 6px 12px}
+.wb-project{margin:2px 0}
+.wb-project-row-wrap{display:flex;align-items:center;gap:0}
+.wb-project-row{display:flex;align-items:center;gap:8px;min-width:0;flex:1;padding:4px 6px;border:0;border-radius:var(--radius-sm);background:transparent;text-align:left}
+.wb-project-row:hover{background:var(--surface-hover)}
+.wb-project-row.on{background:var(--surface-selected);box-shadow:inset 0 0 0 1px var(--border)}
+.wb-project-row .project-mark{width:24px;height:24px;font-size:11px;border-radius:var(--radius-sm)}
+.wb-project-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.wb-project-main b{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-project-main small{font-size:10.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-project-count{font-style:normal;font-size:10.5px;color:var(--faint);flex:none}
+.wb-chev{flex:none;width:20px;height:20px}
+.wb-workspaces{padding:0 0 4px 24px}
+.wb-workspace{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:4px 6px;border:0;border-radius:var(--radius-sm);background:transparent;text-align:left}
+.wb-workspace:hover{background:var(--surface-hover)}
+.wb-workspace.on{background:var(--surface-selected)}
+.wb-workspace-main,.wb-activity .wb-workspace-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.wb-workspace-main b{font-size:12px;font-weight:500;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-workspace-main small{font-size:10.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-workspace .pill{flex:none;height:18px;font-size:10.5px}
+.wb-activity{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;padding:6px;border:0;border-radius:var(--radius-sm);background:transparent;text-align:left}
+.wb-activity:hover{background:var(--surface-hover)}
+.wb-activity.on{background:var(--surface-selected)}
+.wb-run-dot{width:6px;height:6px;flex:none;margin-top:4px;border-radius:50%;background:var(--faint)}
+.wb-run-dot.queued,.wb-run-dot.waiting_input,.wb-run-dot.waiting_plan,.wb-run-dot.waiting_children{background:var(--amber)}
+.wb-run-dot.running{background:var(--brand)}
+.wb-run-dot.completed{background:var(--green)}
+.wb-run-dot.failed{background:var(--red)}
+.wb-run-dot.cancelled,.wb-run-dot.interrupted{background:var(--faint)}
