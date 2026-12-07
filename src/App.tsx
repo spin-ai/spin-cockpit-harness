@@ -55,7 +55,7 @@ export default function App() {
   const [botUnread, setBotUnread] = useState(0);
   /** 打开设置时落到哪个分区（主机 / 统计已经从 rail 收进设置） */
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
-  /** 小龙侧栏：任何页面都能拉开，不切页面、不打断终端 */
+  /** 小A同学侧栏：任何页面都能拉开，不切页面、不打断终端 */
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantW, setAssistantW] = useStoredSize("cmh.layout.assistantW", 380, 320, 560);
   /** 从机器人页点「打开会话」进来时要落到哪个 bot */
@@ -551,7 +551,7 @@ export default function App() {
       { id: "edit-todo", label: "编辑任务", hint: keyHint("app.editTask"), group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:edit-todo")) },
       { id: "open-project", label: "打开 / 添加项目…", hint: keyHint("app.addProject"), group: "项目", run: () => void addProject() },
       { id: "open-settings", label: "打开设置", hint: keyHint("app.settings"), group: "导航", run: () => setView("settings") },
-      { id: "open-assistant", label: "小龙：全局助手（问页面 / 改设置）", hint: keyHint("app.assistant"), group: "导航", run: () => setAssistantOpen(true) },
+      { id: "open-assistant", label: "小A同学：全局助手（问页面 / 改设置）", hint: keyHint("app.assistant"), group: "导航", run: () => setAssistantOpen(true) },
       { id: "open-model-key", label: "配置模型密钥（DEEPSEEK_API_KEY 等）", group: "导航", hint: "设置 → 执行", run: () => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "execution", focus: "dshEnv" } })) },
       { id: "open-guide", label: "使用说明 / Super Agent 怎么用", group: "导航", run: () => setView("guide") },
       ...(notesEnabled ? [{ id: "open-notes", label: "打开知识库", group: "插件", run: () => setView("notes") }] : []),
@@ -663,7 +663,7 @@ export default function App() {
       // 终端内的 ⌘T / ⌘W 由 TerminalPanel 自己处理；也避免 Windows/Linux 的 ⌃T / ⌃W 抢 shell 按键
       const inTerminal = !!(e.target as HTMLElement)?.closest?.(".term-instance");
       if (matchShortcut(e, "app.palette")) { e.preventDefault(); setPaletteOpen((v) => !v); return; }
-      // 小龙：任何页面都能拉开（⌘⇧A）；在输入框里也不拦，它是全局面板
+      // 小A同学：任何页面都能拉开（⌘⇧A）；在输入框里也不拦，它是全局面板
       if (matchShortcut(e, "app.assistant")) { e.preventDefault(); setAssistantOpen((v) => !v); return; }
       if (matchShortcut(e, "app.newTerminal") && !inTerminal) { e.preventDefault(); runInWorkspace(() => new Event("harness:new-terminal")); return; }
       if (matchShortcut(e, "app.closePane") && !inTerminal) { e.preventDefault(); window.dispatchEvent(new Event("harness:close-terminal")); return; }
@@ -788,7 +788,7 @@ export default function App() {
       style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
     >
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
-        <Rail view={view} badges={railBadges} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        <Rail view={view} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
         {/* 工作区始终挂载、只切显隐：切到项目 / 设置再回来时，终端 pty、标签、滚动位置都不能丢 */}
         {/* 网格（TODO / 终端 / 文件）只在终端模式显示；BOT 模式是下面那张独立页面 */}
         {scoped && (

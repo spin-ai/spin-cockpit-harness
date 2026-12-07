@@ -37,7 +37,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // ── 全局 / 工作区 ────────────────────────────────────────────
   { id: "global.quickCapture", label: "快速记录到知识库", scope: "global", darwin: ["ctrl+alt+mod+k"], other: ["ctrl+alt+shift+k"], note: "系统级：应用在后台也能按" },
   { id: "app.palette", label: "命令面板", scope: "app", darwin: ["mod+k"], other: ["ctrl+k"] },
-  { id: "app.assistant", label: "小龙", scope: "app", darwin: ["mod+shift+a"], other: ["ctrl+shift+a"] },
+  { id: "app.assistant", label: "小A同学", scope: "app", darwin: ["mod+shift+a"], other: ["ctrl+shift+a"] },
   { id: "app.settings", label: "设置", scope: "app", darwin: ["mod+,"], other: ["ctrl+,"] },
   { id: "app.addProject", label: "添加项目", scope: "app", darwin: ["mod+p"], other: ["ctrl+p"] },
   { id: "app.newThread", label: "新建会话", scope: "app", darwin: ["mod+n"], other: ["ctrl+n"] },

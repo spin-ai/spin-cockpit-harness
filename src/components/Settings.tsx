@@ -77,7 +77,7 @@ const SEARCH_INDEX: { section: Section; title: string; hint?: string; k?: string
   { section: "execution", title: "DSH_HOME", k: "dshHome", hint: "dsh 配置目录" },
   { section: "execution", title: "模型密钥 / 环境变量", k: "dshEnv", hint: "DEEPSEEK_API_KEY 等 KEY=VALUE" },
   { section: "execution", title: "任务默认模型", k: "model", hint: "ACP model option value" },
-  { section: "execution", title: "小龙模型", k: "assistantModel", hint: "Ark：deepseek-v4-flash / doubao-seed-2.1-turbo" },
+  { section: "execution", title: "小A同学模型", k: "assistantModel", hint: "Ark：deepseek-v4-flash / doubao-seed-2.1-turbo" },
   { section: "execution", title: "Reasoning effort", k: "effort", hint: "ACP reasoning_effort" },
   { section: "execution", title: "启用 Mission 模式", k: "superAgentEnabled", hint: "Super Agent / 主管" },
   { section: "execution", title: "Supervisor 并发", k: "maxSupervisorRuns", hint: "同时几个主管会话" },
@@ -498,8 +498,8 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
               </Row>
             </Card>
 
-            <Card title="小龙模型（Ark）">
-              <Row k="assistantModel" title="模型" hint="只影响小龙，不影响任务 dsh；下一轮生效。DeepSeek 便宜快，Doubao 推理更强">
+            <Card title="小A同学模型（Ark）">
+              <Row k="assistantModel" title="模型" hint="只影响小A同学，不影响任务 dsh；下一轮生效。DeepSeek 便宜快，Doubao 推理更强">
                 <select
                   className="settings-control"
                   value={settings.assistantModel || "doubao-seed-2.1-turbo"}
@@ -515,7 +515,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
               <Row
                 k="dshEnv"
                 title="环境变量与密钥"
-                hint="每行一条 KEY=VALUE；DEEPSEEK_API_KEY 给任务 dsh，ARK_API_KEY 给小龙 / 机器人 / 知识库。远端主机请在目标机自己配"
+                hint="每行一条 KEY=VALUE；DEEPSEEK_API_KEY 给任务 dsh，ARK_API_KEY 给小A同学 / 机器人 / 知识库。远端主机请在目标机自己配"
               >
                 <textarea
                   className="settings-control settings-env"
@@ -528,7 +528,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
                 />
               </Row>
               <div className="settings-note">
-                任务变量在下一次 run 生效；小龙 / 机器人 / 知识库读 ARK_API_KEY，保存即生效。若报错里点名了别的变量（如 <code>OPENAI_API_KEY</code>），按同样格式加一行即可。已经跑过失败 run 的，改完后在 Chat 里点「重试」。
+                任务变量在下一次 run 生效；小A同学 / 机器人 / 知识库读 ARK_API_KEY，保存即生效。若报错里点名了别的变量（如 <code>OPENAI_API_KEY</code>），按同样格式加一行即可。已经跑过失败 run 的，改完后在 Chat 里点「重试」。
               </div>
             </Card>
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 小龙（配置助手）面板的渲染层预览（无 Electron 窗口、不抢焦点）。
+ * 小A同学（配置助手）面板的渲染层预览（无 Electron 窗口、不抢焦点）。
  *
  *   node scripts/preview-assistant.mjs
  *
@@ -157,7 +157,7 @@ const clickByText = (selector, text) => run(`
 try {
   // 1) 正常态：空态 → 流式问答 → 变更预览 → 应用 → 撤销
   await openState("ok");
-  check("头部有「小龙」", await ev(`document.querySelector(".assistant-head").textContent.includes("小龙")`));
+  check("头部有「小A同学」", await ev(`document.querySelector(".assistant-head").textContent.includes("小A同学")`));
   check("空态给出三个示例问题", (await ev(`document.querySelectorAll(".assistant-empty .chat-empty-hints button").length`)) === 3);
   check("转录用 Chat 的容器（.chat-scroll）", await ev(`!!document.querySelector(".assistant-dock .chat-scroll")`));
   check("composer 用 Chat 的外壳（.ds-composer）", await ev(`!!document.querySelector(".assistant-dock .ds-composer .ds-composer-input")`));

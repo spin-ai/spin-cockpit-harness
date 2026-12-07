@@ -1,4 +1,5 @@
 import { useT } from "../i18n";
+import { keyHint } from "../shortcuts";
 import { BotIcon } from "./Icons";
 
 /**
@@ -28,7 +29,7 @@ const icon = (name: string) => {
   return <svg {...common}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>;
 };
 
-export function Rail({ view, onChange, badges = {} }: { view: View; onChange: (v: View) => void; badges?: Partial<Record<View, number>> }) {
+export function Rail({ view, onChange, badges = {}, assistantOpen = false, onToggleAssistant }: { view: View; onChange: (v: View) => void; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void }) {
   const t = useT();
   // Pilot：只保留三个一级入口；项目 / 机器人列表在「工作台 / 机器人」页里，不占 rail。
   const items: { id: View; label: string; title?: string }[] = [
@@ -54,6 +55,28 @@ export function Rail({ view, onChange, badges = {} }: { view: View; onChange: (v
           </button>
         );
       })}
+      <div className="rail-bottom">
+        {onToggleAssistant && (
+          <button
+            className={`rail-btn ${assistantOpen ? "on" : ""}`}
+            onClick={onToggleAssistant}
+            title={`${t("nav.assistant")} · ${keyHint("app.assistant")}`}
+            aria-label={t("nav.assistant")}
+            aria-pressed={assistantOpen}
+          >
+            {icon("assistant")}
+            <span>{t("nav.assistant")}</span>
+          </button>
+        )}
+        <button className={`rail-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")} title={t("nav.guide")}>
+          {icon("guide")}
+          <span>{t("nav.guide")}</span>
+        </button>
+        <button className={`rail-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")} title={t("nav.settings")}>
+          {icon("settings")}
+          <span>{t("nav.settings")}</span>
+        </button>
+      </div>
     </nav>
   );
 }

@@ -1,5 +1,5 @@
 /**
- * Chat composer 的公共外壳：CHAT（任务 / 机器人会话）与小龙共用。
+ * Chat composer 的公共外壳：CHAT（任务 / 机器人会话）与小A同学共用。
  *
  * 只负责「输入 → 发送」这一段（一个区域一行 chrome）：
  *  - 自动长高（34–168px），不发蓝、只在 `:focus-within` 给 1px hairline（样式在 .ds-composer）；

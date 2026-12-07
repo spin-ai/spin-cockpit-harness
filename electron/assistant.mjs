@@ -1,5 +1,5 @@
 /**
- * 小龙（全局助手）：应用地图 / 设置清单 / 脱敏快照 / 变更预览。
+ * 小A同学（全局助手）：应用地图 / 设置清单 / 脱敏快照 / 变更预览。
  *
  * 这个模块是**纯函数**（不 import electron），所以主进程和 tests 都能直接用：
  *   - 清单（SETTINGS_CATALOG）是助手知道「有哪些设置、在哪、改了会怎样」的唯一事实源；
@@ -33,7 +33,7 @@ export const DESTRUCTIVE_KEYS = new Set([
 ]);
 
 /**
- * 应用地图：小龙是全局助手，先要能回答「这个功能在哪」。
+ * 应用地图：小A同学是全局助手，先要能回答「这个功能在哪」。
  * 这里只放稳定入口；具体数据（项目 / 任务 / 运行）由主进程按需注入，不混进静态表。
  */
 export const APP_MAP = [
@@ -77,7 +77,7 @@ export const SETTINGS_CATALOG = [
   { key: "dshHome", section: "执行", label: "DSH_HOME", hint: "dsh 配置目录", effect: "下一次启动 run 生效" },
   { key: "dshEnv", section: "执行", label: "模型密钥 / 环境变量", hint: "KEY=VALUE 每行一条，注入本地 dsh（DEEPSEEK_API_KEY 等）", effect: "下一次 run 生效，无需重启", secret: true },
   { key: "model", section: "执行", label: "默认模型", hint: "ACP model option 的值", effect: "下一次 run 生效；会话级模型覆盖它" },
-  { key: "assistantModel", section: "执行", label: "小龙模型", hint: "Ark 模型：deepseek-v4-flash / doubao-seed-2.1-turbo", effect: "下一轮小龙生效" },
+  { key: "assistantModel", section: "执行", label: "小A同学模型", hint: "Ark 模型：deepseek-v4-flash / doubao-seed-2.1-turbo", effect: "下一轮小A同学生效" },
   { key: "effort", section: "执行", label: "推理强度（effort）", hint: "ACP reasoning_effort", effect: "下一次 run 生效" },
   { key: "superAgentEnabled", section: "执行", label: "启用 Mission 模式", hint: "Super Agent 主管：计划 → 子任务 → 汇总", effect: "立即影响新任务能否走 Mission" },
   { key: "maxSupervisorRuns", section: "执行", label: "Supervisor 并发", hint: "同时几个主管会话", effect: "下一次调度生效" },
@@ -254,7 +254,7 @@ export const ASSISTANT_TOOL_META = Object.freeze({
 export function assistantSystemPrompt({ brief = "", where = "", contextBlock = "", appState = "" } = {}) {
   const appMap = APP_MAP.map((page) => `- ${page.label}：${page.path}｜${page.desc}`).join("\n");
   return [
-    "你是 Cockpit Harness 桌面应用的全局助手，名字叫「小龙」。你了解整个应用的页面、功能和操作路径；设置只是你能直接改的一部分。",
+    "你是 Cockpit Harness 桌面应用的全局助手，名字叫「小A同学」。你了解整个应用的页面、功能和操作路径；设置只是你能直接改的一部分。",
     "你可以回答任何页面的用法、入口和当前设置；但不能假装已经派活、停 run、改项目或改代码——这些只能给路径 / 方案，等用户确认。",
     "",
     "规则：",

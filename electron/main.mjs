@@ -5633,7 +5633,7 @@ function arkKeyFromSettings() {
   return String(env.ARK_API_KEY || "").trim() || (resolveArkKeyFor() || "");
 }
 
-/* ── 小龙（全局助手；docs/arch/ARCH-assistant.md）──────────────────
+/* ── 小A同学（全局助手；docs/arch/ARCH-assistant.md）──────────────────
  * 助手是 Chat 的一条**专用会话**（threads.kind = "assistant"、固定 id）：
  *  - 消息走 messages 表（关掉再打开还在），回合账走 bot_turns（同一张 turn 表）；
  *  - 流式走现有 harness:bot-delta / bot-tool / bot-phase（按 botId 分片，不新增频道）；
@@ -5643,7 +5643,7 @@ function arkKeyFromSettings() {
 const ASSISTANT_THREAD_ID = "th-assistant";
 /** 流式频道与回合账上的归属（不是 state.bots 里的机器人，不参与群聊 / 主动开口） */
 const ASSISTANT_BOT_ID = "assistant";
-const ASSISTANT_NAME = "小龙";
+const ASSISTANT_NAME = "小A同学";
 
 /** 当前页面 / 项目 / 面板：给助手「用户在哪儿问的」这一点上下文 */
 function assistantScreenText(screen = {}) {
@@ -5682,7 +5682,7 @@ function assistantAppState() {
 
 /**
  * 本地快答：只处理「在哪 / 当前值 / 入口 / 怎么用」这类只读问题。
- * 命中就不走模型——这是小龙最明显的延迟来源（一次模型 + 一次 settings.read）。
+ * 命中就不走模型——这是小A同学最明显的延迟来源（一次模型 + 一次 settings.read）。
  * 改设置、派活、停 run 等动作一律返回 null，继续走模型 + 工具 + 确认。
  */
 function quickAssistantAnswer(question, snapshot) {
@@ -5786,7 +5786,7 @@ function assistantToolRun() {
         note: plan.rows.length ? "这只是提议：用户点「应用」才落盘，应用后能撤销。" : "没有可应用的变更。",
       };
     }
-    return { error: `工具 ${name} 不可用：小龙当前只有 settings.read / settings.propose` };
+    return { error: `工具 ${name} 不可用：小A同学当前只有 settings.read / settings.propose` };
   };
 }
 
@@ -5993,7 +5993,7 @@ const actions = {
     };
   },
   /**
-   * 发一句话给小龙：落 user 消息 → 本地快答 / 工具循环（settings.read / settings.propose）
+   * 发一句话给小A同学：落 user 消息 → 本地快答 / 工具循环（settings.read / settings.propose）
    * → 落 agent 消息（提议挂在 meta 上）→ 写一条 bot_turn 审计。
    *
    * 缺 key / 模型失败都**不 throw**：问题与失败原因都进会话（关掉再打开还看得到），

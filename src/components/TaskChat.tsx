@@ -716,7 +716,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     return items;
   }, [msgs, showTool]);
 
-  // 跟随底部 / 未读计数 / 长会话窗口化：与小龙共用同一份实现
+  // 跟随底部 / 未读计数 / 长会话窗口化：与小A同学共用同一份实现
   const chatScroll = useChatScroll({
     count: msgs.length, contentKey: lastContent, streamKey: botDelta + (botBusy ? "1" : "0"),
     resetKey: thread?.id, total: chatItems.length,

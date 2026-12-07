@@ -13,7 +13,7 @@ import { useT } from "../i18n";
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
 /**
- * 小龙侧栏：任何页面都能拉开。它是全局助手（原「小A同学」）：讲页面 / 用法 /
+ * 小A同学侧栏：任何页面都能拉开。它是全局助手（原「小A同学」）：讲页面 / 用法 /
  * 设置，也能对设置给出变更预览 —— 只看 diff，点「应用」才落盘，应用后可撤销。
  *
  * 它是 Chat 的一条**专用会话**，不是第二套聊天框：
@@ -158,7 +158,7 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
       if (res && res.ok === false) {
         // 问题已经由主进程落进会话（含失败行），不再回填草稿，否则会出现两条一样的提问；
         // 「重试」按钮会复用那条消息，不用重打。
-        setError({ code: String(res.code || ""), message: String(res.message || "小龙没能完成"), hint: res.hint ? String(res.hint) : undefined });
+        setError({ code: String(res.code || ""), message: String(res.message || "小A同学没能完成"), hint: res.hint ? String(res.hint) : undefined });
       } else if (res?.ok) {
         setDraft("");
         scroll.stickToBottom();
@@ -191,10 +191,10 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
       <div className="assistant-splitter" style={{ right: width }}>
         <Splitter orientation="vertical" onDelta={(delta) => onResize(-delta)} />
       </div>
-      <aside className="assistant-dock" aria-label={t("assistant.title", "小龙")} style={{ width }}>
+      <aside className="assistant-dock" aria-label={t("assistant.title", "小A同学")} style={{ width }}>
         <div className="assistant-head">
           <span className="assistant-mark" aria-hidden>龙</span>
-          <b>{t("assistant.title", "小龙")}</b>
+          <b>{t("assistant.title", "小A同学")}</b>
           <span className="assistant-head-sub">{t("assistant.sub", "设置助手")}</span>
           <button className="icon-btn" title={t("assistant.close", "关闭")} aria-label={t("assistant.close", "关闭")} onClick={onClose}><XIcon size={15} /></button>
         </div>
@@ -209,7 +209,7 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
             <div className="assistant-entry" key={message.id}>
               <ChatMessage
                 message={message}
-                agentName={t("assistant.title", "小龙")}
+                agentName={t("assistant.title", "小A同学")}
                 now={now}
                 copied={copiedId === message.id}
                 onCopy={() => void copyMessage(message)}
@@ -257,7 +257,7 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
                 mark="龙"
                 title={t("assistant.empty.title", "问设置，或直接改")}
                 desc={status?.hasKey === false
-                  ? t("assistant.empty.noKey", "小龙走火山 Ark，需要 ARK_API_KEY 才能回答。")
+                  ? t("assistant.empty.noKey", "小A同学走火山 Ark，需要 ARK_API_KEY 才能回答。")
                   : t("assistant.empty.desc", "问某项设置在哪、现在什么值；也可以直接说要改什么，我会先给预览。")}
               />
               {status?.hasKey === false ? (
@@ -275,7 +275,7 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
           {error && (
             <div className="ds-fail" role="alert">
               <div className="ds-fail-head">
-                <span className="ds-fail-tag">{error.code === "no-key" ? t("assistant.err.noKey", "缺少模型密钥") : t("assistant.err.title", "小龙没能完成")}</span>
+                <span className="ds-fail-tag">{error.code === "no-key" ? t("assistant.err.noKey", "缺少模型密钥") : t("assistant.err.title", "小A同学没能完成")}</span>
                 <span className="ds-fail-msg">{error.message}</span>
               </div>
               {error.hint && <div className="ds-fail-hint">{error.hint}</div>}
@@ -302,7 +302,7 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
             onSend={() => void send()}
             inputRef={inputRef}
             placeholder={t("assistant.placeholder", "问设置项，或直接说改什么…")}
-            ariaLabel={t("assistant.ask", "问小龙")}
+            ariaLabel={t("assistant.ask", "问小A同学")}
             sending={sending}
             sendDisabled={!draft.trim()}
             sendTitle={t("assistant.send", "发送")}
