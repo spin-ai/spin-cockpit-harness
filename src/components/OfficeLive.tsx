@@ -10,7 +10,7 @@ import { XIcon } from "./Icons";
 import { hhmmss } from "../ui";
 import { RowMenu } from "./RowMenu";
 import { EyeIcon, EyeOffIcon, WrenchIcon } from "./Icons";
-import { SceneConfigPanel, DEFAULT_MOTION, motionOf, STAGE_VIEW_LABEL, CARRIER_VIEWS, WARROOM_VIEWS, type ScenePrefs, type SceneMotion } from "../office/SceneConfigPanel";
+import { SceneConfigPanel, DEFAULT_MOTION, motionOf, STAGE_VIEW_LABEL, CARRIER_VIEWS, WARROOM_VIEWS, ATE_VIEWS, type ScenePrefs, type SceneMotion } from "../office/SceneConfigPanel";
 import { a11yChecks, ZONE_LABEL, triggerOf } from "../office/motion";
 import { templateLabel } from "../office/templates";
 import "../office/office.css";
@@ -20,6 +20,7 @@ type Act = (type: string, payload?: unknown) => Promise<any>;
 /* three.js 场景按需加载：办公室用户不下载 3D chunk */
 const WarRoom3D = lazy(() => import("../office/WarRoom3D").then((m) => ({ default: m.WarRoom3D })));
 const Carrier3D = lazy(() => import("../office/Carrier3D").then((m) => ({ default: m.Carrier3D })));
+const Ate3D = lazy(() => import("../office/Ate3D").then((m) => ({ default: m.Ate3D })));
 
 const HISTORY_MS = 15 * 60_000;
 const LIGHTS = [
@@ -118,7 +119,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
   /* 机位存在 prefs.view 里：航母和发射指挥共用一份字段，各自的机位表在 SceneConfigPanel。
      换模板后旧机位可能不属于这台舞台，落回总览，避免下拉框空选。 */
   const stageView: CoordinationStageView =
-    prefs.view && (prefs.template === "carrier" ? CARRIER_VIEWS : WARROOM_VIEWS).includes(prefs.view) ? prefs.view : "overview";
+    prefs.view && (prefs.template === "carrier" ? CARRIER_VIEWS : prefs.template === "ate" ? ATE_VIEWS : WARROOM_VIEWS).includes(prefs.view) ? prefs.view : "overview";
   const [walkOnly, setWalkOnly] = useState(false);
   const [walking, setWalking] = useState<Set<string>>(new Set());
   const [walkFrom, setWalkFrom] = useState<Record<string, string>>({});
@@ -413,8 +414,9 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
   /** Mission 在跑时，舞台上能一键回会话，不用再去左边找任务 */
   const missionTask = displayModel.coordination.missionKey ? displayModel.lead?.task ?? null : null;
   const isWarRoom = prefs.template === "warroom";
+  const isAte = prefs.template === "ate";
   const isCarrier = prefs.template === "carrier";
-  const is3D = isWarRoom || isCarrier;
+  const is3D = isWarRoom || isCarrier || isAte;
   const lastWalk = selected ? lastWalkOf(selected.id) : null;
   const riskCount = displayModel.actors.filter((a) => a11yChecks(a).some((row) => !row.ok)).length;
 
@@ -454,7 +456,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                   </select>
                 ) : (
                   <select className="mini-select" value={stageView} onChange={(e) => onPrefs({ view: e.target.value as CoordinationStageView })} title="舞台机位：快捷切换（也可在场景配置里改，会存进这个场景）" aria-label="舞台机位（快捷切换）">
-                    {(isCarrier ? CARRIER_VIEWS : WARROOM_VIEWS).map((v) => <option key={v} value={v}>视角 · {STAGE_VIEW_LABEL[v]}</option>)}
+                    {(isCarrier ? CARRIER_VIEWS : isAte ? ATE_VIEWS : WARROOM_VIEWS).map((v) => <option key={v} value={v}>视角 · {STAGE_VIEW_LABEL[v]}</option>)}
                   </select>
                 )}
                 <RowMenu title="舞台工具" align="right">
@@ -473,7 +475,18 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
               <div className="stage-fit" ref={areaRef}>
                 {is3D ? (
                   <Suspense fallback={<div className="war3d-loading"><span>正在装载 3D 舞台…</span></div>}>
-                    {isCarrier ? (
+                    {isAte ? (
+                      <Ate3D
+                        model={displayModel}
+                        now={displayNow}
+                        selectedId={selectedId}
+                        onSelect={select}
+                        motion={motion}
+                        reduced={reduced}
+                        view={stageView}
+                        onViewChange={(v) => onPrefs({ view: v as ScenePrefs["view"] })}
+                      />
+                    ) : isCarrier ? (
                       <Carrier3D
                         model={displayModel}
                         now={displayNow}
@@ -501,7 +514,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                     )}
                   </Suspense>
                 ) : (
-                  <div style={{ zoom: stageScale }}>
+                  <div className={`stage-zoom${isAte ? " ate-wrap" : ""}`} style={{ zoom: stageScale }}>
                     <OfficeStage
                       model={displayModel}
                       now={displayNow}
@@ -586,7 +599,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
             </div>
 
             <div className="legend">
-              {is3D ? (
+              {is3D || isAte ? (
                 <>
                   <span><i className="dot run" />运行</span>
                   <span><i className="dot wait" />待确认</span>

@@ -28,6 +28,12 @@ export const SCENE_TEMPLATES: {
     parts: "甲板 · 弹射位 · 拦阻索",
     desc: "多个 worker 并行弹射，review / approval 排进单条着舰道；中止就是复飞。",
   },
+  {
+    id: "ate",
+    label: "ATE 测试机",
+    parts: "测试头 · 探针 · 机械手 · 分选槽",
+    desc: "器件测试台：芯片是当前任务，探针接触点是工具调用，PASS / FAIL / 复判就是分选槽。",
+  },
 ];
 
 const FALLBACK = SCENE_TEMPLATES[0];

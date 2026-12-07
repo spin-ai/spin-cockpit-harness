@@ -268,11 +268,11 @@ export interface BotTurn {
 }
 
 /** 多 bot 协作场景：与执行配置 Scene 分离；config 里是阵容 / 呈现偏好。 */
-export type CoordinationTemplate = "office" | "warroom" | "carrier";
+export type CoordinationTemplate = "office" | "warroom" | "carrier" | "ate";
 export type CoordinationLight = "auto" | "dawn" | "day" | "dusk" | "night";
 /** 3D 舞台机位：总览 / 舰首 / 舰岛 / 着舰道 / 俯视（航母舞台用） */
 /* 舞台机位：航母（舰首 / 舰岛 / 着舰道 / 俯视）与发射指挥（大屏 / 长桌 / 工位）共用一份存储 */
-export type CoordinationStageView = "overview" | "bow" | "island" | "landing" | "top" | "screen" | "desk" | "gate";
+export type CoordinationStageView = "overview" | "bow" | "island" | "landing" | "top" | "screen" | "desk" | "gate" | "probe" | "handler";
 export interface CoordinationMotion {
   tier: "calm" | "full" | "off";
   walk: number;

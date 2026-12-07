@@ -340,7 +340,7 @@ function sceneSuggestion(projectId) {
 }
 
 // ── Coordination Scene：多 Agent 协作舞台（与执行配置 scenes 分离） ────
-const COORDINATION_TEMPLATES = new Set(["office", "warroom", "carrier"]);
+const COORDINATION_TEMPLATES = new Set(["office", "warroom", "carrier", "ate"]);
 /** 旧的流水线模板已下线：库里残留的 factory 读成 carrier，写回时一并迁移。 */
 const TEMPLATE_ALIASES = { factory: "carrier" };
 const COORDINATION_PREFS = {
@@ -5128,7 +5128,9 @@ function startImGateway() {
     dedup: imDedup,
     verificationToken: () => store.state.settings?.imFeishuVerificationToken || "",
     onLog: (line) => console.log(`[im] ${line}`),
-    onMessage: async ({ text, chatId, kind }) => {
+    onMessage: async ({ text, chatId, kind, from }) => {
+      // 被「观察」的会话才落语料；没点过就什么都不存（隐私默认关）
+      try { persona().observeTurn({ chat: String(chatId || ""), speaker: String(from || "im"), text: String(text || "") }); } catch { /* 观察失败不影响消息处理 */ }
       // 记住最近一个会话：设置页的「发送测试消息」要用它验证出站链路
       if (kind === "feishu" && chatId) {
         if (store.state.settings?.imFeishuLastChat !== String(chatId)) {
@@ -7456,6 +7458,12 @@ const actions = {
   },
   /** 近似值合并：建议 → 人确认 → 合并（证据累加，旧值标 merged） */
   personaMergeSuggestions: async ({ personId, threshold, limit } = {}) => persona().mergeSuggestions({ personId, threshold, limit }),
+  personaAliasSuggestions: async ({ personId, minHits, limit } = {}) => persona().aliasSuggestions({ personId: personId || null, minHits, limit }),
+  personaAliasAdd: async ({ personId, alias } = {}) => {
+    const res = persona().addAlias({ personId, alias });
+    store.addEvent("persona.alias", `persona.alias ${personId} + ${alias}`);
+    return res;
+  },
   personaMergeApply: async ({ keepId, dropId } = {}) => {
     const res = persona().applyMergeValue({ keepId, dropId });
     store.addEvent("persona.merge", `persona.merge value ${dropId} → ${keepId}`);
@@ -7797,6 +7805,12 @@ const actions = {
     store.addEvent("persona.model", `persona.model ${accept ? "accept" : "reject"} run=${runId || "-"} n=${res.resolved}`);
     return res;
   },
+  /** 显式观察：默认什么都没在收，点过「观察这个会话」才会写语料 */
+  personaWatch: async ({ chat, label, context } = {}) => persona().watchChat({ chat, label, context }),
+  personaUnwatch: async ({ chat } = {}) => persona().unwatchChat({ chat }),
+  personaWatched: async () => persona().watchedChats(),
+  personaObserveTurn: async (args = {}) => persona().observeTurn(args || {}),
+  personaPruneMessages: async ({ keepDays, maxPerSpeaker } = {}) => persona().pruneMessages({ keepDays, maxPerSpeaker }),
   personaImportPick: async () => {
     const res = await dialog.showOpenDialog(win, {
       properties: ["openFile", "multiSelections"],

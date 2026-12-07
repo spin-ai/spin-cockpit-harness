@@ -872,3 +872,84 @@
 .off-plant.p2{left:24%;bottom:7%;transform:scale(.75)}
 .off-plant.p3{left:46%;bottom:3%;transform:scale(.62)}
 .off-plant.p4{left:62%;bottom:4%;transform:scale(.6)}
+
+/* ── ATE 测试机调试台（Stage Pack: ate）──────────────────────────────
+   测试头 / 探针 / 机械手 / 分选槽：状态映射与 office 同一套 model。
+   不写死颜色，全部走主题 token（亮暗同构）。 */
+.ate{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;padding:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);min-width:0;min-height:0}
+.ate-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.ate-brand{font:600 11px var(--mono);letter-spacing:.08em;color:var(--page-canvas);background:var(--fg);border-radius:var(--radius-sm);padding:1px 6px}
+.ate-proj{font-size:13px;font-weight:600;color:var(--fg);max-width:240px}
+.ate-rule{flex:1;height:1px;background:var(--border);min-width:12px}
+.ate-metric{font-size:11px;color:var(--faint);display:inline-flex;align-items:baseline;gap:4px}
+.ate-metric b{font-family:var(--mono);font-size:13px;color:var(--fg-2)}
+.ate-metric.pass b{color:var(--green)}
+.ate-metric.fail b{color:var(--red)}
+.ate-metric.warn b{color:var(--amber)}
+
+.ate-body{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:stretch;min-height:0}
+@media (max-width:900px){.ate-body{grid-template-columns:minmax(0,1fr)}.ate-tower{border-left:0;padding-left:0}}
+
+/* 左：测试头 + DUT + 探针 */
+.ate-head{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
+.ate-dut{flex:none;min-height:104px;border:1px solid var(--border);border-radius:var(--radius);background:var(--page-canvas);padding:12px;display:flex;flex-direction:column;gap:6px}
+.ate-dut-top{display:flex;align-items:center;gap:6px}
+.ate-dut-label{font:600 10.5px var(--mono);letter-spacing:.08em;color:var(--faint);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0 4px}
+.ate-dut-key{font-size:11px;color:var(--faint)}
+.ate-dut-title{font-size:13px;font-weight:600;color:var(--fg)}
+.ate-bar{height:4px;border-radius:999px;background:var(--surface-hover);overflow:hidden}
+.ate-bar i{display:block;height:100%;background:var(--fg);border-radius:999px;transition:width .3s ease}
+.ate-dut-sub{font-size:11px;color:var(--faint)}
+
+.ate-probe{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.ate-probe i{width:8px;height:8px;border-radius:50%;background:var(--surface-selected);box-shadow:inset 0 0 0 1px var(--border)}
+.ate-probe i.on{background:var(--green);box-shadow:none}
+.ate-probe-label{font-size:10.5px;color:var(--faint);margin-left:4px}
+
+/* 右：塔 + 机械臂 + 槽位 */
+/* handler 塔：一根带刻度的立柱 + 机械臂滑轨，槽位挂在柱上 */
+.ate-tower{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:8px;min-width:0;min-height:0;padding-left:12px;border-left:1px solid var(--border)}
+.ate-arm{position:relative;height:10px}
+.ate-arm-rail{position:absolute;inset:4px 0 auto;height:2px;background:var(--border)}
+.ate-arm-head{position:absolute;left:0;top:0;width:10px;height:10px;border-radius:50%;background:var(--surface-selected);box-shadow:inset 0 0 0 1px var(--border);transition:left .5s ease,background .2s}
+.ate-arm-head.busy{left:calc(100% - 10px);background:var(--green)}
+
+.ate-slots{display:flex;flex-direction:column;gap:4px;min-height:0;overflow:auto}
+.ate-slot,.ate-standby button{display:flex;align-items:center;gap:6px;min-width:0;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--page-canvas);padding:4px 8px;font-size:12px;color:var(--fg-2);cursor:pointer;text-align:left}
+.ate-slot:hover,.ate-standby button:hover{background:var(--surface-hover)}
+.ate-slot.idle{opacity:.62}
+.ate-slot.on,.ate-standby button.on{box-shadow:var(--focus-inset)}
+.ate-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.ate-slot.working .ate-dot{background:var(--green)}
+.ate-slot.waiting .ate-dot,.ate-slot.reviewing .ate-dot{background:var(--amber)}
+.ate-slot.failed .ate-dot{background:var(--red)}
+.ate-slot.lead .ate-dot{background:var(--fg)}
+.ate-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+.ate-state{flex:none;font-size:11px;color:var(--faint)}
+
+.ate-bins{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;flex:none}
+.ate-bin{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;height:56px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--page-canvas)}
+.ate-bin b{font-family:var(--mono);font-size:14px;color:var(--fg-2)}
+.ate-bin span{font-size:10.5px;color:var(--faint)}
+.ate-bin.pass b{color:var(--green)}
+.ate-bin.fail b{color:var(--red)}
+.ate-bin.rma b{color:var(--amber)}
+
+.ate-standby{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border)}
+.ate-standby-label{font-size:10.5px;letter-spacing:.06em;color:var(--faint)}
+.ate-standby button{padding:2px 8px}
+.ate-clock{font-size:11px;color:var(--faint)}
+.ate-empty{margin:0;font-size:11px;color:var(--faint)}
+
+/* ATE 台面吃满舞台区：不按 office 的固定画布缩放，直接铺满可用宽高 */
+.stage-zoom.ate-wrap{width:100%;height:100%;min-height:0;display:flex}
+.stage-zoom.ate-wrap .ate{flex:1;min-height:0}
+
+/* 测试程序窗口：调试台真正在读的东西（工具 / 思考 / 回复） */
+.ate-prog{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--radius);background:var(--page-canvas);overflow:hidden}
+.ate-prog-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border-bottom:1px solid var(--border);font:600 10px var(--mono);letter-spacing:.08em;color:var(--faint)}
+.ate-prog-body{flex:1;min-height:0;overflow:auto;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
+.ate-line{display:flex;gap:6px;align-items:baseline;font-size:11.5px;color:var(--muted);min-width:0}
+.ate-line-t{flex:none;font-size:10px;color:var(--faint)}
+.ate-line.tool{color:var(--fg-2)}
+.ate-line.thought{color:var(--faint);font-style:italic}

@@ -217,10 +217,12 @@ export function mountWarRoom3D(options: MountOptions): WarRoom3DApi {
     screen: { pos: [0, 3.2, 2.6], look: [0, 2.65, -6.1], fov: 34 },
     desk: { pos: [-7.8, 3.1, 5.4], look: [0.8, 1.05, -1.4], fov: 36 },
     gate: { pos: [8.5, 3.0, 5.6], look: [-0.6, 1.25, -3.0], fov: 37 },
-    /* 航母的机位落在同一份 prefs.view 里，这里只做兜底，避免脏值导致黑屏 */
+    /* 航母 / ATE 的机位也落在同一份 prefs.view 里，这里只做兜底，避免脏值导致黑屏 */
     bow: { pos: [0, 5.1, 10.4], look: [0, 1.05, -2.9], fov: 36 },
     island: { pos: [0, 5.1, 10.4], look: [0, 1.05, -2.9], fov: 36 },
     landing: { pos: [0, 5.1, 10.4], look: [0, 1.05, -2.9], fov: 36 },
+    probe: { pos: [0, 5.1, 10.4], look: [0, 1.05, -2.9], fov: 36 },
+    handler: { pos: [0, 5.1, 10.4], look: [0, 1.05, -2.9], fov: 36 },
     top: { pos: [0, 5.1, 10.4], look: [0, 1.05, -2.9], fov: 36 },
   };
   const view: { key: WarRoomView; yaw: number; pitch: number; zoom: number } = { key: "overview", yaw: 0, pitch: 0, zoom: 1 };
