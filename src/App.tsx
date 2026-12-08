@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "r
 import type { ElementContext, PluginView, State } from "./types";
 import { Rail } from "./components/Rail";
 import { ShellTopNav } from "./components/ShellTopNav";
+import { ZChatSidebar } from "./components/ZChatSidebar";
 import { TaskPane } from "./components/TaskPane";
 import { TaskChat } from "./components/TaskChat";
 import { TerminalPanel } from "./components/TerminalPanel";
@@ -253,7 +254,8 @@ export default function App() {
   // ZCode 外壳：右栏默认收成窄条（抽屉），其余保持原样
   useEffect(() => {
     if ((state?.settings?.shellStyle ?? "rail") !== "zcode") return;
-    setCollapsed((current) => (current.files ? current : { ...current, files: true }));
+    // 切到该外壳时：右栏收起（抽屉）、左栏展开（它是主面的入口，收起会得到空屏）
+    setCollapsed((current) => ({ ...current, files: true, todo: false }));
   }, [state?.settings?.shellStyle]);
 
   // Chat 字号走 CSS 变量，切设置即时生效
@@ -781,11 +783,13 @@ export default function App() {
    * 其它外壳（rail / orca）仍是常驻第四列。只影响外壳，不影响面板内容。
    */
   const drawerFiles = (state.settings?.shellStyle ?? "rail") === "zcode";
+  // ZCode 外壳没有 rail 元素：网格里也不能再留那一列，否则所有子项会左移一格（踩过：侧栏被挤成 1px）
+  const railCol = drawerFiles ? "" : "var(--shell-rail) ";
   const gridCols = pluginPanelOpen
-    ? `var(--shell-rail) ${todoCol} ${sep1} ${terminalCol}`
+    ? `${railCol}${todoCol} ${sep1} ${terminalCol}`
     : drawerFiles
-      ? `var(--shell-rail) ${todoCol} ${sep1} ${terminalCol}`
-      : `var(--shell-rail) ${todoCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
+      ? `${railCol}${todoCol} ${sep1} ${terminalCol}`
+      : `${railCol}${todoCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
 
   const chatPane = (
     <TaskChat
@@ -834,6 +838,14 @@ export default function App() {
             <div className={`left-stack${collapsed.todo ? " todo-collapsed" : ""}`}>
             {collapsed.todo ? (
               <CollapsedPane label="TODO" title="TODO 列表" icon={<ListIcon size={16} />} onExpand={() => togglePane("todo")} />
+            ) : shellStyle === "zcode" ? (
+              /* ZCode 外壳：左栏是会话列表（主面永远是会话），不是任务列表 */
+              <ZChatSidebar
+                state={todoAll ? state : scoped!}
+                activeThreadId={thread?.id ?? null}
+                onOpen={openSession}
+                onNew={() => void newThread()}
+              />
             ) : (
               <TaskPane
                 mode="terminal"

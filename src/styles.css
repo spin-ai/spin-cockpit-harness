@@ -1355,6 +1355,7 @@ body.resizing-row,body.resizing-row *{cursor:row-resize!important;user-select:no
 /* 工作台左栏：只剩任务列表（Chat 是终端窗格的一面，不是标签） */
 .left-stack{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .left-stack > .todo-pane{flex:1 1 auto;min-height:0}
+.left-stack > .zchat-side{flex:1 1 auto;min-height:0;width:100%}
 .left-stack > .collapsed-pane{flex:none;height:34px;min-height:34px;flex-direction:row;justify-content:flex-start;gap:8px;padding:0 12px;border-right:0}
 .left-stack > .collapsed-pane .collapsed-label{writing-mode:horizontal-tb}
 /* 收起后的段头：和 pane-head 同一张卡，只留标题 + 展开箭头 */
@@ -5857,3 +5858,27 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 }
 .files-drawer .right-tabs .tab-trail{margin-left:auto}
 .files-drawer .right-tabs .tab-trail button.icon-tab::after{content:none}
+
+/* ── ZCode 外壳的工作台左栏：会话列表 ───────────────────────────────────
+   它替掉任务列表（主面是会话，不是任务）。宽度沿用 --shell-side。 */
+.zchat-side{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--surface);border-right:1px solid var(--border)}
+.zchat-head{display:flex;align-items:center;gap:6px;height:44px;flex:none;padding:0 8px 0 12px;border-bottom:1px solid var(--border)}
+.zchat-head b{font-size:var(--fs-body);font-weight:600;color:var(--fg)}
+.zchat-head .spacer{flex:1}
+.zchat-search{display:flex;align-items:center;gap:6px;margin:8px;padding:0 8px;height:30px;flex:none;border-radius:var(--radius-sm);box-shadow:var(--hairline);color:var(--faint)}
+.zchat-search input{flex:1;min-width:0;border:0;background:transparent;outline:none;font-size:var(--fs-sub);color:var(--fg)}
+.zchat-scroll{flex:1;min-height:0;overflow:auto;padding:0 6px 12px}
+.zchat-group{margin-top:6px}
+.zchat-group-label{padding:6px 8px 2px;font-size:var(--fs-tiny);letter-spacing:.06em;color:var(--faint)}
+.zchat-row{display:flex;align-items:center;gap:6px;width:100%;min-width:0;height:30px;padding:0 8px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--fg-2);font-size:var(--fs-sub);text-align:left;cursor:pointer}
+.zchat-row:hover{background:var(--surface-hover)}
+.zchat-row.on{background:var(--surface-selected);color:var(--fg)}
+.zchat-dot{flex:none;width:5px;height:5px;border-radius:50%;background:var(--faint)}
+.zchat-dot.mission{background:var(--purple)}
+.zchat-dot.chat{background:var(--green)}
+.zchat-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.zchat-meta{flex:none;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-tiny);color:var(--faint)}
+
+/* ZCode 工作台：主面与侧栏都要吃满高度（workspace-view 是 display:contents，
+   子项直接参与 .main 的网格，行高必须显式给 1fr，否则内容多高就多高） */
+.shell-zcode .main{grid-template-rows:minmax(0,1fr)}
