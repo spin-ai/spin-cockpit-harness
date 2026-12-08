@@ -250,7 +250,7 @@ export default function App() {
     return () => media.removeEventListener("change", apply);
   }, [state?.settings?.theme, state?.settings?.shellStyle]);
 
-  // ZCode 外壳：抽屉默认收起（只留右侧窄条），需要时再拉开——不然一进来就盖住终端
+  // ZCode 外壳：右栏默认收成窄条（抽屉），其余保持原样
   useEffect(() => {
     if ((state?.settings?.shellStyle ?? "rail") !== "zcode") return;
     setCollapsed((current) => (current.files ? current : { ...current, files: true }));
