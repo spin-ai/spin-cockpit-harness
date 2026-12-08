@@ -18,6 +18,8 @@ const levelsOfProject = (project?: { requirementLevels?: RequirementLevel[] }): 
   const chain = [...new Set(kept)].sort((a, b) => DEFAULT_LEVELS.indexOf(a) - DEFAULT_LEVELS.indexOf(b));
   return chain.length ? chain : DEFAULT_LEVELS.slice();
 };
+import { ListContextMenu } from "./ListContextMenu";
+
 const LEVEL_LABEL: Record<RequirementLevel, string> = { rr: "RR", ir: "IR", sr: "SR", us: "US" };
 const LEVEL_NAME: Record<RequirementLevel, string> = { rr: "原始需求", ir: "初始需求", sr: "系统需求", us: "用户故事" };
 const nextLevelIn = (level: RequirementLevel, levels: RequirementLevel[]): RequirementLevel | null => {
@@ -286,6 +288,40 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
     if (first) document.querySelector<HTMLElement>(`[data-req-field="${first}"]`)?.focus();
   };
 
+  /** 右键菜单（需求行）：位置 + 目标需求 */
+  const [rowMenu, setRowMenu] = useState<{ at: { x: number; y: number }; req: Requirement } | null>(null);
+
+  /**
+   * 键盘导航（需求树）：↑↓ 在**当前可见行**里移动选中，Enter 派活（US）/ 展开（有子项）。
+   * 焦点在输入框里时不接管，避免抢用户打字。
+   */
+  const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("input,textarea,select,[contenteditable='true']")) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
+    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(".req-row[data-req-id]")];
+    if (!rows.length) return;
+    const current = rows.findIndex((r) => r.dataset.reqId === selectedId);
+    if (event.key === "Enter") {
+      const req = projectReqs.find((r) => r.id === selectedId);
+      if (!req) return;
+      event.preventDefault();
+      if (childrenOf(projectReqs, req.id).length) {
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          if (next.has(req.id)) next.delete(req.id); else next.add(req.id);
+          return next;
+        });
+      }
+      return;
+    }
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex = current < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, current + step));
+    const nextId = rows[nextIndex]?.dataset.reqId;
+    if (nextId) { setSelectedId(nextId); setGate(null); }
+  };
+
   const startCreate = (parentId: string | null) => {
     const parentLevel = projectReqs.find((r) => r.id === parentId)?.level;
     const level: RequirementLevel = parentId && parentLevel ? (nextOf(parentLevel) || "us") : levels[0];
@@ -388,6 +424,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
           data-req-id={req.id}
           style={{ paddingLeft: 6 + (flatMode ? 0 : depth * 14) }}
           onClick={() => { setSelectedId(req.id); setGate(null); }}
+          onContextMenu={(e) => { e.preventDefault(); setSelectedId(req.id); setRowMenu({ at: { x: e.clientX, y: e.clientY }, req }); }}
           title={`${req.key} · ${req.title}${path ? ` · ${path}` : ""}`}
         >
           {!flatMode && children.length > 0 ? (
@@ -461,7 +498,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
               </select>
             </div>
           </div>
-          <div className="req-tree-scroll">
+          <div className="req-tree-scroll" tabIndex={0} onKeyDown={onListKeyDown} aria-label="需求树">
             {creating?.parentId === null ? (
               <div className="req-create-row">
                 <span className="req-key">{LEVEL_LABEL[creating.level]}</span>
@@ -785,6 +822,28 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
           </div>
         </section>
       )}
+
+      <ListContextMenu
+        at={rowMenu?.at ?? null}
+        onClose={() => setRowMenu(null)}
+        items={rowMenu ? [
+          { label: "新建子需求", disabled: !nextOf(rowMenu.req.level), onSelect: () => startCreate(rowMenu.req.id) },
+          {
+            label: rowMenu.req.status === "approved" ? "退回待评审" : "标为已批准",
+            onSelect: () => void act("requirementSetStatus", {
+              id: rowMenu.req.id,
+              status: rowMenu.req.status === "approved" ? "reviewing" : "approved",
+            }),
+          },
+          { label: "复制编号", onSelect: () => void navigator.clipboard?.writeText(rowMenu.req.key) },
+          {
+            label: "删除这条",
+            danger: true,
+            disabled: rowMenu.req.status !== "draft",
+            onSelect: () => void act("requirementDelete", { id: rowMenu.req.id }),
+          },
+        ] : []}
+      />
     </div>
   );
 }

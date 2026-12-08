@@ -1,4 +1,5 @@
 import { useT } from "../i18n";
+import { shellGlyph } from "./ShellIcons";
 import { keyHint } from "../shortcuts";
 
 /**
@@ -28,6 +29,13 @@ const icon = (name: string) => {
 };
 
 export function Rail({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant }: { view: View; onChange: (v: View) => void; notesEnabled?: boolean; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void }) {
+  /** 当前外壳：决定导航用哪套图标（ORCA / ZCode 用 lucide，其它用自绘） */
+  const shell = (typeof document !== "undefined" ? document.documentElement.dataset.shell : "rail") || "rail";
+  const GlyphIcon = (name: string, fallback: React.ReactNode) => {
+    const Glyph = shell === "rail" ? null : shellGlyph(name);
+    return Glyph ? <Glyph size={shell === "zcode" ? 17 : 16} strokeWidth={shell === "zcode" ? 1.9 : 1.75} aria-hidden /> : fallback;
+  };
+
   const t = useT();
   const items: { id: View; label: string }[] = [
     { id: "workspace", label: t("nav.workspace") },
@@ -45,7 +53,7 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
 
   const renderItem = (it: { id: View; label: string; title?: string }) => (
     <button key={it.id} className={`rail-btn ${view === it.id ? "on" : ""}`} onClick={() => onChange(it.id)} title={badges[it.id] ? `${it.title || it.label} · ${badges[it.id]} 项` : (it.title || it.label)}>
-      {icon(it.id === "workspace" ? "bot" : it.id === "notes" ? "note" : it.id === "zhulong" ? "scan" : it.id)}
+      {GlyphIcon(it.id, icon(it.id === "workspace" ? "bot" : it.id === "notes" ? "note" : it.id === "zhulong" ? "scan" : it.id))}
       <span>{it.label}</span>
       {badges[it.id] ? <em className={`rail-badge ${it.id === "workspace" ? "run" : ""}`}>{badges[it.id]! > 99 ? "99+" : badges[it.id]}</em> : null}
     </button>
@@ -68,10 +76,10 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
             title={`小龙 · ${keyHint("app.assistant")}`}
             aria-label="小龙"
             aria-pressed={assistantOpen}
-          >{icon("assistant")}<span>{t("nav.assistant")}</span></button>
+          >{GlyphIcon("assistant", icon("assistant"))}<span>{t("nav.assistant")}</span></button>
         )}
-        <button className={`rail-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")}>{icon("guide")}<span>{t("nav.guide")}</span></button>
-        <button className={`rail-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")}>{icon("settings")}<span>{t("nav.settings")}</span></button>
+        <button className={`rail-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")}>{GlyphIcon("guide", icon("guide"))}<span>{t("nav.guide")}</span></button>
+        <button className={`rail-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")}>{GlyphIcon("settings", icon("settings"))}<span>{t("nav.settings")}</span></button>
       </div>
     </nav>
   );

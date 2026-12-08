@@ -427,7 +427,7 @@ button{cursor:pointer}
 .td-run-row{cursor:pointer;border-radius:var(--radius-sm)}
 .td-run-row:hover{background:var(--surface-hover)}
 .td-run-row:focus-visible{outline:1px solid var(--border-strong);outline-offset:-1px}
-/* 对话标签：占满窗格，不再带左栏那层右描边 */
+/* 对话面：占满窗格，不再带左栏那层右描边 */
 .chat-surface{flex:1 1 auto;min-height:0;overflow:hidden}
 .chat-surface>.chat-pane{flex:1 1 auto;min-width:0;min-height:0;height:auto;max-height:none;border-right:0}
 /* 嵌在标签里：不占一行 chrome，只把「会话与进展」浮在右上角（区域名由标签承担） */
@@ -1350,7 +1350,7 @@ body.resizing-row,body.resizing-row *{cursor:row-resize!important;user-select:no
 /* composer 里的 ⋯ 只当溢出入口，不自带按钮外观 */
 .composer-actions .row-menu-trigger{height:var(--icon-size);width:var(--icon-size);min-width:var(--icon-size);padding:0;border:0;background:transparent;color:var(--muted);display:grid;place-items:center}
 .composer-actions .row-menu-trigger:hover{background:var(--surface-hover);color:var(--fg)}
-/* 工作台左栏：只剩任务列表（Chat 已收进终端窗格，作为它的第一个标签） */
+/* 工作台左栏：只剩任务列表（Chat 是终端窗格的一面，不是标签） */
 .left-stack{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .left-stack > .todo-pane{flex:1 1 auto;min-height:0}
 .left-stack > .collapsed-pane{flex:none;height:34px;min-height:34px;flex-direction:row;justify-content:flex-start;gap:8px;padding:0 12px;border-right:0}

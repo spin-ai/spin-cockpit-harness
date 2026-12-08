@@ -381,7 +381,24 @@ export function TaskPane({ mode = "bot", state, selectedId, now, act, onSelect, 
         </div>
       </div>
       {(!tasksFolded || searching) && (
-      <div className="todo-scroll">
+      <div
+        className="todo-scroll"
+        onKeyDown={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest("input,textarea,select,[contenteditable='true']")) return;
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".task-row")];
+          if (!rows.length) return;
+          const current = rows.findIndex((r) => r.dataset.todoId === selectedId);
+          const step = e.key === "ArrowDown" ? 1 : -1;
+          const next = rows[Math.max(0, Math.min(rows.length - 1, current < 0 ? 0 : current + step))];
+          const id = next?.dataset.todoId;
+          if (!id) return;
+          e.preventDefault();
+          onSelect(id);
+          next.focus();
+        }}
+      >
         {layout === "board" && (
           <div className="todo-board">
             {GROUPS.map((g) => {
@@ -441,6 +458,7 @@ export function TaskPane({ mode = "bot", state, selectedId, now, act, onSelect, 
                 <div
                   key={t.id}
                   ref={(el) => { rowRefs.current[t.id] = el; }}
+                  data-todo-id={t.id}
                   className={`task-row ${t.id === selectedId ? "on" : ""} ${t.status === "waiting_input" ? "task-waiting" : ""} ${t.parentId ? "task-child" : ""} ${t.kind === "mission" ? "task-mission" : ""}`}
                   role="button"
                   tabIndex={0}
