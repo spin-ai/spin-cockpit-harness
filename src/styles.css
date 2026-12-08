@@ -5682,19 +5682,30 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="orca"]{
   --shell-rail:52px; --shell-side:272px; --shell-right:392px;
   --shell-rail-btn-h:44px; --shell-rail-btn-w:44px;
-  --radius:var(--radius); --radius-sm:var(--radius-sm);
+  --shell-row-h:28px; --shell-nav-icon:16px;
+  --radius:8px; --radius-sm:6px;
 }
+/* ORCA：导航小一圈、选中用底色不用阴影；行更紧、行圆角收到 0（列表像表格） */
 :root[data-shell="orca"] .rail-btn{border-radius:var(--radius-sm)}
 :root[data-shell="orca"] .rail-btn span{font-size:10.5px}
 :root[data-shell="orca"] .rail-btn.on{box-shadow:none;background:var(--surface-selected)}
+:root[data-shell="orca"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
+:root[data-shell="orca"] .rail-btn svg *{stroke-width:1.75}
+:root[data-shell="orca"] .req-row{border-radius:0;padding:0 6px}
+:root[data-shell="orca"] .ph-proj{height:38px}
 
 :root[data-shell="zcode"]{
   --shell-rail:56px; --shell-side:244px; --shell-right:336px;
   --shell-rail-btn-h:46px; --shell-rail-btn-w:46px;
+  --shell-row-h:29px; --shell-nav-icon:17px;
   --radius:6px; --radius-sm:6px;
   --hairline:inset 0 0 0 1px var(--border-strong);
 }
+/* ZCode：描边更实、图标更粗、行 hover 给浅底 + 微阴影，标题字距收紧 */
 :root[data-shell="zcode"] .rail-btn{border-radius:var(--radius-sm)}
 :root[data-shell="zcode"] .rail-btn span{font-size:10.5px;letter-spacing:.02em}
+:root[data-shell="zcode"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
+:root[data-shell="zcode"] .rail-btn svg *{stroke-width:1.9}
+:root[data-shell="zcode"] .req-row:hover{background:var(--surface);box-shadow:var(--shadow-1)}
 :root[data-shell="zcode"] .page-head h1,
 :root[data-shell="zcode"] .page-header h2{letter-spacing:-.01em}

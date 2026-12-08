@@ -13,6 +13,8 @@
   --radius:10px; --radius-sm:6px; --radius-lg:14px;
   /* 外壳尺寸：三种风格共用同一套变量，只换取值（见 styles.css 的 [data-shell]） */
   --shell-rail:64px; --shell-side:232px; --shell-right:360px;
+  --shell-row-h:30px; --shell-nav-icon:16px; --shell-nav-stroke:1.8;
+  --shell-head-h:44px; --shell-tab-h:32px; --shell-list-gap:2px; --shell-hover:var(--surface-hover);
   --shell-rail-btn-h:48px; --shell-rail-btn-w:52px;
   /* 控制元件（参考 Radix Themes 3.2.1 / Vercel Geist 的取值）：
      高度 24/32/40，圆角 6，边框用 inset hairline（不占布局），聚焦 2px inset */
