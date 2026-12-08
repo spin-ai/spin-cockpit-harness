@@ -586,3 +586,20 @@ npm run verify:plugins
 为什么用 inset shadow 而不是 border：**border 会占布局**，hover 换色时行高会跳 1px；inset 不占。这条同时解释了「以前的按钮 hover 会轻微抖一下」。
 
 来源：Radix Themes（MIT，`unpkg.com/@radix-ui/themes`）与 Vercel Geist（MIT）；只抄数值与状态语义，不搬它们的组件结构。
+
+
+### 外壳级例外（2026-12-01）
+
+三种界面外壳（设置 → 外观 → 界面风格：Rail / ORCA / ZCode）要贴近参考产品的**实测值**，
+允许在 `[data-shell]` 的作用域里出现少量非栅格值，但必须写明出处：
+
+| 值 | 用在哪 | 出处 |
+|---|---|---|
+| 间距 `10px` | ORCA 外壳的 rail 纵向间距 | `third-part/orca` 的 `gap-2.5`（AppRail） |
+| rail 宽 `40px` | ORCA 外壳 | `app-rail-layout.ts` 的 `APP_RAIL_WIDTH = 40` |
+| rail 按钮 `28px` | ORCA 外壳 | `AppRailButton.tsx` 的 `size-7` |
+| 侧栏 `280px` | ORCA 外壳 | `ui-slice-agent-actions.ts` 的 `sidebarWidth: 280` |
+| 字号 14 基线 | ZCode 外壳 | `styles.css` 的 `--ui-font-size: 14px` 与 `text-ui-*` 六档 |
+
+`verify:design` 的间距闸门因此放行 **10**；其余数值仍按栅格（2/4/6/8/12/16/24/32）执行。
+新增例外必须同时满足：① 只在外壳作用域生效 ② 能指到参考源码的具体常量。
