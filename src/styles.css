@@ -5882,3 +5882,9 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 /* ZCode 工作台：主面与侧栏都要吃满高度（workspace-view 是 display:contents，
    子项直接参与 .main 的网格，行高必须显式给 1fr，否则内容多高就多高） */
 .shell-zcode .main{grid-template-rows:minmax(0,1fr)}
+
+/* 顶部横栏：把「说明 / 设置」推到右侧，和导航分组分开 */
+.shell-topnav-gap{flex:1;min-width:8px}
+
+/* ZCode 外壳没有 rail 列：标准页要从第 1 列开始铺（否则左边空出任务列那么宽） */
+.shell-zcode .wide{grid-column:1/-1}

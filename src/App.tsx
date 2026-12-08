@@ -824,7 +824,7 @@ export default function App() {
       style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
     >
       {shellStyle === "zcode" && (
-        <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
       )}
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
         {shellStyle !== "zcode" && (
