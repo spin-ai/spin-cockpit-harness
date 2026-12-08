@@ -5822,3 +5822,38 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .shell-topnav-btn:hover{background:var(--surface-hover);color:var(--fg-2)}
 .shell-topnav-btn.on{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
 .shell-topnav-btn em{font-style:normal;font-size:var(--fs-tiny);color:var(--faint)}
+
+/* ── ZCode 抽屉顶部的 tab 排：图标 + 文字，选中用底色 + 微阴影 ─────────────
+   参考它的 SidePaneTabTrigger（data-active 时 bg-selected + shadow）；文字取自 aria-label，
+   不新增 DOM，也不复制一份标签文字。 */
+.files-drawer .right-tabs{
+  height: 36px;
+  padding: 4px 6px;
+  gap: 2px;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  background: var(--page-canvas);
+}
+.files-drawer .right-tabs button.icon-tab{
+  width: auto;
+  height: 26px;
+  margin: 0;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-sm);
+}
+.files-drawer .right-tabs button.icon-tab::after{
+  content: attr(aria-label);
+  font-size: var(--fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+}
+.files-drawer .right-tabs button.icon-tab.on{
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+.files-drawer .right-tabs .tab-trail{margin-left:auto}
+.files-drawer .right-tabs .tab-trail button.icon-tab::after{content:none}
