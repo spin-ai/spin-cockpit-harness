@@ -37,6 +37,8 @@ type Network = { id: string; name: string; type: string; strength: number; at: n
 type Measure = { key: string; field: string; label: string; value: string; num: number | null; prevValue?: string | null; prevNum?: number | null; times: number; computedAt: number; changedAt: number };
 type ReviewItem = { id: string; field: string; label: string; value: string; quote: string; reason: string; expiresAt: number | null; heat: number };
 type MergeHint = { field: string; label: string; personId: string; person: string; keep: { id: string; value: string; evidence: number }; drop: { id: string; value: string; evidence: number }; score: number };
+type AliasHint = { personId: string; name: string; alias: string; hits: number; kind: "mention" | "person"; otherName?: string };
+type Watched = { chat: string; label: string; context: string; at: number };
 type Card = {
   person: Person; sections: CardSection[]; network: Network[]; oneLiner: string; oneLinerAt?: number | null; oneLinerStale?: boolean; completeness: number;
   measures: Measure[]; needsReview: ReviewItem[];
@@ -46,7 +48,7 @@ type Card = {
 };
 type Obs = {
   id: string; personId: string | null; person: string; field: string; value: string; quote: string;
-  sourceKind: string; sourceRef: string; sensitive: boolean; createdAt: number; evidenceCount?: number; reviewAt?: number | null; quoteVerified?: boolean | null; evidenceStat?: boolean;
+  sourceKind: string; sourceRef: string; sensitive: boolean; createdAt: number; evidenceCount?: number; reviewAt?: number | null; quoteVerified?: boolean | null; evidenceStat?: boolean; scope?: string; events?: number;
 };
 type AsOfField = { field: string; label: string; value?: string; values?: string[]; history?: { value: string; from: number; to: number | null }[]; at: number; confidence: number };
 type AsOf = { at: number; mode?: "event" | "known"; fields: AsOfField[]; count: number };
@@ -96,6 +98,8 @@ export function Persona({ act }: { act: Act }) {
   const [asOfMode, setAsOfMode] = useState<"event" | "known">("event");
   const [asOf, setAsOf] = useState<AsOf | null>(null);
   const [merges, setMerges] = useState<MergeHint[]>([]);
+  const [aliasHints, setAliasHints] = useState<AliasHint[]>([]);
+  const [skipAlias, setSkipAlias] = useState<Set<string>>(new Set());
   const [skipMerges, setSkipMerges] = useState<Set<string>>(new Set());
   const [inject, setInject] = useState<Inject | null>(null);
   const [openEv, setOpenEv] = useState<Record<string, boolean>>({});
@@ -104,6 +108,8 @@ export function Persona({ act }: { act: Act }) {
   const [ask, setAsk] = useState("");
   const [answer, setAnswer] = useState<{ found: boolean; answer: string; citations: { quote: string }[] } | null>(null);
   const [showImport, setShowImport] = useState(false);
+  const [watched, setWatched] = useState<Watched[]>([]);
+  const [watchInput, setWatchInput] = useState("");
   const [paste, setPaste] = useState("");
   const [selfName, setSelfName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -128,12 +134,14 @@ export function Persona({ act }: { act: Act }) {
 
   const loadList = useCallback(async () => {
     try {
-      const [st, list, pd] = await Promise.all([
+      const [st, list, pd, wc] = await Promise.all([
         act("personaStats"),
         act("personaPeople"),
         act("personaPending", { limit: PERSONA_QUEUE_LIMIT }),
+        act("personaWatched").catch(() => []),
       ]);
       setStats(st);
+      setWatched(Array.isArray(wc) ? wc : []);
       setPeople((prev) => mergePeopleOrder(prev, list || []));
       setPending(pd || []);
       setSelected((current) => current || (list || []).find((p: PersonRow) => p.isSelf)?.id || (list || [])[0]?.id || "");
@@ -143,16 +151,19 @@ export function Persona({ act }: { act: Act }) {
   const openPerson = useCallback(async (id: string) => {
     if (!id) return;
     try {
-      const [c, d, inj, mg] = await Promise.all([
+      const [c, d, inj, mg, al] = await Promise.all([
         act("personaCard", { personId: id }),
         act("personaDrift", { personId: id }),
         act("personaInject", { personId: id, maxChars: 6000 }),
         act("personaMergeSuggestions", { personId: id, limit: 5 }).catch(() => []),
+        act("personaAliasSuggestions", { personId: id, limit: 4 }).catch(() => []),
       ]);
       setCard(c);
       setDrift(d || []);
       setInject(inj);
       setMerges(mg || []);
+      setAliasHints(Array.isArray(al) ? al : []);
+      setSkipAlias(new Set());
       setSkipMerges(new Set());
       setAnswer(null);
       setAsOf(null);
@@ -257,6 +268,17 @@ export function Persona({ act }: { act: Act }) {
     } catch (err) { fail(err); }
   };
 
+  /** 同人异名：确认后往后导入的这些称呼都会归到同一个人 */
+  const acceptAlias = async (h: AliasHint) => {
+    setBusy(true);
+    try {
+      await act("personaAliasAdd", { personId: h.personId, alias: h.alias });
+      setNotice(h.kind === "person" ? `已合并「${h.otherName || h.alias}」` : `「${h.alias}」记为 ${h.name} 的别名`);
+      await reload();
+      await openPerson(h.personId);
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
+
   /** 旧建模把统计值当证据写的结论：批量拒绝（一次点击，可预见结果） */
   const rejectStat = async () => {
     const list = visibleQueue.filter((o) => o.evidenceStat && !o.sensitive);
@@ -301,7 +323,8 @@ export function Persona({ act }: { act: Act }) {
       const fmt = res?.format ? `（${FORMAT_LABEL[res.format] || res.format}）` : "";
       const warn = Array.isArray(res?.warnings) && res.warnings.length ? ` · ${res.warnings[0]}` : "";
       const stats = res?.statsPeople ? ` · ${res.statsPeople} 人算出可观测特征` : "";
-      setNotice(res?.deduped ? "内容重复，已跳过" : `解析 ${res?.messages || 0} 条发言${fmt}，新增 ${res?.added || 0} 条待确认${stats}${warn}`);
+      const skipped = res?.attributedOther ? ` · 跳过 ${res.attributedOther} 条转述 / 假设` : "";
+      setNotice(res?.deduped ? "内容重复，已跳过" : `解析 ${res?.messages || 0} 条发言${fmt}，新增 ${res?.added || 0} 条待确认${stats}${skipped}${warn}`);
       setPaste("");
       await reload();
     } catch (err) { fail(err); } finally { setBusy(false); }
@@ -314,10 +337,31 @@ export function Persona({ act }: { act: Act }) {
       const added = res?.added || [];
       const fmts = [...new Set(added.map((a: { format?: string }) => a.format).filter(Boolean))].map((f) => FORMAT_LABEL[String(f)] || String(f));
       const statPeople = added.reduce((n: number, a: { statsPeople?: number }) => n + (a.statsPeople || 0), 0);
+      const skipped = added.reduce((n: number, a: { attributedOther?: number }) => n + (a.attributedOther || 0), 0);
       setNotice(added.length
-        ? `导入 ${added.length} 个文件${fmts.length ? `（${fmts.join(" / ")}）` : ""}，新增 ${added.reduce((n: number, a: { added?: number }) => n + (a.added || 0), 0)} 条待确认${statPeople ? ` · ${statPeople} 人算出可观测特征` : ""}`
+        ? `导入 ${added.length} 个文件${fmts.length ? `（${fmts.join(" / ")}）` : ""}，新增 ${added.reduce((n: number, a: { added?: number }) => n + (a.added || 0), 0)} 条待确认${statPeople ? ` · ${statPeople} 人算出可观测特征` : ""}${skipped ? ` · 跳过 ${skipped} 条转述 / 假设` : ""}`
         : "没有选择文件");
       await reload();
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
+
+  const addWatch = async () => {
+    const chat = watchInput.trim();
+    if (!chat) return;
+    setBusy(true);
+    try {
+      await act("personaWatch", { chat, label: chat });
+      setWatchInput("");
+      setNotice("已开始观察这个会话");
+      await loadList();
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
+
+  const stopWatch = async (chat: string) => {
+    setBusy(true);
+    try {
+      await act("personaUnwatch", { chat });
+      await loadList();
     } catch (err) { fail(err); } finally { setBusy(false); }
   };
 
@@ -771,6 +815,21 @@ export function Persona({ act }: { act: Act }) {
             <button className="btn tiny" onClick={() => void importFile()} disabled={busy}>选择文件…</button>
             <span className="tiny faint">规则抽取，结果全部进待确认；重复内容按 hash 去重。</span>
           </div>
+          <div className="notes-meta-title" style={{ marginTop: 12 }}>观察中的会话</div>
+          <p className="inline-empty" style={{ marginTop: 0 }}>
+            默认不收任何会话；只有这里列出的会话，新消息才会进语料（按消息去重，结论仍进待确认）。
+          </p>
+          {watched.map((w) => (
+            <div className="row gap6" key={w.chat} style={{ alignItems: "center" }}>
+              <span className="tag" title={w.chat}>{w.label || w.chat}</span>
+              <span className="tiny faint" style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.chat}</span>
+              <button className="icon-btn" title="停止观察" aria-label="停止观察" onClick={() => void stopWatch(w.chat)} disabled={busy}><XIcon size={12} /></button>
+            </div>
+          ))}
+          <div className="row gap6">
+            <input className="kv-input" value={watchInput} onChange={(e) => setWatchInput(e.target.value)} placeholder="会话 id（例如飞书 open_chat_id）" />
+            <button className="btn tiny" onClick={() => void addWatch()} disabled={busy || !watchInput.trim()}>观察</button>
+          </div>
         </div>
       )}
 
@@ -1108,7 +1167,7 @@ export function Persona({ act }: { act: Act }) {
                   </p>
                 )}
                 <div className="qfoot">
-                  <span className="src">{o.sourceKind === "doc" ? "资料" : "聊天"} · {fmtDate(o.createdAt)}{(o.evidenceCount || 1) > 1 ? ` · 已见 ${o.evidenceCount} 次` : ""}{o.reviewAt ? " · 复审" : ""}{o.quoteVerified === false ? " · 引用待核对" : ""}{o.evidenceStat ? " · 统计值" : ""}</span>
+                  <span className="src">{o.sourceKind === "doc" ? "资料" : "聊天"} · {fmtDate(o.createdAt)}{(o.evidenceCount || 1) > 1 ? ` · 已见 ${o.evidenceCount} 次${(o.events || 0) > 1 && (o.events || 0) < (o.evidenceCount || 1) ? `（${o.events} 个场合）` : ""}` : ""}{o.scope === "once" ? " · 仅本次" : ""}{o.reviewAt ? " · 复审" : ""}{o.quoteVerified === false ? " · 引用待核对" : ""}{o.evidenceStat ? " · 统计值" : ""}</span>
                   <button className="btn tiny" onClick={() => void resolve(o.id, false)}>拒绝</button>
                   <button className="btn tiny ok" onClick={() => void resolve(o.id, true, o.sensitive)}>确认</button>
                 </div>
@@ -1155,6 +1214,26 @@ export function Persona({ act }: { act: Act }) {
                     <span className="src">依据 {m.drop.evidence} + {m.keep.evidence}</span>
                     <button className="btn tiny" onClick={() => setSkipMerges((prev) => new Set(prev).add(`${m.keep.id}:${m.drop.id}`))}>不合并</button>
                     <button className="btn tiny ok" onClick={() => void mergeOne(m)}>合并</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {aliasHints.filter((h) => !skipAlias.has(`${h.personId}:${h.alias}`)).length > 0 && (
+            <div className="kv-block">
+              <div className="persona-block-title">可能是同一个人 <em>{aliasHints.length}</em></div>
+              <p className="inline-empty" style={{ marginTop: 0 }}>
+                聊天里的称呼未必是同一个人；确认后，往后导入的这些称呼都会归到这一位。
+              </p>
+              {aliasHints.filter((h) => !skipAlias.has(`${h.personId}:${h.alias}`)).slice(0, 3).map((h) => (
+                <div className="persona-qitem" key={`${h.personId}:${h.alias}`}>
+                  <div className="qhead">{h.name} · <span className="tag">{h.alias}</span></div>
+                  <q>{h.kind === "person" ? `库里已有「${h.otherName || h.alias}」这个条目` : `聊天里出现 ${h.hits} 次`}</q>
+                  <div className="qfoot">
+                    <span className="src">{h.kind === "person" ? "合并后两条观察会归到一起" : "只加别名，不改已有结论"}</span>
+                    <button className="btn tiny" onClick={() => setSkipAlias((prev) => new Set(prev).add(`${h.personId}:${h.alias}`))}>不是</button>
+                    <button className="btn tiny ok" onClick={() => void acceptAlias(h)}>是同一人</button>
                   </div>
                 </div>
               ))}

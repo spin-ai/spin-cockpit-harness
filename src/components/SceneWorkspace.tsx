@@ -352,7 +352,7 @@ export function SceneWorkspace({ state, now, act, notify, onOpenTask, onOpenThre
                 ))}
               </div>
             </div>
-            <div className="off-modal-note">办公室 / 发射指挥 3D / 航母 3D 共用同一套 SceneModel；流水线模板已下线。</div>
+            <div className="off-modal-note">办公室 / 发射指挥 3D / 航母 3D / ATE 调试台共用同一套 SceneModel；模板只决定空间与动作，调度仍走 Mission / Delegation。</div>
             <div className="modal-foot"><button className="btn" onClick={() => setNewScene(null)}>取消</button><button className="btn primary" onClick={createScene}>创建场景</button></div>
           </div>
         </div>

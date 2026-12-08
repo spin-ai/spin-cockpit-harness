@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：人物画像的数据模型、证据门控、双时态回看、热衰减与注入预算
+> 层：架构 · 状态：部分落地 · 核对：2026-12-01 · 覆盖：人物画像的数据模型、归因与证据门控、双时态回看、热衰减与注入预算
 
 # Arch · 人物画像（Persona）
 
@@ -22,9 +22,20 @@
 |---|---|---|
 | 本人 | `people`（`is_self = 1`） | `name` / `aliases` / `relation` / `strength` / `group_only` |
 | 他人 | `people` | 同上；`group_only = 1` 表示「只在群聊里出现过」 |
-| 关系 | `relations` | `from_id` / `to_id` / `type` / `strength` / `direction` / `context`（`group` \| `direct`）/ `status` |
+| 关系 | `relations` | `from_id` / `to_id` / `type` / `strength` / `direction` / `context`（`group` \| `direct`）/ `status` / `source_ref`（= 来源观察 id） |
+| 语料 | `messages` | 原始发言：`speaker` / `at` / `text` / `hash`（`说话人 + 时间 + 正文` 唯一） |
+| 观察范围 | `watched_chats` | `chat`（会话 id）/ `label` / `context` / `at`：只有列在这里的会话才会持续写语料 |
+| 证据明细 | `observation_evidence` | `obs_id` / `msg_hash`：一条观察命中过哪些消息 |
 
-观察统一落 `observations`：`person_id` / `field` / `value` / `valid_from` / `valid_to` / `confidence` / `source_kind` / `source_ref` / `quote` / `status`（`pending` \| `confirmed` \| `rejected`）/ `sensitive` / `conflict`。
+观察统一落 `observations`：`person_id`（**说的是谁**）/ `subject` / `attributed_to`（**谁说的**）/ `field` / `value` / `valid_from` / `valid_to` / `confidence` / `source_kind` / `source_ref` / `quote` / `status`（`pending` \| `confirmed` \| `rejected`）/ `sensitive` / `conflict`。
+
+**归因先于抽取**：每条发言先分 `self`（本人自述）/ `other`（转述他人、句首具名主语、`他说` / `客户要` / `听说`）/ `hypothetical`（`如果…`）/ `question`（反问、疑问结尾）四类，只有 `self` 才往本人身上写；其余只计入导入结果的 `attributedOther`。理由：转述逐字正确但主体错位时，画像会产生「证据完整、对象错误」的假事实，比幻觉更难发现。
+
+**适用范围（`scope`）**：`once`（这次 / 今天 / 下周）/ `context`（默认，该场景下成立）/ `general`（以后每次 / 总是 / 一律）。由原话自动判档，同一条事实再观察到更宽的说法时**只能升不能降**（`once → general`）。定向任务注入（`injectForText` / `inject({ taskMode: true })`）排掉 `once`，个人页预览仍可看到——一句话的要求不往下一个任务上推。
+
+**证据以消息计数，不以调用次数计数**：`commit({ msgHash })` 命中同一 `(person, field, value)` 且该消息已经记过 → 不动 `evidence_count`；重叠导出（不同文件、同一条消息）因此不会让结论「更可信」。
+
+**独立事件数**（`pending()` / `card().evidence[].events`）：数的是 `messages` 里 `会话 + 自然日` 的去重个数。一场会催三次 = 1 个事件，三场不同的会都这么说 = 3 个；没有消息证据（手写 / 模型 / 旧数据）时为 0，读取方回落到 `evidenceCount`。
 
 **测量值不进观察**：数得出来、每次重算都会变的东西写 `measures`（`person_id, key` 主键，只留最新值 + `prev_value` / `times`）。理由：对测量值做失效管理是徒劳的——失效永远追不上重算，同一字段会堆出多条同时成立的说法。
 
@@ -47,7 +58,7 @@
 
 | 路径 | 产出 | 默认状态 |
 |---|---|---|
-| 规则抽取（导入时正则 + 字段匹配） | 明确自述的偏好 / 约束 / 目标 / 事件 / 立场 / 关系 | `pending` |
+| 规则抽取（导入时正则 + 字段匹配） | 明确自述的偏好 / 约束 / 目标 / 事件 / 立场 / 关系（转述、假设、反问一律不抽） | `pending` |
 | 统计特征（`applyStats()`，唯一写入路径） | 话量、句长、回复时延、提问比例、语气符号、活跃时段、高频词、互动对象 | `confirmed`（数出来的，不是推断） |
 | 模型建模（`personaModel`） | 处事方式 / 性格 / 一句话概括 | `pending`（模型会编） |
 
@@ -80,11 +91,14 @@ TTL 只给「某段时间内成立」的三类：事件 45 天、承诺 90、硬
 
 **合并**：归一化后完全相同的值自动合并并累加证据；近似值（bigram Jaccard ≥ 0.6）只出建议，人确认后合并、证据累加到保留项，旧值标 `merged`。人物级合并走 UI 多选（按钮直接写「合并到『谁』」），合并后跑一遍精确去重。
 
+**同人异名**：`aliasSuggestions()` 只给候选、不改库。候选来源两类：① 该人姓氏 + 称呼（王总 / 老王 / 小王 / 王工 / 王哥 / 王姐）在 `messages` 里命中 ≥ 2 次；② 库里已有这个称呼的独立条目（→ 这是「两个人该不该并」，不是「加个别名」）。`addAlias()` 写 `people.aliases`；若已有同名条目则直接合并两人（观察 / 关系 / 特征一起搬）。确认后**往后导入**的这些称呼自动归到同一人（`upsertPerson` 会匹配 `aliases`），已入库的旧条目保留原名不改写。
+
 ## 5. 双时态与三种「变了」
 
 - `asOf(personId, at)`：`valid_from <= at` 且（`valid_to` 为空或 `> at`）的已确认事实，按字段分组；单值字段给 `value + history`，多值字段给去重后的 `values`。
 - 两种口径分开：`event` 回放「当时什么是真的」，`known` 回放「系统当时已经知道什么」；人物页右栏可切换，并提示「之后变成 X」。
 - **`valid_to` 由确认驱动，两个方向都要处理**：比我旧的收口到我生效的时刻；若已有比我新的事实，我立刻收口。只做前者会把新旧关系写反（实测踩过）。
+- **关系边也带时间**：`relations.valid_from / valid_to`；同一对人同一类关系只能有一个当前值（新边生效时旧边收口），`asOf` 一并返回当时的关系快照，所以「谁带过他 / 当时汇报给谁」能回看。
 - 三种「变了」分开呈现（`drift`）：`drift` = 被新说法取代；`conflict` = 两条**同时有效**且时间解释不了；`trend` = 可观测特征变了（不同阶段的测量值，不是矛盾）。把 `trend` 混进 `conflict`，会把「换了工作」和「重算后数值变了」当成同一回事。
 - 到期扫描只在启动时跑一次：注入本来就按 `expires_at` 排除，扫描是为了让人一打开就能看到复核项（只标 `stale`，不删）。
 
@@ -93,6 +107,7 @@ TTL 只给「某段时间内成立」的三类：事件 45 天、承诺 90、硬
 - 上下文优先用导出自己声明的会话类型（Telegram `type`、飞书 `chat_type`），认不出才按「发言人数 > 2 → 群聊」推断，写进 `observations.context` / `relations.context`。
 - `group_only` 的唯一含义是「此人只在群聊里出现过」；每次导入后重算，私聊一进来就自动降级，不会把人永久锁在「仅群聊」。
 - 强度：一对一 0.6，群聊里的一句话 0.3；人物卡关系网对 `context='group'` 的关系标「仅群聊」。
+- 关系边的两端必须是**真实人物 id**：以前写 `to_id='__self__'`，`nameOfId` 解不出名字，人物卡的关系网永远是空的；边的 `status` 跟随来源观察（`source_ref` = 观察 id），观察确认 / 拒绝时一起变。旧库里的 `__self__` 边在 `createPersona` 启动时自动换成本人 id（可重复执行）。
 - 坑：`observations` 原本是全列占位 INSERT，加 `context` 列后立刻炸（`17 columns but 16 values`）；所有写入已改成**显式列名**。
 
 ## 7. 注入（两个入口，都按预算检索，不罗列）
@@ -131,20 +146,36 @@ TTL 只给「某段时间内成立」的三类：事件 45 天、承诺 90、硬
 
 **认不出就不猜**：格式不明时返回空消息 + warning，由调用方决定是否回落到旧的 `parseChat`。`format` 会写进导入结果，UI 提示「识别成了什么」。
 
+### 10.1 显式观察（默认什么都不收）
+
+`observeTurn({ chat, speaker, text, at })` 是「持续生长」的入口，与导入共用同一条闸门（`ingestFacts`：归因 → commit → 关系边）：
+
+- **默认关**：没在 `watched_chats` 里的会话一律 `skipped: "not-watched"`，不写 `messages`、不抽事实。别人的聊天原文不该因为「装了这个 App」就被长期保存。
+- 去重：调用方给了时间按 `speaker + at + text`；没给（IM 事件没有 `create_time`）按「5 分钟内同人同文」，重放不会把证据翻倍。
+- 统计每 10 条重算一次该人的可观测特征，不在每条消息上都跑。
+- 保留：`pruneMessages({ keepDays, maxPerSpeaker })` 按天 / 按人上限清理原文并删掉孤儿证据；`remove({ personId })` 删人时把他的语料一起带走。
+- IM 接线：入站每条消息都调一次 `observeTurn`，但只有被观察的会话才真的落库。
+
 ## 11. 明确未做
 
 | 事项 | 为什么 |
 |---|---|
 | 隐含偏好的自动推断 | 规则只覆盖「明确自述」；模型必然有幻觉，只能进 pending——这是**确认成本 vs 画像价值**的产品问题，不是算法问题 |
 | 关系强度的公认标注 | 没有公开基准（见 [`ARCH-benchmark-landscape.md`](ARCH-benchmark-landscape.md) §4），0.3 / 0.6 是自定口径，只能自建标注 |
-| 存量 pending 的引用回溯核对 | 当时没存样本；新跑的一律核对 |
+| 存量 pending 的引用回溯核对 | 现在新导入会落 `messages` 可以重核，但**老数据没存语料**，无法补 |
+| 存量 `relations` 的 `__self__` 边迁移 | 启动时会换成本人 id（幂等），但旧的 `source_ref` 存的是导入 id，不是观察 id，那些边的状态不会随观察确认而变 |
+| 按对话 / IM 回合的增量抽取 | 已按显式观察（C）接上：只有点过「观察这个会话」的会话才写语料。**对已导入的人自动增量（A）未做**：那一步等于默认开始收集，需要先有明确的开关文案 |
+| 同人异名的自动发现 | 已做「姓氏 + 称呼」候选（王总 / 老王 / 王工），仍靠人确认；昵称、英文名、同名不同人没有识别能力（差距 G6 的剩下部分） |
+| 手改适用范围 / 按场景语义匹配 | `scope` 只看原话时间词（自动判档），确认时不能选；`context` 这一档也没有「这个任务算不算同一场景」的判断，只挡了 `once` |
+| `messages` 的自动清理调度 | 已有 `pruneMessages()` 与「删人带走语料」，但没有默认阈值、没有启动时自动跑，需要调用方显式触发 |
+| IM 发送者显示名 | 飞书入站事件只有 `open_id`，观察到的「人」会是 openId；要么人工加别名映射到真名，要么后续接飞书联系人接口 |
 | 群聊 → 私聊的关系强度重估 | 目前只重算 `group_only`，不重估历史强度 |
 | 跨设备 / 多人共享的画像 | 单用户本地库（`userData/persona/persona.db`），不做同步与权限模型 |
 
 ## 12. 代码位置与自检
 
 - 实现：`electron/persona/index.mjs`（模型 / 确认 / 衰减 / 注入 / 合并）、`electron/persona/chat-import.mjs`（四格式适配）、`electron/persona/model.mjs`（建模契约与缓存键）、`src/components/Persona.tsx`（人物页）
-- 表：`people` / `observations` / `relations` / `rejects` / `measures` / `imports`（独立库，可删可重建）
-- 用例：`npm test -- persona`（四种格式 + 兜底 / 坏 JSON）、`npm test -- persona-lifecycle`（四类遗忘 + 证据累积 + 复审 + 双时间 + 注入预算 + 检索上限 + 人物合并 + 点名注入）
+- 表：`people` / `observations` / `relations` / `rejects` / `measures` / `imports` / `messages` / `observation_evidence` / `watched_chats`（独立库，可删可重建）
+- 用例：`npm test -- persona`（四种格式 + 兜底 / 坏 JSON）、`npm test -- persona-lifecycle`（四类遗忘 + 证据累积 + 复审 + 双时间 + 注入预算 + 检索上限 + 人物合并 + 点名注入）、`npm test -- persona-eval`（43 条用例 / 48 条断言：归因 / 该用 / 不该用 / 证据去重 / 适用范围 / 独立事件与迁移 / 关系时间 / 同人异名）
 - 校验：`npm run verify:persona`（接线 + 导入格式 + 生命周期；接线是渲染层 `act("x")` → 主进程动作表 → MCP 工具名三处手抄，改名不会报错只会静默失灵）
 - 预览：`npm run preview:persona`（headless Chrome + vite，注入 mock，不启动 Electron、不抢焦点；出亮 / 暗两版截图）
