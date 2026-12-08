@@ -1,5 +1,6 @@
 import { useT } from "../i18n";
 import type { View } from "./Rail";
+import { shellGlyph } from "./ShellIcons";
 
 /**
  * ZCode 外壳的顶部导航（横向）。
@@ -27,17 +28,21 @@ export function ShellTopNav({ view, onChange, notesEnabled = false, badges = {} 
   ];
   return (
     <nav className="shell-topnav" aria-label="主导航">
-      {items.map((it) => (
+      {items.map((it) => {
+        const Glyph = shellGlyph(it.id);
+        return (
         <button
           key={it.id}
           className={`shell-topnav-btn ${view === it.id ? "on" : ""}`}
           aria-current={view === it.id ? "page" : undefined}
           onClick={() => onChange(it.id)}
         >
+          {Glyph ? <Glyph size={17} strokeWidth={1.9} aria-hidden /> : null}
           <span>{it.label}</span>
           {badges[it.id] ? <em>{badges[it.id]! > 99 ? "99+" : badges[it.id]}</em> : null}
         </button>
-      ))}
+        );
+      })}
     </nav>
   );
 }
