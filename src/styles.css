@@ -5744,3 +5744,27 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="orca"] .ph-meta{font-size:11px}
 :root[data-shell="orca"] .ph-title-row{min-height:22px}
 :root[data-shell="orca"] .ph-name{font-size:15px}
+
+/* ── ZCode 外壳：右栏是浮层抽屉（side pane），主面吃满宽度 ───────────────
+   抽屉不占网格列（见 App 的 drawerFiles），这里有投影与分隔线把它“浮”起来。
+   收起时退回右侧窄条（CollapsedPane 已有），所以不做遮罩、不抢焦点。 */
+.files-drawer{
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-pane);
+  display: flex;
+  min-width: 180px;
+  max-width: 640px;
+  border-left: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  animation: drawer-in .16s ease-out;
+}
+.files-drawer > *{flex:1;min-width:0}
+@keyframes drawer-in{from{transform:translateX(8px);opacity:.6}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion: reduce){.files-drawer{animation:none}}
+
+/* 抽屉收起态：贴右缘的窄条（同样不占列） */
+.files-drawer-tab{position:absolute;top:0;right:0;bottom:0;z-index:var(--z-pane);width:var(--collapsed-pane-w, 34px);border-left:1px solid var(--border);background:var(--surface)}

@@ -249,6 +249,12 @@ export default function App() {
     return () => media.removeEventListener("change", apply);
   }, [state?.settings?.theme, state?.settings?.shellStyle]);
 
+  // ZCode 外壳：抽屉默认收起（只留右侧窄条），需要时再拉开——不然一进来就盖住终端
+  useEffect(() => {
+    if ((state?.settings?.shellStyle ?? "rail") !== "zcode") return;
+    setCollapsed((current) => (current.files ? current : { ...current, files: true }));
+  }, [state?.settings?.shellStyle]);
+
   // Chat 字号走 CSS 变量，切设置即时生效
   useEffect(() => {
     document.documentElement.style.setProperty("--chat-font-size", `${state?.settings?.chatFontSize ?? 13}px`);
@@ -769,9 +775,16 @@ export default function App() {
   const sep1 = !collapsed.todo && !collapsed.terminal ? "6px" : "0px";
   const sep3 = !collapsed.terminal && !collapsed.files ? "6px" : "0px";
   // 网格只有：TODO · 终端（主面）· 文件；插件面板打开时收起文件栏，Chat 常驻在面板左侧
+  /**
+   * ZCode 外壳：右栏是**浮层抽屉**（side pane），不占网格列——主面吃满宽度。
+   * 其它外壳（rail / orca）仍是常驻第四列。只影响外壳，不影响面板内容。
+   */
+  const drawerFiles = (state.settings?.shellStyle ?? "rail") === "zcode";
   const gridCols = pluginPanelOpen
     ? `64px ${todoCol} ${sep1} ${terminalCol}`
-    : `64px ${todoCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
+    : drawerFiles
+      ? `64px ${todoCol} ${sep1} ${terminalCol}`
+      : `64px ${todoCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
 
   const chatPane = (
     <TaskChat
@@ -860,9 +873,29 @@ export default function App() {
             </div>
             {!pluginPanelOpen && (
               <>
-                {sep3 === "6px" ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
+                {sep3 === "6px" && !drawerFiles ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
                 {collapsed.files ? (
-                  <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+                  drawerFiles ? (
+                    // ZCode 抽屉模式：收起时是贴在右缘的窄条，不占网格列
+                    <div className="files-drawer-tab">
+                      <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+                    </div>
+                  ) : (
+                    <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+                  )
+                ) : drawerFiles ? (
+                  <div className="files-drawer" style={{ width: filesW }}>
+                    <FilePanel
+                      state={scoped}
+                      root={workdir}
+                      now={now}
+                      notify={notify}
+                      onSelectThread={openSession}
+                      onCollapse={() => togglePane("files")}
+                      maximized={maximized === "files"}
+                      onToggleMaximize={() => toggleMaximize("files")}
+                    />
+                  </div>
                 ) : (
                   <FilePanel
                     state={scoped}
