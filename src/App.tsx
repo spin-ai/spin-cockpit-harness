@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { ElementContext, PluginView, State } from "./types";
 import { Rail } from "./components/Rail";
+import { ShellTopNav } from "./components/ShellTopNav";
 import { TaskPane } from "./components/TaskPane";
 import { TaskChat } from "./components/TaskChat";
 import { TerminalPanel } from "./components/TerminalPanel";
@@ -190,14 +191,14 @@ export default function App() {
     return () => window.removeEventListener("harness:open-settings", onOpen);
   }, []);
 
-  /** 打开一条会话：对话现在是终端窗格的第一个标签（⌘J 同一条路） */
+  /** 打开一条会话：对话是终端窗格的一面（⌘J 在两面之间切） */
   const openSession = useCallback((threadId?: string | null) => {
     if (threadId) setThreadId(threadId);
     setView("terminal");
     window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 30);
   }, []);
 
-  // 「问清楚」/ 点任务 / 插件草稿都落到会话：先切到终端页，再定位到对话标签
+  // 「问清楚」/ 点任务 / 插件草稿都落到会话：先切到终端页，再切到对话面
   useEffect(() => {
     const onFocusChat = () => {
       setView("terminal");
@@ -691,7 +692,7 @@ export default function App() {
       if (matchShortcut(e, "app.settings")) { e.preventDefault(); setView("settings"); return; }
       if (matchShortcut(e, "app.chatTab") && view === "terminal") {
         e.preventDefault();
-        // Chat 现在是终端的第一个标签：⌘J 原意不变，切到对话并把光标放进输入框
+        // Chat 现在是终端窗格的一面：⌘J 原意不变，切到对话并把光标放进输入框
         window.dispatchEvent(new Event("harness:chat-tab"));
         window.setTimeout(() => document.querySelector<HTMLTextAreaElement>(".dispatch-input")?.focus(), 40);
         return;
@@ -771,7 +772,7 @@ export default function App() {
   const todoCol = paneCol("todo", shrunk(todoW), 140);
   const terminalCol = collapsed.terminal ? `${COLLAPSED_PANE_W}px` : "minmax(240px, 1fr)";
   const filesCol = paneCol("files", shrunk(filesW), 140);
-  // 左栏只剩任务列表：Chat 已合进终端窗格，作为它的第一个标签（⌘J 直达）
+  // 左栏只剩任务列表：Chat 是终端窗格的一面（⌘J 在对话 / 终端之间切），不是标签
   const sep1 = !collapsed.todo && !collapsed.terminal ? "6px" : "0px";
   const sep3 = !collapsed.terminal && !collapsed.files ? "6px" : "0px";
   // 网格只有：TODO · 终端（主面）· 文件；插件面板打开时收起文件栏，Chat 常驻在面板左侧
@@ -781,10 +782,10 @@ export default function App() {
    */
   const drawerFiles = (state.settings?.shellStyle ?? "rail") === "zcode";
   const gridCols = pluginPanelOpen
-    ? `64px ${todoCol} ${sep1} ${terminalCol}`
+    ? `var(--shell-rail) ${todoCol} ${sep1} ${terminalCol}`
     : drawerFiles
-      ? `64px ${todoCol} ${sep1} ${terminalCol}`
-      : `64px ${todoCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
+      ? `var(--shell-rail) ${todoCol} ${sep1} ${terminalCol}`
+      : `var(--shell-rail) ${todoCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
 
   const chatPane = (
     <TaskChat
@@ -803,19 +804,28 @@ export default function App() {
       enterToSend={state.settings?.enterToSend ?? true}
       confirmStop={state.settings?.confirmStop ?? false}
       embedded
+      chatFace
       focusRun={focusRun}
       onClearFocusRun={() => setFocusRunId(null)}
     />
   );
 
+  /** 当前外壳：ZCode 没有左侧图标 rail，导航搬到顶部横条（见 ShellTopNav） */
+  const shellStyle = state?.settings?.shellStyle ?? "rail";
+
   return (
     <LangProvider lang={state.settings?.uiLanguage === "en" ? "en" : "zh"}>
     <div
-      className={`app${assistantOpen ? " assistant-open" : ""}`}
+      className={`app${assistantOpen ? " assistant-open" : ""} shell-${shellStyle}`}
       style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
     >
+      {shellStyle === "zcode" && (
+        <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+      )}
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
-        <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        {shellStyle !== "zcode" && (
+          <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        )}
         {/* 工作区始终挂载、只切显隐：切到项目 / 设置再回来时，终端 pty、标签、滚动位置都不能丢 */}
         {/* 网格（TODO / 终端 / 文件）只在终端模式显示；BOT 模式是下面那张独立页面 */}
         {scoped && (

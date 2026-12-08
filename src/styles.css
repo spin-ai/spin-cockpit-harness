@@ -28,6 +28,8 @@ button{cursor:pointer}
 ::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.2);background-clip:content-box}
 .boot{height:100%;display:grid;place-items:center;color:var(--muted)}
 .app{height:100%;display:grid;grid-template-rows:minmax(0,1fr);background:var(--app-shell)}
+/* ZCode：顶部横栏是壳的第一行，主面在第二行 */
+.app.shell-zcode{grid-template-rows:auto minmax(0,1fr)}
 
 /* top bar */
 .topbar{display:flex;align-items:center;gap:16px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--border)}
@@ -5700,8 +5702,10 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="orca"] .ph-proj{height:38px}
 
 :root[data-shell="zcode"]{
+  /* ZCode 没有左侧 icon rail：列宽归 0，导航在顶部横栏 */
+  --shell-rail:0px;
   --fs-title:18px; --fs-body:14px; --fs-sub:13px; --fs-meta:12px; --fs-tiny:10px;
-  --shell-rail:56px; --shell-side:244px; --shell-right:336px;
+  --shell-side:244px; --shell-right:336px;
   --shell-rail-btn-h:46px; --shell-rail-btn-w:46px;
   --shell-row-h:29px; --shell-nav-icon:17px;
   --radius:6px; --radius-sm:6px;
@@ -5784,3 +5788,37 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .tabs button,.ph-tabs button,.right-tabs button{font-size:var(--fs-sub)}
 .req-row,.req-row-title,.req-child-row,.task-row-title,.bot-chat-row,.bot-name,.stage-head .section-title{font-size:var(--fs-body)}
 .meta,.sub,.faint,.tiny,.tiny.faint,.req-plan-hint,.req-section-hint,.gb-sub,.gb-foot{font-size:var(--fs-meta)}
+
+/* ── ZCode 外壳：没有左侧图标 rail，导航是顶部一条横栏 ─────────────────────
+   依据：third-part/ZCode 的 app shell 只有 sidebar + main + side pane，没有 icon rail。
+   竖 rail 在这里收掉（.shell-zcode .rail 不渲染，见 App），顶部横栏承接同一组入口。 */
+.shell-topnav{
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  flex: none;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.shell-topnav::-webkit-scrollbar{display:none}
+.shell-topnav-btn{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sub);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.shell-topnav-btn:hover{background:var(--surface-hover);color:var(--fg-2)}
+.shell-topnav-btn.on{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
+.shell-topnav-btn em{font-style:normal;font-size:var(--fs-tiny);color:var(--faint)}
