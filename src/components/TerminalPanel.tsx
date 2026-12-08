@@ -60,7 +60,8 @@ const TASK_TAB_ID = "task";
  * Chat 是终端的另一种显示方式：固定在标签栏第一位、不进 tabs（不落盘、不跟 pty 走），
  * 内容跟着“当前选中的任务”变。⌘J 直达。
  */
-const CHAT_TAB_ID = "chat";
+// 对话不是标签：它是终端窗格的一「面」（ORCA 的 cover 做法），标签栏只留终端
+type PaneFace = "chat" | "terminal";
 
 /** 每个项目的标签集合落盘：关掉应用再开，各项目的终端还在（pty 会新建，cwd / 标题 / 拆分保留） */
 const TABS_STORE_KEY = "cmh.terminal.tabs.v1";
@@ -251,7 +252,7 @@ function cleanTitle(raw: string) {
 
 export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previewHost, onCollapse, terminalFontSize = 12, terminalScrollback = 5000, previewHomeUrl, onOpenThread, act, maximized = false, onToggleMaximize, chat, onContinueInChat, onOpenRunFocus, threadId = null, onFocusThread }: {
   state: State; todo: Todo | null;
-  /** 对话器：工作台的 Chat 已收进这里，作为标签栏第一个标签（不落盘，不进 tabs） */
+  /** 对话器：工作台的 Chat 是这一槽位的一「面」（不落盘、不进 tabs；⌘J 切面） */
   chat?: ReactNode;
   /** 当前对话会话 id：终端标签接上任务时，让对话面跟着同一条 run，而不是停在别的任务上 */
   threadId?: string | null;
@@ -274,6 +275,8 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
   act?: (type: string, payload?: unknown) => Promise<any>;
 }) {
   const [tabs, setTabs] = useState<Tab[]>([]);
+  /** 同一窗格的两面：对话（ACP 会话）/ 终端（pty）。默认落在对话上，和以前进工作台的行为一致 */
+  const [face, setFace] = useState<PaneFace>("chat");
   const [active, setActive] = useState<string | null>(null);
   const [urlByPane, setUrlByPane] = useState<Record<string, string>>({});
   const [lastUrl, setLastUrl] = useState("");
@@ -282,6 +285,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
   const [qcMenu, setQcMenu] = useState<MenuPoint | null>(null);
   /** 工具栏 / 标签栏的「＋」共用一个新建菜单：终端 / 预览 / Agent 都在里面选 */
   const [newMenu, setNewMenu] = useState<MenuPoint | null>(null);
+  const [piMenu, setPiMenu] = useState<{ point: MenuPoint; items: MenuItem[] } | null>(null);
   const [bgMenu, setBgMenu] = useState<MenuPoint | null>(null);
   const [qcEdit, setQcEdit] = useState<{ cmd?: TermQuickCommand } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -444,7 +448,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     if (prevProjectKey.current === key) return;
     prevProjectKey.current = key;
     // 对话跟着项目走，不被“上次看的是哪个终端标签”抢走
-    if (active === CHAT_TAB_ID) return;
+    if (face === "chat") return;
     const mine = tabs.filter((t) => resolveOwner(t) === key);
     if (!mine.length) return;
     const want = activeByProject.current[String(key)];
@@ -466,7 +470,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
    * 一次运行的纵横两面：对话是它的 ACP 面，终端是它的 pty 面。
    * 两面必须指向**同一条 run**：在对话里看着 #12，切到终端不能变成 #13 的 shell。
    */
-  const pairTaskId = active === CHAT_TAB_ID ? (todo?.id ?? null) : (continueTaskId ?? null);
+  const pairTaskId = face === "chat" ? (todo?.id ?? null) : (continueTaskId ?? null);
   const pairThreadId = pairTaskId ? (state.threads.find((t) => t.todoId === pairTaskId)?.id ?? null) : null;
   /** 当前任务已打开的终端面（它的 run 绑了 pty）；没有就是没有终端面，不造假标签 */
   const pairTerminalTab = pairTaskId ? (tabs.find((t) => t.kind === "terminal" && t.taskId === pairTaskId) ?? null) : null;
@@ -565,32 +569,83 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     openFilePreviewTab({ rel });
   }, [openFilePreviewTab, state.projectPath]);
 
+  /** 接管 pi 会话：先列出这个目录的会话让人选，再接管选中的那段 */
+  const adoptPiSession = useCallback(async (id: string, cwd?: string) => {
+    try {
+      const res = await act?.("adoptAgentSession", { agent: "pi", cwd: cwd || state.projectPath, id });
+      if (res?.threadId) {
+        onFocusThread?.(res.threadId);
+        setFace("chat");
+        setFocusToken((n) => n + 1);
+      }
+    } catch (err) {
+      window.dispatchEvent(new CustomEvent("harness:toast", { detail: String((err as Error)?.message || err) }));
+    }
+  }, [act, onFocusThread, state.projectPath]);
+
+  const openPiPicker = useCallback(async (cwd: string | undefined, point: MenuPoint) => {
+    try {
+      const res = await act?.("agentSessions", { cwd: cwd || state.projectPath });
+      const list = (res?.pi || []).slice(0, 8);
+      if (!list.length) {
+        window.dispatchEvent(new CustomEvent("harness:toast", { detail: "这个目录下没有可接管的 pi 会话" }));
+        return;
+      }
+      setPiMenu({
+        point,
+        items: [
+          { head: "接管 pi 会话（续写同一段会话）" },
+          ...list.map((s: { id: string; title?: string; updatedAt?: number }) => ({
+            label: (s.title || s.id).slice(0, 48),
+            hint: s.updatedAt ? new Date(s.updatedAt).toISOString().slice(5, 10) : "",
+            run: () => void adoptPiSession(s.id, cwd),
+          })),
+        ],
+      });
+    } catch {
+      window.dispatchEvent(new CustomEvent("harness:toast", { detail: "读取 pi 会话失败" }));
+    }
+  }, [act, adoptPiSession, state.projectPath]);
+
+  /** 接管一条已经在跑的终端：对话面 = 同一条 pty，发消息直接写进去（不重启进程） */
+  const adoptInChat = useCallback(async (terminalId?: string) => {
+    if (!terminalId) return;
+    try {
+      const res = await act?.("adoptTerminal", { terminalId });
+      if (res?.threadId) {
+        onFocusThread?.(res.threadId);
+        setFace("chat");
+        setFocusToken((n) => n + 1);
+      }
+    } catch { /* 终端已关闭 / 无权限：保持原样 */ }
+  }, [act, onFocusThread]);
+
   const activate = useCallback((tabId: string, paneId?: string) => {
     setActive(tabId);
+    setFace("terminal");
     if (paneId) setTabs((list) => list.map((t) => (t.id === tabId ? { ...t, focusedPaneId: paneId } : t)));
     setFocusToken((n) => n + 1);
     // 终端面被选中 = 把对话面也拉到同一条 run：两面始终在说同一件事
-    if (tabId !== CHAT_TAB_ID) {
-      const tab = tabs.find((t) => t.id === tabId);
-      const taskId = tab?.taskId
-        || (state.terminals || []).find((t) => t.id === (tab?.root ? firstPane(tab.root).terminalId : null))?.todoId
-        || null;
-      const want = taskId ? state.threads.find((t) => t.todoId === taskId)?.id : null;
-      if (want && want !== threadId) onFocusThread?.(want);
-    }
+    const tab = tabs.find((t) => t.id === tabId);
+    const taskId = tab?.taskId
+      || (state.terminals || []).find((t) => t.id === (tab?.root ? firstPane(tab.root).terminalId : null))?.todoId
+      || null;
+    const want = taskId ? state.threads.find((t) => t.todoId === taskId)?.id : null;
+    if (want && want !== threadId) onFocusThread?.(want);
   }, [tabs, state.terminals, state.threads, threadId, onFocusThread]);
 
   /** 切到某个对象的另一面：对话 ↔ 终端，不新建标签、不重排列表 */
-  const switchFace = useCallback((face: "chat" | "terminal") => {
-    if (face === "chat") {
+  const switchFace = useCallback((next: PaneFace) => {
+    if (next === "chat") {
       // 先钉住同一条 run，再切面：对话面打开时就已经聚焦在这次的产出卡上
       if (pairTaskId && onContinueInChat) onContinueInChat(pairTaskId);
       else if (pairThreadId) onFocusThread?.(pairThreadId);
-      setActive(CHAT_TAB_ID);
+      setFace("chat");
       setFocusToken((n) => n + 1);
       return;
     }
     if (pairTerminalTab) activate(pairTerminalTab.id);
+    else setFace("terminal");
   }, [pairTaskId, pairThreadId, pairTerminalTab, onContinueInChat, onFocusThread, activate]);
 
   /**
@@ -620,18 +675,18 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     return () => window.removeEventListener("harness:task-detail", on);
   }, [openTaskTab]);
 
-  /** 对话标签（Chat）不是真标签：不进 tabs、不落盘，只是同一个窗格里的另一种显示 */
+  /** 对话不是标签：进/出这个面不新建标签、不动标签顺序、不影响 pty */
   const openChatTab = useCallback(() => {
-    setActive(CHAT_TAB_ID);
+    setFace("chat");
     setFocusToken((n) => n + 1);
   }, []);
 
-  // ⌘J / 命令面板 / 任务行「对话」都落到这个标签
+  // ⌘J 在两面之间来回切（在对话里切回终端，在终端里切到对话）
   useEffect(() => {
-    const on = () => openChatTab();
+    const on = () => setFace((f) => (f === "chat" ? "terminal" : "chat"));
     window.addEventListener("harness:chat-tab", on);
     return () => window.removeEventListener("harness:chat-tab", on);
-  }, [openChatTab]);
+  }, []);
 
   const patchTab = useCallback((tabId: string, patch: Partial<Tab>) => {
     setTabs((list) => list.map((t) => (t.id === tabId ? { ...t, ...patch } : t)));
@@ -888,7 +943,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
   }, [activeTab, close, closeFocusedPane]);
 
   const cycleTab = useCallback((dir: 1 | -1) => {
-    const order = chat ? [CHAT_TAB_ID, ...tabs.map((t) => t.id)] : tabs.map((t) => t.id);
+    const order = tabs.map((t) => t.id);
     if (!order.length) return;
     const idx = Math.max(0, order.indexOf(String(active)));
     const next = order[(idx + dir + order.length) % order.length];
@@ -952,7 +1007,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     if (reuse) { setActive(reuse.id); return; } // 该项目还没有终端时才走下面新建
     addTab({ cwd: state.projectPath, title: basename(state.projectPath) });
     // 首次进这个项目：先落在对话上（以前工作台左侧就是 Chat，行为不变）
-    if (chat) setActive(CHAT_TAB_ID);
+    if (chat) setFace("chat");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.projectPath]);
 
@@ -978,7 +1033,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     // （原来停在某个终端 / 预览上，点任务却什么都不变，是「看不到详情」的主因）
     ensureTaskTab(false);
     const current = tabs.find((t) => t.id === active);
-    const showingThisTask = active === CHAT_TAB_ID || current?.kind === "task" || current?.taskId === todo.id;
+    const showingThisTask = face === "chat" || current?.kind === "task" || current?.taskId === todo.id;
     if (!showingThisTask) openTaskTab();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [todo?.id]);
@@ -1138,21 +1193,11 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest("button,input")) onToggleMaximize?.(); }}
       >
       <div className="term-tabs" ref={tabsRef}>
-        {chat && (
-          <div
-            data-tab-id={CHAT_TAB_ID}
-            className={`term-tab ${active === CHAT_TAB_ID ? "on" : ""}`}
-            title={todo ? `${todo.key} ${todo.title} · 对话（派活 / 纠偏）` : "对话（派活 / 纠偏）"}
-            onClick={() => activate(CHAT_TAB_ID)}
-          >
-            <span className="ellipsis">{todo?.key ? `对话 · ${todo.key}` : "对话"}</span>
-          </div>
-        )}
         {projectTabs.map((t) => (
           <div
             key={t.id}
             data-tab-id={t.id}
-            className={`term-tab ${t.id === active ? "on" : ""} ${t.attention ? "attention" : ""} ${t.kind === "preview" || t.kind === "file" ? "preview-drag" : ""}`}
+            className={`term-tab ${face === "terminal" && t.id === active ? "on" : ""} ${t.attention ? "attention" : ""} ${t.kind === "preview" || t.kind === "file" ? "preview-drag" : ""}`}
             title={t.kind === "task" ? (todo ? `${todo.key} ${todo.title} · 任务详情` : "任务详情") : t.kind === "preview" ? `${t.url || (t.rel ? `${t.rootDir || ""}/${t.rel}` : "预览")} · 可拖到拆分的窗格` : `${t.cwd}${t.branch ? ` · ${t.branch}` : ""}`}
             draggable={t.kind === "preview" || t.kind === "file"}
             onDragStart={(e) => {
@@ -1210,19 +1255,18 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
           一次运行的两面：对话 / 终端。只有一个常驻入口（不是两个链接）：
           切过去 = 同一条 run 的另一个面，不新建标签、不改顺序。
         */}
-        {chat && pairTaskId && (pairThreadId || pairTerminalTab) && (
-          <div className="term-face" role="group" aria-label="同一次运行的两面">
+        {chat && (
+          <div className="term-face" role="group" aria-label="同一窗格的两面">
             <button
-              className={`term-face-btn ${active === CHAT_TAB_ID ? "on" : ""}`}
-              title="这次运行的对话面：正文、思考、工具、追问"
-              aria-pressed={active === CHAT_TAB_ID}
+              className={`term-face-btn ${face === "chat" ? "on" : ""}`}
+              title="对话面：继续说事情（不新建任务）；⌘J 来回切"
+              aria-pressed={face === "chat"}
               onClick={() => switchFace("chat")}
             >对话</button>
             <button
-              className={`term-face-btn ${activeTab?.kind === "terminal" ? "on" : ""}`}
-              title={pairTerminalTab ? "这次运行的终端面：同一条 pty，关闭标签不会停进程" : "这条 run 没有终端面（ACP 执行）"}
-              aria-pressed={activeTab?.kind === "terminal"}
-              disabled={!pairTerminalTab}
+              className={`term-face-btn ${face === "terminal" ? "on" : ""}`}
+              title="终端面：同一条 pty 自己接着敲；⌘J 来回切"
+              aria-pressed={face === "terminal"}
               onClick={() => switchFace("terminal")}
             >终端</button>
           </div>
@@ -1259,14 +1303,14 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
       </div>
       <div className="term-body">
         {chat && (
-          <div className="term-tab-surface chat-surface" style={{ display: active === CHAT_TAB_ID ? "flex" : "none" }}>
+          <div className="term-tab-surface chat-surface" style={{ display: face === "chat" ? "flex" : "none" }}>
             {chat}
           </div>
         )}
         {tabs.map((t) => {
           if (t.kind === "task") {
             return (
-              <div key={t.id} className="term-tab-surface" style={{ display: t.id === active ? "flex" : "none" }}>
+              <div key={t.id} className="term-tab-surface" style={{ display: face === "terminal" && t.id === active ? "flex" : "none" }}>
                 <TaskDetail
                   state={state}
                   todo={todo}
@@ -1280,7 +1324,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
           if (t.kind === "file" || t.kind === "preview") {
             const isFileTab = Boolean(t.rel);
             return (
-              <div key={t.id} className="term-tab-surface" style={{ display: t.id === active ? "flex" : "none" }}>
+              <div key={t.id} className="term-tab-surface" style={{ display: face === "terminal" && t.id === active ? "flex" : "none" }}>
                 <PreviewSurface
                   mode={isFileTab ? "file" : "web"}
                   file={isFileTab ? { name: t.title, rel: t.rel || "", root: t.rootDir } : undefined}
@@ -1301,7 +1345,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
           const focusedId = t.root ? (t.focusedPaneId ?? firstPane(t.root).id) : "";
           const multi = t.root ? paneCount(t.root) > 1 : false;
           return (
-            <div key={t.id} className="term-tab-surface" style={{ display: t.id === active ? "flex" : "none" }}>
+            <div key={t.id} className="term-tab-surface" style={{ display: face === "terminal" && t.id === active ? "flex" : "none" }}>
               {t.root && (
                 <SplitSurface
                   node={t.root}
@@ -1357,6 +1401,11 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
                           onEqualize={() => patchTab(t.id, { root: t.root ? equalizeRatios(t.root) : t.root })}
                           onOpenPath={openPathFromTerminal}
                           onAttachTodo={() => void attachActivePaneTodo()}
+                          onAdoptInChat={pane.terminalId ? () => void adoptInChat(pane.terminalId) : undefined}
+                          onAdoptPiChat={(point) => {
+                            const rec = (state.terminals || []).find((x) => x.id === pane.terminalId);
+                            void openPiPicker(rec?.cwd, point);
+                          }}
                           attachDisabled={!todo || t.taskId === todo.id}
                           attachLabel={todo ? `关联到 ${todo.key}` : "关联到当前任务"}
                           onStopTerminal={pane.terminalId ? () => stopActivePaneTerminal() : undefined}
@@ -1400,6 +1449,9 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
       )}
       {bgMenu && bgMenuItems.length > 0 && (
         <TermMenu point={bgMenu} items={bgMenuItems} onClose={() => setBgMenu(null)} />
+      )}
+      {piMenu && (
+        <TermMenu point={piMenu.point} items={piMenu.items} onClose={() => setPiMenu(null)} />
       )}
       {qcMenu && (
         <QuickCommandMenu
@@ -1663,6 +1715,10 @@ type TermTabProps = {
   onOpenPath: (target: string) => void;
   /** 对象动作：把这条终端关联到选中任务（探索 run 原样关联；手动终端只改归属） */
   onAttachTodo?: () => void;
+  /** 对象动作：接管这条终端，对话面写的每句话都落到同一条 pty */
+  onAdoptInChat?: () => void;
+  /** 对象动作：选一段 pi 会话接管成对话（会话级：关掉终端也能继续） */
+  onAdoptPiChat?: (point: MenuPoint) => void;
   attachDisabled?: boolean;
   attachLabel?: string;
   /** 对象动作：真的结束这条 pty（关标签不会走到这里） */
@@ -1673,7 +1729,7 @@ type TermTabProps = {
   handOffBots?: { id: string; name: string }[];
 };
 
-function TermTab({ projectId, pane, multi, visible, focused, focusToken, searchOpen, fontSize, scrollback, onOpenSearch, onCloseSearch, onNewTab, onClosePane, onSplit, onOpenPreview, onFocusDir, onFocus, onCycleTab, onGotoTab, onZoom, onTermId, onUrl, onTitle, onBell, controlBy, onToggleControl, onQuickCommands, onRename, onEqualize, onOpenPath, onAttachTodo, attachDisabled, attachLabel, onStopTerminal, onHandOffWorkspace, handOffBots = [] }: TermTabProps) {
+function TermTab({ projectId, pane, multi, visible, focused, focusToken, searchOpen, fontSize, scrollback, onOpenSearch, onCloseSearch, onNewTab, onClosePane, onSplit, onOpenPreview, onFocusDir, onFocus, onCycleTab, onGotoTab, onZoom, onTermId, onUrl, onTitle, onBell, controlBy, onToggleControl, onQuickCommands, onRename, onEqualize, onOpenPath, onAttachTodo, attachDisabled, attachLabel, onAdoptInChat, onAdoptPiChat, onStopTerminal, onHandOffWorkspace, handOffBots = [] }: TermTabProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -2045,6 +2101,8 @@ function TermTab({ projectId, pane, multi, visible, focused, focusToken, searchO
           disabled: attachDisabled ?? true,
           run: () => onAttachTodo?.(),
         },
+        ...(onAdoptInChat ? [{ label: "在对话里继续（同一条终端）", run: onAdoptInChat } as MenuItem] : []),
+        ...(onAdoptPiChat && menu ? [{ label: "接管为对话（续 pi 会话）…", run: () => onAdoptPiChat({ x: menu.x, y: menu.y }) } as MenuItem] : []),
         ...(onHandOffWorkspace ? handOffBots.map((b, i) => ({
           label: i === 0 ? `交给机器人 · ${b.name}` : `交给 ${b.name}`,
           run: () => onHandOffWorkspace(b.id),

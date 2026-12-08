@@ -327,3 +327,17 @@ agent_thought_chunk { content:{ type:"text", text:"User asks: ..." } }
 - 位置：`chatItems` 之后、`.chat-scroll` 内部 —— 紧跟最新一条消息，回答稍后出现在同一处
 - 顶部不再重复：Chat 头部本来就有「进行中 0:37 · 停止」，不需要第二条横幅
 - 滚动离开底部时，进展条随消息流滚出视野，头部的进行中状态仍是常驻信息
+
+## 续接的 agent 会话（thread.agentSession）
+
+| 字段 | 含义 |
+|---|---|
+| `agent` | 目前只有 `pi` |
+| `id` | 磁盘上的会话 id（pi 的 `<session-id>`） |
+| `file` | 会话文件路径（只读用途：接管时导历史） |
+| `cwd` | 续写时的工作目录（`pi --session` 必须用同一个 cwd） |
+
+落库在 `threads.agent_session`（JSON）。这一列**只记「这段对话续的是哪个会话」**，不改消息模型：
+历史照样是 `messages`，续写产生的 assistant 消息也走 `store.addMessage`。
+
+删除这类会话用 `deleteThread`：只删本地 thread / messages / 已结束的 run，**磁盘上的 agent 会话文件不动**（随时可以重新接管）。

@@ -333,7 +333,7 @@ const ZH: Dict = {
   "chat.tag.confirmed": "已确认",
   "chat.tag.draft": "草稿",
   "chat.tabs.label": "会话视图",
-  "chat.tab.chat": "对话",
+  "chat.tab.chat": "正文",
   "chat.tab.trajectory": "轨迹",
   "chat.act.launch": "看弹射",
   "chat.act.launchHint": "在航母舞台上看这个 Mission 的弹射起飞",

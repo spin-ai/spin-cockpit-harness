@@ -53,6 +53,8 @@ import { createMemory, parseDreamItems } from "./memory/index.mjs";
 import { createPersona } from "./persona/index.mjs";
 import { computeFeatures, computeMeasures, analyzePersonWithLLM, analysisCacheHash, evidenceMatches, looksLikeStat } from "./persona/model.mjs";
 import { createImGateway, formatImCard, formatApprovalCard } from "./im/gateway.mjs";
+import { listPiSessions, readPiMessages } from "./agent-session/pi-sessions.mjs";
+import { runPiTurn, textOfPiContent } from "./agent-session/pi-turn.mjs";
 import { prepareWorktree, removeWorktree, removeStaleWorktrees, repoRoot, listWorktrees, pruneWorktrees, WORKTREE_ROOT, WORKTREE_ROOTS, underWorktreeRoot } from "./worktree.mjs";
 import { pickElement, cancelPick, detachPreview } from "./preview.mjs";
 import { openTunnel, closeTunnel, closeAllTunnels, toRemoteUrl, onTunnelClosed } from "./preview-tunnel.mjs";
@@ -458,6 +460,8 @@ function executorList() {
   return EXECUTORS.map((e) => ({ ...e, available: caps.has(e.id) }));
 }
 const active = new Map();
+/** pi 续写：runId → 子进程（停止 / 退出要能杀） */
+const piChildren = new Map();
 let pluginHost = null;
 /** Mission MCP：每个 supervisor run 一个 token，只允许操作自己的 Mission */
 const mcpTokens = new Map();
@@ -9141,11 +9145,167 @@ const actions = {
     return { mode: "run", threadId: thread.id, todoId: boundTodo.id, runId: run.id };
   },
   /** 纯聊天：无 Todo 的受管对话 Run（消息挂 thread，run.threadId 关联）；可随时 promoteThreadToTodo 转为任务。 */
+  /** 这个目录里可接管的 agent 会话（目前只有 pi：读它的 sessions 目录） */
+  agentSessions: ({ cwd } = {}) => {
+    const dir = cwd || activeProject()?.path || workspaceRoot;
+    return { cwd: dir, pi: listPiSessions(dir) };
+  },
+  /**
+   * 把磁盘上的 pi 会话接管成对话：读历史落库、thread 记住会话 id，
+   * 之后每条消息都由 `pi --mode json --session <id>` 续写（关掉终端也能继续）。
+   */
+  /** 删除一条无任务的会话（连带消息 / 已结束的 run）；任务会话请走任务自己 */
+  deleteThread: ({ id } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(id || ""));
+    if (!thread) throw new Error("会话不存在");
+    if (thread.todoId) throw new Error("任务会话不能在这里删除");
+    if (store.state.runs.some((r) => r.threadId === thread.id && ["running", "queued", "waiting_input"].includes(r.status))) {
+      throw new Error("这个会话还在跑，先停止");
+    }
+    const messages = store.state.messages.filter((m) => m.threadId === thread.id).length;
+    store.state.messages = store.state.messages.filter((m) => m.threadId !== thread.id);
+    store.state.runs = store.state.runs.filter((r) => r.threadId !== thread.id);
+    store.state.threads = store.state.threads.filter((t) => t.id !== thread.id);
+    store.addEvent("thread.deleted", `thread.deleted ${thread.id}`);
+    broadcast();
+    return { removed: 1, messages };
+  },
+  adoptAgentSession: ({ agent = "pi", id, cwd, latest = false } = {}) => {
+    if (String(agent) !== "pi") throw new Error("目前只支持 pi 会话");
+    const dir = cwd || activeProject()?.path || workspaceRoot;
+    const list = listPiSessions(dir);
+    const session = id
+      ? list.find((s) => s.id === id || s.file.endsWith(`${id}.jsonl`))
+      : list[0];
+    if (!session) throw new Error("这个目录下没有可接管的 pi 会话");
+    const existing = store.state.threads.find((t) => t.agentSession?.agent === "pi" && t.agentSession?.id === session.id);
+    if (existing) return { threadId: existing.id, session: { id: session.id, title: session.title, cwd: session.cwd }, imported: 0, reused: true };
+    const project = store.state.projects.find((p) => p.path && String(session.cwd || "").startsWith(p.path)) || activeProject();
+    const thread = newThreadRecord({ projectId: project?.id || null, title: (session.title || "pi 会话").slice(0, 80) });
+    thread.chatOnly = true;
+    thread.agentSession = { agent: "pi", id: session.id, file: session.file, cwd: session.cwd };
+    store.state.threads.push(thread);
+    let imported = 0;
+    for (const m of readPiMessages(session.file, { limit: 200 })) {
+      store.addMessage(thread.id, null, m.role, "text", m.text);
+      imported += 1;
+    }
+    store.addMessage(thread.id, null, "system", "system", `已接管 pi 会话 · ${session.id.slice(0, 8)}：对话里发的消息会续到这段会话（关掉终端也能继续）`);
+    store.addEvent("agent.adopt", `agent.adopt pi session=${session.id} thread=${thread.id}`);
+    broadcast();
+    return { threadId: thread.id, session: { id: session.id, title: session.title, cwd: session.cwd }, imported, reused: false };
+  },
+  /**
+   * 接管终端：把一条已经在跑的 pty 变成「对话面 = 同一条终端」的会话。
+   * 不改 pty、不重启进程；对话里发的每句话都通过 deliverSteer 写进这条终端。
+   * 这是 ORCA「resume in chat」在我们这种 CLI 终端上的可行版本（不依赖各 CLI 的 session 文件）。
+   */
+  adoptTerminal: ({ terminalId } = {}) => {
+    const tid = String(terminalId || "");
+    if (!tid || !terminals.get(tid)) throw new Error("这条终端已经关闭");
+    const rec = (store.state.terminals || []).find((t) => t.id === tid) || null;
+    const existingRun = rec?.runId ? store.state.runs.find((r) => r.id === rec.runId) : null;
+    const knownThread = existingRun?.threadId || rec?.threadId || null;
+    if (knownThread && store.state.threads.some((t) => t.id === knownThread)) {
+      return { threadId: knownThread, runId: existingRun?.id || rec?.runId || null, adopted: false };
+    }
+    const project = store.state.projects.find((p) => p.id === (rec?.projectId || "")) || activeProject();
+    const thread = newThreadRecord({ projectId: project?.id || null, title: (rec?.title || "终端会话").slice(0, 60) });
+    thread.chatOnly = true;
+    if (rec?.agentId) thread.agentId = rec.agentId;
+    store.state.threads.push(thread);
+    const run = {
+      id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: rec?.agentId || null,
+      status: "running", trigger: "adopt", kind: "worker", delegationId: null,
+      startedAt: Date.now(), endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
+      cwd: rec?.cwd || workspaceRoot, branch: rec?.branch || null, hostId: rec?.hostId || null,
+      createdAt: now(), tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null,
+      exitCode: null, queueWaitMs: null, durationMs: null, queueReason: null,
+      terminalId: tid, runtime: "terminal",
+    };
+    store.state.runs.push(run);
+    // 让 pty 退出时能结算这条 run（settleTerminalRun 靠 info.runId）
+    const info = terminalUrls.get(tid);
+    if (info) info.runId = run.id;
+    syncTerminalRecord(tid, { runId: run.id, threadId: thread.id });
+    store.addMessage(thread.id, run.id, "system", "system", "已接管这条终端：对话里发的每句话都会写进同一个 pty（关掉对话不会停进程）");
+    store.addEvent("terminal.adopt", `terminal.adopt ${tid} thread=${thread.id}`);
+    broadcast();
+    return { threadId: thread.id, runId: run.id, adopted: true };
+  },
   chat: async ({ threadId, text, agentId, projectId }) => {
     const value = String(text || "").trim();
     if (!value) throw new Error("内容不能为空");
     const thread = resolveThread({ threadId, projectId, agentId });
     if (thread.todoId) return actions.send({ threadId: thread.id, text: value, agentId, projectId });
+    // 接管来的终端：这轮对话就是同一条 pty，别新建 run、别换 Agent
+    const adopted = [...store.state.runs].reverse().find((r) => r.threadId === thread.id && r.terminalId
+      && ["running", "waiting_input", "queued"].includes(r.status));
+    if (adopted) {
+      const userMsg = store.addMessage(thread.id, adopted.id, "user", "text", value);
+      const delivery = deliverSteer({ thread, todo: null, run: adopted, messageId: userMsg.id, text: value });
+      broadcast();
+      return { mode: "chat-steer", threadId: thread.id, runId: adopted.id, delivery };
+    }
+    // 接管来的 pi 会话：每轮 `pi --mode json --session <id>` 续写同一段磁盘会话
+    if (thread.agentSession?.agent === "pi") {
+      const busy = store.state.runs.some((r) => r.threadId === thread.id && r.runtime === "pi-json" && ["running", "queued"].includes(r.status));
+      if (busy) throw new Error("上一轮还在跑，等它结束再继续");
+      const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+      const cwd = thread.agentSession.cwd || project?.path || thread.project || workspaceRoot;
+      const run = {
+        id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: thread.agentId || null,
+        status: "running", trigger: "pi-session", kind: "worker", delegationId: null,
+        startedAt: Date.now(), endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
+        cwd, branch: null, hostId: null, createdAt: now(), tokensIn: null, tokensOut: null,
+        usageSource: "unknown", errorClass: null, exitCode: null, queueWaitMs: null,
+        durationMs: null, queueReason: null, terminalId: null, runtime: "pi-json",
+      };
+      store.state.runs.push(run);
+      store.addMessage(thread.id, run.id, "user", "text", value);
+      store.addEvent("run.started", `run.started pi-session thread=${thread.id}`);
+      broadcast();
+      // 流式：text_delta 直接追加到同一条 assistant 消息，结束再用 message_end 的全文对齐
+      let streamId = null;
+      const pushDelta = (delta) => {
+        if (!streamId) streamId = store.addMessage(thread.id, run.id, "agent", "text", delta).id;
+        else {
+          const m = store.state.messages.find((x) => x.id === streamId);
+          store.updateMessage(streamId, { content: (m?.content || "") + delta });
+        }
+        broadcast();
+      };
+      // 不阻塞这次 send：进程在后台跑
+      void runPiTurn({
+        cwd, sessionId: thread.agentSession.id, text: value,
+        onSpawn: (child) => piChildren.set(run.id, child),
+        onDelta: pushDelta,
+      }).then((res) => {
+        piChildren.delete(run.id);
+        const current = store.state.runs.find((r) => r.id === run.id);
+        if (!current) return;
+        const finalText = res.assistantText || "";
+        const texts = (res.messages || []).filter((m) => m?.role === "assistant").map((m) => textOfPiContent(m.content)).filter(Boolean);
+        if (streamId && finalText) store.updateMessage(streamId, { content: finalText });
+        else if (!streamId) {
+          const text2 = finalText || texts[texts.length - 1] || "";
+          if (text2) streamId = store.addMessage(thread.id, run.id, "agent", "text", text2).id;
+        }
+        const cancelled = current.status === "cancelled";
+        if (!finalText && res.error && !cancelled) store.addMessage(thread.id, run.id, "system", "error", `pi 会话续写失败：${res.error}`);
+        if (!cancelled) {
+          current.status = res.ok && finalText ? "completed" : "failed";
+          current.error = current.status === "failed" ? (res.error || "没有拿到回答") : null;
+        }
+        current.endedAt = Date.now();
+        if (current.startedAt) current.durationMs = Math.max(0, current.endedAt - current.startedAt);
+        current.exitCode = typeof res.code === "number" ? res.code : null;
+        if (finalText) setRunResult(current, finalText, "pi_json");
+        store.addEvent(current.status === "completed" ? "run.finished" : current.status === "cancelled" ? "run.cancelled" : "run.failed", `run.${current.status} pi-session`);
+        broadcast();
+      });
+      return { mode: "pi-run", threadId: thread.id, runId: run.id };
+    }
     const agent = store.state.agents.find((a) => a.id === (agentId || thread.agentId)) || sceneAgentFor(projectId) || defaultChatAgent(projectId);
     if (!agent) throw new Error("没有可用的 Agent");
     if (chatRuntimeOf(agent) === "terminal") throw new Error("纯聊天目前只支持 ACP Agent；终端 Agent 请直接用 Chat 派活");
@@ -9553,6 +9713,14 @@ const actions = {
       if (info) { info.closedByUser = true; settleTerminalRun(info, "cancelled"); }
       const term = terminals.get(run.terminalId);
       if (term) { try { term.kill(); } catch { /* ignore */ } terminals.delete(run.terminalId); }
+    }
+    // pi 续写：杀子进程；状态由收尾逻辑写（标 cancelled 后不再覆盖）
+    const piChild = piChildren.get(runId);
+    if (piChild) {
+      piChildren.delete(runId);
+      run.status = "cancelled"; run.endedAt = now();
+      if (run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
+      try { piChild.kill("SIGINT"); } catch { /* ignore */ }
     }
     forgetApprovals((a) => a.runId === runId);
     const handle = active.get(runId);
@@ -10355,6 +10523,11 @@ function settleTerminalRun(info, status) {
       ? `终端 agent 结束 · exit ${info.exitCode}`
       : status === "failed" ? `终端 agent 失败 · exit ${info.exitCode ?? "signal"}` : "终端 agent 已停止";
     store.addMessage(threadForTodo(todo).id, run.id, "system", "system", label);
+  }
+  if (!todo && run.threadId) {
+    const label = status === "completed" ? `终端结束 · exit ${info.exitCode}`
+      : status === "failed" ? `终端失败 · exit ${info.exitCode ?? "signal"}` : "终端已停止";
+    store.addMessage(run.threadId, run.id, "system", "system", label);
   }
   store.addEvent(status === "completed" ? "run.finished" : status === "failed" ? "run.failed" : "run.cancelled",
     `run.${status} terminal${todo ? ` todo=${todo.key}` : ""}`);

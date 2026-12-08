@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### Changed（工作台：对话和终端合成一个窗格的两面，参照 ORCA 的 cover）
+- **对话不再是标签**：`TerminalPanel` 用 `face: "chat" | "terminal"` 管两面，标签栏只留终端 / 预览 / 任务；右侧常驻 `对话 | 终端`（`.term-face`），`⌘J` 在两面之间来回切。对话面常驻挂载、只切显隐，滚动 / 草稿 / 流式状态不丢，pty 不受影响
+- **对话不用派活**：终端窗格里的对话面在没绑定任务时按纯聊天处理（`act("chat")`，`chatFace`），发一句话不会建任务；隐藏「预览分派 / 只聊 / 作用域 / 主管」这类派活控件，空态改成「接着聊 · 只聊这件事，不会新建任务」。绑定任务的会话仍走原纠偏路径（同一条 run）
+- **终端型 Agent** 在对话面提示「只在终端里跑」，并给「切到终端继续」；ACP Agent 仍在对话里继续
+- **接管 agent 会话（pi，ORCA「Resume in chat」的复刻）**：终端右键 →「接管为对话（续 pi 会话）」→ `adoptAgentSession()` 读 `~/.pi/agent/sessions/--<cwd>--/` 最新会话、把历史落成消息，`thread.agentSession` 记住会话 id；之后每条消息由 `pi --mode json --session <id>` 续写同一段磁盘会话（`electron/agent-session/pi-turn.mjs`），**关掉终端也能继续**。实测两轮：记住 42 → 下一轮答 42。用例 `tests/agent-session-pi.test.mjs`（目录编码 / 会话发现 / 历史解析 / JSONL 解析，假 pi 二进制）
+- **pi 会话选择器**：右键「接管为对话（续 pi 会话）…」先列这个目录最近 8 段会话（标题 + 日期），选哪段接管哪段
+- **token 流式**：`pi --mode json` 的 `message_delta` 直接追加到同一条 assistant 消息，`message_end` 用全文对齐；「停止」杀掉这一轮的子进程（run 标 `cancelled`）
+- **删除会话**：会话信息菜单新增「删除会话」（`deleteThread`，仅无任务会话）；只删本地 thread / messages / 已结束 run，磁盘上的 pi 会话文件不动
+- **接管终端（adopt）**：终端右键 →「在对话里继续（同一条终端）」→ `adoptTerminal({ terminalId })` 建 `chatOnly` 会话 + 一条指向该 pty 的 run（`trigger: "adopt"`）；之后对话面发消息经 `chat` → `deliverSteer` 直接写进同一个 pty（回执 `injected`），不重启进程、不新建 run；pty 退出时结算 run 并在对话里留一行。不做 CLI session resume（不解析 claude / codex 的 session 文件）
+- 顺手修了两处：composer 里重复的发送按钮（ChatComposer 已自带一个）；内层「对话 / 轨迹」改名「正文 / 轨迹」，避免和外层「对话 / 终端」撞词
+- 文档：`ARCH-terminal-ux` §7 改写成「窗格两面」并写清两面各自的继续方式；`ARCH-chat-ui` 新增 §1.1 对话面语义；README Chat 段同步
+
 ### Added（场景：ATE 测试机调试台）
 - 新舞台包 `ate`（`CoordinationTemplate` / `SCENE_TEMPLATES` / `COORDINATION_TEMPLATES` 三处同步）：器件测试机的空间语言
 - `src/office/ate-scene.ts` + `Ate3D.tsx`：**three.js 3D 舞台**（命令式场景 + React 外壳，与航母同一套铺法）。测试头正面贴当前器件名，顶面放 DUT 芯片与探针排（亮几个 = 工具调用次数），右侧 handler 塔带黑栅与品牌竖条，顶部三色状态灯（在测 / 待处理 / 失败），底座带支腿脚轮与三个分选口（PASS / FAIL / 复判，数字实时），执行体名牌可点选；机位 overview / probe / handler / top，拖动环绕，亮暗主题跟随

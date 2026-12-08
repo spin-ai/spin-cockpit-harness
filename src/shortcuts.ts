@@ -45,7 +45,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "app.newTerminal", label: "新建终端标签", scope: "app", darwin: ["mod+t"], other: ["ctrl+shift+t"], note: "终端里由终端处理，等价" },
   { id: "app.closePane", label: "关闭窗格 / 标签", scope: "app", darwin: ["mod+w"], other: ["ctrl+shift+w"], note: "终端里由终端处理，等价" },
   { id: "app.editTask", label: "编辑当前任务", scope: "app", darwin: ["mod+e"], other: ["ctrl+e"] },
-  { id: "app.chatTab", label: "切到对话标签", scope: "app", darwin: ["mod+j"], other: ["ctrl+j"] },
+  { id: "app.chatTab", label: "对话 / 终端 面切换", scope: "app", darwin: ["mod+j"], other: ["ctrl+j"] },
   // Windows / Linux 上 ⌃⇧T 已经给了「新建终端标签」（⌃T 是 shell 的 transpose），重开走 ⌃⌥T
   { id: "app.reopenTab", label: "重新打开刚关掉的标签", scope: "app", darwin: ["mod+shift+t"], other: ["ctrl+alt+t"] },
   { id: "app.toggleTodoPane", label: "展开 / 收起左栏（任务）", scope: "app", darwin: ["mod+b"], other: ["ctrl+b"] },

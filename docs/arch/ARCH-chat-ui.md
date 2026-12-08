@@ -26,6 +26,19 @@
 颜色只落在两处：运行 / 发送用 DeepSeek 蓝（`#416ee6`，暗色 `#7aaaff`），用户气泡用 `#edf3fe` / `#2c2c2e`。
 其余全部走现有 token（`--fg` / `--muted` / `--faint` / `--border` / `--surface` / `--page-canvas`）。
 
+## 1.1 对话面（2026-12-01 起）：默认纯聊天，不派活
+
+工作台里的 Chat 是终端窗格的一「面」，不是标签（见 [`ARCH-terminal-ux.md`](ARCH-terminal-ux.md) §7）。在这一面上：
+
+- **没有绑定任务时**，发一句话就是继续对话（`act("chat")`，纯聊天 run，可随时转为任务）；**不会**新建任务，也不出现「预览分派 / 只聊」这类派活开关，composer 只留 Agent / 模型 / 附件。
+- **绑定了任务时**（从任务打开、或终端标签带 `taskId`），仍按原来的纠偏 / 继续运行路径走——那是同一条 run 的另一面，不是新派活。
+- 空态写「接着聊 · 在对话里继续：只聊这件事，不会新建任务；要自己敲命令就切到终端」，不再给「实现功能 / 审查改动」这类派活引导。
+- 终端型 Agent（`chatRuntime = "terminal"`）在这一面会提示「只在终端里跑」，并给一个「切到终端继续」的动作。
+- **接管终端后**（`adoptTerminal`）这条会话就是那条 pty：发消息走 `chat` → `deliverSteer` 写进终端（回执 `injected`），不再新建 run；pty 退出时对话里留一行结算。终端右键的「在对话里继续（同一条终端）」是入口。
+- **接管 agent 会话后**（`adoptAgentSession`，目前 pi）：`thread.agentSession` 记住磁盘会话 id，历史先落库；之后每条消息 `chat` → `runPiTurn()` 续写同一段会话（`pi --mode json --session <id>`），**关掉终端也能继续**。入口在终端右键「接管为对话（续 pi 会话）」。
+  - 回答按 `text_delta` 流式落库（同一条 assistant 消息追加），结束用全文对齐；「停止」杀这一轮的子进程。
+  - 会话标题用 pi 会话的标题（第一条用户消息），不再显示成「对话」。会话信息菜单里可「删除会话」（只删本地记录，不动磁盘会话）。
+
 ## 2. 结构
 
 ```
@@ -194,7 +207,7 @@
 | 转录公共件（CHAT / BOT / 配置助手共用） | `src/components/chat/transcript.tsx`（`ChatMessage` / `RichText` / `ThoughtBlock` / `ToolGroup` / `ToolRow` / `ApprovalRow`） |
 | composer 外壳（CHAT / 配置助手共用） | `src/components/chat/ChatComposer.tsx`（输入 / IME / Enter 发送 / 34px 圆形发送） |
 | 滚动与流式（CHAT / 配置助手共用） | `src/components/chat/useChatScroll.ts`、`src/components/chat/useChatStream.ts` |
-| Chat 的挂载位置 | 工作台里它是**终端窗格的第一个标签**（`TerminalPanel` 的 `CHAT_TAB_ID`，内容由 `src/App.tsx` 传 `chat` 节点）：跟当前选中的任务走，⌘J 直达；左栏只剩任务 / 项目两段 |
+| Chat 的挂载位置 | 工作台里它是**终端窗格的一「面」**（`TerminalPanel` 的 `face`，内容由 `src/App.tsx` 传 `chat` 节点）：跟当前选中的任务走，⌘J 在 对话 / 终端 之间切；左栏只剩任务 / 项目两段 |
 | 机器人的会话面（BOT 页） | `src/components/Bot.tsx`（`bot-stream` / `bot-composer`） |
 | 共用视觉 | `src/styles.css` 末尾「Chat 窗口：照搬 deepseek-harness」一节（`.ds-*`） |
 | 对话内预览 | `src/components/InlinePreview.tsx`（`useInlinePreview` / `InlinePreviewCard`）；挂点：`TaskChat`（工具行）与 `Bot.tsx`（`ToolCard` 的 read 家族） |

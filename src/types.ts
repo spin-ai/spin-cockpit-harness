@@ -116,6 +116,8 @@ export interface Thread {
   botId?: string | null;
   /** 纯聊天：无 Todo 的受管对话 Run 承载；可随时 promoteThreadToTodo 转为任务 */
   chatOnly?: boolean;
+  /** 接管过来的 agent 会话：这段对话续的是磁盘上的哪个会话（目前只有 pi） */
+  agentSession?: { agent: string; id: string; file?: string } | null;
   createdAt: number; updatedAt: number;
 }
 export interface Todo {
@@ -312,6 +314,8 @@ export interface CoordinationScene {
 }
 export interface TerminalRecord {
   id: string; projectId: string | null; todoId: string | null; runId: string | null; agentId: string | null;
+  /** 接管终端后挂在它上面的对话会话（对话面 = 同一条 pty） */
+  threadId?: string | null;
   /** 远端主机；空 = 本机。重启后恢复远端 shell / agent 终端靠它 */
   hostId?: string | null;
   cwd: string; kind: "agent" | "shell"; title: string;
