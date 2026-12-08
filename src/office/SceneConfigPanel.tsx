@@ -178,7 +178,7 @@ export function SceneConfigPanel({ state, model, cast, onCast, prefs, onPrefs, o
               <option value="night">夜间</option>
             </select>
           </div> : null}
-          {prefs.template === "carrier" || prefs.template === "warroom" ? <div className="off-toggle-row"><div><b>舞台机位</b><span>{prefs.template === "carrier" ? "舰首 / 舰岛 / 着舰道 / 俯视" : "大屏 / 长桌 / 工位"}；舞台上也能拖动环绕、双击回总览</span></div>
+          {prefs.template === "carrier" || prefs.template === "warroom" || (prefs.template as string) === "ate" ? <div className="off-toggle-row"><div><b>舞台机位</b><span>{prefs.template === "carrier" ? "舰首 / 舰岛 / 着舰道 / 俯视" : (prefs.template as string) === "ate" ? "总览 / 测试头 / 机械手塔 / 俯视" : "大屏 / 长桌 / 工位"}；舞台上也能拖动环绕、双击回总览</span></div>
             <select className="off-light-select" value={prefs.view ?? "overview"} onChange={(e) => onPrefs({ view: e.target.value as CoordinationStageView })} aria-label="舞台机位">
               {(prefs.template === "carrier" ? CARRIER_VIEWS : (prefs.template as string) === "ate" ? ATE_VIEWS : WARROOM_VIEWS).map((v) => <option key={v} value={v}>{STAGE_VIEW_LABEL[v]}</option>)}
             </select>
