@@ -5680,6 +5680,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   --shell-rail-btn-h:48px; --shell-rail-btn-w:52px;
 }
 :root[data-shell="orca"]{
+  --fs-title:20px; --fs-body:13px; --fs-sub:12px; --fs-meta:11px; --fs-tiny:10px;
   --shell-rail:52px; --shell-side:272px; --shell-right:392px;
   --shell-rail-btn-h:44px; --shell-rail-btn-w:44px;
   --shell-row-h:28px; --shell-nav-icon:16px;
@@ -5687,7 +5688,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 }
 /* ORCA：导航小一圈、选中用底色不用阴影；行更紧、行圆角收到 0（列表像表格） */
 :root[data-shell="orca"] .rail-btn{border-radius:var(--radius-sm)}
-:root[data-shell="orca"] .rail-btn span{font-size:10.5px}
 :root[data-shell="orca"] .rail-btn.on{box-shadow:none;background:var(--surface-selected)}
 :root[data-shell="orca"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
 :root[data-shell="orca"] .rail-btn svg *{stroke-width:1.75}
@@ -5695,6 +5695,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="orca"] .ph-proj{height:38px}
 
 :root[data-shell="zcode"]{
+  --fs-title:18px; --fs-body:14px; --fs-sub:13px; --fs-meta:12px; --fs-tiny:10px;
   --shell-rail:56px; --shell-side:244px; --shell-right:336px;
   --shell-rail-btn-h:46px; --shell-rail-btn-w:46px;
   --shell-row-h:29px; --shell-nav-icon:17px;
@@ -5703,7 +5704,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 }
 /* ZCode：描边更实、图标更粗、行 hover 给浅底 + 微阴影，标题字距收紧 */
 :root[data-shell="zcode"] .rail-btn{border-radius:var(--radius-sm)}
-:root[data-shell="zcode"] .rail-btn span{font-size:10.5px;letter-spacing:.02em}
+:root[data-shell="zcode"] .rail-btn span{letter-spacing:.02em}
 :root[data-shell="zcode"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
 :root[data-shell="zcode"] .rail-btn svg *{stroke-width:1.9}
 :root[data-shell="zcode"] .req-row:hover{background:var(--surface);box-shadow:var(--shadow-1)}
@@ -5743,7 +5744,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="orca"] .ph-head-main{gap:2px}
 :root[data-shell="orca"] .ph-meta{font-size:11px}
 :root[data-shell="orca"] .ph-title-row{min-height:22px}
-:root[data-shell="orca"] .ph-name{font-size:15px}
 
 /* ── ZCode 外壳：右栏是浮层抽屉（side pane），主面吃满宽度 ───────────────
    抽屉不占网格列（见 App 的 drawerFiles），这里有投影与分隔线把它“浮”起来。
@@ -5768,3 +5768,14 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 
 /* 抽屉收起态：贴右缘的窄条（同样不占列） */
 .files-drawer-tab{position:absolute;top:0;right:0;bottom:0;z-index:var(--z-pane);width:var(--collapsed-pane-w, 34px);border-left:1px solid var(--border);background:var(--surface)}
+
+
+/* ── 外壳级字号阶梯：三套外壳用各自基线（ZCode 14 / ORCA 13 / Rail 13）────────
+   只覆盖「读起来占面积」的那些：标题、页头、导航、行内容、标签、辅助字。
+   页面内部的富文本、终端、diff 仍然走各自的设置项，不受影响。 */
+.page-header h1{font-size:var(--fs-title)}
+.ph-name{font-size:var(--fs-title)}
+.rail-btn span{font-size:var(--fs-tiny)}
+.tabs button,.ph-tabs button,.right-tabs button{font-size:var(--fs-sub)}
+.req-row,.req-row-title,.req-child-row,.task-row-title,.bot-chat-row,.bot-name,.stage-head .section-title{font-size:var(--fs-body)}
+.meta,.sub,.faint,.tiny,.tiny.faint,.req-plan-hint,.req-section-hint,.gb-sub,.gb-foot{font-size:var(--fs-meta)}

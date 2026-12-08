@@ -14,6 +14,8 @@
   /* 外壳尺寸：三种风格共用同一套变量，只换取值（见 styles.css 的 [data-shell]） */
   --shell-rail:64px; --shell-side:232px; --shell-right:360px;
   --shell-row-h:30px; --shell-nav-icon:16px; --shell-nav-stroke:1.8;
+  /* 字号阶梯（外壳级）：ZCode 用 14 基线（它的 --ui-font-size=14），ORCA 用 13 + 更小辅助字 */
+  --fs-title:22px; --fs-body:13px; --fs-sub:12px; --fs-meta:11px; --fs-tiny:10.5px;
   --shell-head-h:44px; --shell-tab-h:32px; --shell-list-gap:2px; --shell-hover:var(--surface-hover);
   --shell-rail-btn-h:48px; --shell-rail-btn-w:52px;
   /* 控制元件（参考 Radix Themes 3.2.1 / Vercel Geist 的取值）：
