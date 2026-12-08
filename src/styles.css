@@ -56,12 +56,12 @@ button{cursor:pointer}
 .link:hover{color:var(--fg)}
 
 /* shell */
-.main{display:grid;grid-template-columns:64px 232px minmax(0,1fr) 360px;min-height:0}
+.main{display:grid;grid-template-columns:var(--shell-rail) var(--shell-side) minmax(0,1fr) var(--shell-right);min-height:0}
 
 /* app rail */
 .rail{background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:12px 0 8px;gap:2px;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
 .rail::-webkit-scrollbar{width:0}
-.rail-btn{width:52px;height:48px;border:0;background:transparent;color:var(--muted);border-radius:var(--radius);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;line-height:1}
+.rail-btn{width:var(--shell-rail-btn-w);height:var(--shell-rail-btn-h);border:0;background:transparent;color:var(--muted);border-radius:var(--radius);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;line-height:1}
 .rail-btn:hover{background:var(--sidebar-accent);color:var(--fg-2)}
 .rail-btn.on{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
 .rail-bottom{margin-top:auto;padding-top:8px;border-top:1px solid var(--border)}
@@ -268,7 +268,7 @@ button{cursor:pointer}
 .xterm{height:100%}
 .xterm-viewport{background:#101012 !important}
 /* five-column workspace */
-.main{grid-template-columns:64px 240px 320px minmax(0,1fr) 300px}
+.main{grid-template-columns:var(--shell-rail) var(--shell-side) 320px minmax(0,1fr) 300px}
 .todo-pane,.chat-pane,.files-pane{min-height:0;display:flex;flex-direction:column;background:var(--surface);min-width:0}
 .todo-pane{border-right:1px solid var(--border)}
 .chat-pane{border-right:1px solid var(--border);container-type:inline-size}
@@ -5668,3 +5668,33 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .gb-import-input{min-height:96px;border:0;box-shadow:var(--hairline);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font:12px/1.5 var(--mono);padding:8px;resize:vertical}
 .gb-import-actions{display:flex;gap:6px;flex-wrap:wrap}
 .gb-detail-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+
+
+/* ── 界面外壳风格（设置 → 外观 → 界面风格）─────────────────────────────
+   只换外壳：栏宽、导航按钮高度、圆角、描边与行距；页面内部结构不变。
+   rail   = 本项目默认（窄栏 + 宽内容）
+   orca   = 参考 ORCA：栏更宽、行更紧、圆角更小、描边更实
+   zcode  = 参考 ZCode：中性偏冷、栏适中、圆角最小、密度最高 */
+:root[data-shell="rail"]{
+  --shell-rail:64px; --shell-side:232px; --shell-right:360px;
+  --shell-rail-btn-h:48px; --shell-rail-btn-w:52px;
+}
+:root[data-shell="orca"]{
+  --shell-rail:52px; --shell-side:272px; --shell-right:392px;
+  --shell-rail-btn-h:44px; --shell-rail-btn-w:44px;
+  --radius:var(--radius); --radius-sm:var(--radius-sm);
+}
+:root[data-shell="orca"] .rail-btn{border-radius:var(--radius-sm)}
+:root[data-shell="orca"] .rail-btn span{font-size:10.5px}
+:root[data-shell="orca"] .rail-btn.on{box-shadow:none;background:var(--surface-selected)}
+
+:root[data-shell="zcode"]{
+  --shell-rail:56px; --shell-side:244px; --shell-right:336px;
+  --shell-rail-btn-h:46px; --shell-rail-btn-w:46px;
+  --radius:6px; --radius-sm:6px;
+  --hairline:inset 0 0 0 1px var(--border-strong);
+}
+:root[data-shell="zcode"] .rail-btn{border-radius:var(--radius-sm)}
+:root[data-shell="zcode"] .rail-btn span{font-size:10.5px;letter-spacing:.02em}
+:root[data-shell="zcode"] .page-head h1,
+:root[data-shell="zcode"] .page-header h2{letter-spacing:-.01em}

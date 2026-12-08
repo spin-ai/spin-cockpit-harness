@@ -240,12 +240,14 @@ export default function App() {
     const apply = () => {
       const resolved = resolveTheme(mode, media.matches);
       document.documentElement.dataset.theme = resolved;
+      // 外壳风格：只换栏宽与密度（设置 → 外观 → 界面风格）
+      document.documentElement.dataset.shell = String(state?.settings?.shellStyle || "rail");
       document.documentElement.dataset.mode = isDarkTheme(resolved) ? "dark" : "light";
     };
     apply();
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [state?.settings?.theme]);
+  }, [state?.settings?.theme, state?.settings?.shellStyle]);
 
   // Chat 字号走 CSS 变量，切设置即时生效
   useEffect(() => {

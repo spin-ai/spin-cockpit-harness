@@ -2140,6 +2140,7 @@ const SETTINGS_SPEC = {
   defaultView: { kind: "enum", values: ["workspace", "projects", "stats", "hosts"], fallback: "workspace" },
   /** 会议/组会默认包含的项目 id（空 = 自动挑有活动的） */
   groupProjects: { kind: "stringList", max: 40, fallback: [] },
+  shellStyle: { kind: "enum", values: ["rail", "orca", "zcode"], fallback: "rail" },
   theme: { kind: "enum", values: ["system", "light", "paper", "ink", "xuan", "stone", "dawn", "clay", "dark", "midnight", "forest", "graphite", "inkdark", "pine", "violet"], fallback: "system" },
   uiLanguage: { kind: "enum", values: ["zh", "en"], fallback: "zh" },
   chatFontSize: { kind: "number", min: 11, max: 16, fallback: 13 },

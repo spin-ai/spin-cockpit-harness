@@ -387,6 +387,13 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
                 </select>
               </Row>
             </Card>
+            <Card title="界面风格">
+              <Row title="外壳" k="shellStyle" hint="只换栏宽与密度，页面内容不变（Rail 是本项目默认）">
+                <Segmented ariaLabel="界面风格" value={(settings.shellStyle as string) || "rail"}
+                  onChange={(id) => void set({ shellStyle: id as "rail" | "orca" | "zcode" })}
+                  items={[{ id: "rail", label: "Rail" }, { id: "orca", label: "ORCA" }, { id: "zcode", label: "ZCode" }]} />
+              </Row>
+            </Card>
             <Card title="主题">
               <div className="theme-grid" data-set-key="theme">
                 {THEMES.map((t) => (

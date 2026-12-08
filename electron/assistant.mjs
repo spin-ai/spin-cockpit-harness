@@ -60,6 +60,7 @@ export const SETTINGS_CATALOG = [
   { key: "confirmStop", section: "通用", label: "停止前确认", hint: "停止运行前弹确认", effect: "立即生效" },
   { key: "theme", section: "外观", label: "主题", hint: "亮 / 暗 / 跟随系统或预设主题", effect: "立即换肤，不用重启" },
   { key: "groupProjects", section: "观察", label: "会议默认项目", hint: "会议页默认带上哪些项目（空 = 自动挑有活动的）", effect: "下次打开会议生效" },
+  { key: "shellStyle", section: "外观", label: "界面风格", hint: "rail = 窄栏 + 宽内容；orca / zcode = 参考两套产品的栏宽与密度", effect: "立即生效（只换外壳）" },
   // 知识检索（SAG2）：这几个键影响检索走向与外部调用边界
   { key: "knowledgeEngine", section: "数据", label: "检索内核", hint: "node = 单轮；rust = sagd（SAG2 多跳 + 拒答）", effect: "下一轮检索生效" },
   { key: "knowledgeRetrieval", section: "数据", label: "检索策略", hint: "hybrid = 单轮；sag2-local = 多跳 + 决策", effect: "下一轮检索生效" },
