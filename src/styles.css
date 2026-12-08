@@ -5709,3 +5709,38 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="zcode"] .req-row:hover{background:var(--surface);box-shadow:var(--shadow-1)}
 :root[data-shell="zcode"] .page-head h1,
 :root[data-shell="zcode"] .page-header h2{letter-spacing:-.01em}
+
+/* ── ORCA 外壳：页头压一行、标签改下划线、列表行像表格 ───────────────────
+   只在这一套壳里生效；不动其它两套。 */
+:root[data-shell="orca"] .page-header{align-items:center}
+/* 说明行收进标题右侧（一行读完），不要第二行 */
+:root[data-shell="orca"] .page-header{gap:4px 12px}
+:root[data-shell="orca"] .page-header-copy{flex-direction:row;align-items:baseline;gap:8px;min-width:0}
+:root[data-shell="orca"] .page-header h1{flex:none}
+:root[data-shell="orca"] .page-header-sub{max-width:520px;font-size:12px;color:var(--faint)}
+
+/* 标签：下划线，不要胶囊选中块 */
+:root[data-shell="orca"] .ph-tabs{height:28px;padding:0;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;gap:0;align-self:stretch;margin:6px 0 12px}
+:root[data-shell="orca"] .ph-tabs button{height:28px;padding:0 12px;border-radius:0;font-size:12px;color:var(--muted);box-shadow:none}
+:root[data-shell="orca"] .ph-tabs button:hover{color:var(--fg);background:transparent}
+:root[data-shell="orca"] .ph-tabs button.on{background:transparent;color:var(--fg);font-weight:600;box-shadow:inset 0 -1px 0 var(--fg)}
+
+/* 侧栏项目行：卡片式（38 高、底色块） */
+:root[data-shell="orca"] .ph-proj{height:38px;border-radius:var(--radius-sm);padding:0 8px}
+:root[data-shell="orca"] .ph-proj.on{background:var(--surface-selected)}
+:root[data-shell="orca"] .ph-proj:hover{background:var(--surface-hover)}
+
+/* 列表行：动作默认隐藏，hover / 键盘焦点才出现（和 ORCA 一致） */
+:root[data-shell="orca"] .req-row .req-row-end,
+:root[data-shell="orca"] .task-row .task-quick{opacity:0;transition:opacity .12s}
+:root[data-shell="orca"] .req-row:hover .req-row-end,
+:root[data-shell="orca"] .req-row:focus-within .req-row-end,
+:root[data-shell="orca"] .task-row:hover .task-quick,
+:root[data-shell="orca"] .task-row:focus-within .task-quick{opacity:1}
+
+/* ORCA：项目页自己的页头（.ph-head）也压一行——标题与元信息同一基线 */
+:root[data-shell="orca"] .ph-head{align-items:center;padding-bottom:2px}
+:root[data-shell="orca"] .ph-head-main{gap:2px}
+:root[data-shell="orca"] .ph-meta{font-size:11px}
+:root[data-shell="orca"] .ph-title-row{min-height:22px}
+:root[data-shell="orca"] .ph-name{font-size:15px}
