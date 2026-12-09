@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-11-24 · 覆盖：终端易用性 / pane 拆分 / 回放 / 两面切换
+> 层：架构 · 状态：已落地 · 核对：2026-12-09 · 覆盖：终端易用性 / pane 拆分 / 回放 / 两面切换
 
 # 终端易用性（Terminal UX）
 
@@ -157,6 +157,7 @@ npx tsc --noEmit
 npm run build
 node --check electron/main.mjs
 node --check electron/preload.cjs
+npm run test:e2e -- --suite=two-face   # 两面互相迁移（对话 ↔ 终端）6 项，真实窗口里点
 ```
 
 手工回归：
@@ -210,6 +211,8 @@ node --check electron/preload.cjs
 - 点终端标签时反方向同步：按标签 `taskId`（或终端记录的 `todoId`）反查 thread，若和当前对话不同则 `onFocusThread(threadId)`。
   效果是不再出现「对话在看 #12、终端是 #13 的 shell」。
 - ACP 执行没有终端面：`终端` 按钮置灰并写清原因，不伪造标签。
+
+**自动化**：`npm run test:e2e -- --suite=two-face` 在真实窗口里点出四条迁移（进度条接管 pty / 切「对话」不新增标签 / 切「终端」回到同一条 / 产出卡「在终端里继续」），外加「两条 run 不绑同一条 pty」。
 
 **Agent 开启方式**：设置 → 执行 → 「Agent 开启方式」（对话 / 终端），落 `agent.chatRuntime`（`updateAgent` 接受该字段，主管强制 ACP）。这是「这条 Agent 的对话用哪种面」的默认值，改完对下一次派活生效。
 

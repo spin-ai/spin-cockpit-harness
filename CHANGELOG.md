@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### Changed（合并 origin/main：外壳取 main，产品面留 pilot）
+- 20 个提交（外壳/ORCA/ZCode、persona 评测、SAG2 产物）合进 pilot；冲突三处按「外壳取 main / 产品面留 pilot」解：
+  `App` 取 `shellStyle` + `ShellTopNav` + `--shell-rail` 列宽 + zcode 右栏浮层抽屉，左栏仍是 `WorkbenchSidebar`；
+  `Rail` 留 pilot 的三个一级入口，取 main 的 `GlyphIcon`（orca/zcode 换 lucide）；`styles.css` 两侧纯新增全留
+- 未采用（各自留在被取代的分支里）：main 的 `TaskPane` / `ZChatSidebar` / `todoAll` / `chatFace`；pilot 的 `notesEnabled` 传参
+- 合并后 arch 语料变化（+3 chunk），按仓库惯例重跑校准产物（933 chunks，ECE 0.038 / Brier 0.117）
+
+### Added（e2e：一次运行的两面互相迁移）
+- `scripts/e2e/suites/two-face.mjs` + `npm run test:e2e -- --suite=two-face`：真实窗口里点出四条迁移——
+  进度条「终端」接管 pty / 切「对话」不新增标签 / 切「终端」回到同一条 / 产出卡「在终端里继续」，
+  外加「两条 run 不绑同一条 pty」。容器里跑 6/6
+- e2e harness 在 root 用户下自动加 `--no-sandbox`（否则 Chromium 直接 FATAL，CI/容器里起不来）
+
 ### Changed（流式推送：不再每个 token 重发整个世界）
 - **`handleUpdate` 只推增量**：每个 ACP chunk 早先都 `broadcast()` 一份 `snapshot()`（整份 state 深拷贝过 IPC，成本 = 会话长度），现在拆成「这次改了的行」推 `harness:patch`，24ms 合并一包，渲染层按 id 就地替换（`electron/state-patch.mjs` / `preload.cjs` 的 `onPatch` / `App.tsx`）
 - **全量快照改成前导+尾随 140ms 节流**：单次动作照旧立刻推，burst 收进一包；首帧与**删行**仍走全量（patch 只做 upsert，不删行）
