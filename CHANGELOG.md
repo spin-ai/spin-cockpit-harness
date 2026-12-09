@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Fixed（切面 / 切标签不再 fit 三遍）
+- 终端标签的尺寸自适应原本叠了三层：切面效果里的 30ms `fit()`、可见性效果里的 40ms `fit()`、再加 `ResizeObserver`（rAF 节流）。
+  xterm 的 fit 会重新量 DOM + 重排 + 重绘，等于每次切面重算三遍。现在只留 `ResizeObserver`，切面只把键盘焦点交回终端
+- 实测（容器 Xvfb 软件渲染）：切到终端面 p50 **122.7ms → 108.2ms**；尺寸仍然跟随布局（助手抽屉展开 98 → 53 列），来回切 6 次不漂（`stty size` 一致）
+
 ### Changed（合并 origin/main：外壳取 main，产品面留 pilot）
 - 20 个提交（外壳/ORCA/ZCode、persona 评测、SAG2 产物）合进 pilot；冲突三处按「外壳取 main / 产品面留 pilot」解：
   `App` 取 `shellStyle` + `ShellTopNav` + `--shell-rail` 列宽 + zcode 右栏浮层抽屉，左栏仍是 `WorkbenchSidebar`；

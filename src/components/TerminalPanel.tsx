@@ -1888,22 +1888,19 @@ function TermTab({ projectId, pane, multi, visible, focused, focusToken, searchO
     return () => observer.disconnect();
   }, []);
 
-  // 标签可见 / 窗格获得焦点时重新 fit，并把焦点交回终端
+  /**
+   * 切标签 / 切面时只把键盘焦点交回终端。
+   *
+   * 早先这里还挂了一次 `fit()`（30ms）+ 另一条 40ms 的可见性 fit：`display:none` → 可见
+   * 本来是 ResizeObserver 的事（`ro.observe(host)` 会在 0 → N 时触发 `scheduleFit`），
+   * 再叠两个定时器等于每次切面 fit 三遍——xterm 的 fit 会重新量 DOM + 重排 + 重绘，
+   * 实测切到终端面 p50 ≈123ms（对话框面只有 ≈47ms，差的就是这两次定时器 + 多出来的 fit）。
+   * 现在切面只 focus，尺寸变化交给 ResizeObserver。
+   */
   useEffect(() => {
-    if (!visible || !focused) return;
-    const t = setTimeout(() => {
-      try { fitRef.current?.fit(); } catch { /* ignore */ }
-      if (focusToken > 0) termRef.current?.focus();
-    }, 30);
-    return () => clearTimeout(t);
+    if (!visible || !focused || focusToken === 0) return;
+    termRef.current?.focus();
   }, [visible, focused, focusToken]);
-
-  // 拆分 / 拖拽分隔条后容器尺寸变化：ResizeObserver 已覆盖，这里补一次可见性切换
-  useEffect(() => {
-    if (!visible) return;
-    const t = setTimeout(() => { try { fitRef.current?.fit(); } catch { /* ignore */ } }, 40);
-    return () => clearTimeout(t);
-  }, [visible]);
 
   useEffect(() => {
     const term = termRef.current;
