@@ -901,7 +901,7 @@ function broadcast() {
 }
 
 /**
- * 流式增量（P0-1）：只推这次真的变了的行，24ms 合并一包。
+ * 流式增量（P0-1）：只推这次真的变了的行，40ms 合并一包（见 state-patch.mjs 的窗口说明）。
  *
  * `handleUpdate` 每收到一个 ACP chunk 就调一次 `broadcast()` → 整份快照深拷贝过 IPC +
  * 整库重写落盘，代价随会话长度线性增长。这里换成「按行 upsert」：一包通常几十 KB。
@@ -1759,7 +1759,7 @@ function flushDeferredIndex(handle) {
 function handleUpdate(run, todo, handle, u) {
   const threadId = handle.threadId || (todo ? threadForTodo(todo).id : run.threadId);
   handle.threadId = threadId;
-  // 流式热路径：这一条 update 改了哪些行，交给 broadcastPatch 24ms 合成一包。
+  // 流式热路径：这一条 update 改了哪些行，交给 broadcastPatch 40ms 合成一包。
   // 不再 `broadcast()` —— 那是整份快照深拷贝，代价随会话长度线性增长。
   const changed = {};
   const put = (key, row) => { if (row && row.id) (changed[key] ||= []).push(row); };

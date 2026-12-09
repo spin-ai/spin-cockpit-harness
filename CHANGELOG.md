@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### Changed（流式推送窗口 24ms → 40ms，按实测选定）
+- 用 fake ACP（`scripts/e2e/fixtures/fake-dsh.mjs` 新增 `FAKE_DSH_CHUNKS` / `FAKE_DSH_TOOL`）跑一条 **240 段 / 60 段每秒** 的回答，量真实链路的帧：
+  - 24ms：每次 patch ≈9ms 脚本时间，6s 内 **10 帧 >25ms**、1 次 50ms 长任务
+  - 40ms：脚本时间 **−38%**，>25ms 帧减半，**0 长任务**，稳态 p95 帧间隔 16.8ms
+  - 56ms：0 帧 >50ms，但 18Hz 的文本推进开始显得一顿一顿 → 停 40ms（≈25Hz）
+- 渲染层不用改：文本推进从 60Hz 降到 25Hz，肉眼仍是连续追加
+
+### Added（e2e 假 ACP 能模拟真流式）
+- `scripts/e2e/fixtures/fake-dsh.mjs` 加 `FAKE_DSH_CHUNKS`（吐 N 段）、`FAKE_DSH_CHUNK_MS`（段间隔）、`FAKE_DSH_TOOLS=1`（连带一次 tool_call + 完成）
+- 这样「问答手感」可以用同一套 CDP 指标（rAF 间隔 / 长任务 / Performance.getMetrics）在容器里量，不用接真模型
+
 ### Fixed（切面 / 切标签不再 fit 三遍）
 - 终端标签的尺寸自适应原本叠了三层：切面效果里的 30ms `fit()`、可见性效果里的 40ms `fit()`、再加 `ResizeObserver`（rAF 节流）。
   xterm 的 fit 会重新量 DOM + 重排 + 重绘，等于每次切面重算三遍。现在只留 `ResizeObserver`，切面只把键盘焦点交回终端

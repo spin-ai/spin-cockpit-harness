@@ -289,12 +289,16 @@ P0 不做大规模 Todo 状态机重写，但收敛写入边界：
 | 通道 | 时机 | 带什么 | 约束 |
 |---|---|---|---|
 | `harness:state` | 首帧、结构性变化、兜底 | 整份 `snapshot()`（深拷贝过 IPC） | 140ms 前导+尾随节流；**删行只能走这条** |
-| `harness:patch` | 流式 run 的每次 ACP update | 只带这次改了的行（messages / runs / todos / artifacts / threads + 新增 events），24ms 合并一包 | 只做 upsert，不删行 |
+| `harness:patch` | 流式 run 的每次 ACP update | 只带这次改了的行（messages / runs / todos / artifacts / threads + 新增 events），40ms（≈25Hz）合并一包 | 只做 upsert，不删行 |
 | `harness:bot-patch` | Bot 回合 | 该 bot 的切片，500ms 合并 | 同上 |
 
 为什么必须分：主进程 → 渲染进程只有结构化克隆一条路，一次推送的成本 = 会话长度。`handleUpdate` 早先每个 chunk 一次全量，一条 120 chunk 的回答在 8000 条消息的库里要付 ≈2.9s 的主进程 CPU、≈351MB IPC；换成 patch 后是 7ms / 234KB，新会话也有 227ms → 6ms（`npm run state:bench`）。同一个坑在落盘侧（`writeNow` 是整库 DELETE+INSERT）和索引侧（每个 delta 重建一次 FTS bigram），所以流式期间两者都降级：落盘走 1s 节流窗口（`persist(ms)`），索引延到回合结束由 `reindexMessage` 补建一次。
 
-不做：按字段订阅 / 外部 store（见 `ARCH-chat-thread.md` 的渲染层性能项）；渲染层仍然是「换一份 state 就重渲染整棵树」，patch 只是把「每 token 一份世界」降到「每 24ms 一行」。
+合并窗口是量出来的，不是拍的：fake ACP（`scripts/e2e/fixtures/fake-dsh.mjs`，`FAKE_DSH_CHUNKS`）跑一条 240 段 / 60 段每秒的回答，容器里（Xvfb 软件渲染）——
+24ms 时每次 patch ≈9ms 脚本时间、6s 内 10 帧 >25ms、1 次 50ms 长任务；40ms 时脚本时间 −38%、>25ms 帧减半、0 长任务，
+稳态 p95 帧间隔 16.8ms。窗口再放大（56ms）能到 0 帧 >50ms，但 18Hz 的文本推进开始显得「一顿一顿」，所以停在 40ms。
+
+不做：按字段订阅 / 外部 store（见 `ARCH-chat-thread.md` 的渲染层性能项）；渲染层仍然是「换一份 state 就重渲染整棵树」，patch 只是把「每 token 一份世界」降到「每 40ms 一行」。
 
 ## 7. 数据迁移与兼容
 

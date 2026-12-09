@@ -6,7 +6,7 @@
  * CPU（structuredClone 计入），每条 token 一次就是 O(会话长度) × token 数。
  *
  * 做法：
- *  - 主进程把一次 update 拆成「这次真的变了的行」，24ms（≈40Hz）合并成一包推 `harness:patch`；
+ *  - 主进程把一次 update 拆成「这次真的变了的行」，40ms（≈25Hz）合并成一包推 `harness:patch`；
  *  - 一包只带五类行：`messages` / `runs` / `todos` / `artifacts` / `threads`，外加**本次新增**的 `events`；
  *  - 渲染层按 `id` 就地替换（位置不动，新行追加在尾部），别的切片原样保留；
  *  - 全量 `harness:state` 仍是首帧与兜底。**删除类改动必须走全量**（patch 只做 upsert，不做 delete）。
@@ -14,8 +14,15 @@
  * 纯函数：`buildStatePatch` / `mergeStatePatch` / `applyStatePatch` 都能在 node 里直接测。
  */
 
-/** 合并窗口：40Hz。再快也看不出差别，但能把工具调用的 burst 收成一包 */
-export const STATE_PATCH_FLUSH_MS = 24;
+/**
+ * 合并窗口：40ms（≈25Hz）。
+ *
+ * 实测（fake ACP 一条 240 段 / 60 段每秒的回答，容器 Xvfb 软件渲染）：
+ *  24ms → 每次 patch ≈9ms 脚本时间、6s 内 10 帧 >25ms、1 次 50ms 长任务；
+ *  40ms → 脚本时间 −38%、>25ms 帧减半、0 长任务（25Hz 的文本推进仍然连贯）。
+ * 再快只会把同一批字拆成更多次 React 提交，肉眼看不出差别。
+ */
+export const STATE_PATCH_FLUSH_MS = 40;
 /** 能走增量的切片。故意不含 settings / summary / approvals / terminals：那些改动低频且常带结构变化 */
 export const STATE_PATCH_KEYS = ["messages", "runs", "todos", "artifacts", "threads"];
 /** events 是「新增的那几条」，不是整表：`addEvent` 只会 unshift，渲染层按 id 去重后前插就等价 */
