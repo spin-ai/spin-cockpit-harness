@@ -14,6 +14,13 @@ contextBridge.exposeInMainWorld("harness", {
     ipcRenderer.on("harness:bot-patch", handler);
     return () => ipcRenderer.removeListener("harness:bot-patch", handler);
   },
+  /** 流式增量（P0-1）：只带这次改了的行（messages / runs / todos / artifacts / threads / events）。
+   *  只做 upsert——删行仍然走全量 harness:state。 */
+  onPatch: (cb) => {
+    const handler = (_event, patch) => cb(patch);
+    ipcRenderer.on("harness:patch", handler);
+    return () => ipcRenderer.removeListener("harness:patch", handler);
+  },
   chooseProject: () => ipcRenderer.invoke("harness:chooseProject"),
   pickProjectFolder: () => ipcRenderer.invoke("harness:pickProjectFolder"),
   createTerminal: (cwd, opts = {}) => ipcRenderer.invoke("terminal:create", { cwd, ...opts }),

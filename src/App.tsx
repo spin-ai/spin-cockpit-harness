@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { ElementContext, PluginView, State } from "./types";
+import type { ElementContext, PluginView, State, StatePatch } from "./types";
 import { Rail } from "./components/Rail";
 import { WorkbenchSidebar } from "./components/WorkbenchSidebar";
 import { ShellTopNav } from "./components/ShellTopNav";
@@ -26,6 +26,7 @@ import { Zhulong } from "./components/Zhulong";
 import { PluginMarket } from "./components/PluginMarket";
 import { BotConsole } from "./components/Bot";
 import { applyBotPatch } from "../electron/bot/patch.mjs";
+import { applyStatePatch } from "../electron/state-patch.mjs";
 import { Bots } from "./components/Bots";
 import { Memory } from "./components/Memory";
 import { Persona } from "./components/Persona";
@@ -218,9 +219,26 @@ export default function App() {
   }, [setFilesW, sideW]);
 
   useEffect(() => {
+    // 流式增量：只带这次改了的行（messages / runs / todos / artifacts / threads）。
+    // 首帧前到的包先攒着——否则 getState 那个窗口里到的 chunk 会被丢掉，等下一次全量才补上。
+    const pending: StatePatch[] = [];
+    // 订阅的返回值一律先判函数，preload 缺失时也别把整棵树带下去：
+    // preview / 老 preload 只有 onState，没有 onPatch。
+    const offStream = typeof window.harness.onPatch === "function"
+      ? window.harness.onPatch((patch) => {
+        setState((prev) => {
+          if (!prev) { pending.push(patch); return prev; }
+          let next = prev;
+          for (const queued of pending.splice(0)) next = applyStatePatch(next, queued);
+          return applyStatePatch(next, patch);
+        });
+      })
+      : null;
     window.harness.getState().then((s) => {
-      setState(s);
-      setThreadId((prev) => prev ?? s.threads.find((t) => !t.todoId && t.kind !== "bot")?.id ?? s.threads[0]?.id ?? null);
+      let next = s;
+      for (const queued of pending.splice(0)) next = applyStatePatch(next, queued);
+      setState(next);
+      setThreadId((prev) => prev ?? next.threads.find((t) => !t.todoId && t.kind !== "bot")?.id ?? next.threads[0]?.id ?? null);
       // Pilot 固定从工作台进入；defaultView 只保留在设置里，不把新界面踢回旧页
       setView("terminal");
     });
@@ -230,7 +248,10 @@ export default function App() {
       setState((prev) => (prev ? applyBotPatch(prev, patch) : prev));
     });
     const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => { off(); offPatch(); clearInterval(t); };
+    return () => {
+      for (const stop of [off, offPatch, offStream]) if (typeof stop === "function") stop();
+      clearInterval(t);
+    };
   }, []);
 
   // 主题：data-theme 决定调色板，data-mode 决定深浅色下的结构覆盖

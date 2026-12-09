@@ -54,6 +54,7 @@
     "import:wechat": "node scripts/import-wechat.mjs",
     "persona:enrich": "node scripts/enrich-persona.mjs",
     "db:bench": "node scripts/db-bench.mjs",
+    "state:bench": "node scripts/state-bench.mjs",
     "preview:persona": "node scripts/preview-persona.mjs",
     "preview:bot": "node scripts/preview-bot.mjs",
     "preview:memory": "node scripts/preview-memory.mjs",

@@ -44,6 +44,7 @@ try {
   assert.equal(db.state.todos.length, 1, "应能读出旧库里的任务");
   assert.equal(db.state.todos[0].title, "旧库里的任务");
   assert.ok(db.state.seq >= 150, "seq 应至少是旧库里的值（thread 迁移会继续递增）");
+  assert.equal(db.state.settings.appearanceStyle, "harness", "旧库缺新设置时回落默认 RAIL");
   ok("旧库升级", "旧 todos / meta 直接可读，无需手工迁移");
   const file = db.file;
   assert.ok(fs.existsSync(file), "首次打开应创建 harness.db");
@@ -86,7 +87,7 @@ try {
   // undefined / boolean：不能把整批写坏
   db.state.events.push({ id: "e1", ts: 8, type: "test", text: undefined });
   db.state.pluginKv.push({ pluginId: "ai.cockpit.notes", key: "k", value: { nested: true }, updatedAt: 9 });
-  db.state.settings = { ...db.state.settings, theme: "dark" };
+  db.state.settings = { ...db.state.settings, theme: "dark", appearanceStyle: "orca" };
   db.state.seq = 200;
 
   db.flush();
@@ -122,6 +123,7 @@ try {
   assert.equal(linkRt.kind, "conflicts");
   assert.deepEqual(again.state.pluginKv[0].value, { nested: true });
   assert.equal(again.state.settings.theme, "dark");
+  assert.equal(again.state.settings.appearanceStyle, "orca");
   assert.equal(again.state.seq, 200);
   ok("重新打开", "todos / messages / events / plugin_kv / settings / seq 全部一致");
 
@@ -165,6 +167,40 @@ try {
     "addEvent 应同步索引（带 type 前缀）",
   );
   ok("onTranscript 钩子", `新增 / 改写 / 事件各触发一次（共 ${indexed.length} 行）`);
+
+  // ── 6. 流式：延后建索引 + 落盘节流（P0-2 / P0-3）────────────────────
+  //     每个 chunk 都对累积全文重建一次 FTS 是 O(回答长度²)；落盘同理（整库重写）。
+  //     这里用钩子数「重建了几次索引」来钉住行为：流式期间 0 次，回合结束 1 次。
+  const streamIndexed = [];
+  const streamed = await openDb(dir, { onTranscript: (row) => streamIndexed.push(row) });
+  const sMsg = streamed.addMessage("th1", null, "agent", "text", "第一段");
+  const chunks = ["第二段", "第三段", "第四段"];
+  for (const text of chunks) {
+    const prev = streamed.state.messages.find((m) => m.id === sMsg.id);
+    streamed.updateMessage(sMsg.id, { content: prev.content + text }, { deferIndex: true, persistMs: 50 });
+  }
+  const beforeReindex = streamIndexed.filter((r) => r.kind === "message" && r.refId === sMsg.id).length;
+  assert.equal(beforeReindex, 1, "流式期间除首条 addMessage 外不该再重建索引");
+  assert.match(streamed.state.messages.find((m) => m.id === sMsg.id).content, /第一段第二段第三段第四段/, "正文仍要逐段累加");
+  assert.equal(streamed.reindexMessage(streamed.state.messages.find((m) => m.id === sMsg.id)), true);
+  const afterReindex = streamIndexed.filter((r) => r.kind === "message" && r.refId === sMsg.id);
+  assert.equal(afterReindex.length, 2, "reindexMessage 只补一次");
+  assert.match(afterReindex.at(-1).text, /第四段/, "补索引用的是最终正文");
+
+  // 落盘节流：持续改动下也得真的落盘，不能饿死
+  for (let i = 0; i < 30; i += 1) streamed.updateMessage(sMsg.id, { content: streamed.state.messages.find((m) => m.id === sMsg.id).content + "." }, { deferIndex: true, persistMs: 50 });
+  await new Promise((r) => setTimeout(r, 220));
+  streamed.flush();
+  streamed.close();
+  const reread = await openDb(dir);
+  assert.match(
+    reread.state.messages.find((m) => m.id === sMsg.id)?.content || "",
+    /第四段/,
+    "流式窗口里改的正文最终要落盘（persist 只是延后，不是丢掉）",
+  );
+  assert.ok((reread.state.messages.find((m) => m.id === sMsg.id)?.content || "").length > 20, "节流窗口内的改动不能被后一次覆盖掉");
+  reread.close();
+  ok("流式落盘与索引", "延后建索引 1 次 / 持续改动仍按期落盘");
 
   // ── bot_turns / threads 显式列序 ──────────────────────────────
   // 这两张表的 todo_id/proposal（bot_turns）与 kind/bot_id（threads）都是后来 ALTER 追加的，

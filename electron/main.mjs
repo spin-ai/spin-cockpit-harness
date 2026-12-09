@@ -41,6 +41,7 @@ import { describeRoutine, nextRunAt, normalizeRoutine } from "./bot/routine.mjs"
 import { BOT_TOOL_META, matchBotRef, redactToolArgs, redactToolResult } from "./bot/tools.mjs";
 import { createItems } from "./bot/items.mjs";
 import { BOT_PATCH_MERGE_MS, buildBotPatch, mergeBotPatch } from "./bot/patch.mjs";
+import { STATE_PATCH_FLUSH_MS, buildStatePatch, mergeStatePatch } from "./state-patch.mjs";
 import { clipChars, grepWorkspace, listWorkspace, readWorkspaceFile } from "./bot/workspace.mjs";
 import { redactSecrets } from "./redact.mjs";
 import { agentCliBinName, agentCliShimContent, clipAgentText, remoteAgentCliShimContent } from "./agent-bridge.mjs";
@@ -877,9 +878,55 @@ function snapshot() {
   };
 }
 
-function broadcast() {
+/**
+ * 全量快照的合并窗口。`broadcast()` 在流式 / 批量路径上会被连调用几十次，每次都深拷贝整份
+ * state 过 IPC（4000 条消息 ≈4MB / ≈55ms，见 docs/arch/ARCH-workbench-execution.md）。
+ * 这里做成「前导 + 尾随」的 140ms 节流：单次动作照旧立刻推（体感不变），burst 收进一包。
+ */
+const BROADCAST_MERGE_MS = 140;
+let broadcastTimer = null;
+let lastBroadcastAt = 0;
+
+function broadcastNow() {
+  lastBroadcastAt = Date.now();
+  if (broadcastTimer) { clearTimeout(broadcastTimer); broadcastTimer = null; }
   if (win && !win.isDestroyed()) win.webContents.send("harness:state", snapshot());
   store.persist();
+}
+
+function broadcast() {
+  const since = Date.now() - lastBroadcastAt;
+  if (!broadcastTimer && since >= BROADCAST_MERGE_MS) { broadcastNow(); return; }
+  if (!broadcastTimer) broadcastTimer = setTimeout(broadcastNow, Math.max(0, BROADCAST_MERGE_MS - since));
+}
+
+/**
+ * 流式增量（P0-1）：只推这次真的变了的行，24ms 合并一包。
+ *
+ * `handleUpdate` 每收到一个 ACP chunk 就调一次 `broadcast()` → 整份快照深拷贝过 IPC +
+ * 整库重写落盘，代价随会话长度线性增长。这里换成「按行 upsert」：一包通常几十 KB。
+ *
+ * 约束：**只做 upsert，不做删除**。删行（清会话 / 删任务 / 忘审批）必须走全量 `broadcast()`，
+ * 否则渲染层会保留已经没了的行。
+ */
+const STREAM_PERSIST_MS = 1000; // 流式期间落盘节流窗口（整库重写是 O(全库行数)）
+let pendingPatch = null;
+let patchTimer = null;
+
+function broadcastPatch(rows) {
+  const patch = buildStatePatch(rows);
+  if (!patch) return;
+  pendingPatch = pendingPatch ? mergeStatePatch(pendingPatch, patch) : patch;
+  if (!patchTimer) {
+    patchTimer = setTimeout(() => {
+      patchTimer = null;
+      const out = pendingPatch;
+      pendingPatch = null;
+      if (out && win && !win.isDestroyed()) win.webContents.send("harness:patch", out);
+    }, STATE_PATCH_FLUSH_MS);
+  }
+  // 流式期间不跟着每个 chunk 重写整库：1s 一次的检查点足够崩溃恢复，回合结束时再 flush 一次
+  store.persist(STREAM_PERSIST_MS);
 }
 
 /**
@@ -1399,7 +1446,7 @@ async function startRun(run, todo, agent) {
     patches: process.env.COCKPIT_TEST_DSH_PATCH ? [process.env.COCKPIT_TEST_DSH_PATCH] : [],
     mcpServers: [...wikiMcpServers(run.id), ...deckMcpServers(run.id), ...browserMcp, ...desktopMcpServers(), ...harnessMcp],
   });
-  const handle = { client, threadId: thread.id, streamId: null, thoughtId: null, tools: new Map(), toolMeta: new Map(), done: false, stderr: "" };
+  const handle = { client, threadId: thread.id, streamId: null, thoughtId: null, streamMsg: null, thoughtMsg: null, needsIndex: null, tools: new Map(), toolMeta: new Map(), done: false, stderr: "" };
   active.set(run.id, handle);
 
   client.on("stderr", (text) => {
@@ -1619,6 +1666,8 @@ async function startRun(run, todo, agent) {
   } finally {
     handle.done = true;
     if (run.endedAt && run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
+    // 流式期间索引是延后的（每个 chunk 重建 FTS 是 O(回答长度²)）：回合结束按最终正文补一次
+    flushDeferredIndex(handle);
     settlePendingSteers(run.id);
     releaseWikiToken(run.id);
     releaseDeckToken(run.id);
@@ -1684,24 +1733,76 @@ function applyPlan(todo, entries) {
   return true;
 }
 
+/**
+ * 流式期间不重建 FTS 索引（每个 chunk 都对累积全文做一遍 bigram 切分，代价是回答长度的平方），
+ * 只把「改过的消息 id」记在 handle 上，回合结束时按最终正文补建一次。
+ * 非流式路径（updateMessage 的缺省行为）仍然即时建索引。
+ */
+function flushDeferredIndex(handle) {
+  const ids = handle?.needsIndex;
+  if (!ids || !ids.size) return;
+  const pending = [...ids];
+  ids.clear();
+  const byId = new Map(store.state.messages.map((m) => [m.id, m]));
+  // 一拍只补 40 条：一个长回合可能攒下几百条工具行，一次补完会卡住「run 结束」那次广播
+  const step = () => {
+    for (let i = 0; i < 40 && pending.length; i += 1) {
+      const m = byId.get(pending.shift());
+      if (!m) continue;
+      try { store.reindexMessage(m); } catch (err) { console.warn(`[memory] reindex failed: ${String(err?.message || err)}`); }
+    }
+    if (pending.length) setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
+}
+
 function handleUpdate(run, todo, handle, u) {
   const threadId = handle.threadId || (todo ? threadForTodo(todo).id : run.threadId);
   handle.threadId = threadId;
+  // 流式热路径：这一条 update 改了哪些行，交给 broadcastPatch 24ms 合成一包。
+  // 不再 `broadcast()` —— 那是整份快照深拷贝，代价随会话长度线性增长。
+  const changed = {};
+  const put = (key, row) => { if (row && row.id) (changed[key] ||= []).push(row); };
+  /** 流式期间延后建 FTS 索引（每个 chunk 重建一次是 O(回答长度²)），回合结束时补 */
+  const deferIndex = (id) => { if (id) (handle.needsIndex ||= new Set()).add(id); };
+  /** addEvent 是 unshift：只把新冒头的那条带进包，别把 300 条日志整表扛过去 */
+  const addEvent = (...args) => {
+    store.addEvent(...args);
+    const fresh = store.state.events[0];
+    if (fresh) (changed.events ||= []).push(fresh);
+  };
+  /** 流式拼接：缓存消息引用，别每个 chunk 线性扫一遍全库消息 */
+  const streamed = (slot, id) => handle[slot] || (handle[slot] = store.state.messages.find((x) => x.id === id));
+  /** addMessage 会顺带把 thread.updatedAt 往后推（侧栏按更新时间排序），这一行也得跟着走增量 */
+  const putThread = () => put("threads", store.state.threads.find((t) => t.id === threadId));
+
   if (u.sessionUpdate === "agent_message_chunk") {
     const text = u.content?.text;
     if (!text) return;
-    if (!handle.streamId) handle.streamId = store.addMessage(threadId, run.id, "agent", "text", text).id;
-    else {
-      const m = store.state.messages.find((x) => x.id === handle.streamId);
-      store.updateMessage(handle.streamId, { content: (m?.content || "") + text });
+    if (!handle.streamId) {
+      const msg = store.addMessage(threadId, run.id, "agent", "text", text);
+      handle.streamId = msg.id;
+      handle.streamMsg = msg;
+      put("messages", msg);
+      putThread();
+    } else {
+      const m = streamed("streamMsg", handle.streamId);
+      put("messages", store.updateMessage(handle.streamId, { content: (m?.content || "") + text }, { deferIndex: true, persistMs: STREAM_PERSIST_MS }));
+      deferIndex(handle.streamId);
     }
   } else if (u.sessionUpdate === "agent_thought_chunk") {
     const text = u.content?.text;
     if (!text) return;
-    if (!handle.thoughtId) handle.thoughtId = store.addMessage(threadId, run.id, "agent", "thought", text).id;
-    else {
-      const m = store.state.messages.find((x) => x.id === handle.thoughtId);
-      store.updateMessage(handle.thoughtId, { content: (m?.content || "") + text });
+    if (!handle.thoughtId) {
+      const msg = store.addMessage(threadId, run.id, "agent", "thought", text);
+      handle.thoughtId = msg.id;
+      handle.thoughtMsg = msg;
+      put("messages", msg);
+      putThread();
+    } else {
+      const m = streamed("thoughtMsg", handle.thoughtId);
+      put("messages", store.updateMessage(handle.thoughtId, { content: (m?.content || "") + text }, { deferIndex: true, persistMs: STREAM_PERSIST_MS }));
+      deferIndex(handle.thoughtId);
     }
   } else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
     const key = u.toolCallId || store.nextId("tool");
@@ -1737,29 +1838,37 @@ function handleUpdate(run, todo, handle, u) {
       output: output.slice(0, 6000),
     };
     // agent 用 todo_write 维护自己的清单：同步到任务的 subtasks，TODO LIST 行内可见
-    if (applyPlan(todo, planEntries(u, title))) store.addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`);
-    if (existing) store.updateMessage(existing, { content, meta: toolRecord });
-    else handle.tools.set(key, store.addMessage(threadId, run.id, "tool", "tool", content, { meta: toolRecord }).id);
-    store.addEvent("run.tool", `run.tool ${title} ${status}`);
+    if (applyPlan(todo, planEntries(u, title))) { addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`); put("todos", todo); }
+    if (existing) put("messages", store.updateMessage(existing, { content, meta: toolRecord }, { deferIndex: true, persistMs: STREAM_PERSIST_MS }));
+    else {
+      const msg = store.addMessage(threadId, run.id, "tool", "tool", content, { meta: toolRecord });
+      handle.tools.set(key, msg.id);
+      put("messages", msg);
+      putThread();
+    }
+    deferIndex(existing || handle.tools.get(key));
+    addEvent("run.tool", `run.tool ${title} ${status}`);
     const raw = u.rawInput || {};
     const rawFile = raw.path || raw.file_path || raw.filePath;
     if (rawFile && todo) {
       const file = path.isAbsolute(String(rawFile)) ? String(rawFile) : path.join(run.cwd || todo.cwd || workspaceRoot, String(rawFile));
       if (!store.state.artifacts.some((a) => a.todoId === todo.id && a.ref === file)) {
-        store.state.artifacts.push({
+        const artifact = {
           id: store.nextId("a"), todoId: todo.id, runId: run.id, kind: "file",
           title: path.basename(file), origin: "agent", ref: file,
           deepLink: `yieldmind-ide://open?path=${encodeURIComponent(file)}`, createdAt: Date.now(),
-        });
-        store.addEvent("artifact.created", `artifact.created ${file}`);
+        };
+        store.state.artifacts.push(artifact);
+        put("artifacts", artifact);
+        addEvent("artifact.created", `artifact.created ${file}`);
       }
     }
   } else if (u.sessionUpdate === "plan") {
     // 标准 ACP plan 更新（Claude Code 等）：同样落到任务的 subtasks
-    if (applyPlan(todo, planEntries(u, "plan"))) store.addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`);
-    else store.addEvent("run.plan", `run.plan ${(u.entries || []).length} steps`);
+    if (applyPlan(todo, planEntries(u, "plan"))) { addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`); put("todos", todo); }
+    else addEvent("run.plan", `run.plan ${(u.entries || []).length} steps`);
   }
-  broadcast();
+  broadcastPatch(changed);
 }
 
 function startWikiMcpServer() {
@@ -3127,6 +3236,7 @@ async function startSupervisorRun(run, mission, agent) {
   });
   const handle = {
     client, threadId: thread.id, streamId: null, thoughtId: null, tools: new Map(),
+    streamMsg: null, thoughtMsg: null, needsIndex: null,
     toolMeta: new Map(),
     done: false, stderr: "", kind: "supervisor", missionId: mission.id,
     prompting: false, queue: [],
@@ -3175,6 +3285,9 @@ async function startSupervisorRun(run, mission, agent) {
     await supervisorPrompt(run, mission, handle, `${supervisorInitialPrompt(mission, agent)}${memoryText ? `\n\n记忆索引：\n${memoryText}` : ""}`);
   } catch (err) {
     if (!handle.done) failMission(mission, err?.message || err);
+  } finally {
+    // 主管 run 没有下面那条 ACP 主循环的 finally：这里补一次，别让延后的索引永远没人建
+    flushDeferredIndex(handle);
   }
 }
 
@@ -10862,7 +10975,8 @@ ipcMain.handle("harness:action", async (_e, { type, payload }) => {
   const fn = actions[type];
   if (!fn) throw new Error(`unknown action ${type}`);
   const result = await fn(payload || {});
-  broadcast();
+  // 动作是用户操作：立刻推，别等 140ms 的合并窗口（`broadcast()` 只给 burst 收包用）
+  broadcastNow();
   return { ok: true, result };
 });
 

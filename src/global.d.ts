@@ -1,4 +1,4 @@
-import type { BotChatSummary, BotGroupMessage, BotItemCount, BotTurn, ElementContext, State } from "./types";
+import type { BotChatSummary, BotGroupMessage, BotItemCount, BotTurn, ElementContext, State, StatePatch } from "./types";
 
 declare global {
   interface GitFile { path: string; index: string; worktree: string; staged: boolean; untracked: boolean; conflict: boolean; }
@@ -42,6 +42,8 @@ declare global {
       onBotMessage(cb: (p: { botId: string; text: string; turnId: string }) => void): () => void;
       /** 作用域增量：只带这个 bot 变了的切片（botTurns / botGroupMessages / botChats / itemCounts） */
       onBotPatch(cb: (p: { botId: string; kinds: string[]; at: number; botTurns?: BotTurn[]; botGroupMessages?: BotGroupMessage[]; botChats?: BotChatSummary[]; itemCounts?: { open?: number; needsYou?: number } }) => void): () => void;
+      /** 流式增量（P0-1）：只带这次改了的行（messages / runs / todos / artifacts / threads / events），按 id 合并 */
+      onPatch(cb: (p: StatePatch) => void): () => void;
       onPluginChatDraft(cb: (p: { text: string; context?: unknown }) => void): () => void;
       onPluginNotify(cb: (p: { message: string; level?: string }) => void): () => void;
       onPluginOpenView(cb: (p: { id: string }) => void): () => void;

@@ -458,6 +458,20 @@ export interface MessageMeta {
 export interface Message { id: string; threadId: string; todoId: string | null; runId: string | null; role: string; kind: string; content: string; injected: boolean; delivery?: Delivery; context?: ElementContext | null; /** ACP 工具调用原始参数 / 完整输出（轨迹用） */ meta?: MessageMeta | null; createdAt: number; /** 被编辑后的新版本取代时指向新 run，UI 不再展示 */ supersededBy?: string | null; }
 export interface Artifact { id: string; todoId: string; runId: string; kind: string; title: string; origin: string; ref: string; deepLink: string; createdAt: number; }
 export interface Event { id: string; ts: number; type: string; text: string; }
+/**
+ * 流式增量（主进程 `electron/state-patch.mjs`）：只带这次改了的行，按 id 就地替换。
+ * 只做 upsert——删行仍然走全量 `harness:state`。
+ */
+export interface StatePatch {
+  at?: number;
+  messages?: Message[];
+  runs?: Run[];
+  todos?: Todo[];
+  artifacts?: Artifact[];
+  threads?: Thread[];
+  /** 本次**新增**的事件（`addEvent` 是 unshift）：渲染层按 id 去重后前插，主进程侧封顶 300 条 */
+  events?: Event[];
+}
 export interface ContextState { dataset?: string; selection?: string[]; figure?: string; canvasElement?: string; activeFile?: string; updatedAt?: number; stale?: boolean; source?: string; }
 export type ThemeMode = "system" | "light" | "paper" | "ink" | "xuan" | "stone" | "dawn" | "clay" | "dark" | "midnight" | "forest" | "graphite" | "inkdark" | "pine" | "violet";
 export interface Settings {

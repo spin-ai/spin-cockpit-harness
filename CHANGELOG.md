@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Changed（流式推送：不再每个 token 重发整个世界）
+- **`handleUpdate` 只推增量**：每个 ACP chunk 早先都 `broadcast()` 一份 `snapshot()`（整份 state 深拷贝过 IPC，成本 = 会话长度），现在拆成「这次改了的行」推 `harness:patch`，24ms 合并一包，渲染层按 id 就地替换（`electron/state-patch.mjs` / `preload.cjs` 的 `onPatch` / `App.tsx`）
+- **全量快照改成前导+尾随 140ms 节流**：单次动作照旧立刻推，burst 收进一包；首帧与**删行**仍走全量（patch 只做 upsert，不删行）
+- **流式不再重建 FTS**：`updateMessage` 支持 `{ deferIndex, persistMs }`，索引延到回合结束由 `reindexMessage` 补建一次（早先是每个 delta 对累积全文重算一遍 bigram，代价是回答长度的平方）
+- **落盘改成节流窗口**：`persist(ms)` 缺省 120ms，流式期间 1s 一次检查点（整库 DELETE+INSERT 是 O(全库行数)，`npm run db:bench` 有对照）
+- **量化的收益**：`npm run state:bench` 的一条 120 chunk 回答，8000 条消息的库里主进程推送成本 **2.9s / 351MB → 7ms / 234KB**（新会话 227ms / 18.4MB → 6ms / 233KB）
+- 测试：`tests/state-patch.test.mjs`（8 项）钉住包内切片 / 体积 < 全量 1% / 合并去重 / 就地替换不改原对象 / 事件前插不乱序；`tests/db.test.mjs` 补「延后建索引 1 次 / 持续改动仍按期落盘」
+- 文档：ARCH-workbench-execution §6.1 记三条推送通道与各自约束
+
 ### Added（场景：ATE 测试机调试台）
 - 新舞台包 `ate`（`CoordinationTemplate` / `SCENE_TEMPLATES` / `COORDINATION_TEMPLATES` 三处同步）：器件测试机的空间语言
 - `src/office/ate-scene.ts` + `Ate3D.tsx`：**three.js 3D 舞台**（命令式场景 + React 外壳，与航母同一套铺法）。测试头正面贴当前器件名，顶面放 DUT 芯片与探针排（亮几个 = 工具调用次数），右侧 handler 塔带黑栅与品牌竖条，顶部三色状态灯（在测 / 待处理 / 失败），底座带支腿脚轮与三个分选口（PASS / FAIL / 复判，数字实时），执行体名牌可点选；机位 overview / probe / handler / top，拖动环绕，亮暗主题跟随
