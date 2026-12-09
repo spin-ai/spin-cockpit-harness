@@ -1256,8 +1256,10 @@ function dshPermissionMode(todo) {
 async function startRun(run, todo, agent) {
   const host = store.state.hosts.find((h) => h.id === agent.hostId);
   const isRemote = host?.kind === "ssh";
-  const baseCwd = todo.cwd || agent.cwd || workspaceRoot;
-  const thread = threadForTodo(todo);
+  // 纯聊天 run 没有 Todo：cwd 回落到会话/Agent 的目录，thread 按 run.threadId 找
+  const baseCwd = todo?.cwd || run.cwd || agent.cwd || workspaceRoot;
+  const thread = todo ? threadForTodo(todo) : (store.state.threads.find((t) => t.id === run.threadId) || null);
+  if (!thread) throw new Error("聊天 run 找不到对应的会话（thread 已被删除）");
   // 最后一道闸：没有对应 executor 的 CLI 不能悄悄用 dsh 跑
   const executorErr = chatAgentError(agent);
   if (executorErr) {
@@ -1266,10 +1268,9 @@ async function startRun(run, todo, agent) {
     run.error = executorErr;
     run.errorClass = "unsupported_cli";
     setRunResult(run, executorErr, "error");
-    todo.status = "todo";
-    todo.lastRunFailed = true;
+    if (todo) { todo.status = "todo"; todo.lastRunFailed = true; }
     store.addMessage(thread.id, run.id, "system", "error", `run 失败：${executorErr}`);
-    store.addEvent("run.failed", `run.failed todo=${todo.key} ${executorErr}`);
+    store.addEvent("run.failed", `run.failed todo=${todo?.key || run.id} ${executorErr}`);
     broadcast();
     tick();
     return;
@@ -1324,7 +1325,7 @@ async function startRun(run, todo, agent) {
   run.queueWaitMs = run.createdAt ? Math.max(0, run.startedAt - run.createdAt) : null;
   if (todo) { todo.status = "in_progress"; todo.lastRunFailed = false; }
   store.addMessage(thread.id, run.id, "system", "system", `run ${run.id} started · ${agent.name}`);
-  store.addEvent("run.started", `run.started todo=${todo.key} agent=${agent.name} cwd=${cwd}`);
+  store.addEvent("run.started", `run.started todo=${todo?.key || run.id} agent=${agent.name} cwd=${cwd}`);
   pluginHost?.emit("run.started", { runId: run.id, todoId: todo?.id ?? null, title: todo?.title || "", agentId: agent.id });
   broadcast();
 
@@ -1483,7 +1484,7 @@ async function startRun(run, todo, agent) {
       id: `ap-${params.requestId}`,
       requestId: params.requestId,
       runId: run.id,
-      todoId: todo.id,
+      todoId: todo?.id ?? null,
       title: params.title || "需要审批",
       description: params.description || "",
       options: (params.options || []).map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })),
@@ -1494,7 +1495,7 @@ async function startRun(run, todo, agent) {
     store.addMessage(thread.id, run.id, "system", "system", `等待审批：${approval.title}`);
     broadcast();
     try {
-      const chatId = Object.keys(imSessions).find((k) => imSessions[k] === todo.id);
+      const chatId = todo ? Object.keys(imSessions).find((k) => imSessions[k] === todo.id) : null;
       if (chatId && imGateway) void imGateway.send(formatApprovalCard({ title: approval.title, description: approval.desc || approval.description, options: approval.options }), { to: chatId }).catch(() => {});
     } catch { /* ignore */ }
   });
@@ -1531,7 +1532,7 @@ async function startRun(run, todo, agent) {
       .filter((m) => m.threadId === thread.id && m.runId === run.id && m.role === "user");
     const instructions = userMessages
       .map((m) => String(m.content || "").trim())
-      .filter((text) => text && text !== todo.title && text.replace(/@[a-zA-Z0-9_.-]+/g, "").trim() !== todo.title);
+      .filter((text) => text && (!todo || (text !== todo.title && text.replace(/@[a-zA-Z0-9_.-]+/g, "").trim() !== todo.title)));
     const contexts = userMessages
       .filter((m) => m.context)
       .map((m) => formatContext(m.context, contextDetail()))
@@ -1550,7 +1551,7 @@ async function startRun(run, todo, agent) {
     let personaBlock = "";
     try {
       const named = persona().injectForText({
-        text: [todo.title, todo.desc, ...instructions].filter(Boolean).join("\n"),
+        text: [todo?.title, todo?.desc, ...instructions].filter(Boolean).join("\n"),
         maxChars: 600,
         limit: 3,
       });
@@ -1559,9 +1560,10 @@ async function startRun(run, todo, agent) {
       }
     } catch { /* 人物库不可用不影响跑 run */ }
     const prompt = [
-      `任务：${todo.title}`,
-      todo.desc ? `描述：${todo.desc}` : "",
-      todo.acceptance?.length ? `验收：${todo.acceptance.join("；")}` : "",
+      // 纯聊天（无 Todo）不套「任务 / 验收」框架：用户说的话就是全部意图
+      todo ? `任务：${todo.title}` : "",
+      todo?.desc ? `描述：${todo.desc}` : "",
+      todo?.acceptance?.length ? `验收：${todo.acceptance.join("；")}` : "",
       instructions.length ? `补充指令：\n${instructions.map((text) => `- ${text}`).join("\n")}` : "",
       contexts.length ? `界面上下文：\n${contexts.join("\n\n")}` : "",
       layers ? `${layers}\n（详情用 memory_search / wiki_search；写观察用 memory_note_write，写页面用 wiki_upsert_draft）` : "",
@@ -2519,7 +2521,8 @@ const VIEW_TARGETS = {
 
 const COCKPIT_HELP = [
   "/project [路径]   添加项目",
-  "/task <标题>     新建任务",
+  "/task <标题>     新建任务（显式动作；普通发消息只聊天，不建任务）",
+  "/mission <目标>  起一条 Mission（主管规划 → 拆任务；需要 Super Agent）",
   "/view <页面>     切换页面（工作区/项目/统计/主机/设置）",
   "/help            查看命令",
   "也可以直接说：添加项目、新建任务 xxx、打开设置",
@@ -2533,6 +2536,7 @@ function cockpitCommandOf(raw) {
     const arg = (slash[2] || "").trim();
     if (name === "project" || name === "add-project" || name === "open-project") return { kind: "project", arg };
     if (name === "task" || name === "new-task") return { kind: "task", arg };
+    if (name === "mission" || name === "new-mission") return { kind: "mission", arg };
     if (name === "view") return { kind: "view", arg };
     if (name === "help") return { kind: "help" };
     return { kind: "unknown", arg: name };
@@ -2578,6 +2582,17 @@ async function runCockpitCommand(command, thread) {
       return { message: `已创建任务 ${todo.key} ${todo.title}`, view: "workspace", todoId: todo.id };
     } catch (err) {
       return { message: `创建任务失败：${err?.message || err}` };
+    }
+  }
+  if (command.kind === "mission") {
+    if (!command.arg) return { message: "用法：/mission <目标>" };
+    try {
+      const own = store.state.agents.find((a) => a.id === thread.agentId && (a.role || "worker") === "supervisor") || null;
+      const agent = own || store.state.agents.find((a) => (a.role || "worker") === "supervisor" && chatRunnable(a)) || null;
+      const { mission } = createMissionForThread(thread, agent, command.arg);
+      return { message: `已创建 Mission ${mission.key} ${mission.title}（主管开始规划）`, view: "workspace", todoId: mission.id };
+    } catch (err) {
+      return { message: `创建 Mission 失败：${err?.message || err}` };
     }
   }
   if (command.kind === "view") {
@@ -5300,15 +5315,19 @@ function startImGateway() {
         } catch { /* 没有出站通道不算失败 */ }
         return { mode: "queued", todoId, threadId: created ? threadForTodo(created).id : null };
       }
-      // 兼容：没有可开跑的会话时，「开跑」落到旧链路（创建任务并派活）
+      // 兼容：没有可开跑的会话时，「开跑」= 建任务 + 派给默认 Agent 并排队。
+      // 注意：Chat 的普通发送已经不再建任务，所以 IM 这里必须显式走任务链路。
       let res = null;
-      try { res = await actions.send({ text, projectId: null }); } catch (err) { res = { mode: "error", error: String(err?.message || err) }; }
-      let todoId = res?.todoId || null;
-      if (!todoId && res?.mode === "error") {
-        const queued = actions.createTodo({ title: String(text).slice(0, 120), desc: `来自 IM ${chatId}`, agentId: null });
-        todoId = queued?.id || null;
-        res = { mode: "queued", todoId, threadId: queued ? threadForTodo(queued).id : null };
-      }
+      try {
+        const agent = defaultChatAgent(null) || null;
+        const created = actions.createTodo({ title: String(text).slice(0, 120), desc: `来自 IM ${chatId}`, agentId: agent?.id || null });
+        if (created && agent) {
+          actions.assign({ id: created.id, agentId: agent.id });
+          try { actions.run({ id: created.id }); } catch { /* 排队失败会在任务上显示 */ }
+        }
+        res = { mode: "queued", todoId: created?.id || null, threadId: created ? threadForTodo(created).id : null };
+      } catch (err) { res = { mode: "error", error: String(err?.message || err) }; }
+      const todoId = res?.todoId || null;
       if (todoId) { imSessions[chatId] = todoId; saveImSessions(); }
       try {
         await imGateway.send(
@@ -6069,6 +6088,79 @@ async function deliverHandoffFromOneToOne({ from, handoff, turn, threadId = "", 
   broadcastBot(from.id, ["turns", "chats"]);
   store.persist();
   return mail;
+}
+
+/**
+ * 纯聊天的一回合：开（或续）一条没有 Todo 的受管 run。
+ *
+ * 对标 ZCode：Chat 就是「和 Agent 的一条会话」，发消息 = 跑一回合，
+ * **不建 Todo、不建 Mission**。任务与 Mission 有自己的显式入口（`/task`、`/mission`、任务列表）。
+ */
+async function startChatTurn({ thread, agent, text, extra = {} }) {
+  thread.chatOnly = true;
+  // 已有活跃的纯聊天 run：这句话作为纠偏投给同一个 run，不并行再开一个
+  const activeChatRun = [...store.state.runs].reverse()
+    .find((r) => r.threadId === thread.id && !r.todoId && ["running", "waiting_input"].includes(r.status));
+  const userMsg = store.addMessage(thread.id, activeChatRun?.id || null, "user", "text", text, extra);
+  if (activeChatRun) {
+    const delivery = deliverSteer({ thread, todo: null, run: activeChatRun, messageId: userMsg.id, text });
+    broadcast();
+    return { mode: "chat-steer", threadId: thread.id, runId: activeChatRun.id, delivery };
+  }
+  const project = store.state.projects.find((p) => p.id === (agent.projectId || thread.projectId)) || activeProject();
+  const run = {
+    id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: agent.id, status: "queued",
+    trigger: "chat", kind: "worker", delegationId: null,
+    startedAt: null, endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
+    cwd: project?.path || thread.project || workspaceRoot, branch: null, hostId: agent.hostId || null, createdAt: now(),
+    tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null, exitCode: null,
+    queueWaitMs: null, durationMs: null, queueReason: null, terminalId: null, runtime: null,
+  };
+  store.state.runs.push(run);
+  thread.agentId = agent.id;
+  thread.updatedAt = now();
+  store.updateMessage(userMsg.id, { runId: run.id });
+  store.addEvent("chat.started", `chat.started run=${run.id} agent=${agent.name}`);
+  tick();
+  return { mode: "chat-run", threadId: thread.id, runId: run.id };
+}
+
+/**
+ * 显式建 Mission（只从 `/mission` 命令来；Chat 的普通发送不再建 Mission）。
+ * 需求变了：Chat 对标 ZCode，是对话面；Mission 是一条明确的产品动作，得有人说出来。
+ */
+function createMissionForThread(thread, agent, value, extra = {}) {
+  if (!agent) throw new Error("未找到主管 Agent：先在设置 → 执行里启用 Super Agent");
+  if ((agent.role || "worker") !== "supervisor") throw new Error(`${agent.name || agent.cli} 不是主管 Agent，/mission 需要一个主管`);
+  if (!store.state.settings?.superAgentEnabled) throw new Error("Super Agent 已关闭，请先在设置 → 执行中打开");
+  const agentHost = store.state.hosts.find((h) => h.id === agent.hostId);
+  if (agentHost?.kind === "ssh") throw new Error("Mission 一期只支持本地 supervisor；远程主机暂时只能跑 worker。");
+  const project = store.state.projects.find((p) => p.id === (thread.projectId || agent.projectId)) || activeProject();
+  const cwd = project?.path || thread.project || workspaceRoot;
+  const title = value.replace(/@[a-zA-Z0-9_.-]+/g, "").trim() || value;
+  const userMsg = store.addMessage(thread.id, null, "user", "text", value, extra);
+  const mission = {
+    id: store.nextId("t"), key: `#${store.state.seq}`, title: title.slice(0, 120), desc: "",
+    acceptance: [], status: "queued", agentId: agent.id, priority: "P1", due: "今天",
+    parentId: null, tags: ["mission"], subtasks: [], blockedBy: [],
+    missingWriteback: false, lastRunFailed: false, confirmed: false,
+    projectId: project?.id || null, cwd, kind: "mission", missionState: "planning",
+    createdAt: now(), updatedAt: now(),
+  };
+  store.state.todos.unshift(mission);
+  thread.todoId = mission.id;
+  thread.kind = "mission";
+  thread.title = mission.title;
+  thread.agentId = agent.id;
+  thread.projectId = project?.id || null;
+  thread.project = cwd;
+  thread.chatOnly = false;
+  thread.updatedAt = now();
+  const run = queueRun(mission, agent, "mission", null, "supervisor");
+  store.updateMessage(userMsg.id, { runId: run.id });
+  store.addEvent("mission.created", `mission.created ${mission.key} supervisor=${agent.name}`);
+  tick();
+  return { mission, run };
 }
 
 const actions = {
@@ -9102,113 +9194,31 @@ const actions = {
     const sceneProjectId = boundTodo?.projectId || allocationProjectId || thread.projectId || projectId || store.state.activeProjectId;
     const agent = requestedAgent || sceneAgentFor(sceneProjectId) || defaultChatAgent(thread.projectId || projectId) || null;
 
-    // 草稿会话选中主管：创建 Mission，而不是普通 Todo。
-    if (!boundTodo && agent?.role === "supervisor") {
-      if (!store.state.settings?.superAgentEnabled) {
-        store.addMessage(thread.id, null, "system", "error", "Super Agent 已关闭，请先在设置 → 执行中打开。");
-        return { mode: "error", threadId: thread.id };
-      }
-      const agentHost = store.state.hosts.find((h) => h.id === agent.hostId);
-      if (agentHost?.kind === "ssh") {
-        store.addMessage(thread.id, null, "system", "error", "Mission 一期只支持本地 supervisor；远程主机暂时只能跑 worker。");
-        return { mode: "error", threadId: thread.id };
-      }
-      const project = store.state.projects.find((p) => p.id === (thread.projectId || projectId))
-        || store.state.projects.find((p) => p.id === agent.projectId)
-        || activeProject();
-      const cwd = project?.path || thread.project || workspaceRoot;
-      const title = value.replace(/@[a-zA-Z0-9_.-]+/g, "").trim() || value;
-      const userMsg = store.addMessage(thread.id, null, "user", "text", value, extra);
-      const mission = {
-        id: store.nextId("t"), key: `#${store.state.seq}`, title: title.slice(0, 120), desc: "",
-        acceptance: [], status: "queued", agentId: agent.id, priority: "P1", due: "今天",
-        parentId: null, tags: ["mission"], subtasks: [], blockedBy: [],
-        missingWriteback: false, lastRunFailed: false, confirmed: false,
-        projectId: project?.id || null, cwd, kind: "mission", missionState: "planning",
-        createdAt: now(), updatedAt: now(),
-      };
-      store.state.todos.unshift(mission);
-      thread.todoId = mission.id;
-      thread.kind = "mission";
-      thread.title = mission.title;
-      thread.agentId = agent.id;
-      thread.projectId = project?.id || null;
-      thread.project = cwd;
-      thread.chatOnly = false;
-      thread.updatedAt = now();
-      const run = queueRun(mission, agent, "mission", null, "supervisor");
-      store.updateMessage(userMsg.id, { runId: run.id });
-      store.addEvent("mission.created", `mission.created ${mission.key} supervisor=${agent.name}`);
-      tick();
-      return { mode: "mission", threadId: thread.id, todoId: mission.id, runId: run.id };
-    }
-
+    // ── 草稿会话（没有绑任务）：Chat 就是对话，对标 ZCode 的「单一会话 + 多回合」 ──
+    // 发送 = 开（或续）一条纯聊天 run；**不建 Todo、不建 Mission**。
+    // 任务 / Mission 是显式动作：任务列表、`/task`、`/mission`。
     if (!boundTodo) {
-      const mention = allocation ? null : mentionOf(value);
-      const userMsg = store.addMessage(thread.id, null, "user", "text", value, extra);
-      // 草稿会话默认派活：没有 @别名 / 元素上下文也直接交给当前 Agent
-      if (!mention && !agent) {
-        store.addMessage(thread.id, null, "system", "error", "未检测到可执行的 Agent：请先在终端启动 Agent，或在 Chat 里点「＋ dsh」纳管。");
-        return { mode: "error", threadId: thread.id };
-      }
+      const mention = mentionOf(value);
       const alias = mention ? mention.toLowerCase() : "";
-      const mentionProject = alias ? store.state.projects.find((p) => (p.alias || "").toLowerCase() === alias) || null : null;
-      const mentionAgent = !mention
-        ? agent
-        : mentionProject
-          ? pickChatAgent(thread.agentId) || defaultChatAgent(projectId || thread.projectId) || null
-          : store.state.agents.find((a) => (a.alias || "").toLowerCase() === alias) || null;
-      if (!mentionAgent) {
-        store.addMessage(thread.id, null, "system", "error", `未找到别名 @${mention}：请先在项目终端里启动 Agent，或使用可用别名 ${[...store.state.projects.map((p) => "@" + p.alias)].join(" ")}`);
+      const mentioned = alias ? store.state.agents.find((a) => (a.alias || "").toLowerCase() === alias) || null : null;
+      const picked = mentioned || agent;
+      if (!picked) {
+        store.addMessage(thread.id, null, "system", "error",
+          mention ? `未找到别名 @${mention}：先纳管这个 Agent，或直接用「＋ dsh」建一个` : "未检测到可执行的 Agent：请先纳管一个 ACP Agent（dsh）");
         return { mode: "error", threadId: thread.id };
       }
-      const agentErr = chatAgentError(mentionAgent);
+      // Chat 是对话面：终端 Agent（pi / opencode…）没有 ACP 流，不能在这里聊
+      if (chatRuntimeOf(picked) === "terminal") {
+        store.addMessage(thread.id, null, "system", "error",
+          `「${picked.name || picked.cli}」是终端 Agent：Chat 只和 ACP Agent（dsh）对话。要跑它，请把这句话发到一个任务里（任务详情 → 派活）。`);
+        return { mode: "error", threadId: thread.id };
+      }
+      const agentErr = chatAgentError(picked);
       if (agentErr) {
         store.addMessage(thread.id, null, "system", "error", agentErr);
         return { mode: "error", threadId: thread.id };
       }
-      const project = mentionProject
-        || store.state.projects.find((p) => p.id === (allocationProjectId || thread.projectId || projectId))
-        || store.state.projects.find((p) => p.id === mentionAgent.projectId)
-        || activeProject();
-      const cwd = project?.path || thread.project || workspaceRoot;
-      const title = mention ? (value.replace(/@[a-zA-Z0-9_.-]+/, "").trim() || value) : value;
-      const sceneAcceptance = sceneOf(project?.id).config.acceptance;
-      const todo = {
-        id: store.nextId("t"), key: `#${store.state.seq}`, title: title.slice(0, 120), desc: "", acceptance: sceneAcceptance ? [sceneAcceptance] : [], status: "todo",
-        agentId: mentionAgent.id, priority: "P1", due: "今天", parentId: null, tags: ["chat"], subtasks: [], blockedBy: [],
-        missingWriteback: false, lastRunFailed: false, confirmed: false, projectId: project?.id || null,
-        cwd, createdAt: now(), updatedAt: now(),
-      };
-      store.state.todos.unshift(todo);
-      thread.todoId = todo.id;
-      thread.title = todo.title;
-      thread.agentId = mentionAgent.id;
-      thread.projectId = project?.id || null;
-      thread.project = cwd;
-      thread.chatOnly = false;
-      thread.updatedAt = now();
-      store.addEvent("todo.created", `todo.created ${todo.key} ${mention ? `via @${mention}` : "via element"}`);
-      // 终端 Agent：Chat 只负责派活，真正的工作发生在 pty 里；renderer 拿到参数后创建终端标签。
-      if (chatRuntimeOf(mentionAgent) === "terminal") {
-        const worktree = prepareRunWorktree(todo, cwd, `chat-${Date.now().toString(36)}`);
-        const terminalCwd = worktree.cwd || cwd;
-        if (worktree.created) store.addEvent("run.worktree", `run.worktree ${terminalCwd} @ ${worktree.branch}`);
-        else if (worktree.error) store.addEvent("run.worktree", `worktree skipped: ${worktree.error}`);
-        store.addMessage(thread.id, null, "system", "system", `派活到终端 · ${mentionAgent.name}`);
-        return {
-          mode: "terminal", threadId: thread.id, todoId: todo.id,
-          cwd: terminalCwd, branch: worktree.branch || null,
-          command: mentionAgent.cli, projectId: project?.id || null, agentId: mentionAgent.id,
-          title: todo.title,
-          prompt: context ? `${value}\n\n${formatContext(context, contextDetail())}` : value,
-        };
-      }
-      const run = queueRun(todo, mentionAgent, "chat");
-      // 把这条消息绑定到本轮 run，startRun 才能收集到它的 context
-      store.updateMessage(userMsg.id, { runId: run.id });
-      tick();
-      return { mode: "dispatch", threadId: thread.id, todoId: todo.id };
+      return await startChatTurn({ thread, agent: picked, text: value, extra });
     }
 
     const activeRun = activeRunOf(boundTodo.id, runId);
@@ -9275,34 +9285,10 @@ const actions = {
     if (thread.todoId) return actions.send({ threadId: thread.id, text: value, agentId, projectId });
     const agent = store.state.agents.find((a) => a.id === (agentId || thread.agentId)) || sceneAgentFor(projectId) || defaultChatAgent(projectId);
     if (!agent) throw new Error("没有可用的 Agent");
-    if (chatRuntimeOf(agent) === "terminal") throw new Error("纯聊天目前只支持 ACP Agent；终端 Agent 请直接用 Chat 派活");
+    if (chatRuntimeOf(agent) === "terminal") throw new Error("Chat 是对话面，只支持 ACP Agent（dsh）；终端 Agent（pi / opencode…）请在任务里跑");
     const err = chatAgentError(agent);
     if (err) throw new Error(err);
-    thread.chatOnly = true;
-    // 已有活跃的纯聊天 run：这句话作为纠偏投给同一个 run，不并行再开一个
-    const activeChatRun = [...store.state.runs].reverse().find((r) => r.threadId === thread.id && !r.todoId && ["running", "waiting_input"].includes(r.status));
-    const userMsg = store.addMessage(thread.id, activeChatRun?.id || null, "user", "text", value);
-    if (activeChatRun) {
-      const delivery = deliverSteer({ thread, todo: null, run: activeChatRun, messageId: userMsg.id, text: value });
-      broadcast();
-      return { mode: "chat-steer", threadId: thread.id, runId: activeChatRun.id, delivery };
-    }
-    const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
-    const run = {
-      id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: agent.id, status: "queued",
-      trigger: "chat", kind: "worker", delegationId: null,
-      startedAt: null, endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
-      cwd: project?.path || thread.project || workspaceRoot, branch: null, hostId: agent.hostId || null, createdAt: now(),
-      tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null, exitCode: null,
-      queueWaitMs: null, durationMs: null, queueReason: null, terminalId: null, runtime: null,
-    };
-    store.state.runs.push(run);
-    thread.agentId = agent.id;
-    thread.updatedAt = now();
-    store.updateMessage(userMsg.id, { runId: run.id });
-    store.addEvent("chat.started", `chat.started run=${run.id} agent=${agent.name}`);
-    tick();
-    return { mode: "chat-run", threadId: thread.id, runId: run.id };
+    return startChatTurn({ thread, agent, text: value });
   },
   promoteChat: ({ id } = {}) => {
     const todo = store.state.todos.find((t) => t.id === id && t.kind === "chat");
@@ -9521,7 +9507,13 @@ const actions = {
     store.addEvent("todo.comment", `todo.comment ${todo.key}`);
   },
   // 兼容旧调用：等价于向该 todo 的会话发送
-  dispatch: ({ text, agentId }) => actions.send({ threadId: null, text, agentId }),
+  /** 显式派活（老入口）：建任务 + 指派 + 排队。Chat 的普通发送不再走这条。 */
+  dispatch: ({ text, agentId }) => {
+    const created = actions.createTodo({ title: String(text || "").slice(0, 120), agentId: agentId || null });
+    if (agentId) actions.assign({ id: created.id, agentId });
+    try { actions.run({ id: created.id }); } catch { /* 交给队列，失败会在任务上显示 */ }
+    return { mode: "dispatch", todoId: created.id, threadId: threadForTodo(created).id };
+  },
   confirm: ({ id }) => {
     const todo = store.state.todos.find((t) => t.id === id);
     if (!todo) throw new Error("todo not found");

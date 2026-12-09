@@ -208,17 +208,22 @@ Renderer 的 effect cleanup 只调用 `detachTerminal`。React StrictMode 的卸
 
 保留现有 composer 结构，但在发送箭头旁增加可见的上下文动作文本，不能只靠 `title` 猜：
 
+**2026-12-09 起，Chat 对标 ZCode：发送只对话，不再建任务 / Mission。** 任务与 Mission 是显式动作
+（任务列表、`/task`、`/mission`），不藏在「发一句话」里。
+
 | Thread 状态 | 可见动作 | 领域结果 |
 |---|---|---|
-| 草稿 + 任务模式 | 创建并派活 | 创建 Todo + Run，原话绑定首个 Run |
-| 草稿 + 纯聊天 | 发送 | 创建无 Todo 的 ACP Run，Thread 保留 |
+| 草稿（无 Todo） | 发送 / 纠偏 | 无 Todo 的 ACP Run（`trigger="chat"`），Thread 保留；不建 Todo、不建 Mission |
+| 草稿 + 终端 Agent（pi/opencode…） | 发送（会明确拒绝） | 写一条 system 错误：Chat 只和 ACP Agent 对话，要去任务里跑 |
 | Todo + active Run | 纠偏 | deliverSteer，真实回执 |
 | Todo + queued Run | 补充指令 | 加入 queued Run，不另建 Run |
 | Todo + 无 active Run | 继续并运行 | 新 Run，原话绑定它 |
 | Todo 已确认 | 仅记录 | Message，不建 Run |
-| Mission 草稿 | 开始规划 | Mission + Supervisor Run |
+| `/mission <目标>` | 建 Mission | Mission + Supervisor Run（显式命令，保留能力） |
 
-「只聊」是明确的会话模式，不再通过隐藏 Todo 实现。分配预览仍是发送前的可选检查，不改变最终领域动作。
+配套改动：`send` 的草稿分支改为 `startChatTurn`（`chat` 与 `send` 共用）；`startRun` 补齐「无 Todo」链路
+（`baseCwd` / `thread` / prompt 头 / 审批 todoId 全按 `todo?` 取，prompt 不再套「任务 / 验收」框架）——
+之前 `startRun(null todo)` 会直接 `todo.cwd` 抛错，纯聊天其实是断的。
 
 ## 5. 统一领域命令与授权
 

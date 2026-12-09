@@ -264,13 +264,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   };
   const [progressOpen, setProgressOpen] = useState(false);
   const [progressScope, setProgressScope] = useState<"session" | "project" | "all">("all");
-  const [previewAllocation, setPreviewAllocation] = useState(true);
-  const [chatOnly, setChatOnly] = useState(false);
-  const [proposal, setProposal] = useState<{
-    text: string; projectId: string | null; projectName: string;
-    agentId: string; agentName: string; agentAlias: string;
-    runtime: "acp" | "terminal"; worktree: string; reason: string; summary: string;
-  } | null>(null);
   const [inputHistoryIndex, setInputHistoryIndex] = useState<number | null>(null);
   const inputHistoryDraft = useRef("");
 
@@ -358,8 +351,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
 
   // 切会话时保留各自的草稿，避免打字内容丢失
   useEffect(() => {
-    setProposal(null);
-    setChatOnly(false);
     if (!thread) { setText(""); return; }
     setText(drafts.current[thread.id] ?? "");
     stickToBottom();
@@ -375,7 +366,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
 
   const updateText = (value: string) => {
     setInputHistoryIndex(null);
-    setProposal(null);
     applyText(value);
   };
 
@@ -464,16 +454,9 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
       return;
     }
     const outgoing = withFiles(value);
-    if (!todo && !override && !chatOnly && previewAllocation) {
-      setSending(true);
-      const p = await act("proposeDispatch", { threadId: thread.id, text: outgoing, agentId, projectId: scopeProjectId || undefined });
-      setSending(false);
-      if (p) setProposal({ ...p, text: value });
-      return;
-    }
     setSending(true);
-    // 纯聊天 / 只聊：走无 Todo 的对话 Run；发送仍然是一次明确动作
-    const useChat = !todo && (chatOnly || pureChat);
+    // 草稿会话 = 纯聊天回合（不建 Todo / Mission）；任务会话才走 send（派活 / 纠偏 / 排队）
+    const useChat = !todo;
     const res = useChat
       ? await act("chat", { threadId: thread.id, text: outgoing, agentId, projectId: scopeProjectId || undefined })
       : await act("send", {
@@ -488,7 +471,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     drafts.current[thread.id] = "";
     setInputHistoryIndex(null);
     inputHistoryDraft.current = "";
-    setProposal(null);
     if (context) onClearContext();
     stickToBottom();
     if (res.mode === "terminal") {
@@ -607,14 +589,14 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const queuedRun = todo ? state.runs.some((r) => r.todoId === todo.id && r.status === "queued") : false;
   const willRun = todo ? (!todo.confirmed && !active && !queuedRun) : true;
   const blocked = willRun && !isRunnable(dispatchAgent);
-  /** 纯聊天：无 Todo 的受管对话 Run（thread.chatOnly）；可随时「转为任务」 */
-  const pureChat = !todo && Boolean(thread?.chatOnly);
+  /** 草稿会话一律是纯聊天：Chat 是对话面（对标 ZCode），发送不会建任务 / Mission */
+  const pureChat = !todo;
   const activeChatRun = pureChat
     ? (globalState ?? state).runs.find((r) => r.threadId === thread?.id && !r.todoId && ["queued", "running", "waiting_input"].includes(r.status))
     : null;
-  const baseMode: "dispatch" | "steer" | "queue" | "run" | "note" =
+  const baseMode: "dispatch" | "steer" | "queue" | "run" | "note" | "chat" =
     !todo
-      ? "dispatch"
+      ? "chat"
       : todo.confirmed
         ? "note"
         : active
@@ -622,8 +604,12 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
           : queuedRun
             ? "queue"
             : "run";
-  const terminalDispatch = !todo && dispatchAgent?.chatRuntime === "terminal";
-  const sendLabel = botThread ? t("bot.send", "发送") : blocked ? t("bot.send", "发送") : pureChat ? (activeChatRun ? t("chat.act.steer", "纠偏") : t("bot.send", "发送")) : baseMode === "dispatch" ? (chatOnly ? t("chat.act.chatOnly", "只聊") : previewAllocation ? t("chat.act.previewAlloc", "预览分配") : terminalDispatch ? t("chat.act.terminalDispatch", "终端派活") : t("chat.act.dispatch", "派活")) : baseMode === "steer" ? t("chat.act.steer", "纠偏") : baseMode === "run" ? t("chat.act.sendAndRun", "发送并运行") : t("bot.send", "发送");
+  const sendLabel = botThread ? t("bot.send", "发送")
+    : pureChat ? (activeChatRun ? t("chat.act.steer", "纠偏") : t("bot.send", "发送"))
+      : blocked ? t("bot.send", "发送")
+        : baseMode === "steer" ? t("chat.act.steer", "纠偏")
+          : baseMode === "run" ? t("chat.act.sendAndRun", "发送并运行")
+            : t("bot.send", "发送");
   const blockedReason = blocked
     ? (dispatchAgent ? (dispatchAgent.chatRuntime === "terminal" ? t("chat.blocked.notFound", "未检测到 {cli}").replace("{cli}", dispatchAgent.cli) : t("chat.blocked.terminalOnly", "「{cli}」仅终端可用").replace("{cli}", dispatchAgent.cli)) : t("chat.blocked.noAgent", "没有可用的 Agent"))
     : undefined;
@@ -633,7 +619,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     : context
     ? t("chat.ph.context", "描述改动…")
     : !todo
-      ? (pureChat ? t("chat.ph.input", "输入消息…") : t("chat.ph.newTask", "描述要完成的事，发送后创建任务并派活…"))
+      ? t("chat.ph.chat", "和 Agent 聊点什么…")
       : todo.confirmed
         ? t("chat.ph.note", "仅记录…")
         : active
@@ -670,17 +656,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const openGlobalTerminal = (t: { terminalId: string; cwd: string; title: string; taskId?: string | null }) => {
     requestTerminalAdopt({ terminalId: t.terminalId, cwd: t.cwd, title: t.title, taskId: t.taskId || undefined });
   };
-  const promoteChat = async () => {
-    if (todo) {
-      const res = await act("promoteChat", { id: todo.id });
-      if (res) onSelect(todo.id);
-      return;
-    }
-    // 纯聊天（无 Todo）：建真实任务，历史 run 原样挂上去
-    const res = await act("promoteThreadToTodo", { threadId: thread!.id });
-    if (res?.id) onSelect(res.id);
-  };
-
   // 把连续的 tool / thought 收成一组，避免一屏都是工具气泡
   type ChatItem =
     | { kind: "run"; key: string; runId: string }
@@ -896,9 +871,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
             <div className="thread-meta">
               {mission && (
                 <button className="link tiny" onClick={() => void openCarrier()} title={t("chat.act.launchHint", "在航母舞台上看这个 Mission 的弹射起飞")}>{t("chat.act.launch", "看弹射")}</button>
-              )}
-              {(todo?.kind === "chat" || (!thread.todoId && thread.chatOnly)) && (
-                <button className="link tiny" onClick={() => void promoteChat()} title={t("chat.act.promoteHint", "把这段聊天变成 TODO 任务（历史运行原样挂上去）")}>{t("chat.act.promote", "转为任务")}</button>
               )}
               {activeRuns.length > 1 ? (
                 <>
@@ -1142,35 +1114,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
             )}
           </div>
 
-          {proposal && (
-            <div className="dispatch-preview">
-              <div className="dispatch-preview-head">{t("chat.dispatch.title", "分配建议")} <span className="tiny faint">{t("chat.dispatch.hint", "确认后才创建任务和运行")}</span></div>
-              <div className="dispatch-preview-grid">
-                <label>{t("chat.dispatch.project", "项目")}
-                  <select value={proposal.projectId || ""} onChange={(e) => setProposal((p) => p ? { ...p, projectId: e.target.value || null, projectName: state.projects.find((x) => x.id === e.target.value)?.name || t("chat.tag.global", "全局") } : p)}>
-                    <option value="">{t("chat.tag.global", "全局")}</option>
-                    {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                </label>
-                <label>Agent
-                  <select value={proposal.agentId} onChange={(e) => setProposal((p) => {
-                    if (!p) return p;
-                    const a = state.agents.find((x) => x.id === e.target.value);
-                    return a ? { ...p, agentId: a.id, agentName: a.name, agentAlias: a.alias || a.name, runtime: a.chatRuntime === "terminal" ? "terminal" : "acp" } : p;
-                  })}>
-                    {runnableAgents.map((a) => <option key={a.id} value={a.id}>{a.name}{a.chatRuntime === "terminal" ? t("chat.tag.terminal", "（终端）") : ""}</option>)}
-                  </select>
-                </label>
-                <div>{t("chat.dispatch.runtime", "执行方式")}<b>{proposal.runtime === "terminal" ? t("chat.dispatch.pty", "终端 pty") : "ACP"}</b></div>
-                <div>worktree<b>{proposal.worktree}</b></div>
-              </div>
-              <div className="dispatch-preview-reason">{proposal.reason}</div>
-              <div className="row gap6" style={{ justifyContent: "flex-end" }}>
-                <button className="btn tiny" onClick={() => setProposal(null)}>{t("chat.act.cancel", "取消")}</button>
-                <button className="btn tiny primary" disabled={sending} onClick={() => void send({ text: proposal.text, allocation: { projectId: proposal.projectId, agentId: proposal.agentId } })}>{t("chat.dispatch.confirm", "确认派活")}</button>
-              </div>
-            </div>
-          )}
+
           {files.length > 0 && (
             <div className="ds-attach-row">
               {files.map((f) => (
@@ -1363,10 +1307,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                         ))}
                       </select>
                     </label>
-                    {!todo && !pureChat && (
-                      <button onClick={() => { setChatOnly((v) => !v); setProposal(null); }}>{chatOnly ? t("chat.menu.chatOnlyOff", "取消只聊（会建任务）") : t("chat.menu.chatOnlyOn", "只聊（不建任务）")}</button>
-                    )}
-                    {!todo && <button onClick={() => setPreviewAllocation((v) => !v)}>{previewAllocation ? t("chat.menu.previewOff", "取消预览分派") : t("chat.menu.previewOn", "发送前预览分派")}</button>}
                     <button onClick={() => setShowTool((v) => !v)}>{showTool ? t("chat.menu.toolHide", "隐藏工具与思考") : t("chat.menu.toolShow", "显示工具与思考")}</button>
                     <button onClick={() => setSearchOpen(true)}>{t("chat.menu.find", "在对话里查找…（⌘F）")}</button>
                     <button onClick={() => void copyTranscript()} disabled={!msgs.length}>{t("chat.menu.copyAll", "复制整段对话（Markdown）")}</button>

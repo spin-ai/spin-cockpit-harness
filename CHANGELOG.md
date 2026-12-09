@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Changed（CHAT 对齐 ZCode：发送只对话，不再派任务 / 建 Mission）
+- `send` 的草稿分会话改为**纯聊天回合**：无 Todo 的 ACP run（`trigger="chat"`），不再建 Todo、不再因主管触发 Mission
+- `chat` 与 `send` 共用 `startChatTurn`；面板里下线「派活 / 终端派活 / 预览分配 / 只聊 / 转为任务」——一个入口就是「发送」
+- 终端 Agent（pi / opencode…）在 Chat 里明确拒绝并指路（「Chat 只和 ACP Agent 对话，要跑它把话发到任务里」）
+- 任务与 Mission 改成显式动作：任务列表 / `/task`、新增 `/mission <目标>`（Mission 能力未丢）
+- **顺带修掉一个真 bug**：`startRun` 早先对 `todo` 无保护（`todo.cwd` / `threadForTodo(null)` / prompt 头 / 审批 `todoId`），
+  「无 Todo 的纯聊天 run」一跑就 `Cannot read properties of null (reading 'cwd')` —— 纯聊天此前其实是断的
+- IM 的「开跑」兜底与 `dispatch` 动作改为显式建任务 + 指派 + 排队（不再借 `send`）
+- 文档：ARCH-workbench-execution §4.4 重写发送语义表；GAP-chat 记状态
+
 ### Changed（CHAT 转录行级 memo：试了，量了，中性但留下）
 - `src/components/chat/transcript.tsx` 的 `ChatMessage` / `ToolGroup` / `ThoughtBlock` / `ApprovalRow` 各带一个比较器：
   **只比数据、不比回调引用**（回调都是父级闭包，行为只依赖消息 id），时间戳按 10s 分档（`nowBucket`）。这样一次 patch 只有「正在流式的那一块」真重渲染
