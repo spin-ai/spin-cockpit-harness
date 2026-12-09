@@ -164,9 +164,10 @@ check(fontSizes.size <= 7 && [...fontSizes].every((v) => allowedFont.has(v)),
   `styles.css · 字号只用 7 档（${[...fontSizes].sort().join(" / ")}）`);
 const spaceValues = new Set([...cssText.matchAll(/(?:padding|margin|gap|row-gap|column-gap):([^;}]+)/g)]
   .flatMap((m) => [...m[1].matchAll(/([0-9]+)px/g)].map((x) => x[1])));
-const allowedSpace = new Set(["0", "2", "4", "6", "8", "12", "16", "24", "32", "48"]);
+// 10 是外壳级例外：ORCA 的 rail 间距是 gap-2.5（见 styles.css 的 [data-shell="orca"]）
+const allowedSpace = new Set(["0", "2", "4", "6", "8", "10", "12", "16", "24", "32", "48"]);
 check([...spaceValues].every((v) => allowedSpace.has(v)),
-  `styles.css · 间距只用 2/4/6/8/12/16/24/32（越界：${[...spaceValues].filter((v) => !allowedSpace.has(v)).join(",") || "无"}）`);
+  `styles.css · 间距只用 2/4/6/8/10/12/16/24/32（越界：${[...spaceValues].filter((v) => !allowedSpace.has(v)).join(",") || "无"}）`);
 const radii = new Set([...cssText.matchAll(/border-radius:([^;}]+)/g)].map((m) => m[1].trim()));
 const badRadius = [...radii].filter((v) => !/^(0|50%|999px|var\(--radius[\w-]*\)|calc\(var\(--radius\) \+ \d+px\)|var\(--radius-sm\) [\d ]+px [\d ]+px|0 0 var\(--radius\) var\(--radius\))$/.test(v) && /[0-9]+px/.test(v) && !/(var\(--radius)/.test(v));
 check(badRadius.length === 0, `styles.css · 圆角只用 6/10/14/999（越界：${badRadius.slice(0, 4).join(" | ") || "无"}）`);
@@ -234,7 +235,7 @@ check(!/z-index:\s*\d/.test(allCss), "三个 css · z-index 只走 --z-* 层级�
 check(!/letter-spacing:\s*\.0[48]|letter-spacing:\s*\.1[26]/.test(allCss), "三个 css · letter-spacing 只留 0 / .02 / .06 / -.02");
 const spaceAll = new Set([...allCss.matchAll(/(?:padding|margin|gap|row-gap|column-gap):([^;}]+)/g)]
   .flatMap((m) => [...m[1].matchAll(/([0-9]+)px/g)].map((x) => x[1])));
-const allowedSpaceAll = new Set(["0", "1", "2", "3", "4", "6", "8", "12", "16", "24", "32", "48", "64"]);
+const allowedSpaceAll = new Set(["0", "1", "2", "3", "4", "6", "8", "10", "12", "16", "24", "32", "48", "64"]);
 check([...spaceAll].every((v) => allowedSpaceAll.has(v)), `三个 css · 间距在栅格上（越界：${[...spaceAll].filter((v) => !allowedSpaceAll.has(v)).join(",") || "无"}）`);
 
 /**

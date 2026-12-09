@@ -70,6 +70,7 @@
     "@napi-rs/canvas": "^1.2.0",
     "adm-zip": "^0.6.1",
     "epub2": "^3.0.2",
+    "lucide-react": "^0.577.0",
     "mammoth": "^1.13.0",
     "node-pty": "^1.1.0",
     "officeparser": "^8.9.0",
@@ -183,12 +184,17 @@
       {
         "from": "resources/bin",
         "to": "bin",
-        "filter": ["**/sagd", "**/sagd.exe"]
+        "filter": [
+          "**/sagd",
+          "**/sagd.exe"
+        ]
       },
       {
         "from": "resources/calibration",
         "to": "calibration",
-        "filter": ["*.json"]
+        "filter": [
+          "*.json"
+        ]
       }
     ],
     "asar": true,

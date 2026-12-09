@@ -162,6 +162,18 @@ CREATE TABLE IF NOT EXISTS relations (
   direction TEXT, source_ref TEXT, status TEXT DEFAULT 'pending', created_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS rejects (sig TEXT PRIMARY KEY, at INTEGER, times INTEGER DEFAULT 1);
+-- 原始语料：可重算、可重新核对、可按消息去重（同一条消息在重叠导出里只算一次证据）
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY, import_id TEXT, chat TEXT, speaker TEXT, at INTEGER, text TEXT, hash TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS msg_unique ON messages(hash);
+CREATE INDEX IF NOT EXISTS msg_speaker ON messages(speaker, at);
+-- 显式观察：用户点过「观察这个会话」才写 messages / 抽事实（默认什么都不收）
+CREATE TABLE IF NOT EXISTS watched_chats (chat TEXT PRIMARY KEY, label TEXT, context TEXT, at INTEGER);
+-- 证据明细：一条观察命中过哪些消息。evidence_count 由它决定，不再“调一次 commit 就 +1”
+CREATE TABLE IF NOT EXISTS observation_evidence (
+  obs_id TEXT, msg_hash TEXT, at INTEGER, PRIMARY KEY (obs_id, msg_hash)
+);
 -- 可观测特征：数得出来、随时可重算，不进记忆层（否则失效追不上重算）
 CREATE TABLE IF NOT EXISTS measures (
   person_id TEXT, key TEXT, field TEXT, label TEXT, value TEXT, num REAL,
@@ -231,44 +243,105 @@ export function parseChat(text, { format = "auto", selfName = "" } = {}) {
   return { messages: out, format: "text" };
 }
 
-/** 规则抽取：只认高置信句式，宁可漏也不乱猜 */
+/** 一句话是「本人自述」还是「在说别人 / 假设 / 反问」——归因错了，画像会把别人的偏好记到本人头上 */
+const THIRD_PARTY = /^(?:他|她|他们|她们|人家|对方)|(?:他说|她说|他(?:要|想|觉得)|她(?:要|想|觉得)|客户(?:说|要|要求|希望|让)|老板(?:说|要|让)|领导(?:说|要|让)|上级(?:说|要)|同事(?:说|要)|听说|据说|转述)/;
+/** 句首就是一个人名（张伟喜欢… / 王总习惯…）：主语不是说话人，不能记到发言者头上 */
+const NAMED_SUBJECT = /^[\u4e00-\u9fa5A-Za-z·]{2,4}(?:老师|总|哥|姐|工)?(?:也|还|很|比较|特别|一直|总是|平时)?(?:喜欢|习惯|讨厌|不喜欢|偏好|擅长)/;
+const HYPOTHETICAL = /(?:如果|要是|假如|万一|假设|倘若)/;
+const ASKS = /[?？]\s*$|(?:吗|呢)[。！？!?~～]*$/;
+
+/** self = 本人自述（含无主语的默认发言）；other / hypothetical / question 都不能当成“他的偏好” */
+export function attributionOf(text) {
+  const t = String(text || "").trim();
+  if (THIRD_PARTY.test(t)) return "other";
+  if (NAMED_SUBJECT.test(t)) return "other";
+  if (HYPOTHETICAL.test(t)) return "hypothetical";
+  if (ASKS.test(t)) return "question";
+  return "self";
+}
+
+const REL_TYPE = "老板|领导|上级|同事|下属|客户|partner|家人|朋友|妻子|丈夫|父亲|母亲|儿子|女儿";
+const REL_A = new RegExp(`([\\u4e00-\\u9fa5A-Za-z·]{2,8})\\s*(?:是|就是)\\s*我的(?:${REL_TYPE})`);
+const REL_B = new RegExp(`我的(?:${REL_TYPE})\\s*(?:是|叫)\\s*([\\u4e00-\\u9fa5A-Za-z·]{2,8})`);
+const REL_T = new RegExp(`^(?:${REL_TYPE})$`);
+const REL_STOP = new Set(["我", "你", "他", "她", "我们", "你们", "他们", "她们", "这个", "那个", "本人", "对方", "大家"]);
+
+/**
+ * 适用范围：同一句原话能支持的结论强度差很多。
+ *  「这次先列风险」只能算一次要求；「以后每次评审都先列风险」才是可复用的偏好。
+ *  默认取最窄的一档（context = 该场景下的偏好），宁可漏不可泛。
+ */
+const SCOPE_RANK = { once: 0, context: 1, general: 2 };
+const SCOPE_ONCE = /(这次|本次|今天|刚刚|刚才|今晚|明天|下周|这周|本周)/;
+const SCOPE_GENERAL = /(以后|每次|每次都|总是|一直|向来|从不|一贯|一律|都先)/;
+export function deriveScope(quote, value = "") {
+  const t = `${quote || ""} ${value || ""}`;
+  if (SCOPE_GENERAL.test(t)) return "general";
+  if (SCOPE_ONCE.test(t)) return "once";
+  return "context";
+}
+
+/** 关系句要能指出「对方是谁」：只认“张三是我老板 / 我的老板是张三”，指不出的不建边 */
+function relationOf(text) {
+  const a = text.match(REL_A);
+  const b = text.match(REL_B);
+  const type = text.match(new RegExp(`(?:${REL_TYPE})`));
+  const other = (a?.[1] || b?.[1] || "").trim();
+  if (!type || !other || REL_STOP.has(other) || REL_T.test(other)) return null;
+  return { other, type: type[0] };
+}
+
+/** 规则抽取：只认高置信句式，宁可漏也不乱猜；转述/假设/反问不落到本人头上 */
 function extractFacts(messages, { selfName = "" } = {}) {
   const facts = [];
-  const push = (speaker, field, value, quote, at, sensitive = false) => {
+  let attributedOther = 0;
+  const push = (speaker, field, value, quote, at, sensitive = false, saidBy = "", msgHash = null) => {
     if (!value || value.length < 2) return;
-    facts.push({ speaker, field, value: value.slice(0, 200), quote: quote.slice(0, 240), at, sensitive });
+    facts.push({ speaker, field, value: value.slice(0, 200), quote: quote.slice(0, 240), at, sensitive, saidBy: saidBy || speaker, msgHash });
   };
   for (const m of messages) {
     const text = m.text;
     const speaker = m.speaker;
     const self = selfName && (speaker === selfName || speaker.includes(selfName));
     const subject = self ? "__self__" : speaker;
+    const attr = attributionOf(text);
+    // 转述 / 假设 / 反问的发言整条都不往本人身上写（含没有命中任何规则的）
+    if (attr !== "self") attributedOther += 1;
+    // add：本人自述才写；其余只计数（“客户要我们先给结论”不是说话人的偏好）
+    const add = (field, value, quote = text, at = m.at, sensitive = false) => {
+      if (attr !== "self") return;
+      push(subject, field, value, quote, at, sensitive, speaker, m.msgHash || null);
+    };
     const prefs = text.match(/(?:我|他|她)?(?:很|比较|特别)?(?:喜欢|偏好|习惯)([^，。！？;]{2,30})/);
-    if (prefs) push(subject, "preference", prefs[1].trim(), text, m.at);
+    if (prefs) add("preference", prefs[1].trim(), text, m.at);
     const hates = text.match(/(?:不喜欢|讨厌|反感)([^，。！？;]{2,30})/);
-    if (hates) push(subject, "preference", `不喜欢${hates[1].trim()}`, text, m.at);
+    if (hates) add("preference", `不喜欢${hates[1].trim()}`, text, m.at);
     const must = text.match(/(?:不能|不要|必须|务必|禁止)([^，。！？;]{2,40})/);
-    if (must) push(subject, "constraint", `${text.match(/(不能|不要|必须|务必|禁止)/)[1]}${must[1].trim()}`, text, m.at);
+    if (must) add("constraint", `${text.match(/(不能|不要|必须|务必|禁止)/)[1]}${must[1].trim()}`, text, m.at);
     const goal = text.match(/(?:目标|计划|打算|想要|希望)([^，。！？;]{2,40})/);
-    if (goal) push(subject, "goal", goal[1].trim(), text, m.at);
-    const rel = text.match(/(?:是我的|是我|我的)(老板|领导|同事|下属|客户|partner|家人|朋友|妻子|丈夫|父亲|母亲|儿子|女儿)/);
-    if (rel && !self) facts.push({ speaker: subject, field: "relation", value: rel[1], quote: text.slice(0, 240), at: m.at, sensitive: false, relationTo: "__self__" });
+    if (goal) add("goal", goal[1].trim(), text, m.at);
+    const rel = relationOf(text);
+    if (rel && attr === "self") {
+      // 关系词记成观察（值 = 关系类型），同时带上「对方是谁」，由 import 落成一条正确的边
+      push(subject, "relation", rel.type, text, m.at, false, speaker, m.msgHash || null);
+      facts[facts.length - 1].relTo = rel.other;
+    }
     const event = text.match(/(生日|入职|离职|结婚|毕业|面试|出差)[^，。！？;]{0,20}/);
-    if (event) push(subject, "event", event[0], text, m.at);
+    if (event) add("event", event[0], text, m.at);
     const stance = text.match(/(支持|反对|倾向|担心|不看好)([^，。！？;]{0,30})/);
-    if (stance) push(subject, "stance", `${stance[1]}${stance[2] || ""}`.trim(), text, m.at);
+    if (stance) add("stance", `${stance[1]}${stance[2] || ""}`.trim(), text, m.at);
 
     // ── 基本信息：角色与能力只认带职称/明确自述的句子 ──
     const role = text.match(/(?:我是|现在是|现任|负责的是?|带领?)([^，。！？;\s]{2,16}?(?:负责人|经理|总监|主管|VP|工程师|设计师|产品))[^，。！？;]?/);
-    if (role) push(subject, "role", role[1], text, m.at);
+    if (role) add("role", role[1], text, m.at);
     const cap = text.match(/(不擅长|擅长|不太懂|不懂|熟悉)([^，。！？;]{2,16})/);
-    if (cap) push(subject, "capability", `${cap[1]}${cap[2].trim()}`, text, m.at);
+    if (cap) add("capability", `${cap[1]}${cap[2].trim()}`, text, m.at);
 
     // ── 处事方式：只认明确的说法，单条消息不足以下结论（由 support 计数兜底）──
     const decision = text.match(/(?:看|凭|靠)(数据|直觉|感觉|经验|指标|证据)/);
-    if (decision) push(subject, "decision", `依赖${decision[1]}`, text, m.at);
-    if (/(拍板|当场定|直接定|一句话的事)/.test(text)) push(subject, "decision", "拍板快", text, m.at);
-    if (/(等|要)(老板|领导|上级|上面|VP|老周)[^，。！？;]{0,8}(定|拍|批|签)/.test(text)) push(subject, "decision", "关键决定要上级拍板", text, m.at);
+    if (decision) add("decision", `依赖${decision[1]}`, text, m.at);
+    if (/(拍板|当场定|直接定|一句话的事)/.test(text)) add("decision", "拍板快", text, m.at);
+    if (/(等|要)(老板|领导|上级|上面|VP|老周)[^，。！？;]{0,8}(定|拍|批|签)/.test(text)) add("decision", "关键决定要上级拍板", text, m.at);
     const conflict = text.match(/(不跟你争|不争这个|你定吧|你们定|都行|随便|这事我不掺和|先放着|听你的|我不同意|必须按|一起看看)/);
     if (conflict) {
       const map = {
@@ -276,26 +349,26 @@ function extractFacts(messages, { selfName = "" } = {}) {
         随便: "回避决策", 这事我不掺和: "回避冲突", 先放着: "拖延处理", 听你的: "顺应对方",
         我不同意: "直接表达反对", 必须按: "坚持己见", 一起看看: "倾向协作",
       };
-      push(subject, "conflict", map[conflict[1]] || conflict[1], text, m.at);
+      add("conflict", map[conflict[1]] || conflict[1], text, m.at);
     }
     const stress = text.match(/(这周先别找我|别找我|忙不过来|处理不完|做不完|焦头烂额)/);
-    if (stress) push(subject, "stress", "承压时会收窄沟通面", text, m.at);
+    if (stress) add("stress", "承压时会收窄沟通面", text, m.at);
     const promise = text.match(/(答应你的|我记着)/);
-    if (promise) push(subject, "commitment", "答应了会做", text, m.at);
-    if (/(下个?迭代|排期|下周给|尽快给)/.test(text)) push(subject, "commitment", "承诺要落到排期才算数", text, m.at);
-    if (/(别给我打(?:电话|语音))/i.test(text)) push(subject, "communication", "不接受电话 / 语音", text, m.at);
-    if (/(发文字|文字说|看文字)/.test(text)) push(subject, "communication", "偏好文字", text, m.at);
-    if (/(开个会|开会)/.test(text)) push(subject, "communication", "常用会议沟通", text, m.at);
-    if (/(发邮件|走邮件)/.test(text)) push(subject, "communication", "偏好邮件", text, m.at);
+    if (promise) add("commitment", "答应了会做", text, m.at);
+    if (/(下个?迭代|排期|下周给|尽快给)/.test(text)) add("commitment", "承诺要落到排期才算数", text, m.at);
+    if (/(别给我打(?:电话|语音))/i.test(text)) add("communication", "不接受电话 / 语音", text, m.at);
+    if (/(发文字|文字说|看文字)/.test(text)) add("communication", "偏好文字", text, m.at);
+    if (/(开个会|开会)/.test(text)) add("communication", "常用会议沟通", text, m.at);
+    if (/(发邮件|走邮件)/.test(text)) add("communication", "偏好邮件", text, m.at);
     const taboo = text.match(/(别跟我提|别问|别提|不想聊|不要问)/);
-    if (taboo) push(subject, "taboo", `不愿谈：${text.slice(text.indexOf(taboo[1]) + taboo[1].length, text.indexOf(taboo[1]) + taboo[1].length + 12).trim()}`, text, m.at);
+    if (taboo) add("taboo", `不愿谈：${text.slice(text.indexOf(taboo[1]) + taboo[1].length, text.indexOf(taboo[1]) + taboo[1].length + 12).trim()}`, text, m.at);
 
     // ── 说话风格：每条消息都能算一个标签，去重后就是口癖 ──
-    if (/结论先行|直接说结论|先说结论/.test(text)) push(subject, "style", "习惯结论先行", text, m.at);
-    if (/(?:^|[，。])(?:[一两三]是|[一两三]条|[一两三]点|首先)/.test(text)) push(subject, "style", "习惯分条编号", text, m.at);
-    if (/——/.test(text)) push(subject, "style", "用破折号断句", text, m.at);
-    if (/\p{Extended_Pictographic}/u.test(text)) push(subject, "style", "会用表情", text, m.at);
-    if (/(可能|也许|大概|应该是)/.test(text)) push(subject, "style", "说话留余地", text, m.at);
+    if (/结论先行|直接说结论|先说结论/.test(text)) add("style", "习惯结论先行", text, m.at);
+    if (/(?:^|[，。])(?:[一两三]是|[一两三]条|[一两三]点|首先)/.test(text)) add("style", "习惯分条编号", text, m.at);
+    if (/——/.test(text)) add("style", "用破折号断句", text, m.at);
+    if (/\p{Extended_Pictographic}/u.test(text)) add("style", "会用表情", text, m.at);
+    if (/(可能|也许|大概|应该是)/.test(text)) add("style", "说话留余地", text, m.at);
   }
 
   // 语气样本：每人取 2 条较长、带人称或标点的原话，注入时用来「像他那样说」
@@ -308,11 +381,11 @@ function extractFacts(messages, { selfName = "" } = {}) {
     const subject = self ? "__self__" : m.speaker;
     const list = voice.get(subject) || [];
     if (list.length >= 2) continue;
-    list.push({ speaker: subject, field: "voice", value: text.slice(0, 24), quote: text.slice(0, 240), at: m.at, sensitive: false });
+    list.push({ speaker: subject, field: "voice", value: text.slice(0, 24), quote: text.slice(0, 240), at: m.at, sensitive: false, saidBy: m.speaker, msgHash: m.msgHash || null });
     voice.set(subject, list);
   }
   facts.push(...[...voice.values()].flat());
-  return facts;
+  return { facts, attributedOther };
 }
 
 export function createPersona({ dir }) {
@@ -331,8 +404,20 @@ export function createPersona({ dir }) {
   ensureColumn(db, "observations", "review_at", "INTEGER");
   // 引用是否能在输入原文里核对上（0 = 模型给的「原文」查不到）
   ensureColumn(db, "observations", "quote_verified", "INTEGER DEFAULT 1");
+  // 归因：person_id 是「说的是谁」，attributed_to 是「谁说的」（转述/群聊归因错误的修复面）
+  ensureColumn(db, "observations", "subject", "TEXT");
+  ensureColumn(db, "observations", "attributed_to", "TEXT");
+  // 适用范围：once（仅本次）/ context（该场景下）/ general（可复用）
+  ensureColumn(db, "observations", "scope", "TEXT");
+  // 关系边也带时间：换老板 / 合作结束这类变化以前看不出来（relations 只有 created_at）
+  ensureColumn(db, "relations", "valid_from", "INTEGER");
+  ensureColumn(db, "relations", "valid_to", "INTEGER");
+  // 旧库：已确认的边视为一直有效（valid_from = created_at），否则 asOf 回看不到它们
+  try { db.exec("UPDATE relations SET valid_from=created_at WHERE valid_from IS NULL AND status='confirmed'"); } catch { /* ignore */ }
   // 索引要在补列之后建，否则老库上 SCHEMA 会先拿不存在的 expires_at 报错
   try { db.exec("CREATE INDEX IF NOT EXISTS obs_expiry ON observations(expires_at)"); } catch { /* ignore */ }
+  // 旧库的关系边指向占位符 __self__，启动时换成本人真实 id（可重复执行）。
+  // 必须在 run/one 定义之后才能调（函数声明会提升，但它们不会）。
   try { db.exec("ALTER TABLE people ADD COLUMN one_liner TEXT"); } catch { /* 已存在 */ }
   try { db.exec("ALTER TABLE people ADD COLUMN one_liner_at INTEGER"); } catch { /* 已存在 */ }
   const rows = (sql, p = []) => db.prepare(sql).all(...p);
@@ -354,6 +439,8 @@ export function createPersona({ dir }) {
     sourceKind: r.source_kind, sourceRef: r.source_ref, quote: r.quote,
     status: r.status, sensitive: !!r.sensitive, conflict: r.conflict, context: r.context || null,
     evidenceCount: r.evidence_count || 1, lastSeenAt: r.last_seen_at || null,
+    subject: r.subject || null, attributedTo: r.attributed_to || null,
+    scope: r.scope || "context",
     mergedInto: r.merged_into || null, stale: !!r.stale,
     expiresAt: r.expires_at || null, reviewAt: r.review_at || null,
     // 三态：true=核过；false=核不到；null=没有可用引用，谈不上核对
@@ -431,26 +518,35 @@ export function createPersona({ dir }) {
    *  - 时间敏感事实 → 写 expires_at（TTL），到期不再当“现在”
    *  - 被拒绝过 → 第二次观察才复审，不永久静音
    */
-  function commit({ personId, person = "", field, value, quote = "", sourceKind = "manual", sourceRef = "", status = "pending", confidence, sensitive = false, context = null, at = null, review = false, quoteVerified = true } = {}) {
+  function commit({ personId, person = "", field, value, quote = "", sourceKind = "manual", sourceRef = "", status = "pending", confidence, sensitive = false, context = null, at = null, review = false, quoteVerified = true, msgHash = null, subject = null, attributedTo = null, scope = null } = {}) {
     const text = String(value || "").trim();
     if (!personId || !field || !text) return null;
     const now = Date.now();
     const conf = Number.isFinite(confidence) ? confidence : (BASE_CONFIDENCE[field] ?? 0.55);
     const expiresAt = inferExpiry(field, text, quote, at || now);
+    const scopeValue = scope || deriveScope(quote, text);
     const dup = one(
       "SELECT * FROM observations WHERE person_id=? AND field=? AND value=? AND status!='rejected' AND merged_into IS NULL",
       [personId, field, text],
     );
     if (dup) {
+      // 证据按消息去重：重叠导出 / 同一条消息反复导入不得让结论「更可信」
+      if (msgHash) {
+        const seen = one("SELECT 1 AS x FROM observation_evidence WHERE obs_id=? AND msg_hash=?", [dup.id, msgHash]);
+        if (seen) return obsRow(dup);
+        run("INSERT OR IGNORE INTO observation_evidence(obs_id, msg_hash, at) VALUES (?,?,?)", [dup.id, msgHash, now]);
+      }
       // 证据累积：confidence 每次 +0.03（封顶 0.95），last_seen_at 推进，到期时间顺延
+      // 适用范围就只能升不能降：「这次要」→「以后每次都要」是同一条事实的更强说法
+      const wider = (SCOPE_RANK[scopeValue] ?? 1) > (SCOPE_RANK[dup.scope || "context"] ?? 1) ? scopeValue : (dup.scope || "context");
       const next = Math.min(0.95, (dup.confidence || conf) + 0.03);
       const upgraded = status === "confirmed" && dup.status === "pending" ? "confirmed" : dup.status;
       run(`UPDATE observations
              SET evidence_count=COALESCE(evidence_count,1)+1, last_seen_at=?, confidence=?,
-                 status=?, stale=0, quote_verified=CASE WHEN ? THEN 1 ELSE quote_verified END,
+                 status=?, stale=0, scope=?, quote_verified=CASE WHEN ? THEN 1 ELSE quote_verified END,
                  expires_at=CASE WHEN ? IS NULL THEN expires_at ELSE ? END,
                  updated_at=?
-           WHERE id=?`, [now, next, upgraded, quoteVerified ? 1 : 0, expiresAt, expiresAt, now, dup.id]);
+           WHERE id=?`, [now, next, upgraded, wider, quoteVerified ? 1 : 0, expiresAt, expiresAt, now, dup.id]);
       const cur = one("SELECT * FROM observations WHERE id=?", [dup.id]);
       if (upgraded === "confirmed" && SINGLE_VALUED.includes(field)) {
         const from = cur.valid_from || cur.created_at || now;
@@ -469,12 +565,14 @@ export function createPersona({ dir }) {
     run(`INSERT INTO observations
          (id, person_id, person, field, value, valid_from, valid_to, confidence, evidence_count,
           source_kind, source_ref, quote, status, sensitive, conflict, created_at, updated_at, context,
-          last_seen_at, expires_at, stale, review_at, quote_verified)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+          last_seen_at, expires_at, stale, review_at, quote_verified, subject, attributed_to, scope)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
       id, personId, person || "", field, text, at || null, null, conf, 1,
       sourceKind, sourceRef || null, String(quote || "").slice(0, 240), finalStatus, sensitive ? 1 : 0, null,
       now, now, context, now, expiresAt, 0, review || rej ? now : null, quoteVerified ? 1 : 0,
+      subject || person || null, attributedTo || null, scopeValue,
     ]);
+    if (msgHash) run("INSERT OR IGNORE INTO observation_evidence(obs_id, msg_hash, at) VALUES (?,?,?)", [id, msgHash, now]);
     if (finalStatus === "confirmed" && SINGLE_VALUED.includes(field)) {
       run("UPDATE observations SET valid_from=COALESCE(valid_from, created_at) WHERE id=?", [id]);
       const from = one("SELECT * FROM observations WHERE id=?", [id]).valid_from || now;
@@ -503,6 +601,152 @@ export function createPersona({ dir }) {
   }
 
   const measuresOf = (personId) => rows("SELECT * FROM measures WHERE person_id=? ORDER BY key", [personId]).map(measureRow);
+
+  /**
+   * 独立事件数：一条观察命中的消息分布在多少个「会话 + 日」里。
+   * 同一场会议催三次 = 1 个事件（不能因此更可信）；三场不同评审都这么说 = 3 个。
+   * 没有消息证据（人工手写 / 旧数据）时返回 0，读取方要回落到 evidenceCount。
+   */
+  function eventsOf(ids = []) {
+    const map = new Map();
+    if (!ids.length) return map;
+    const ph = ids.map(() => "?").join(",");
+    const list = rows(`SELECT e.obs_id AS obs, COUNT(DISTINCT m.chat || '#' || date(m.at/1000,'unixepoch')) AS n
+                       FROM observation_evidence e JOIN messages m ON m.hash = e.msg_hash
+                       WHERE e.obs_id IN (${ph}) GROUP BY e.obs_id`, ids);
+    for (const r of list) map.set(r.obs, r.n || 0);
+    return map;
+  }
+
+  /**
+   * 显式观察（C 方案）：只有被 `watchChat()` 点过的会话才会写 `messages` / 抽事实。
+   * 默认什么都不收 —— 别人的聊天原文不该因为「装了这个 App」就被长期保存。
+   */
+  function observeTurn({ chat, speaker, text, at = null, selfName = "", context = null } = {}) {
+    const chatId = String(chat || "").trim();
+    const who = String(speaker || "").trim();
+    const body = String(text || "").trim();
+    if (!chatId || !who || !body) return { skipped: "empty" };
+    const watch = one("SELECT * FROM watched_chats WHERE chat=?", [chatId]);
+    if (!watch) return { skipped: "not-watched", chat: chatId };
+    // 调用方没给时间（IM 事件里没带 create_time）时按「5 分钟内同人同文」去重，挡住重放与重试
+    const atMs = Number(at) || Date.now();
+    if (!Number(at) && one("SELECT 1 AS x FROM messages WHERE speaker=? AND text=? AND at > ?", [who, body.slice(0, 4000), atMs - 5 * 60 * 1000])) {
+      return { skipped: "duplicate", chat: chatId };
+    }
+    const mh = hash(`${who}|${atMs}|${body}`);
+    if (one("SELECT 1 AS x FROM messages WHERE hash=?", [mh])) return { skipped: "duplicate", chat: chatId };
+    const chatLabel = watch.label || chatId;
+    run("INSERT OR IGNORE INTO messages (id, import_id, chat, speaker, at, text, hash) VALUES (?,?,?,?,?,?,?)",
+      [uid("m"), `watch:${chatId}`, chatLabel, who, atMs, body.slice(0, 4000), mh]);
+    const isGroup = (context || watch.context) === "group";
+    const res = ingestFacts({
+      id: `watch:${chatId}`, kind: "chat", messages: [{ speaker: who, text: body, at: atMs, msgHash: mh }],
+      selfName, isGroup, context: context || watch.context || null,
+    });
+    // 每 10 条重算一次这个人的可观测特征：不在每条消息上都跑一遍统计
+    try {
+      const msgs = rows("SELECT speaker, at, text, chat FROM messages WHERE speaker=? ORDER BY at", [who]);
+      if (msgs.length >= 10 && msgs.length % 10 === 0) {
+        const person = rows("SELECT * FROM people").map(personRow).find((p) => p.name === who || p.aliases.includes(who));
+        if (person) {
+          const features = computeFeatures(
+            msgs.map((m) => ({ from: m.speaker, text: m.text, date: m.at ? new Date(m.at).toISOString() : "", chat: isGroup ? `${m.chat}@chatroom` : m.chat })),
+            who, [],
+          );
+          applyStats({ personId: person.id, features });
+        }
+      }
+    } catch { /* 统计失败不影响这次观察 */ }
+    return { stored: 1, chat: chatId, ...res };
+  }
+
+  /** 语料保留策略：按天 / 按人上限清理原文（观察与证据明细一起收） */
+  function pruneMessages({ keepDays = 0, maxPerSpeaker = 0 } = {}) {
+    const now = Date.now();
+    let removed = 0;
+    if (keepDays > 0) {
+      const r = run("DELETE FROM messages WHERE at IS NOT NULL AND at < ?", [now - keepDays * DAY]);
+      removed += Number(r.changes || 0);
+    }
+    if (maxPerSpeaker > 0) {
+      for (const row of rows("SELECT speaker, COUNT(*) n FROM messages GROUP BY speaker HAVING n > ?", [maxPerSpeaker])) {
+        const extra = row.n - maxPerSpeaker;
+        const olds = rows("SELECT id FROM messages WHERE speaker=? ORDER BY at ASC LIMIT ?", [row.speaker, extra]);
+        for (const o of olds) run("DELETE FROM messages WHERE id=?", [o.id]);
+        removed += olds.length;
+      }
+    }
+    run("DELETE FROM observation_evidence WHERE msg_hash NOT IN (SELECT hash FROM messages)");
+    return { removed };
+  }
+
+  /**
+   * 抽取结果落库：导入与「观察中的会话」共用同一条闸门（归因 → commit → 关系边）。
+   * 以前这段只存在于 import 里，接第二个入口就得复制一遍，两处迟早会走偏。
+   */
+  function ingestFacts({ id, kind, messages, selfName = "", isGroup = false, context = null }) {
+    const { facts, attributedOther } = extractFacts(messages, { selfName });
+    let added = 0;
+    let reviewed = 0;
+    let evidenceDup = 0;
+    const byName = (name) => rows("SELECT * FROM people").map(personRow).find((p) => p.name === name || p.aliases.includes(name));
+    for (const f of facts) {
+      const person = f.speaker === "__self__" ? upsertPerson(selfName || "我", { isSelf: true }) : upsertPerson(f.speaker, { groupOnly: isGroup });
+      // 走统一闸门：重复事实累加证据、被拒过的第二次观察才复审、时间敏感事实写 expires_at
+      const wasRejected = one("SELECT times FROM rejects WHERE sig=?", [`${person?.id || f.speaker}:${f.field}:${f.value}`]);
+      const before = person?.id ? one("SELECT evidence_count FROM observations WHERE person_id=? AND field=? AND value=? AND status!='rejected' AND merged_into IS NULL", [person.id, f.field, f.value.slice(0, 200)]) : null;
+      const row = commit({
+        personId: person?.id || null, person: f.speaker === "__self__" ? "本人" : (person?.name || f.speaker),
+        field: f.field, value: f.value, quote: f.quote, sourceKind: kind,
+        sourceRef: `${id}:${f.msgHash || ""}`,
+        status: "pending", sensitive: f.sensitive, context, at: f.at || null,
+        msgHash: f.msgHash || null,
+        subject: f.speaker === "__self__" ? "__self__" : f.speaker,
+        attributedTo: f.saidBy || f.speaker,
+      });
+      if (!row) continue;
+      // 同一条消息重复命中不算新证据（commit 里已去重，这里只统计）
+      if (before && (before.evidence_count || 1) === (row.evidenceCount || 1)) evidenceDup += 1;
+      if (wasRejected) reviewed += 1;
+      added += 1;
+      if (f.relTo && person) {
+        // 关系边的两端都是真实人物 id（以前写 to_id='__self__'，在人物卡里永远解析不出名字）
+        const other = byName(f.relTo) || upsertPerson(f.relTo, { groupOnly: isGroup });
+        if (other && other.id && other.id !== person.id) {
+          // 同一对人同一类关系不重复建边；群聊里的一句话不足以说明亲密关系，强度压到 0.3
+          const exists = one("SELECT id FROM relations WHERE from_id=? AND to_id=? AND type=? AND status!='rejected'", [person.id, other.id, f.value]);
+          if (!exists) {
+            const relId = uid("r");
+            const relAt = Date.now();
+            const confirmed = row.status === "confirmed";
+            run(`INSERT INTO relations (id, from_id, to_id, type, strength, direction, source_ref, status, created_at, context, valid_from, valid_to)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, [
+              relId, person.id, other.id, f.value, isGroup ? 0.3 : 0.6, "affects", row.id, row.status, relAt, context,
+              confirmed ? relAt : null, null,
+            ]);
+            // 同一对人同一类关系的旧说法收口：确认过的事实可以直接生效，但只能有一个当前值
+            if (confirmed) {
+              run(`UPDATE relations SET valid_to=?
+                   WHERE from_id=? AND type=? AND id!=? AND status='confirmed' AND valid_to IS NULL`, [relAt, person.id, f.value, relId]);
+            }
+          }
+        }
+      }
+    }
+    return { added, reviewed, evidenceDup, attributedOther, facts: facts.length };
+  }
+
+  /** 旧库的 `__self__` 关系边换成本人真实 id（可重复执行；没有本人时不动） */
+  function migrateSelfEdges() {
+    try {
+      const self = one("SELECT id FROM people WHERE is_self=1 LIMIT 1");
+      if (!self?.id) return 0;
+      const a = run("UPDATE relations SET to_id=? WHERE to_id='__self__'", [self.id]);
+      const b = run("UPDATE relations SET from_id=? WHERE from_id='__self__'", [self.id]);
+      return Number(a.changes || 0) + Number(b.changes || 0);
+    } catch { return 0; }
+  }
 
   /** 到期扫描：只标记 stale，不删任何东西（可审计、可回查） */
   function sweep({ at = Date.now() } = {}) {
@@ -597,6 +841,46 @@ export function createPersona({ dir }) {
     return out.sort((a, b) => b.score - a.score).slice(0, limit);
   }
 
+  /**
+   * 同人异名候选：不改库，只给人看。
+   *  两种来源：① 聊天里出现的称呼（王总 / 老王 / 小王 / 王工）；② 库里已有同名称呼的另一个条目。
+   *  “王总”到底是不是“王伟”，机器只能给候选，确认必须由人做。
+   */
+  function aliasSuggestions({ personId = null, minHits = 2, limit = 8 } = {}) {
+    const people = rows("SELECT * FROM people").map(personRow).filter((p) => !p.isSelf);
+    const targets = personId ? people.filter((p) => p.id === personId) : people;
+    if (!targets.length) return [];
+    const taken = new Set();
+    for (const p of people) { taken.add(p.name); for (const a of p.aliases) taken.add(a); }
+    const corpus = rows("SELECT text FROM messages ORDER BY at DESC LIMIT 5000").map((m) => String(m.text || "")).join("\n");
+    const out = [];
+    for (const p of targets) {
+      const name = String(p.name || "");
+      if (name.length < 2) continue;
+      const surname = name[0];
+      const cands = [`${surname}总`, `老${surname}`, `小${surname}`, `${surname}工`, `${surname}哥`, `${surname}姐`];
+      for (const alias of cands) {
+        if (alias === name || alias.length < 2) continue;
+        const other = people.find((x) => x.id !== p.id && (x.name === alias || x.aliases.includes(alias)));
+        if (other) {
+          // 库里已经有这个称呼的独立条目：这是“该不该合并两个人”，不是“加个别名”
+          out.push({ personId: p.id, name, alias, hits: 0, kind: "person", otherId: other.id, otherName: other.name });
+          continue;
+        }
+        if (taken.has(alias)) continue;
+        let hits = 0;
+        for (let at = corpus.indexOf(alias); at >= 0; at = corpus.indexOf(alias, at + alias.length)) hits += 1;
+        if (hits < minHits) continue;
+        out.push({ personId: p.id, name, alias, hits, kind: "mention" });
+      }
+    }
+    const seen = new Set();
+    return out
+      .sort((a, b) => (b.kind === "person" ? 1 : 0) - (a.kind === "person" ? 1 : 0) || b.hits - a.hits)
+      .filter((x) => { const k = `${x.personId}:${x.alias}`; if (seen.has(k)) return false; seen.add(k); return true; })
+      .slice(0, limit);
+  }
+
   function applyMergeValue({ keepId, dropId } = {}) {
     const keep = one("SELECT * FROM observations WHERE id=?", [keepId]);
     const drop = one("SELECT * FROM observations WHERE id=?", [dropId]);
@@ -639,7 +923,24 @@ export function createPersona({ dir }) {
    * 人物卡：把「当前成立」的已确认观察整理成「一句话 + 分节 + 每节证据」。
    * 被收口的历史值、过期项、合并掉的重复值都不再算“现状”，但它们不会消失（回看/漂移里还在）。
    */
-  function cardOf(personId, { at = null } = {}) {
+  /** 某个时间点上还成立的关系边（换老板 / 合作结束后的回看） */
+  function relationsAt(personId, ts) {
+    const list = rows(
+      `SELECT * FROM relations
+       WHERE status='confirmed' AND COALESCE(valid_from, created_at) <= ?
+         AND (valid_to IS NULL OR valid_to > ?)
+         AND (? IS NULL OR from_id = ? OR to_id = ?)`,
+      [ts, ts, personId || null, personId || null, personId || null],
+    );
+    return list.map((r) => ({
+      id: r.id, type: r.type, strength: r.strength,
+      from: nameOfId(r.from_id), to: nameOfId(r.to_id),
+      fromId: r.from_id, toId: r.to_id,
+      at: r.valid_from || r.created_at, to_at: r.valid_to || null,
+    }));
+  }
+
+  function cardOf(personId, { at = null, excludeOnce = false } = {}) {
     const now = Number(at) || Date.now();
     const person = personRow(one("SELECT * FROM people WHERE id=?", [personId]));
     if (!person) throw new Error("人物不存在");
@@ -647,7 +948,7 @@ export function createPersona({ dir }) {
       "SELECT * FROM observations WHERE person_id=? AND status='confirmed' AND merged_into IS NULL ORDER BY COALESCE(valid_from, created_at) DESC",
       [personId],
     ).map(obsRow);
-    const current = all.filter((o) => isCurrent(o, now));
+    const current = all.filter((o) => isCurrent(o, now) && (!excludeOnce || o.scope !== "once"));
     const needsReview = all.filter((o) => !o.validTo && o.expiresAt && o.expiresAt <= now).map((o) => ({
       id: o.id, field: o.field, label: FIELD_LABEL[o.field] || o.field, value: o.value, quote: o.quote,
       reason: o.stale ? "已归档" : "时间到期", expiresAt: o.expiresAt, heat: heatOf(o, now),
@@ -657,6 +958,7 @@ export function createPersona({ dir }) {
     const safe = current.filter((o) => !o.sensitive).sort((a, b) => heatOf(b, now) - heatOf(a, now));
     const byField = {};
     for (const o of safe) (byField[o.field] ||= []).push(o);
+    const events = eventsOf(safe.map((o) => o.id));
     // support 是「证据次数」，不是「不同值的条数」：同一事实被观察到 5 次就是 5 条依据
     const support = (f) => (byField[f] || []).reduce((n, o) => n + (o.evidenceCount || 1), 0);
     const rowOf = (f) => {
@@ -674,7 +976,7 @@ export function createPersona({ dir }) {
           id: o.id, value: o.value, quote: o.quote, sourceKind: o.sourceKind,
           sourceRef: o.sourceRef, at: o.validFrom || o.createdAt, confidence: o.confidence, conflict: o.conflict,
           evidenceCount: o.evidenceCount || 1, lastSeenAt: o.lastSeenAt || null, heat: heatOf(o, now),
-          verified: o.quoteVerified,
+          verified: o.quoteVerified, scope: o.scope, events: events.get(o.id) || 0,
         })),
       };
     };
@@ -687,7 +989,7 @@ export function createPersona({ dir }) {
       section("facts", "其他事实", FIELD_GROUPS.facts.filter((f) => f !== "relation")),
     ].filter((s) => s.rows.length > 0);
 
-    const rels = rows("SELECT * FROM relations WHERE status='confirmed' AND (from_id=? OR to_id=?)", [person.id, person.id]);
+    const rels = rows("SELECT * FROM relations WHERE status='confirmed' AND (valid_to IS NULL OR valid_to > ?) AND (from_id=? OR to_id=?)", [now, person.id, person.id]);
     const network = rels.map((r) => ({
       id: r.id,
       name: nameOfId(r.from_id === person.id ? r.to_id : r.from_id),
@@ -741,7 +1043,7 @@ export function createPersona({ dir }) {
     };
   }
 
-  return {
+  const api = {
     dir,
     fields: FIELDS,
     fieldGroups: FIELD_GROUPS,
@@ -836,9 +1138,10 @@ export function createPersona({ dir }) {
      * 注入预览：不是「按固定字段顺序截到预算」，而是按热度 × 相关性打分填预算。
      * 每节有配额上限，否则说话风格样本会把整个预算吃光（库里 73% 是 voice/style）。
      */
-    inject({ personId, maxChars = 6000, query = "", at = null } = {}) {
+    inject({ personId, maxChars = 6000, query = "", at = null, taskMode = false } = {}) {
       const now = Number(at) || Date.now();
-      const card = cardOf(personId, { at: at ? now : null });
+      // 定向任务注入时排掉「仅本次」的要求：一句话的要求不能长期套到后面的任务上
+      const card = cardOf(personId, { at: at ? now : null, excludeOnce: taskMode });
       const budget = Math.max(400, Number(maxChars) || 6000);
       const head = [`## ${card.person.name}${card.person.relation ? `（${card.person.relation}）` : ""}`];
       if (at) head.push(`- 以下事实截至 ${new Date(now).toISOString().slice(0, 10)}，更早的说法可能已不成立`);
@@ -947,7 +1250,7 @@ export function createPersona({ dir }) {
       const used = [];
       for (const p of named) {
         try {
-          const res = this.inject({ personId: p.id, maxChars, query: q });
+          const res = this.inject({ personId: p.id, maxChars, query: q, taskMode: true });
           if (res.markdown.trim()) { chunks.push(res.markdown); used.push(p.name); }
         } catch { /* 单人失败不影响其它人 */ }
       }
@@ -1002,42 +1305,38 @@ export function createPersona({ dir }) {
       const fmt = parsed.format || detectFormat(raw);
       if (!messages.length) throw new Error("没有解析出任何发言");
       const id = uid("i");
-      run("INSERT INTO imports VALUES (?,?,?,?,?,?,?)", [id, kind, title.slice(0, 120), h, messages.length, selfName || null, Date.now()]);
+      const chat = title.slice(0, 120);
+      run("INSERT INTO imports VALUES (?,?,?,?,?,?,?)", [id, kind, chat, h, messages.length, selfName || null, Date.now()]);
       if (selfName) upsertPerson(selfName, { isSelf: true });
+      // 原始语料落库：按「说话人 + 时间 + 正文」哈希去重，重叠导出不会重复计证据
+      const msgHashOf = (m) => hash(`${m.speaker}|${m.at || ""}|${String(m.text || "").trim()}`);
+      const seenHash = new Set();
+      const fresh = [];
+      let messagesNew = 0;
+      let messagesDup = 0;
+      for (const m of messages) {
+        const mh = msgHashOf(m);
+        const exists = one("SELECT 1 AS x FROM messages WHERE hash=?", [mh]);
+        if (exists || seenHash.has(mh)) { messagesDup += 1; continue; }
+        seenHash.add(mh);
+        run("INSERT OR IGNORE INTO messages (id, import_id, chat, speaker, at, text, hash) VALUES (?,?,?,?,?,?,?)", [
+          uid("m"), id, chat, m.speaker, m.at || null, String(m.text).slice(0, 4000), mh,
+        ]);
+        fresh.push({ ...m, msgHash: mh });
+        messagesNew += 1;
+      }
       // 上下文优先用导出里声明的会话类型（Telegram/飞书都有），否则按发言人数判断
       const speakers = new Set(messages.map((m) => m.speaker));
       const context = parsed.chatType || (speakers.size > 2 ? "group" : "direct");
       const isGroup = context === "group";
-      const facts = extractFacts(messages, { selfName });
-      let added = 0;
-      let reviewed = 0;
-      for (const f of facts) {
-        const person = f.speaker === "__self__" ? upsertPerson(selfName || "我", { isSelf: true }) : upsertPerson(f.speaker, { groupOnly: isGroup });
-        // 走统一闸门：重复事实累加证据、被拒过的第二次观察才复审、时间敏感事实写 expires_at
-        const wasRejected = one("SELECT times FROM rejects WHERE sig=?", [`${person?.id || f.speaker}:${f.field}:${f.value}`]);
-        const row = commit({
-          personId: person?.id || null, person: f.speaker === "__self__" ? "本人" : f.speaker,
-          field: f.field, value: f.value, quote: f.quote, sourceKind: kind,
-          sourceRef: `${id}:${messages.indexOf(messages.find((m) => m.text === f.quote))}`,
-          status: "pending", sensitive: f.sensitive, context, at: f.at || null,
-        });
-        if (!row) continue;
-        if (wasRejected) reviewed += 1;
-        added += 1;
-        if (f.relationTo && person) {
-          // 群聊里的一句话不足以说明亲密关系：强度压到 0.3，并标注来源是群聊
-          run(`INSERT INTO relations (id, from_id, to_id, type, strength, direction, source_ref, status, created_at, context)
-               VALUES (?,?,?,?,?,?,?,?,?,?)`, [
-            uid("r"), person.id, "__self__", f.value, isGroup ? 0.3 : 0.6, "affects", id, "pending", Date.now(), context,
-          ]);
-        }
-      }
+      const ingested = ingestFacts({ id, kind, messages: fresh, selfName, isGroup, context });
+      const { added, reviewed, evidenceDup, attributedOther } = ingested;
       // 统计特征（不花钱）：导入批里发言量够的人直接算出可观测特征，
       // 不用等「建模」——以前只有跑过模型的人才有特征，264 人里只有 13 人有。
       let statsUpdated = 0; // 写入的特征条数
       let statsPeople = 0;  // 参与计算的人数
       const bySpeaker = new Map();
-      for (const m of messages) {
+      for (const m of fresh) {
         const who = String(m.speaker || "").trim();
         if (!who || who === "unknown" || who === selfName) continue;
         if (!bySpeaker.has(who)) bySpeaker.set(who, []);
@@ -1057,7 +1356,8 @@ export function createPersona({ dir }) {
              ELSE group_only END`)
       return {
         deduped: false, importId: id, format: fmt, context,
-        messages: messages.length, people: speakers.size, added, reviewed, statsUpdated, statsPeople,
+        messages: messages.length, messagesNew, messagesDup, attributedOther, evidenceDup,
+        people: speakers.size, added, reviewed, statsUpdated, statsPeople,
         warnings: parsed.warnings || [],
       };
     },
@@ -1095,7 +1395,9 @@ export function createPersona({ dir }) {
     },
 
     pending({ limit = 200 } = {}) {
-      return rows("SELECT * FROM observations WHERE status='pending' ORDER BY created_at DESC LIMIT ?", [limit]).map(obsRow);
+      const list = rows("SELECT * FROM observations WHERE status='pending' ORDER BY created_at DESC LIMIT ?", [limit]).map(obsRow);
+      const events = eventsOf(list.map((o) => o.id));
+      return list.map((o) => ({ ...o, events: events.get(o.id) || 0 }));
     },
     /** 确认 / 拒绝：拒绝留痕（第二次观察才复审）；无来源不能确认 */
     resolve({ id, accept = false, sensitive } = {}) {
@@ -1104,6 +1406,17 @@ export function createPersona({ dir }) {
       if (accept && !obs.source_ref && !obs.quote) throw new Error("没有来源的观察不能确认");
       const at = Date.now();
       run("UPDATE observations SET status=?, sensitive=?, updated_at=? WHERE id=?", [accept ? "confirmed" : "rejected", sensitive ? 1 : obs.sensitive, at, id]);
+      // 关系边的状态跟随它的来源观察：以前 relations 一直停在 pending，人物卡的关系网永远是空的
+      for (const rel of rows("SELECT * FROM relations WHERE source_ref=?", [id])) {
+        if (!accept) {
+          run("UPDATE relations SET status='rejected', valid_to=? WHERE id=?", [at, rel.id]);
+          continue;
+        }
+        run("UPDATE relations SET status='confirmed', valid_from=COALESCE(valid_from, ?), valid_to=NULL WHERE id=?", [at, rel.id]);
+        // 同一对人同一类关系的新说法取代旧的：旧边收口到此刻（不删，asOf 能回看）
+        run(`UPDATE relations SET valid_to=?
+             WHERE from_id=? AND type=? AND id!=? AND status='confirmed' AND valid_to IS NULL`, [at, rel.from_id, rel.type, rel.id]);
+      }
       // 单值字段：用 valid_to 表达「什么时候不再成立」。
       // 两个方向都在 invalidateSiblings 里处理：先确认新的再确认旧的也不会写反。
       if (accept && SINGLE_VALUED.includes(obs.field)) {
@@ -1138,6 +1451,40 @@ export function createPersona({ dir }) {
     people({ includeGroup = true } = {}) {
       return rows("SELECT * FROM people ORDER BY is_self DESC, COALESCE(created_at, 0) DESC, name").map(personRow)
         .filter((p) => includeGroup || !p.groupOnly);
+    },
+    /** 同人异名：候选（不自动改库）；确认后加别名，若已存在同名条目则合并两人 */
+    aliasSuggestions(args = {}) { return aliasSuggestions(args); },
+    /** 显式观察的会话（默认空：什么都没在收） */
+    watchedChats() { return rows("SELECT * FROM watched_chats ORDER BY at DESC").map((r) => ({ chat: r.chat, label: r.label || "", context: r.context || "", at: r.at })); },
+    watchChat({ chat, label = "", context = null } = {}) {
+      const id = String(chat || "").trim();
+      if (!id) throw new Error("会话不能为空");
+      run("INSERT INTO watched_chats (chat, label, context, at) VALUES (?,?,?,?) ON CONFLICT(chat) DO UPDATE SET label=excluded.label, context=excluded.context",
+        [id, String(label || "").slice(0, 120), context, Date.now()]);
+      return { chat: id, watching: true };
+    },
+    unwatchChat({ chat } = {}) {
+      const id = String(chat || "").trim();
+      if (!id) throw new Error("会话不能为空");
+      const r = run("DELETE FROM watched_chats WHERE chat=?", [id]);
+      return { chat: id, watching: false, removed: Number(r.changes || 0) };
+    },
+    observeTurn(args = {}) { return observeTurn(args); },
+    pruneMessages(args = {}) { return pruneMessages(args); },
+    addAlias({ personId, alias } = {}) {
+      const person = one("SELECT * FROM people WHERE id=?", [personId]);
+      if (!person) throw new Error("目标人不存在");
+      const name = String(alias || "").trim();
+      if (name.length < 2 || name.length > 24) throw new Error("别名长度不对");
+      if (name === person.name) return personRow(person);
+      const existing = rows("SELECT * FROM people").map(personRow).find((p) => p.id !== personId && (p.name === name || p.aliases.includes(name)));
+      if (existing) {
+        // 已经是一个独立条目：合并而不是并存（事实与关系都搬过去）
+        return this.merge({ keepId: personId, aliasIds: [existing.id] });
+      }
+      const list = [...new Set([...J(person.aliases, []), name])];
+      run("UPDATE people SET aliases=?, updated_at=? WHERE id=?", [JSON.stringify(list), Date.now(), personId]);
+      return personRow(one("SELECT * FROM people WHERE id=?", [personId]));
     },
     merge({ keepId, aliasIds = [] } = {}) {
       const keep = one("SELECT * FROM people WHERE id=?", [keepId]);
@@ -1221,7 +1568,7 @@ export function createPersona({ dir }) {
         at: items[0].validFrom || items[0].createdAt,
         confidence: items[0].confidence,
       }));
-      return { personId: personId || null, at: ts, mode: mode === "known" ? "known" : "event", fields, count: list.length };
+      return { personId: personId || null, at: ts, mode: mode === "known" ? "known" : "event", fields, relations: relationsAt(personId, ts), count: list.length };
     },
 
     timeline({ personId, field } = {}) {
@@ -1448,10 +1795,14 @@ export function createPersona({ dir }) {
       const after = one("SELECT COUNT(*) n FROM observations").n;
       // 按人删除时，人物实体、关系边、可观测特征也要一起清掉，否则列表里会留下 0 条观察的空壳
       if (personId && !from && !to && !sourcePrefix) {
+        const person = personRow(one("SELECT * FROM people WHERE id=?", [personId]));
         run("DELETE FROM measures WHERE person_id=?", [personId]);
         run("DELETE FROM relations WHERE from_id=? OR to_id=?", [personId, personId]);
         run("DELETE FROM people WHERE id=?", [personId]);
         run("DELETE FROM meta WHERE k=?", [`llm:${personId}`]);
+        // 删人也要删他的语料，否则「删了人，原文还在库里」
+        for (const name of [person?.name, ...(person?.aliases || [])].filter(Boolean)) run("DELETE FROM messages WHERE speaker=?", [name]);
+        run("DELETE FROM observation_evidence WHERE msg_hash NOT IN (SELECT hash FROM messages)");
       }
       return { removed: before - after };
     },
@@ -1471,8 +1822,12 @@ export function createPersona({ dir }) {
         merged: one("SELECT COUNT(*) n FROM observations WHERE status='merged'").n,
         relations: one("SELECT COUNT(*) n FROM relations").n,
         imports: one("SELECT COUNT(*) n FROM imports").n,
+        messages: one("SELECT COUNT(*) n FROM messages").n,
+        watched: one("SELECT COUNT(*) n FROM watched_chats").n,
       };
     },
     close() { try { db.close(); } catch { /* ignore */ } },
   };
+  migrateSelfEdges();
+  return api;
 }

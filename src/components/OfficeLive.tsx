@@ -12,7 +12,7 @@ import { RowMenu } from "./RowMenu";
 import { EyeIcon, EyeOffIcon, WrenchIcon } from "./Icons";
 import { SceneConfigPanel, DEFAULT_MOTION, motionOf, STAGE_VIEW_LABEL, CARRIER_VIEWS, WARROOM_VIEWS, ATE_VIEWS, type ScenePrefs, type SceneMotion } from "../office/SceneConfigPanel";
 import { a11yChecks, ZONE_LABEL, triggerOf } from "../office/motion";
-import { templateLabel } from "../office/templates";
+import { SCENE_TEMPLATES, templateLabel } from "../office/templates";
 import "../office/office.css";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
@@ -446,6 +446,15 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                 <button className="link tiny" onClick={() => onOpenTask(missionTask.id)} title="回到这个 Mission 的计划与子任务">回到 Mission</button>
               ) : null}
               <div className="stage-tools">
+                <select
+                  className="mini-select"
+                  value={prefs.template}
+                  onChange={(e) => onPrefs({ template: e.target.value as ScenePrefs["template"] })}
+                  title="舞台风格（只换空间与动作，调度不变）"
+                  aria-label="舞台风格"
+                >
+                  {SCENE_TEMPLATES.map((tpl) => <option key={tpl.id} value={tpl.id}>舞台 · {tpl.label}</option>)}
+                </select>
                 {!is3D ? (
                   <select className="mini-select" value={prefs.light} onChange={(e) => onPrefs({ light: e.target.value as ScenePrefs["light"] })} title="舞台光照（默认跟随本地时间）" aria-label="舞台光照">
                     <option value="auto">光照 · 跟随时间</option>

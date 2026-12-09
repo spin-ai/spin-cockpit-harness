@@ -144,6 +144,12 @@ const MOCK = String.raw`
       else if (type === "personaMergeSuggestions") result = [
         { field: "voice", label: "语气样本", personId: "p1", person: "纸鸢戏", keep: { id: "e4", value: "这个事儿吧，我觉得可以先试试", evidence: 5 }, drop: { id: "e5", value: "这个事儿吧，我觉得可以先试一试", evidence: 1 }, score: 0.78 },
       ];
+      else if (type === "personaAliasSuggestions") result = [
+        { personId: "p1", name: "纸鸢戏", alias: "纸佬", hits: 3, kind: "mention" },
+      ];
+      else if (type === "personaWatched") result = [
+        { chat: "oc_demo", label: "项目群", context: "group", at: now },
+      ];
       else if (type === "personaSweep") result = { expired: 0, revived: 0 };
       window.__state = state;
       window.__emit = (next) => emit(next);
@@ -329,6 +335,27 @@ await run(`
   return true;`);
 const merged = await ev(`(window.__calls || []).some((c) => c.type === "personaMergeApply")`);
 check("点「合并」调用 personaMergeApply", merged);
+
+// 同人异名：候选要出现，确认要真的调后端
+const aliasSide = await text(".persona-col.side");
+check("右栏有「可能是同一个人」候选", aliasSide.includes("可能是同一个人") && aliasSide.includes("纸佬"), aliasSide.includes("纸佬") ? "" : "（没有 纸佬 候选）");
+await run(`
+  const item = [...document.querySelectorAll(".persona-qitem")].find((el) => el.textContent.includes("纸佬"));
+  const btn = [...(item?.querySelectorAll("button") || [])].find((b) => b.textContent.trim() === "是同一人");
+  if (!btn) throw new Error("找不到「是同一人」按钮");
+  btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  return true;`);
+check("点「是同一人」调用 personaAliasAdd", await ev(`(window.__calls || []).some((c) => c.type === "personaAliasAdd")`));
+
+// 显式观察：导入面板里能看到「观察中的会话」与已观察的会话
+await run(`
+  const btn = [...document.querySelectorAll("button")].find((b) => b.textContent.includes("导入聊天记录"));
+  btn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 300));
+  return true;`);
+const importPanel = await text(".kv-paste");
+check("导入面板里有「观察中的会话」与已观察项", importPanel.includes("观察中的会话") && importPanel.includes("项目群"));
 
 // 复核交互
 await run(`

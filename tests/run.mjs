@@ -27,7 +27,7 @@ const ELECTRON_NODE = new Set(["knowledge-index.test.mjs", "knowledge-engines.te
 
 const GROUPS = {
   core: ["acp-resume.test.mjs", "agent-bridge.test.mjs", "assistant.test.mjs", "assistant-session.test.mjs", "browser-tools.test.mjs", "db.test.mjs", "tool-family.test.mjs", "preview-doc.test.mjs", "preview-format.test.mjs", "preview-permissions.test.mjs", "preview-tunnel.test.mjs", "mission.test.mjs", "worktree.test.mjs", "report-weekly.test.mjs", "shortcuts.test.mjs", "secret-store.test.mjs"],
-  persona: ["persona-import.test.mjs", "persona-lifecycle.test.mjs"],
+  persona: ["persona-import.test.mjs", "persona-lifecycle.test.mjs", "persona-eval.test.mjs"],
   knowledge: ["knowledge-index.test.mjs", "knowledge-engines.test.mjs", "knowledge-sag2.test.mjs", "knowledge-sag2-decision.test.mjs", "wiki-curate.test.mjs", "wiki-plugin.test.mjs", "zhulong.test.mjs"],
   memory: ["memory.test.mjs"],
   im: ["feishu.test.mjs", "im-pairing.test.mjs"],

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "r
 import type { ElementContext, PluginView, State } from "./types";
 import { Rail } from "./components/Rail";
 import { WorkbenchSidebar } from "./components/WorkbenchSidebar";
+import { ShellTopNav } from "./components/ShellTopNav";
 import { TaskChat } from "./components/TaskChat";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { PluginWorkbench } from "./components/PluginWorkbench";
@@ -191,14 +192,14 @@ export default function App() {
     return () => window.removeEventListener("harness:open-settings", onOpen);
   }, []);
 
-  /** 打开一条会话：对话现在是终端窗格的第一个标签（⌘J 同一条路） */
+  /** 打开一条会话：对话是终端窗格的一面（⌘J 在两面之间切） */
   const openSession = useCallback((threadId?: string | null) => {
     if (threadId) setThreadId(threadId);
     setView("terminal");
     window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 30);
   }, []);
 
-  // 「问清楚」/ 点任务 / 插件草稿都落到会话：先切到终端页，再定位到对话标签
+  // 「问清楚」/ 点任务 / 插件草稿都落到会话：先切到终端页，再切到对话面
   useEffect(() => {
     const onFocusChat = () => {
       setView("terminal");
@@ -239,12 +240,21 @@ export default function App() {
     const apply = () => {
       const resolved = resolveTheme(mode, media.matches);
       document.documentElement.dataset.theme = resolved;
+      // 外壳风格：只换栏宽与密度（设置 → 外观 → 界面风格）
+      document.documentElement.dataset.shell = String(state?.settings?.shellStyle || "rail");
       document.documentElement.dataset.mode = isDarkTheme(resolved) ? "dark" : "light";
     };
     apply();
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [state?.settings?.theme]);
+  }, [state?.settings?.theme, state?.settings?.shellStyle]);
+
+  // ZCode 外壳：右栏默认收成窄条（抽屉），其余保持原样
+  useEffect(() => {
+    if ((state?.settings?.shellStyle ?? "rail") !== "zcode") return;
+    // 切到该外壳时：右栏收起（抽屉）、左栏展开（它是主面的入口，收起会得到空屏）
+    setCollapsed((current) => ({ ...current, files: true, todo: false }));
+  }, [state?.settings?.shellStyle]);
 
   // Chat 字号走 CSS 变量，切设置即时生效
   useEffect(() => {
@@ -674,7 +684,7 @@ export default function App() {
       if (matchShortcut(e, "app.settings")) { e.preventDefault(); setView("settings"); return; }
       if (matchShortcut(e, "app.chatTab") && view === "terminal") {
         e.preventDefault();
-        // Chat 现在是终端的第一个标签：⌘J 原意不变，切到对话并把光标放进输入框
+        // Chat 现在是终端窗格的一面：⌘J 原意不变，切到对话并把光标放进输入框
         window.dispatchEvent(new Event("harness:chat-tab"));
         window.setTimeout(() => document.querySelector<HTMLTextAreaElement>(".dispatch-input")?.focus(), 40);
         return;
@@ -755,9 +765,17 @@ export default function App() {
   // Pilot 工作台三栏：项目树 · 对话/终端（主面）· 文件
   const sep1 = collapsed.terminal ? "0px" : "6px";
   const sep3 = !collapsed.terminal && !collapsed.files ? "6px" : "0px";
+  /**
+   * 外壳只影响外壳：zcode 的右栏是**浮层抽屉**（不占网格列），其它外壳仍是常驻第四列；
+   * zcode 没有左侧 rail，第一列就归 0（否则所有子项会左移一格）。
+   */
+  const drawerFiles = (state.settings?.shellStyle ?? "rail") === "zcode";
+  const railCol = drawerFiles ? "" : "var(--shell-rail) ";
   const gridCols = pluginPanelOpen
-    ? `64px ${sideCol} ${sep1} ${terminalCol}`
-    : `64px ${sideCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
+    ? `${railCol}${sideCol} ${sep1} ${terminalCol}`
+    : drawerFiles
+      ? `${railCol}${sideCol} ${sep1} ${terminalCol}`
+      : `${railCol}${sideCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
 
   const chatPane = (
     <TaskChat
@@ -781,14 +799,22 @@ export default function App() {
     />
   );
 
+  /** 当前外壳：ZCode 没有左侧图标 rail，导航搬到顶部横条（见 ShellTopNav） */
+  const shellStyle = state?.settings?.shellStyle ?? "rail";
+
   return (
     <LangProvider lang={state.settings?.uiLanguage === "en" ? "en" : "zh"}>
     <div
-      className={`app${assistantOpen ? " assistant-open" : ""}`}
+      className={`app${assistantOpen ? " assistant-open" : ""} shell-${shellStyle}`}
       style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
     >
+      {shellStyle === "zcode" && (
+        <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+      )}
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
-        <Rail view={view} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        {shellStyle !== "zcode" && (
+          <Rail view={view} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        )}
         {/* 工作区始终挂载、只切显隐：切到项目 / 设置再回来时，终端 pty、标签、滚动位置都不能丢 */}
         {/* 网格（TODO / 终端 / 文件）只在终端模式显示；BOT 模式是下面那张独立页面 */}
         {scoped && (
@@ -834,9 +860,29 @@ export default function App() {
             </div>
             {!pluginPanelOpen && (
               <>
-                {sep3 === "6px" ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
+                {sep3 === "6px" && !drawerFiles ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
                 {collapsed.files ? (
-                  <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+                  drawerFiles ? (
+                    // ZCode 抽屉模式：收起时是贴在右缘的窄条，不占网格列
+                    <div className="files-drawer-tab">
+                      <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+                    </div>
+                  ) : (
+                    <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+                  )
+                ) : drawerFiles ? (
+                  <div className="files-drawer" style={{ width: filesW }}>
+                    <FilePanel
+                      state={scoped}
+                      root={workdir}
+                      now={now}
+                      notify={notify}
+                      onSelectThread={openSession}
+                      onCollapse={() => togglePane("files")}
+                      maximized={maximized === "files"}
+                      onToggleMaximize={() => toggleMaximize("files")}
+                    />
+                  </div>
                 ) : (
                   <FilePanel
                     state={scoped}

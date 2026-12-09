@@ -1,4 +1,5 @@
 import { useT } from "../i18n";
+import { shellGlyph } from "./ShellIcons";
 import { keyHint } from "../shortcuts";
 import { BotIcon } from "./Icons";
 
@@ -11,7 +12,7 @@ import { BotIcon } from "./Icons";
  * 机器人列表仍是机器人页面的左栏，Git 在工作台的右栏「文件 / 会话 / Git」里。
  * 插件自己的视图（视觉解析…）不单独占 rail：它们是「插件市场」里的条目。
  */
-type View = "workspace" | "terminal" | "scene" | "projects" | "requirements" | "bots" | "git" | "settings" | "guide" | "notes" | "knowledge" | "memory" | "persona" | "zhulong" | "plugins" | "bot";
+export type View = "workspace" | "terminal" | "scene" | "projects" | "requirements" | "bots" | "git" | "settings" | "guide" | "notes" | "knowledge" | "memory" | "persona" | "zhulong" | "plugins" | "bot";
 
 const icon = (name: string) => {
   const common = { width: 19, height: 19, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
@@ -30,6 +31,12 @@ const icon = (name: string) => {
 };
 
 export function Rail({ view, onChange, badges = {}, assistantOpen = false, onToggleAssistant }: { view: View; onChange: (v: View) => void; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void }) {
+  /** 当前外壳：决定导航用哪套图标（ORCA / ZCode 用 lucide，其它用自绘） */
+  const shell = (typeof document !== "undefined" ? document.documentElement.dataset.shell : "rail") || "rail";
+  const GlyphIcon = (name: string, fallback: React.ReactNode) => {
+    const Glyph = shell === "rail" ? null : shellGlyph(name);
+    return Glyph ? <Glyph size={shell === "zcode" ? 17 : 16} strokeWidth={shell === "zcode" ? 1.9 : 1.75} aria-hidden /> : fallback;
+  };
   const t = useT();
   // Pilot：只保留三个一级入口；项目 / 机器人列表在「工作台 / 机器人」页里，不占 rail。
   const items: { id: View; label: string; title?: string }[] = [
@@ -49,7 +56,7 @@ export function Rail({ view, onChange, badges = {}, assistantOpen = false, onTog
             onClick={() => onChange(it.id)}
             title={badges[it.id] ? `${it.title || it.label} · ${badges[it.id]} 项` : (it.title || it.label)}
           >
-            {icon(it.id === "bots" ? "bot" : it.id)}
+            {GlyphIcon(it.id === "bots" ? "workspace" : it.id, icon(it.id === "bots" ? "bot" : it.id))}
             <span>{it.label}</span>
             {badges[it.id] ? <em className="rail-badge">{badges[it.id]! > 99 ? "99+" : badges[it.id]}</em> : null}
           </button>
@@ -64,16 +71,16 @@ export function Rail({ view, onChange, badges = {}, assistantOpen = false, onTog
             aria-label={t("nav.assistant")}
             aria-pressed={assistantOpen}
           >
-            {icon("assistant")}
+            {GlyphIcon("assistant", icon("assistant"))}
             <span>{t("nav.assistant")}</span>
           </button>
         )}
         <button className={`rail-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")} title={t("nav.guide")}>
-          {icon("guide")}
+          {GlyphIcon("guide", icon("guide"))}
           <span>{t("nav.guide")}</span>
         </button>
         <button className={`rail-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")} title={t("nav.settings")}>
-          {icon("settings")}
+          {GlyphIcon("settings", icon("settings"))}
           <span>{t("nav.settings")}</span>
         </button>
       </div>

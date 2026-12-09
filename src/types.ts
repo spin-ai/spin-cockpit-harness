@@ -538,6 +538,8 @@ export interface Settings {
   personaDatasetDir?: string;
   /** 组会包含的项目（记住上次的选择；空 = 自动挑有活动的项目） */
   groupProjects?: string[];
+  /** 界面外壳风格：rail = 只有窄栏（本项目默认）；orca / zcode = 参考那两套产品的栏宽与密度 */
+  shellStyle?: ShellStyle;
 }
 /** 群聊的一句话发给谁：指定某个成员 / 全体 / 被 @ 的人（ORCA 的 BotGroupReplyMode） */
 export type BotGroupReplyMode = (
@@ -683,3 +685,6 @@ export interface Meeting {
   createdAt: number;
   updatedAt: number;
 }
+
+/** 界面外壳风格（只换壳：栏宽 / 行高 / 圆角 / 描边，不换页面内容） */
+export type ShellStyle = "rail" | "orca" | "zcode";
