@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Changed（CHAT 转录行级 memo：试了，量了，中性但留下）
+- `src/components/chat/transcript.tsx` 的 `ChatMessage` / `ToolGroup` / `ThoughtBlock` / `ApprovalRow` 各带一个比较器：
+  **只比数据、不比回调引用**（回调都是父级闭包，行为只依赖消息 id），时间戳按 10s 分档（`nowBucket`）。这样一次 patch 只有「正在流式的那一块」真重渲染
+- A/B（28 个工具 + 120 段流式，容器软件渲染）：脚本 659 → 638 ms/6s，帧基本不动 → **瓶颈是排版/绘制，不是 React**。留着给「上百块 + 有 GPU」的环境兜底
+- 同一轮试过 `content-visibility: auto`（绘制窗口化）：长任务 7 次 / 507ms → 3 次 / 169ms、脚本 −20%，但把「发出去就贴底」打坏（`preview-bot` 的 gap 462，估计行高滚到底才收敛）→ **不留**，结论写进 ARCH §6.1
+- e2e 假 ACP 新增 `FAKE_DSH_TOOLS=N`：N 条工具调用摊在流式过程中，用来造「长转录 + 仍在流式」的压力场景
+
 ### Changed（流式推送窗口 24ms → 40ms，按实测选定）
 - 用 fake ACP（`scripts/e2e/fixtures/fake-dsh.mjs` 新增 `FAKE_DSH_CHUNKS` / `FAKE_DSH_TOOL`）跑一条 **240 段 / 60 段每秒** 的回答，量真实链路的帧：
   - 24ms：每次 patch ≈9ms 脚本时间，6s 内 **10 帧 >25ms**、1 次 50ms 长任务

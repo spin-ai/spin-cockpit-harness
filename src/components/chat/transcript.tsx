@@ -5,15 +5,28 @@
  * 消息列表 / 气泡 / 排版，两套必然漂移。现在抽到这里：用户气泡、agent 正文、
  * 思考行、工具行、审批行都只有一份实现，谁要显示回合就 import 这里。
  */
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useState, type ReactNode } from "react";
 import type { Message } from "../../types";
 import { missingKeyInfo, timeAgo } from "../../ui";
 import { CheckSquareIcon, ChevronDownIcon, CopyCheckIcon, CopyIcon, PencilIcon, RefreshIcon, SparkleIcon, XIcon } from "../Icons";
 import { FileChip } from "../FileChip";
 import { InlinePreviewCard, type InlinePreviewTarget } from "../InlinePreview";
 import { ToolFamilyIcon } from "../ToolFamilyIcon";
+
 import { FAMILY_UNIT, FAMILY_VERB, STATUS_LABEL, familyOf, formatDuration, isFileLike, objectOf, runsOfFamily, statusOf, summarizeFamilies, turnStatusOf, type ToolFamily } from "../../tool-family";
 import { useT } from "../../i18n";
+
+/**
+ * 行级 memo 的比较口径（ZCode 的 live-tail 思路，这里用 comparator 实现）：
+ *
+ * 流式时每次 patch 都会重渲染整棵 Chat，但 40 块里只有「正在流式的那一块」真的变了。
+ * 行组件的回调都是父级闭包（依赖消息 id 与 App 级函数），行为不随渲染次数变化，
+ * 所以比较时**只看数据**、忽略回调引用——否则每次渲染都是新箭头函数，memo 永远打不中。
+ *
+ * 时间戳按 10s 分档（`coarseNow` 同口径）：同一档里 `timeAgo` 的输出是一样的，
+ * 不必为一秒的跳动把 40 行全重画。
+ */
+const nowBucket = (now: number) => Math.floor(now / 10000);
 
 function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const t = useT();
@@ -243,7 +256,7 @@ export async function copyText(value: string) {
   }
 }
 
-export function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetry, canRegenerate, onRegenerate, onEdit, flash }: {
+export const ChatMessage = memo(function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetry, canRegenerate, onRegenerate, onEdit, flash }: {
   message: Message; agentName: string; now: number; copied: boolean; onCopy: () => void; onRetry: () => void;
   /** 会话内搜索命中：滚到这一条时闪一下（8% fg，0.8s 淡出） */
   flash?: boolean;
@@ -371,10 +384,19 @@ export function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetr
       </div>
     </div>
   );
-}
+}, (a, b) =>
+  a.message === b.message &&
+  a.agentName === b.agentName &&
+  nowBucket(a.now) === nowBucket(b.now) &&
+  a.copied === b.copied &&
+  Boolean(a.flash) === Boolean(b.flash) &&
+  Boolean(a.canRegenerate) === Boolean(b.canRegenerate) &&
+  Boolean(a.onEdit) === Boolean(b.onEdit)
+);
 
 /** 思考过程：DeepSeek 式折叠行 —— 24px 一行，展开后正文缩进 */
 /** 机器人只读工具的名字 → 「正在查 / 正在想」里的动作词 */
+
 export function familyLabelOfTool(t: (k: string, f?: string) => string, name: string): string {
   const family = familyOf(null, { title: name });
   if (family === "read") return t("chat.actWord.read", "读");
@@ -384,7 +406,7 @@ export function familyLabelOfTool(t: (k: string, f?: string) => string, name: st
 }
 
 /** 审批行：模态关掉之后还能在会话里回看批了什么 */
-export function ApprovalRow({ message, now }: { message: Message; now: number }) {
+export const ApprovalRow = memo(function ApprovalRow({ message, now }: { message: Message; now: number }) {
   const t = useT();
   const meta = message.meta || {};
   const allowed = meta.allow !== false;
@@ -398,9 +420,9 @@ export function ApprovalRow({ message, now }: { message: Message; now: number })
       <span className="ds-tool-time">{timeAgo(message.createdAt, coarseNow(now))}</span>
     </div>
   );
-}
+}, (a, b) => a.message === b.message && nowBucket(a.now) === nowBucket(b.now));
 
-export function ThoughtBlock({ message, now }: { message: Message; now: number }) {
+export const ThoughtBlock = memo(function ThoughtBlock({ message, now }: { message: Message; now: number }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const text = message.content.trim();
@@ -423,7 +445,9 @@ export function ThoughtBlock({ message, now }: { message: Message; now: number }
       {open && <div className="ds-reason-body">{text}</div>}
     </div>
   );
-}
+}, (a, b) => a.message === b.message && nowBucket(a.now) === nowBucket(b.now));
+
+
 
 /** 连续的工具 / 思考步骤收成「已处理」一行，展开是一行一步 */
 /** 一行摘要 + 步骤常驻（ZCode 的做法：过程是日志，不是要展开的盒子） */
@@ -434,7 +458,7 @@ export type PreviewApi = {
   close: () => void;
 };
 
-export function ToolGroup({ messages, now, copiedId, onCopy, onRetry, preview, previewRoot }: {
+export const ToolGroup = memo(function ToolGroup({ messages, now, copiedId, onCopy, onRetry, preview, previewRoot }: {
   messages: Message[]; now: number; copiedId: string | null;
   onCopy: (m: Message) => void; onRetry: (m: Message) => void;
   preview: PreviewApi; previewRoot?: string;
@@ -491,7 +515,15 @@ export function ToolGroup({ messages, now, copiedId, onCopy, onRetry, preview, p
       ))}
     </div>
   );
-}
+}, (a, b) =>
+  a.messages.length === b.messages.length &&
+  a.messages.every((m, i) => m === b.messages[i]) &&
+  nowBucket(a.now) === nowBucket(b.now) &&
+  a.copiedId === b.copiedId &&
+  a.previewRoot === b.previewRoot &&
+  // 预览卡片按 owner 挂在某一行下：target 换了才需要重画（openFile/openText 是稳定回调，不比引用）
+  a.preview.target === b.preview.target
+);
 
 /** 连续同族步骤（≥3 条）：一行「已执行 6 条命令」，展开才逐条看 */
 function StepRun({ family, messages, now, copiedId, onCopy, onRetry, preview, previewRoot }: {

@@ -16,7 +16,8 @@ const HOLD = Number(process.env.FAKE_DSH_HOLD_MS || 2500);
  */
 const CHUNKS = Number(process.env.FAKE_DSH_CHUNKS || 0);
 const CHUNK_MS = Number(process.env.FAKE_DSH_CHUNK_MS || 16);
-const TOOLS = process.env.FAKE_DSH_TOOLS === "1";
+// `FAKE_DSH_TOOLS=N`：先吐 N 条工具调用（用来造「长转录 + 仍在流式」的压力场景）
+const TOOLS = Number(process.env.FAKE_DSH_TOOLS || 0) || (process.env.FAKE_DSH_TOOLS === "true" ? 1 : 0);
 const LOG = process.env.FAKE_DSH_LOG || "";
 function log(line) { if (LOG) { try { fs.appendFileSync(LOG, `${Date.now()} ${line}\n`); } catch { /* ignore */ } } }
 log(`start pid=${process.pid} hold=${HOLD} cwd=${process.cwd()} argv=${JSON.stringify(process.argv.slice(2))}`);
@@ -74,9 +75,13 @@ rl.on("line", (line) => {
       if (CHUNKS > 0 && !steer) {
         // 流式压力：一条像真回答的文本，按 CHUNK_MS 一段段吐
         const body = `## 结论\n\n第 ${prompts} 轮的模拟回答，长度接近真实回复：\n\n\`\`\`ts\nexport function step(n: number) {\n  return n * 2;\n}\n\`\`\`\n\n- 要点一：流式推送只带变了的那一行\n- 要点二：渲染层按 id 就地替换\n\n`;
-        if (TOOLS) {
-          notify("session/update", { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "fake-tool-1", title: "bash", kind: "execute", status: "pending", rawInput: { command: "npm test" } } });
-          setTimeout(() => notify("session/update", { sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "fake-tool-1", status: "completed", content: [{ type: "text", text: "34/35 通过" }] } }), Math.min(CHUNK_MS * 4, 200));
+        // 工具调用摊在流式过程中（真实 run 是工具与正文交替，不是一秒内 28 个）
+        const toolGap = Math.max(CHUNK_MS * 3, 60);
+        for (let t = 0; t < TOOLS; t += 1) {
+          const toolId = `fake-tool-${t}`;
+          const at = 60 + t * toolGap;
+          setTimeout(() => notify("session/update", { sessionId, update: { sessionUpdate: "tool_call", toolCallId: toolId, title: t % 3 === 0 ? "bash" : t % 3 === 1 ? "read_file" : "edit_file", kind: t % 3 === 0 ? "execute" : t % 3 === 1 ? "read" : "edit", status: "pending", rawInput: { command: `step ${t}`, path: `src/file-${t}.ts` } } }), at);
+          setTimeout(() => notify("session/update", { sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: toolId, status: "completed", content: [{ type: "text", text: `第 ${t} 步的产出，长度接近真实工具输出：${"x".repeat(120)}` }] } }), at + Math.min(toolGap, 120));
         }
         const piece = Math.max(4, Math.ceil(body.length / CHUNKS));
         for (let i = 0; i < CHUNKS; i += 1) {
