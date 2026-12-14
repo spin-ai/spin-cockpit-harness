@@ -120,6 +120,7 @@
 | [`arch/ARCH-plugins.md`](arch/ARCH-plugins.md) | 架构 | 部分落地 | 插件宿主 / manifest / Host API |
 | [`arch/ARCH-plugin-panels.md`](arch/ARCH-plugin-panels.md) | 架构 | 部分落地 | **插件面板**：可安装插件在工作台开 panel / page；Chat 常驻、通用元素上下文、App 托管 DeckCraft 引擎、适配矩阵、下载/签名/回滚 |
 | [`arch/PLUGIN-notes.md`](arch/PLUGIN-notes.md) | 架构 | 部分落地 | first-party Notes：Source / Page / Citation / Review |
+| [`arch/PLUGIN-analytics.md`](arch/PLUGIN-analytics.md) | 架构 | 已落地 | first-party 图表分析：dock 面板 + 对话联动，CSV / 表格 → 18 种图（chartkit 来自 YieldMind） |
 | [`arch/ARCH-notes-ux.md`](arch/ARCH-notes-ux.md) | 架构 | 已落地 | Wiki / 笔记界面层 |
 | [`arch/ARCH-knowledge.md`](arch/ARCH-knowledge.md) | 架构 | 部分落地 | 知识库：解析 / 索引 / 检索 / 引用 |
 | [`arch/ARCH-wiki-retrieval.md`](arch/ARCH-wiki-retrieval.md) | 架构 | 提案 | 检索质量与 SAG2 评估 |

@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { piSessionDir, listPiSessions, readPiMessages } from "../electron/agent-session/pi-sessions.mjs";
-import { runPiTurn } from "../electron/agent-session/pi-turn.mjs";
+import { runPiTurn, toolCallsOf, toolResultOf } from "../electron/agent-session/pi-turn.mjs";
 
 let failures = 0;
 const check = (name, ok, detail = "") => {
@@ -69,14 +69,20 @@ out({ type: "session", version: 3, id: "s1", timestamp: new Date().toISOString()
 out({ type: "turn_start" });
 out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "收到：" } });
 out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: prompt } });
-out({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "收到：" + prompt }] } });
+out({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "收到：" + prompt }, { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls" } }] } });
+out({ type: "message_end", message: { role: "toolResult", toolCallId: "call-1", toolName: "bash", content: [{ type: "text", text: "a.txt" }], isError: false } });
 out({ type: "agent_settled", aborted: false });
 `);
   fs.chmodSync(fake, 0o755);
   let streamed = "";
   const ok = await runPiTurn({ cwd: tmp, sessionId: "s1", text: "你好", bin: fake, timeoutMs: 10000, onDelta: (d) => { streamed += d; } });
-  check("解析 assistant 消息与最终文本", ok.ok && ok.assistantText === "收到：你好" && ok.messages.length === 1, ok.assistantText || ok.error);
+  check("解析 assistant 消息与最终文本", ok.ok && ok.assistantText === "收到：你好" && ok.messages.length === 2, ok.assistantText || ok.error);
   check("text_delta 流式回调拼接等于全文", streamed === "收到：你好", streamed);
+  const assistant = ok.messages.find((m) => m.role === "assistant");
+  const calls = toolCallsOf(assistant);
+  check("工具调用可从 assistant 消息提取", calls.length === 1 && calls[0].name === "bash" && calls[0].args.command === "ls");
+  const result = toolResultOf(ok.messages.find((m) => m.role === "toolResult"));
+  check("工具结果（toolResult）能提取输出与状态", result?.id === "call-1" && result.text === "a.txt" && result.isError === false);
   const bad = await runPiTurn({ cwd: tmp, sessionId: "s1", text: "__fail__", bin: fake, timeoutMs: 10000 });
   check("非 0 退出给错误原因", bad.ok === false && /boom|退出/.test(String(bad.error)), String(bad.error).slice(0, 60));
 }

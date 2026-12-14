@@ -687,6 +687,7 @@ export async function openDb(dir, { onTranscript } = {}) {
   /** 退出前把内存状态写完，并把 WAL 合回主文件，避免留下 -wal 给下次启动 */
   const flush = () => {
     clearTimeout(timer);
+    flushIndexes();
     writeNow();
     try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* 只读或被占用时忽略 */ }
   };
@@ -711,7 +712,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     const thread = state.threads.find((t) => t.id === threadId);
     const msg = {
       id: nextId("m"), threadId, todoId: thread?.todoId ?? null, runId,
-      role, kind, content, createdAt: Date.now(), injected: false, ...extra,
+      role, kind, content, createdAt: Date.now(), injected: false, rev: 0, ...extra,
     };
     state.messages.push(msg);
     if (thread) thread.updatedAt = Date.now();
@@ -720,14 +721,45 @@ export async function openDb(dir, { onTranscript } = {}) {
     indexTranscript({ kind: "message", refId: msg.id, at: msg.createdAt, text: content, threadId, runId });
     return msg;
   };
-  const updateMessage = (id, patch) => {
+  /**
+   * 消息的版本号：渲染层按 rev 判断「这一行有没有变」。
+   * 流式正文每来一段都会换一个新的 message 对象（快照过 IPC 必然重新解析），
+   * 没有 rev 就只能先深比 content 才能确认历史行没变 —— 长会话里那是 O(整段历史)。
+   */
+  const bumpRev = (m) => { m.rev = (Number(m.rev) || 0) + 1; };
+  /** 流式正文的检索索引：整段正文重新分 bigram + FTS 删除重插，每段都做会把主进程拖住。
+   *  合并成 300ms 尾随写一次，正文不变就不再写。 */
+  const indexTimers = new Map();
+  /** 退出 / 关库前把还欠的索引写完（流式最后 300ms 的正文不能丢） */
+  const flushIndexes = () => {
+    for (const [key, timer] of [...indexTimers]) {
+      clearTimeout(timer);
+      indexTimers.delete(key);
+      const m = state.messages.find((x) => x.id === key);
+      if (m) indexTranscript({ kind: "message", refId: m.id, at: m.createdAt, text: m.content, threadId: m.threadId, runId: m.runId });
+    }
+  };
+  const scheduleIndex = (m) => {
+    const key = m.id;
+    const prev = indexTimers.get(key);
+    if (prev) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      indexTimers.delete(key);
+      indexTranscript({ kind: "message", refId: m.id, at: m.createdAt, text: m.content, threadId: m.threadId, runId: m.runId });
+    }, 300);
+    indexTimers.set(key, timer);
+  };
+  const updateMessage = (id, patch, opts = {}) => {
     const m = state.messages.find((x) => x.id === id);
     if (m) {
       Object.assign(m, patch);
-      persist();
+      bumpRev(m);
+      // 流式写回可延后 persist（调用方收尾时统一写）；否则每条消息都整库重写
+      if (!opts.deferPersist) persist();
       // 正文被改写（比如流式拼接）时重写索引，否则搜出来的是旧文本
       if (patch && patch.content != null) {
-        indexTranscript({ kind: "message", refId: m.id, at: m.createdAt, text: m.content, threadId: m.threadId, runId: m.runId });
+        if (opts.index === "now") indexTranscript({ kind: "message", refId: m.id, at: m.createdAt, text: m.content, threadId: m.threadId, runId: m.runId });
+        else scheduleIndex(m);
       }
     }
     return m;

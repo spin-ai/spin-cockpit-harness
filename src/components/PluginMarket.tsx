@@ -7,15 +7,13 @@ import { useT } from "../i18n";
 import { DownloadIcon, SearchIcon } from "./Icons";
 import { PluginIcon } from "./PluginIcon";
 import { RowMenu } from "./RowMenu";
+import { isOpenablePluginView } from "./pluginViews";
 
 /** first-party 视图 → 渲染层已注册组件；workbench.panel/page 走 plugin:// iframe。 */
 const VIEW_TARGETS: Record<string, "notes" | "zhulong"> = { notes: "notes", zhulong: "zhulong" };
 
 const openableViews = (views: PluginView[], pluginId: string) =>
-  views.filter((view) => view.pluginId === pluginId && (
-    VIEW_TARGETS[view.id] ||
-    (view.entry && (view.location === "workbench.panel" || view.location === "workbench.page"))
-  ));
+  views.filter((view) => view.pluginId === pluginId && (VIEW_TARGETS[view.id] || isOpenablePluginView(view)));
 
 const sizeLabel = (bytes?: number) => {
   if (!bytes) return "";

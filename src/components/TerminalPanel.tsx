@@ -286,6 +286,9 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
   /** 工具栏 / 标签栏的「＋」共用一个新建菜单：终端 / 预览 / Agent 都在里面选 */
   const [newMenu, setNewMenu] = useState<MenuPoint | null>(null);
   const [piMenu, setPiMenu] = useState<{ point: MenuPoint; items: MenuItem[] } | null>(null);
+  /** 停在终端面时，这条会话在后台跑完了 → 对话按钮上给一个小点 */
+  const [chatPulse, setChatPulse] = useState(false);
+  const seenRunIds = useRef<Set<string>>(new Set());
   const [bgMenu, setBgMenu] = useState<MenuPoint | null>(null);
   const [qcEdit, setQcEdit] = useState<{ cmd?: TermQuickCommand } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -619,6 +622,20 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
       }
     } catch { /* 终端已关闭 / 无权限：保持原样 */ }
   }, [act, onFocusThread]);
+
+  useEffect(() => {
+    if (!threadId) return;
+    const latest = [...state.runs].reverse().find((r) => r.threadId === threadId);
+    if (!latest || !["completed", "failed", "cancelled"].includes(latest.status)) return;
+    if (seenRunIds.current.has(latest.id)) return;
+    seenRunIds.current.add(latest.id);
+    // 只提示「刚刚跑完」的：启动时别为历史 run 亮灯
+    if (face === "terminal" && (latest.endedAt || 0) > Date.now() - 60_000) setChatPulse(true);
+  }, [state.runs, threadId, face]);
+
+  useEffect(() => {
+    if (face === "chat" && chatPulse) setChatPulse(false);
+  }, [face, chatPulse]);
 
   const activate = useCallback((tabId: string, paneId?: string) => {
     setActive(tabId);
@@ -1258,11 +1275,11 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
         {chat && (
           <div className="term-face" role="group" aria-label="同一窗格的两面">
             <button
-              className={`term-face-btn ${face === "chat" ? "on" : ""}`}
-              title="对话面：继续说事情（不新建任务）；⌘J 来回切"
+              className={`term-face-btn ${face === "chat" ? "on" : ""}${chatPulse ? " attention" : ""}`}
+              title={chatPulse ? "对话面：后台刚跑完一轮（点开看结论）；⌘J 来回切" : "对话面：继续说事情（不新建任务）；⌘J 来回切"}
               aria-pressed={face === "chat"}
               onClick={() => switchFace("chat")}
-            >对话</button>
+            >对话{chatPulse ? <i className="face-dot" aria-hidden="true" /> : null}</button>
             <button
               className={`term-face-btn ${face === "terminal" ? "on" : ""}`}
               title="终端面：同一条 pty 自己接着敲；⌘J 来回切"

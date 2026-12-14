@@ -341,3 +341,35 @@ agent_thought_chunk { content:{ type:"text", text:"User asks: ..." } }
 历史照样是 `messages`，续写产生的 assistant 消息也走 `store.addMessage`。
 
 删除这类会话用 `deleteThread`：只删本地 thread / messages / 已结束的 run，**磁盘上的 agent 会话文件不动**（随时可以重新接管）。
+
+## 纯聊天默认引擎：pi RPC（2026-12-01 起）
+
+ACP 对「聊天」太重：每轮要 session/new、等结构化事件、起 run 的延迟明显。纯聊天（`todoId` 为空）现在默认走
+`pi --mode rpc` 的**常驻进程**（`electron/agent-session/pi-rpc.mjs`）：
+
+| 行为 | 实现 |
+|---|---|
+| 发一句话 | `prompt` 命令（实测 18ms 被接受），不新建线程、不复用 ACP run |
+| 边跑边出字 | `message_update.text_delta` → 同一条 `agent` 消息追加 |
+| 工具行 | `tool_execution_start/update/end` → `role: "tool"` + ACP 同形状 meta |
+| 运行中再说话 | `getState().isStreaming` → `steer` 写进同一轮（`mode: "chat-steer"`，回执 `injected`），**不新开 run** |
+| 停止 | `abort`；run 标 `cancelled`，`agent_settled` 不会改回 completed |
+| 会话 | 第一次 `--session-id`（不存在就建），之后同一个磁盘会话；`thread.agentSession` 记 id / cwd |
+
+ACP 仍然保留给「派活 / 任务 run」（todo 绑定、需要审批 / 结构化步骤的场景）；没有 todo 的对话不再走它。
+
+**composer 不再「选角色」**：纯聊天的会话身份就是 pi 会话，角色由会话自己决定。composer 只保留两个选项（ZCode 那种）：
+
+| 选项 | 来源 | 落点 |
+|---|---|---|
+| 模型 | `piOptions` → RPC `get_available_models`（按 provider 分组，显示友好名） | `piSetModel` → `set_model`，对下一轮生效 |
+| 思考档 | `piOptions` → `get_available_thinking_levels`（中文短标签：不思考 / 低 / 中 / 高 / 极高 / 最大） | `piSetThinking` → `set_thinking_level` |
+
+Agent 下拉只在**任务会话**里出现（那是派活时的执行体选择）；纯聊天里不再有作用域 / dsh / 主管这些派活控件。
+`newThread` 现在就登记 pi 会话身份（`started: false`，第一次发送时才起进程），所以空对话也有模型 / 思考档可选。
+
+**pi 会话文件丢了要自愈**：`thread.agentSession.started` 只表示「曾经起过」，真正的会话文件在 `~/.pi/agent/sessions/--<cwd>--/`。文件不在时 `piEnsureClient` 改用 `--session-id` 重建（同一 id），chat 发送时若客户端一起来就退出则重建再试一次；`PiRpc` 的 `exitReason`（退出码 + stderr 末行）一路带到错误提示里，不再只剩一句「pi rpc 已经退出」。
+
+**打包后内置 pi**：`resources/pi`（`scripts/bundle-pi.mjs`）放 `@earendil-works/pi-coding-agent` 的 `dist/bundle` + `jiti` + `photon-node`（13.6MB）；`piEnsureClient` 用 `ELECTRON_RUN_AS_NODE=1` 直接跑 `Resources/pi/dist/bundle/cli.js`，不要求机器上装 pi 或 Node；没有内置包时回退系统 `pi`（`env=dshPathEnv()`）。dsh 不再打进包（需要 ACP / Mission 时用设置里的 `dshBinary` 或系统 PATH）。
+
+**pi 会话不逐条审批**：工具直接以本机用户权限执行（和 CLI 里一样），pi 侧也没有审批档位可切。这条事实写在设置「执行 → 运行环境」里；composer 不再挂「完全访问」chip（一条事实只有一个位置）。

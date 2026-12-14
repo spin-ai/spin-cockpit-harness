@@ -5,7 +5,7 @@
  * 消息列表 / 气泡 / 排版，两套必然漂移。现在抽到这里：用户气泡、agent 正文、
  * 思考行、工具行、审批行都只有一份实现，谁要显示回合就 import 这里。
  */
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Message } from "../../types";
 import { missingKeyInfo, timeAgo } from "../../ui";
 import { CheckSquareIcon, ChevronDownIcon, CopyCheckIcon, CopyIcon, PencilIcon, RefreshIcon, SparkleIcon, XIcon } from "../Icons";
@@ -43,8 +43,42 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
  * 轻量 Markdown：围栏代码块 + 行内 code / 粗体 / @提及 / 链接。
  * 不引入第三方依赖，也不使用 innerHTML，避免注入风险。
  */
-export function RichText({ text }: { text: string }) {
-  const blocks = useMemo(() => parseBlocks(text), [text]);
+/** 最后一个「已闭合的围栏代码块」的结束位置：前缀写到这里就一定解析稳定（parseBlocks 按围栏切块） */
+function stablePrefixEnd(text: string): number {
+  let end = 0;
+  const re = /```[a-zA-Z0-9_+-]*\n?[\s\S]*?```/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) end = m.index + m[0].length;
+  return end;
+}
+
+/**
+ * 流式正文的 Markdown 解析缓存：已闭合的围栏前缀只解析一次，
+ * 后续帧只重解析尾部（正在长出来的那段）。
+ */
+function useParsedBlocks(text: string): Block[] {
+  const cache = useRef<{ prefix: string; blocks: Block[] }>({ prefix: "", blocks: [] });
+  return useMemo(() => {
+    const end = stablePrefixEnd(text);
+    if (end > 0) {
+      const prefix = text.slice(0, end);
+      if (prefix.startsWith(cache.current.prefix)) {
+        if (prefix !== cache.current.prefix) {
+          // 前缀变长了：只解析新增的那一段（同样以闭合围栏结尾，块边界不变）
+          cache.current = { prefix, blocks: cache.current.blocks.concat(parseBlocks(prefix.slice(cache.current.prefix.length))) };
+        }
+      } else {
+        cache.current = { prefix, blocks: parseBlocks(prefix) };
+      }
+      const tail = text.slice(end);
+      return tail ? cache.current.blocks.concat(parseBlocks(tail)) : cache.current.blocks;
+    }
+    return parseBlocks(text);
+  }, [text]);
+}
+
+export const RichText = memo(function RichText({ text }: { text: string }) {
+  const blocks = useParsedBlocks(text);
   return (
     <>
       {blocks.map((b, i) => {
@@ -81,8 +115,7 @@ export function RichText({ text }: { text: string }) {
       })}
     </>
   );
-}
-
+});
 type Block =
   | { type: "text"; text: string }
   | { type: "code"; text: string; lang: string }
@@ -243,12 +276,23 @@ export async function copyText(value: string) {
   }
 }
 
-export function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetry, canRegenerate, onRegenerate, onEdit, flash }: {
-  message: Message; agentName: string; now: number; copied: boolean; onCopy: () => void; onRetry: () => void;
+/** 同一行是否没变：先比 rev（每次 updateMessage 自增），老数据没 rev 再退回比正文 */
+export function sameMessage(a: Message, b: Message): boolean {
+  if (a === b) return true;
+  if (a.id !== b.id || a.kind !== b.kind || a.role !== b.role) return false;
+  if (a.delivery !== b.delivery || a.injected !== b.injected || a.supersededBy !== b.supersededBy) return false;
+  const ar = a.rev, br = b.rev;
+  if (ar != null && br != null) return ar === br;
+  return a.content === b.content;
+}
+
+function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, canRegenerate, onRegenerate, onEdit, flash }: {
+  message: Message; agentName: string; now: number; copied: boolean;
+  onCopy?: (message: Message) => void; onRetry?: (message: Message) => void;
   /** 会话内搜索命中：滚到这一条时闪一下（8% fg，0.8s 淡出） */
   flash?: boolean;
-  canRegenerate?: boolean; onRegenerate?: () => void;
-  onEdit?: (text: string) => void;
+  canRegenerate?: boolean; onRegenerate?: (message: Message) => void;
+  onEdit?: (message: Message, text: string) => void;
 }) {
   const t = useT();
   const collapsible = (m.role === "tool" || m.kind === "thought" || m.kind === "system") && m.content.length > 220;
@@ -292,7 +336,7 @@ export function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetr
                 if (e.key === "Escape") { e.preventDefault(); setDraft(m.content); setEditing(false); }
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && draft.trim()) {
                   e.preventDefault();
-                  onEdit?.(draft.trim());
+                  onEdit?.(m, draft.trim());
                   setEditing(false);
                 }
               }}
@@ -300,7 +344,7 @@ export function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetr
             <div className="ds-edit-actions">
               <span className="ds-edit-hint">{t("chat.edit.hint", "⌘Enter 发送 · Esc 取消")}</span>
               <button className="ds-action-text" onClick={() => { setDraft(m.content); setEditing(false); }}>{t("chat.act.cancel", "取消")}</button>
-              <button className="ds-action-text primary" disabled={!draft.trim() || draft.trim() === m.content.trim()} onClick={() => { onEdit?.(draft.trim()); setEditing(false); }}>{t("chat.act.saveAndSend", "保存并发送")}</button>
+              <button className="ds-action-text primary" disabled={!draft.trim() || draft.trim() === m.content.trim()} onClick={() => { onEdit?.(m, draft.trim()); setEditing(false); }}>{t("chat.act.saveAndSend", "保存并发送")}</button>
             </div>
           </div>
         ) : (
@@ -309,9 +353,9 @@ export function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetr
         <div className="ds-actions ds-actions-user">
           {m.delivery === "pending" && <span className="ds-delivery">{t("chat.delivery.pending", "投递中…")}</span>}
           {m.delivery === "injected" && <span className="ds-delivery">{t("chat.delivery.injected", "已注入")}</span>}
-          {m.delivery === "failed" && <button className="ds-delivery failed" onClick={onRetry}>{t("chat.delivery.failed", "投递失败 · 重发")}</button>}
+          {m.delivery === "failed" && <button className="ds-delivery failed" onClick={() => onRetry?.(m)}>{t("chat.delivery.failed", "投递失败 · 重发")}</button>}
           <span className="ds-time">{timeAgo(m.createdAt, now)}</span>
-          <button className="ds-action" title={t("bot.act.copyInput", "复制这条消息")} aria-label={t("bot.act.copyInput", "复制这条消息")} onClick={onCopy}>
+          <button className="ds-action" title={t("bot.act.copyInput", "复制这条消息")} aria-label={t("bot.act.copyInput", "复制这条消息")} onClick={() => onCopy?.(m)}>
             {copied ? <CopyCheckIcon size={14} /> : <CopyIcon size={14} />}
           </button>
           {canEdit && !editing && (
@@ -359,11 +403,11 @@ export function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetr
         </button>
       )}
       <div className="ds-actions">
-        <button className="ds-action" title={t("chat.act.copyAnswer", "复制回答")} aria-label={t("chat.act.copyAnswer", "复制回答")} onClick={onCopy}>
+        <button className="ds-action" title={t("chat.act.copyAnswer", "复制回答")} aria-label={t("chat.act.copyAnswer", "复制回答")} onClick={() => onCopy?.(m)}>
           {copied ? <CopyCheckIcon size={14} /> : <CopyIcon size={14} />}
         </button>
         {canRegenerate && onRegenerate && (
-          <button className="ds-action" title={t("chat.act.regen", "重新生成")} aria-label={t("chat.act.regenAria", "基于上一轮提问重新生成")} onClick={onRegenerate}>
+          <button className="ds-action" title={t("chat.act.regen", "重新生成")} aria-label={t("chat.act.regenAria", "基于上一轮提问重新生成")} onClick={() => onRegenerate?.(m)}>
             <RefreshIcon size={14} />
           </button>
         )}
@@ -372,6 +416,19 @@ export function ChatMessage({ message: m, agentName, now, copied, onCopy, onRetr
     </div>
   );
 }
+
+export const ChatMessage = memo(ChatMessageImpl, (a, b) => (
+  sameMessage(a.message, b.message)
+  && a.agentName === b.agentName
+  && a.now === b.now
+  && a.copied === b.copied
+  && Boolean(a.flash) === Boolean(b.flash)
+  && Boolean(a.canRegenerate) === Boolean(b.canRegenerate)
+  && a.onCopy === b.onCopy
+  && a.onRetry === b.onRetry
+  && a.onRegenerate === b.onRegenerate
+  && a.onEdit === b.onEdit
+));
 
 /** 思考过程：DeepSeek 式折叠行 —— 24px 一行，展开后正文缩进 */
 /** 机器人只读工具的名字 → 「正在查 / 正在想」里的动作词 */
@@ -384,7 +441,7 @@ export function familyLabelOfTool(t: (k: string, f?: string) => string, name: st
 }
 
 /** 审批行：模态关掉之后还能在会话里回看批了什么 */
-export function ApprovalRow({ message, now }: { message: Message; now: number }) {
+function ApprovalRowImpl({ message, now }: { message: Message; now: number }) {
   const t = useT();
   const meta = message.meta || {};
   const allowed = meta.allow !== false;
@@ -400,7 +457,9 @@ export function ApprovalRow({ message, now }: { message: Message; now: number })
   );
 }
 
-export function ThoughtBlock({ message, now }: { message: Message; now: number }) {
+export const ApprovalRow = memo(ApprovalRowImpl, (a, b) => sameMessage(a.message, b.message) && a.now === b.now);
+
+function ThoughtBlockImpl({ message, now }: { message: Message; now: number }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const text = message.content.trim();
@@ -425,6 +484,8 @@ export function ThoughtBlock({ message, now }: { message: Message; now: number }
   );
 }
 
+export const ThoughtBlock = memo(ThoughtBlockImpl, (a, b) => sameMessage(a.message, b.message) && a.now === b.now);
+
 /** 连续的工具 / 思考步骤收成「已处理」一行，展开是一行一步 */
 /** 一行摘要 + 步骤常驻（ZCode 的做法：过程是日志，不是要展开的盒子） */
 export type PreviewApi = {
@@ -434,7 +495,7 @@ export type PreviewApi = {
   close: () => void;
 };
 
-export function ToolGroup({ messages, now, copiedId, onCopy, onRetry, preview, previewRoot }: {
+function ToolGroupImpl({ messages, now, copiedId, onCopy, onRetry, preview, previewRoot }: {
   messages: Message[]; now: number; copiedId: string | null;
   onCopy: (m: Message) => void; onRetry: (m: Message) => void;
   preview: PreviewApi; previewRoot?: string;
@@ -493,6 +554,16 @@ export function ToolGroup({ messages, now, copiedId, onCopy, onRetry, preview, p
   );
 }
 
+export const ToolGroup = memo(ToolGroupImpl, (a, b) => (
+  a.now === b.now
+  && a.copiedId === b.copiedId
+  && a.onCopy === b.onCopy
+  && a.onRetry === b.onRetry
+  && a.preview === b.preview
+  && a.previewRoot === b.previewRoot
+  && a.messages.length === b.messages.length
+  && a.messages.every((m, i) => sameMessage(m, b.messages[i]))
+));
 /** 连续同族步骤（≥3 条）：一行「已执行 6 条命令」，展开才逐条看 */
 function StepRun({ family, messages, now, copiedId, onCopy, onRetry, preview, previewRoot }: {
   family: ToolFamily; messages: Message[]; now: number; copiedId: string | null;

@@ -114,6 +114,44 @@ function CarrierCover() {
   );
 }
 
+function HogwartsCover() {
+  return (
+    <svg className="off-scene-cover" viewBox="0 0 320 152" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="320" height="152" className="off-cv-night" />
+      <circle cx="246" cy="34" r="13" className="off-cv-moon" />
+      <circle cx="246" cy="34" r="24" className="off-cv-moon-halo" />
+      <g className="off-cv-tower">
+        <path d="M28 152 L28 74 L38 52 L48 74 L48 152 Z" />
+        <path d="M58 152 L58 92 L66 76 L74 92 L74 152 Z" />
+        <path d="M276 152 L276 82 L286 60 L296 82 L296 152 Z" />
+        <path d="M22 152 L22 118 L34 108 L46 118 L46 152 Z" />
+      </g>
+      {/* 石厅：拱窗 + 石柱 */}
+      <path d="M96 152 L96 34 Q160 4 224 34 L224 152 Z" className="off-cv-hall" />
+      <path d="M124 152 L124 60 Q160 40 196 60 L196 152 Z" className="off-cv-hall-glass" />
+      <path d="M160 44 L160 152 M124 96 L196 96" className="off-cv-hall-mullion" />
+      {/* 长桌 + 学生剪影 */}
+      <rect x="112" y="118" width="96" height="4" rx="1" className="off-cv-desk2" />
+      <rect x="120" y="132" width="80" height="3" rx="1" className="off-cv-desk2" />
+      {[126, 146, 166, 186].map((x) => <circle key={x} cx={x} cy="110" r="5" className="off-cv-pupil" />)}
+      {/* 浮空蜡烛 */}
+      {[[112, 52], [140, 40], [168, 48], [196, 38], [222, 54]].map(([x, y], i) => (
+        <g key={i}>
+          <rect x={x - 1.2} y={y} width="2.4" height="7" className="off-cv-candle" />
+          <circle cx={x} cy={y - 2} r="3.2" className="off-cv-spark" />
+        </g>
+      ))}
+      {/* 咒语：从学生指向光球 */}
+      <path d="M146 108 Q168 88 186 74" className="off-cv-spell" />
+      <circle cx="186" cy="74" r="3.4" className="off-cv-orb" />
+      <path d="M126 110 Q140 96 156 88" className="off-cv-spell" />
+      <circle cx="156" cy="88" r="2.6" className="off-cv-orb" />
+      {/* 地面符文 */}
+      <ellipse cx="160" cy="142" rx="40" ry="9" className="off-cv-rune" />
+    </svg>
+  );
+}
+
 type SortKey = "updated" | "created" | "name";
 
 /** 卡片上的「更新于」：只到分钟/天，不做秒级跳动。 */
@@ -211,7 +249,7 @@ export function SceneGallery({ state, model, scenes, activeSceneId, onSelectScen
         <span><b>{stats.running}</b> 运行中</span>
         <span><b>{stats.waiting}</b> 待确认</span>
         <span><b>{stats.review}</b> 待验收</span>
-        <span className="off-gal-muted">舞台模板 3 种 · 办公室 2.5D / 发射指挥 3D / 航母 3D 已上线</span>
+        <span className="off-gal-muted">舞台模板 {SCENE_TEMPLATES.length} 种 · 办公室 2.5D / 发射指挥 · 航母 · ATE · 霍格沃茨 3D</span>
       </div>
 
       <div className="off-gal-tools">
@@ -254,7 +292,7 @@ export function SceneGallery({ state, model, scenes, activeSceneId, onSelectScen
         {visible.map((scene) => {
           const cast = sceneCast(scene);
           const stage = templateOf(scene.template);
-          const CardCover = stage === "warroom" ? WarRoomCover : stage === "carrier" ? CarrierCover : OfficeCover;
+          const CardCover = stage === "warroom" ? WarRoomCover : stage === "carrier" ? CarrierCover : stage === "hogwarts" ? HogwartsCover : OfficeCover;
           const label = templateLabel(scene.template);
           const desc = templateDesc(scene.template);
           const active = scene.id === activeSceneId;

@@ -7,6 +7,7 @@ import { Hosts, Stats } from "./Views";
 import { useT } from "../i18n";
 import { ChevronDownIcon, XIcon } from "./Icons";
 import { Segmented } from "./Tabs";
+import { SHELLS, ShellThumb } from "../shell/shellMeta";
 import { matchShortcut, shortcutRows } from "../shortcuts";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
@@ -85,6 +86,7 @@ const SEARCH_INDEX: { section: Section; title: string; hint?: string; k?: string
   { section: "execution", title: "Mission 时长预算", k: "missionBudgetMinutes", hint: "主管预算提示" },
   { section: "execution", title: "Agent 角色", hint: "worker / supervisor" },
   { section: "execution", title: "Chat 执行方式", hint: "dsh 走 ACP；其他 CLI 走终端 pty" },
+  { section: "execution", title: "pi 会话权限", hint: "完全访问：工具以本机用户权限执行，不逐条审批" },
   { section: "execution", title: "已检测到的 CLI", hint: "dsh / pi / claude / codex / opencode" },
   { section: "terminal", title: "Shell 路径", k: "shellPath", hint: "留空用 $SHELL" },
   { section: "terminal", title: "终端字号", k: "terminalFontSize", hint: "10–18px" },
@@ -387,12 +389,32 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
                 </select>
               </Row>
             </Card>
-            <Card title="界面风格">
-              <Row title="外壳" k="shellStyle" hint="只换栏宽与密度，页面内容不变（Rail 是本项目默认）">
-                <Segmented ariaLabel="界面风格" value={(settings.shellStyle as string) || "rail"}
-                  onChange={(id) => void set({ shellStyle: id as "rail" | "orca" | "zcode" })}
-                  items={[{ id: "rail", label: "Rail" }, { id: "orca", label: "ORCA" }, { id: "zcode", label: "ZCode" }]} />
-              </Row>
+            <Card title={t("settings.shell", "界面风格")}>
+              <div className="set-row-hint">{t("settings.shellHint", "只换外壳：栏宽、导航位置与行密度，页面内容不变")}</div>
+              <div className="theme-grid" data-set-key="shellStyle">
+                {SHELLS.map((shell) => {
+                  const on = ((settings.shellStyle as string) || "rail") === shell.id;
+                  const desc = t(shell.descKey, shell.desc);
+                  return (
+                    <button
+                      key={shell.id}
+                      type="button"
+                      className={`theme-card ${on ? "on" : ""}`}
+                      onClick={() => void set({ shellStyle: shell.id })}
+                      title={`${shell.label} · ${desc}`}
+                      aria-pressed={on}
+                    >
+                      <span className="theme-swatches shell-swatch" aria-hidden="true">
+                        <ShellThumb id={shell.id} />
+                      </span>
+                      <span className="theme-card-text">
+                        <b>{shell.label}</b>
+                        <em>{desc}</em>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </Card>
             <Card title="主题">
               <div className="theme-grid" data-set-key="theme">
@@ -608,6 +630,9 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
             </Card>
 
             <Card title="运行环境（只读）">
+              <Row title="pi 会话权限" hint="纯聊天默认走 pi，它没有逐条审批：工具直接以本机用户权限执行（和 CLI 里一样）。要收紧只能在 pi 侧装扩展做门禁，这里不提供开关">
+                <span className="muted small">完全访问</span>
+              </Row>
               {(state.executors ?? []).map((e) => (
                 <Row key={e.id} title={e.id}>
                   <span className={`tag ${e.available ? "ok" : ""}`}>

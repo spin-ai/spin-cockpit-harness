@@ -101,7 +101,7 @@
 | 项 | 规格 |
 |---|---|
 | 窗口化 | 转录先渲染**最近 40 块**；顶部一行「加载更早 · 还有 N 块」，加载时用 `scrollHeight - scrollTop` 保持当前阅读位置（BOT 与 CHAT 同一口径） |
-| 跟随阈值 | 距底 **≤24px** 视为贴底；上翻即停止跟随，出现「N 条新消息 ↓」 |
+| 跟随阈值 | 距底 **≤48px** 视为贴底；跟随是**用户意图**（只有真实用户滚动能改），上翻即停止跟随，出现「N 条新消息 ↓」；滚到顶部附近自动补一页（见 §3.11） |
 | 会话内查找 | `⌘F` 打开一条浮动查找条（1:1 / 群聊 / CHAT 同一套）：1:1 按回合、群聊按群消息（含系统行）匹配，最多 12 条按时间倒序，Enter 跳第一条、点击跳到对应位置；命中块闪一下 8% fg（0.9s 淡出），不做整段高亮 |
 | 回合轨 | 1:1 一条回复一个刻度；**群聊一轮 = 你发的那一句**（不按每条消息画，否则几十条就成了一把尺子）。两种面都靠行上的 `data-turn-id` 定位，阅读位置 / 查找跳转 / 当前轮高亮共用同一套 |
 | 复制 | `⌘⇧C` 复制最近一条回答；`⋯` 里「复制整段对话（Markdown）」按消息拼成可直接贴出去的文本 |
@@ -110,6 +110,25 @@
 | 判据 | 200 轮会话 DOM 不爆；加载更早不跳位；查找命中能定位；附件只在发送时进上下文 |
 
 **不做**：虚拟化（先窗口化）、跨会话搜索结果（用 ⌘K / Chats 搜索）。
+
+## 3.11 流式顺滑：对齐 ZCode（2026-12-11）
+
+对照 `third-part/ZCode/docs/ui/chat-scroll-bottom-pinning.md` 与 `chat-virtual-scroll.md`：
+ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图不抖动 + 历史行零重渲染**。
+
+| 层 | 之前 | 现在 |
+|---|---|---|
+| 正文流式（主进程） | 每个 `text_delta` → `store.updateMessage` + `broadcast()`：整份 snapshot 序列化过 IPC、整库 `persist()`、FTS 整段重分词 | 增量走 `harness:chat-delta`（`electron/chat-stream.mjs` 合帧 16ms，带 `from` 偏移）；state 广播降到 400ms 一次且不写盘，persist 800ms；收尾 `flushStream()` 立刻广播 + 落盘；FTS 索引 300ms 尾随写（退出前 flushIndexes） |
+| 正文流式（渲染层） | 每次广播换一整套 message 对象 → 全量重渲染 + 整段 Markdown 重量解析 | `useChatDelta` 按 messageId 叠增量，rAF 一帧一次；`RichText` 对已闭合围栏前缀只解析一次；`ChatMessage` / `ThoughtBlock` / `ApprovalRow` / `ToolGroup` / `RichText` 全部 `memo` |
+| 行是否变了 | 深比 content / 每行 inline 闭包抵消 memo | `Message.rev`（`updateMessage` 自增）O(1) 比较；回调稳定（`onCopy(m)` 之类的签名 + `useCallback`）；时间传 `coarseNow(now)`（10s 粒度，不随秒 tick 重渲染） |
+| 每帧派生成本 | 整个转录重新分组 | 冻结历史 + 尾段：只重建最后一条 agent 正文之后的块（历史 items 按 key 缓存复用） |
+| 跟随（scroll） | `scrollTop = scrollHeight` 在 effect、24px、scroll 事件直接改跟随 | 状态机在 `scrollAnchor.ts`：48px 贴底；`source=user/programmatic` 裁决（自己贴底、补历史锚定、测高不改意图）；layout effect 里 instant 写入（绘制前贴底，不先闪一帧再弹回） |
+| 切会话 | 一律回到底部 | 阅读位置记忆（renderer 内存，LRU 200）：原来贴底的回来还贴底，离底的恢复像素位置；`scrollbar-gutter: stable` |
+| 输入响应 | 全量 state 同步 setState 会卡住输入 | `onState` / `onBotPatch` 走 `startTransition` |
+
+判据：`tests/chat-smooth.test.mjs`（增量合并 / 跟随裁决 / 合帧器）；`npm run preview:assistant` 回归转录用 Chat 的容器与气泡。
+
+**不做**：虚拟列表（ZCode 用 `@tanstack/react-virtual`；我们用「窗口 40 块 + 冻结历史」先达到同样的 DOM 上界）。
 
 ## 3.6 对话内预览（2026-11-24）
 
@@ -206,7 +225,7 @@
 | Chat 窗口（项目 / 任务会话） | `src/components/TaskChat.tsx`（转录编排 / `LiveStatus` / 运行分隔 / Mission 面板） |
 | 转录公共件（CHAT / BOT / 配置助手共用） | `src/components/chat/transcript.tsx`（`ChatMessage` / `RichText` / `ThoughtBlock` / `ToolGroup` / `ToolRow` / `ApprovalRow`） |
 | composer 外壳（CHAT / 配置助手共用） | `src/components/chat/ChatComposer.tsx`（输入 / IME / Enter 发送 / 34px 圆形发送） |
-| 滚动与流式（CHAT / 配置助手共用） | `src/components/chat/useChatScroll.ts`、`src/components/chat/useChatStream.ts` |
+| 滚动与流式（CHAT / 配置助手共用） | `src/components/chat/useChatScroll.ts`、`src/components/chat/useChatStream.ts`、`src/components/chat/useChatDelta.ts`、`src/components/chat/scrollAnchor.ts`；主进程合帧 `electron/chat-stream.mjs` |
 | Chat 的挂载位置 | 工作台里它是**终端窗格的一「面」**（`TerminalPanel` 的 `face`，内容由 `src/App.tsx` 传 `chat` 节点）：跟当前选中的任务走，⌘J 在 对话 / 终端 之间切；左栏只剩任务 / 项目两段 |
 | 机器人的会话面（BOT 页） | `src/components/Bot.tsx`（`bot-stream` / `bot-composer`） |
 | 共用视觉 | `src/styles.css` 末尾「Chat 窗口：照搬 deepseek-harness」一节（`.ds-*`） |

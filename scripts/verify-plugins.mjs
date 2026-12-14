@@ -45,6 +45,8 @@ for (const entry of fs.readdirSync(pluginsRoot, { withFileTypes: true })) {
   check(views.every((v) => !v.location || locations.has(v.location)), `${entry.name}: view location is known`);
   for (const view of views) {
     if (view.location !== "workbench.panel" && view.location !== "workbench.page") continue;
+    // 原生面板（native: true）由渲染层直接渲染 React 组件，没有 entry（如 analytics）
+    if (view.native === true) continue;
     const rel = String(view.entry || "").split("?")[0].replace(/^\/+/, "");
     const asset = path.resolve(dir, rel);
     check(Boolean(rel) && asset.startsWith(dir + path.sep) && fs.existsSync(asset), `${entry.name}: ${view.id} entry exists and stays inside plugin`);

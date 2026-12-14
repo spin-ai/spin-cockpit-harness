@@ -26,6 +26,7 @@
     "verify:privacy": "node scripts/verify-privacy.mjs",
     "verify:wade": "node scripts/verify-wade.mjs",
     "who": "node scripts/who.mjs",
+    "bundle:pi": "node scripts/bundle-pi.mjs",
     "bundle:dsh": "node scripts/bundle-dsh.mjs",
     "bundle:dsh:optional": "node scripts/bundle-dsh.mjs --optional",
     "smoke:dsh": "node scripts/smoke-dsh.mjs",
@@ -36,13 +37,13 @@
     "install:renderer": "node scripts/install-renderer.mjs",
     "build:sagd": "node scripts/build-sagd.mjs",
     "eval:knowledge": "node scripts/knowledge-sag2-eval.mjs --corpus arch",
-    "dist": "node scripts/bundle-dsh.mjs && vite build && electron-builder --publish never && node scripts/install-mac.mjs",
-    "pack": "node scripts/bundle-dsh.mjs && vite build && electron-builder --dir",
-    "dist:mac": "node scripts/bundle-dsh.mjs --platform macos && vite build && electron-builder --mac dmg --publish never && node scripts/install-mac.mjs",
-    "dist:win": "node scripts/bundle-dsh.mjs --platform win --arch x64 && vite build && electron-builder --win nsis --x64 --publish never",
-    "dist:linux": "node scripts/bundle-dsh.mjs --platform linux && vite build && electron-builder --linux AppImage --publish never",
-    "dist:linux:x64": "node scripts/bundle-dsh.mjs --platform linux --arch x64 && vite build && electron-builder --linux AppImage --x64 --publish never",
-    "dist:linux:arm64": "node scripts/bundle-dsh.mjs --platform linux --arch arm64 && vite build && electron-builder --linux AppImage --arm64 --publish never",
+    "dist": "node scripts/bundle-pi.mjs && vite build && electron-builder --publish never && node scripts/install-mac.mjs",
+    "pack": "node scripts/bundle-pi.mjs && vite build && electron-builder --dir",
+    "dist:mac": "node scripts/bundle-pi.mjs && vite build && electron-builder --mac dmg --publish never && node scripts/install-mac.mjs",
+    "dist:win": "node scripts/bundle-pi.mjs && vite build && electron-builder --win nsis --x64 --publish never",
+    "dist:linux": "node scripts/bundle-pi.mjs && vite build && electron-builder --linux AppImage --publish never",
+    "dist:linux:x64": "node scripts/bundle-pi.mjs && vite build && electron-builder --linux AppImage --x64 --publish never",
+    "dist:linux:arm64": "node scripts/bundle-pi.mjs && vite build && electron-builder --linux AppImage --arm64 --publish never",
     "dist:system": "vite build && electron-builder --publish never",
     "pack:system": "vite build && electron-builder --dir",
     "dist:mac:slim": "node scripts/dist-slim.mjs",
@@ -56,6 +57,7 @@
     "db:bench": "node scripts/db-bench.mjs",
     "preview:persona": "node scripts/preview-persona.mjs",
     "preview:bot": "node scripts/preview-bot.mjs",
+    "preview:analytics": "node scripts/preview/analytics.mjs",
     "preview:memory": "node scripts/preview-memory.mjs",
     "preview:assistant": "node scripts/preview-assistant.mjs",
     "probe:ark-tools": "node scripts/probe-ark-tools.mjs",
@@ -137,17 +139,17 @@
     ],
     "extraResources": [
       {
-        "from": "resources/dsh",
-        "to": "dsh",
+        "from": "resources/pi",
+        "to": "pi",
         "filter": [
-          "dsh",
-          "dsh.exe",
-          "dsh-rg",
-          "dsh-rg.exe",
-          "dsh-spawn-helper",
-          "dsh-spawn-helper.exe",
+          "dist/**/*",
+          "package.json",
           "manifest.json"
         ]
+      },
+      {
+        "from": "resources/pi/runtime-deps",
+        "to": "pi/node_modules"
       },
       {
         "from": "resources/icon.png",
@@ -180,6 +182,10 @@
       {
         "from": "plugins/pptx",
         "to": "plugins/pptx"
+      },
+      {
+        "from": "plugins/analytics",
+        "to": "plugins/analytics"
       },
       {
         "from": "resources/bin",

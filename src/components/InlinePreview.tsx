@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CopyCheckIcon, CopyIcon, EyeIcon, XIcon } from "./Icons";
 import { requestFilePreview } from "../terminal-events";
 
@@ -41,7 +41,8 @@ export function useInlinePreview() {
     setTarget((prev) => (prev?.kind === "text" && prev.owner === owner && prev.text === body ? null : { kind: "text", owner, title, text: body, mono }));
   }, []);
   const close = useCallback(() => setTarget(null), []);
-  return { target, openFile, openText, close };
+  // 返回对象保持引用稳定：消息行 memo 靠它判断「这一行要不要重渲染」
+  return useMemo(() => ({ target, openFile, openText, close }), [target, openFile, openText, close]);
 }
 
 type FileReadState = { loaded: boolean; text?: string; error?: string };

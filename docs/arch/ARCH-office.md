@@ -11,6 +11,10 @@
 
 **2026-12-01 新增舞台包 `ate`（ATE 测试机调试台）**：器件测试机的空间语言——测试头是当前任务、探针接触点是这一轮的工具调用、机械臂是在跑的执行体、分选槽是 PASS / FAIL / 复判。three.js 3D 实现（`src/office/ate-scene.ts` 命令式场景 + `Ate3D.tsx` React 外壳，与航母同一套铺法），与办公室共用同一套 `OfficeModel`，不新增数据；`COORDINATION_TEMPLATES` 已加 `ate`，机位 `overview / probe / handler / top`。
 
+**2026-12-08 新增舞台包 `hogwarts`（霍格沃茨 · 魔法课）**：大礼堂的空间语言——教授是主执行体，七个带名牌的学生是机器人（`actors`），每人一根魔杖、一颗目标光球、一条咒语粒子流；咒语颜色取自 `tone`（跑 / 等 / 验收 / 失败），黑板是 `board` 的课业行，群众学生用 `InstancedMesh` 只做背景密度、不参与调度。three.js 3D 实现（`src/office/hogwarts-scene.ts` + `Hogwarts3D.tsx`），与其它舞台共用 `OfficeModel`，不新增数据；`COORDINATION_TEMPLATES` 已加 `hogwarts`，机位 `overview / dais / board / benches / top`。
+
+**舞台彩蛋：呼神护卫**（同一份 `hogwarts-scene.ts`）：点学生 / 教授（也就是「选中某个机器人」），或者走舞台工具 `⋯` →「演一遍呼神护卫」（教授 → 左右长桌各一个，1.15s 依次放）时，被点的那根魔杖先挥一下，杖尖爆出银雾，凝成一头程序生成的牡鹿，沿一条固定弧线在长桌上空跑一圈再碎成光屑。纯渲染层演出，不读 `State`、不新增数据、不进 React；`motion.reduced` / 动效关闭时只原地显形、不绕场。镜头会给跟随（沿当前机位的视线方向平移取景，演完回原机位；舞台工具里可关，拖动舞台 / 换机位即交还）。
+
 ## 1. 定位
 
 办公室是 **真实运行状态的空间化投影**，不是独立调度器，也不是演示动画。

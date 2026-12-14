@@ -34,6 +34,8 @@ declare global {
       onTerminalExit(cb: (p: { id: string; exitCode: number | null; signal: string | null }) => void): () => void;
       onImPaired(cb: (p: { appId: string; allowIds?: string }) => void): () => void;
       onBotDelta(cb: (p: { botId: string; delta: string; groupId?: string; threadId?: string; name?: string }) => void): () => void;
+      /** 聊天流式正文增量（主进程按 16ms 合帧；带 from 偏移，渲染层按偏移拼到 state 之上） */
+      onChatDelta?(cb: (p: { items: { threadId: string; messageId: string; kind: "text" | "thought"; from: number; delta: string }[] }) => void): () => void;
       onBotTool(cb: (p: { botId: string; name: string; phase: "start" | "done"; groupId?: string; threadId?: string; botName?: string }) => void): () => void;
       onBotPhase(cb: (p: { botId: string; phase: "thinking" | "tool" | "done"; groupId?: string; threadId?: string; name?: string; tool?: string }) => void): () => void;
       /** 推理模型的思考流（reasoning_content）：单独一块显示，不和正文混 */

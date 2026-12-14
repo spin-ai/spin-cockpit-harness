@@ -39,6 +39,21 @@ function readHead(file) {
   } catch { return null; }
 }
 
+/** 这个 pi 会话文件还在不在（按文件名里的 id 找，认不出来再看首行 id） */
+export function piSessionExists(cwd, id, { agentDir } = {}) {
+  const sid = String(id || "");
+  if (!sid) return false;
+  const dir = piSessionDir(cwd, agentDir);
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl")); } catch { return false; }
+  if (names.some((n) => n.includes(sid))) return true;
+  for (const name of names) {
+    const head = readHead(path.join(dir, name));
+    if (head?.id === sid) return true;
+  }
+  return false;
+}
+
 /** 这个目录下的 pi 会话，最新在前。title 取第一条用户消息，没有就用文件名 */
 export function listPiSessions(cwd, { agentDir, limit = 30 } = {}) {
   const dir = piSessionDir(cwd, agentDir);

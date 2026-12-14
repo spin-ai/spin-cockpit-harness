@@ -4,6 +4,124 @@
 
 ## [Unreleased]
 
+### Added（Python / .ymfig 互通）
+- 新 `scripts/ymfig.py`：纯标准库的 `.ymfig` 写入器（可选识别 pandas DataFrame / numpy 标量；CLI 支持 CSV/JSON/Parquet）；`figure(data, type, x, y, **recipe字段)` → `save("x.ymfig")`，dataRef 用 inline（head / keys / rows）
+- 面板「导入」接受 `.ymfig`：解析 recipe + inline dataRef（支持 head/keys 分离与对象行），recipe 按字段 key 对齐并套用 makeRecipe 缺省值；「⋯」新增「导出 .ymfig（图表规格）」，写 inline 数据 + 当前 recipe + meta.title
+- 只支持 inline dataRef（dataset / workspace 路径引用会提示）；`custom` / `yield_test_combo` 不支持；筛选项不写进 .ymfig（与 YieldMind IDE 已知边界一致）
+- 插件快照保存补上 `keys`（`.ymfig` 导入的数据集重开不丢 key/label 分离）
+- 验证：`scripts/ymfig.py --csv … --type bar` 生成 `.ymfig` → 预览面板通过 file input 导入渲染（各批良率 · 3 行 × 4 列 · 2 根柱）；⋯ 导出捕获到 `各批良率.ymfig`（recipe bar + 3 行 inline）
+
+### Added（图表分析：数据筛选 + Color By 等字段设置）
+- **筛选（Filter）**：工具栏「筛选」→ 面板按字段列值清单（取值 2–30 个：lot / wafer / step / bin / die_x / die_y…），多选即生效；概览 / 图表 / 表格 / 带入对话 payload 一起按筛选后的行走；footer 显示 `436 / 1,744 行` + 筛选 chip（点掉即清）；换数据 / 清空时自动清空筛选
+- **Color By（折线图多系列）**：`ChartRecipe` 的 line 支持 `colorBy`（按类别拆多条折线，缺失点留空不画 0，旁边带可点隐显的图例）；字段标签加英文对照：颜色分组（Color By）/ 气泡大小（Size By）/ 分面（Facet By）/ 误差范围（Error ±）/ 横轴 X · 纵轴 Y
+- 概览卡片加第三颗按钮「配置」：直接进图表视图并展开字段绑定面板（不用再自己找 Color By 在哪）
+- 真机验证：折线图 Color By=step → 光刻/刻蚀两条线 + 图例；筛选 lot=L2401 + wafer=W01 → 436/1,744 行、chip 正常、晶圆图 91.7% Pass；0 console error
+
+### Changed（晶圆图再对照 YieldMind S02 打磨）
+- 对照 `spin-yieldmind-app` 的 S02 文档 / 实机截图 / `waferGrid.ts` / `WaferMapChart.tsx`：之前「奇怪」的根因是 **die 太少（9×9）且 `showGrid=false` 让 die 实心相连成大色块**、Bin 用平均/众数混出的假值、失效模型是整齐同心圆
+- 示例数据改 **17×17 圆形晶圆（约 220 die，2 lots × 2 wafers × 2 steps）**，坐标 1:1 建网格；失效用 Edge-Ring + Cluster + Scratch + 随机散点，Bin 用 STDF 风格码 101..107（配色与 YieldMind S02 图例一致）
+- `showGrid` 默认开（逐颗 die 留细缝，像真实晶圆图）；多片叠格沿用 YieldMind `dedupeCells` 的 **Fail 优先**（Pass 不盖 Fail）；图例显示 Bin 分布计数 + 占比；暗色底盘跟随 `--surface-2`
+- 修 `CombinationChart` 折线刻度四舍五入后重复 key 的警告
+- 真机验证：暗色下晶圆图 220 die 圆形排布、Bin1 64.7% + Bin101/102/103/104/105/107 分布、底部 notch V、图例/Bin 分布正常，0 console error
+
+### Added（晶圆图 notch 方向）
+- `WaferMapChart` 的 `geometry.notch_deg` 接进配方：`ChartRecipe.notchDeg`，默认 90°（朝下，行业惯例；YieldMind `wafer_layout.NOTCH_DEG` 同口径），配方「选项」里可切：不显示 / 下 90° / 上 270° / 左 180° / 右 0°
+- `RecipeChart` 传 `geometry: { cols, rows, notch_deg, edge_exclude: 0.03 }`；多片小图（Trellis）每个小片带 `notch_deg`；缺口只画圆周 V 形方向标记、不裁 die
+- 示例数据底部正中留一格缺口与默认 notch 对齐；未设 `notchDeg` 的老配方按 90° 兜底，`null` = 不显示
+- 验证：预览里默认底部 V 形，选项切「上（270°）」V 移到顶部；真机晶圆图大图轮廓上出现 notch path
+
+### Changed（晶圆图对齐 YieldMind；概览分类别看）
+- **晶圆图修正**（组件本身来自 YieldMind 的 `WaferMapChart`/`WaferLegend`/`wafer.ts`，之前不对是因为数据与配方）：
+  - 坐标 → 格子改 1:1（整数 die 坐标 `span+3` 网格 + 边距），不再把 5×5 拉伸成 27×27 稀疏点阵；浮点坐标才归一 25 格
+  - 同格多行 Bin 取众数、参数取均值（不再用平均 bin 混出假 Bin）；Trellis 分面共用同一网格
+  - 默认优先用 `bin` 列（离散配色 + `WaferLegend` Bin 分布计数/占比）；参数模式图例色阶按 cells 值域兜底
+  - 暗色主题晶圆底盘改跟随 `--surface-2`（不再硬编码白底）；概览缩略图隐藏图例
+  - 示例数据改 9×9 圆形晶圆（61 颗 die，中心 Pass 外圈失效），3 lots × 2 wafers × 4 steps = 1,464 行 × 10 列
+- **概览分类别**：概览顶部新增类别切换（全部 / 基础图 / 统计图 / 领域图 / 专用图 / 更多组件），选中某类只显示该组卡片；原分组标题保留
+- 真机验证：专用图 tab 只显示 3 张卡；晶圆图大图 `X die_x · Y die_y` + Bin 分布图例（Bin1 41% / Bin3 19.7% / Bin7 39.3%）、暗色底盘正常；0 console error
+
+### Added（图表分析：组件补齐 + WaferMap + 分组概览，对齐 Spotfire 的图库）
+- **恢复完整 chartkit**（从 YieldMind 重新拷回之前裁剪掉的组件：Splom / Parallel / Pivot / StackedBar / Gauge / Sixpack / Shmoo / Trace / Tradeoff / DetectionScatter / ArrayMap / WaferDiffMap / WaferLegend / Sparkline / GraphicalTable / CorrPair / PipelineFlow / VizGlyph 及模型）
+- **启用晶圆图 / 多片小图 / 谱系图**：`makeRecipe` 按名字找 `die_x / die_y / bin|良率`（兜底按数值列）；`wafermap` / `trellis` 同一坐标多行合并（参数均值、Bin 四舍五入均值）；谱系图 lane 去重（消除重复 React key）
+- **更多组件（5 个不走配方的专用图）**：`src/components/AnalyticsSpecial.tsx` — 散点矩阵、平行坐标、透视表、仪表、构成条，按当前表自动推导数据；看大图 / 带入对话（PNG + 口径）同配方图
+- **概览分组**：按 schema 分组（基础图 / 统计图 / 领域图 / 专用图）+「更多组件」，组标题带细分隔线；类型下拉用 `<optgroup>` 分组；共 **26 张卡（21 配方图 + 5 更多组件）**
+- 示例数据扩成 756 行 × 10 列（加 `die_x/die_y`，5×5 去四角 21 颗 die），WaferMap / Trellis 默认直接出图
+- 修 `ContextMenu` 组件类名（`ym-ctx*`）与样式（`.an-ctx*`）对不上导致 ⋯ 菜单无样式：统一成 `an-ctx*`
+- 真机验证：⋯ 菜单定位/样式正常、换成示例数据 756×10、概览 5 组 26 卡、晶圆图大图 `X die_x · Y die_y` 渲染正常、多片小图带入对话出上下文 chip、0 console error
+
+### Added（图表分析：各图表概览 + 带入对话）
+- 面板新增 **概览** 视图（默认）：按当前字段用 `makeRecipe` 为 18 种可用图型各渲染一张缩略图卡片（`height=168`；大表取前 2000 行），一屏扫完各图表；没有图就直接切回「概览/图表/表格」里的其他视图继续调
+- 每张卡两个动作：**看大图**（设为当前配方并切到「图表」视图）、**带入对话**（PNG + 口径一起进 composer 上下文）
+- 带入对话的图：`src/analytics/chartImage.ts` 把 SVG 计算样式内联后转 2× 白底 PNG → 插件新方法 `analytics.chartImage.save` 写到 `plugins/ai.cockpit.analytics/data/charts/*.png`（只留最近 30 张）→ `plugin-element.screenshot` 带绝对路径；`electron/ui-context.mjs` 给 `plugin-element` 也输出 `截图（绝对路径）：…`（pi 的 `read` 工具能读图）
+- 工具栏只在「图表」视图显示类型 / 字段 / 选项；概览与表格只留 概览/图表/表格 切换 + ⋯；选中态在 footer 显示「已选 X · 随下一条消息带给对话」
+- 用例补 `analytics-plugin.test.mjs`（PNG 落盘 / 拒绝非 PNG dataURL）；docs/arch/PLUGIN-analytics.md 更新；真机验证：18 张卡、带入对话写出 16KB PNG、composer 出现上下文 chip、点缩略图切到折线大图
+
+### Fixed（插件图标破图：`plugin://` 协议注册晚于窗口加载）
+- 现象：插件市场里 `cockpit-analytics` 的图标显示成破图占位（`cockpit-vision` 等宿主内置图标正常），刷新一次才好
+- 根因：`protocol.handle("plugin")` 在 `await createWindow()` 和 `await pluginHost.start()` **之后**才注册；渲染层早一步请求 `plugin://ai.cockpit.analytics/icon.svg` 拿到 `net::ERR_UNKNOWN_URL_SCHEME`，`<img>` 失败后不会自动重试
+- 修法：把 `plugin://` handler 挪到 `createWindow()` 之前挂上，handler 里 `await pluginHostReady`（Promise 在 `pluginHost.start()` 的 finally 里 resolve）再取包内文件；DeckCraft / GridCraft 的 iframe 资源同一条路，一起受益
+- 真机验证：启动后约 40ms 就点「插件」→ 图标 `naturalWidth=24`、无 `loadingFailed`；重装后市场截图正常
+
+### Changed（打包内置 pi agent，不再内置 dsh）
+- 新 `scripts/bundle-pi.mjs`（`npm run bundle:pi`）：把 `@earendil-works/pi-coding-agent` 的 RPC 运行时打进 `Resources/pi` —— 只带 `dist/bundle`（10MB 纯 JS，provider 协议自包含）+ `package.json` + 动态依赖 `jiti`（加载 `~/.pi/extensions`）/`@silvia-odwyer/photon-node`（图片缩放 wasm），合计 **13.6MB**；跨平台同一份
+- 主进程 `piEnsureClient` 优先用内置 pi：`spawn(process.execPath, [Resources/pi/dist/bundle/cli.js, …], env ELECTRON_RUN_AS_NODE=1)`（不依赖 PATH 里的 pi / Node，同 agent-cli 垫片）；没有内置包时回退系统 pi（仍带补过 PATH 的 env）。`cliAvailable("pi")` / `seed()` / `probeLocalHost` 把内置 pi 算可用
+- `package.json` 的 `pack` / `dist*` 改走 `bundle:pi`；extraResources 去掉 `resources/dsh`（311MB），改带 `resources/pi`（`node_modules` 因 electron-builder 默认跳过，用 `runtime-deps → pi/node_modules` 映射绕过）
+- dsh 不再内置：任务 / Mission 的 ACP 执行仍可用「设置 → 执行 → dsh 可执行文件」或系统 PATH 里的 dsh（`bundle:dsh` 脚本保留，手动跑仍可放回 resources/dsh 走旧路径）
+- `install-mac` 打印内置引擎版本（`pi 1.9.1`）；`dist-slim` 改为临时移出 `resources/pi`；安装包体积：去掉 dsh 后 `/Applications/Cockpit Harness.app` 约 **456MB**（pi 运行时 16MB）
+- 真机验证：`open --env PATH=/usr/bin:/bin:/usr/sbin:/sbin`（GUI 最小 PATH）发一句 → `pi-run` completed「内置 pi ok」；进程可执行体是 `Cockpit Harness.app/Contents/MacOS/Cockpit Harness`（Electron-as-node），0 条 console error
+
+### Changed（图表分析回到 dock 面板，和对话联动）
+- 不再是独立整页（`view === "analytics"` 已删除）：视图改回 `workbench.panel` 但**原生渲染**（无 entry、不走 iframe）——打开后进「插件工作台」右栏，Chat 在左、分析面板在右并排
+- 新 `src/components/pluginViews.ts`：`NATIVE_PANELS` 登记原生面板 + `isOpenablePluginView` 统一「能不能打开」，插件市场 / 命令面板 / `openPluginView` 共用
+- 面板布局重做：一行工具栏（类型 / 字段▾ / 选项▾ + 图表·表格 + ⋯），字段与选项收进折叠面板（两列网格，窄到 460px 变一列），底部一行数据源 + 联动提示；图表高度跟主区实测
+- **跟 Chat 联动**：点图上的类目/点或表格一行 → 组 `plugin-element` 上下文（数据集 / 图表类型 / 横轴字段=值 / 纵轴字段+聚合 / recipe）→ composer chip → 发消息时随 prompt 进模型；清掉上下文时面板选中态同步清
+- 隔离预览改为 dock 形态（左 Chat 占位 + 右面板，`?w=` 调宽）；文档 [`docs/arch/PLUGIN-analytics.md`](docs/arch/PLUGIN-analytics.md) 重写
+
+### Fixed（pi 会话文件没了就自愈，不再报「pi rpc 已经退出」）
+- 根因：线程记着 `agentSession.started = true`，但 `~/.pi/agent/sessions/…` 里对应 `.jsonl` 已经不在了（清过 `~/.pi` / 换机器 / 旧记录）→ `pi --session <id>` 一起来就退；`getState().catch(() => …)` 把退出原因吞了，`prompt()` 只剩一句「pi rpc 已经退出」
+- `piEnsureClient` 启动前先 `piSessionExists(cwd, id)`：文件不在 → 改用 `--session-id` 重建（同一会话 id，历史在 Cockpit 这边不丢）
+- chat 发送时若客户端起来就退了（`client.closed`）：丢弃客户端、`started = false` 重建再试一次；仍失败抛出 `pi 起不来：<真实退出原因>`
+- `PiRpc` 记住 `exitReason`（退出码 + stderr 最后一行），closed 之后的请求也带这个原因，不再只报「已经退出」
+- 用例 `tests/pi-session-heal.test.mjs`（存在性判定 / 退出原因 / 关闭后请求带原因 / 子进程 env）；真机验证：删掉会话文件后下一句自愈并正常完成
+- **修 `spawn pi ENOENT`**：`PiRpc` 之前用默认 `process.env` 起子进程；从 Dock / Finder 启动的应用 PATH 只有 `/usr/bin:/bin`（`cliAvailable` 探测用的是补过 PATH 的 `dshPathEnv()`，所以显示「pi 可用」但起不来）→ `PiRpc` 新增 `env` 选项，主进程传 `dshPathEnv()`；找不到可执行文件时错误写明「找不到可执行文件 pi（PATH 里没有…）」；真机用 `open --env PATH=/usr/bin:/bin:…` 复现 GUI 环境，chat 正常完成
+
+### Changed（聊天流式顺滑：对齐 ZCode 的 bottom-lock + 增量渲染）
+- **不再为一段字重发整个世界**：主进程 `harness:chat-delta` 增量通道（`electron/chat-stream.mjs`，16ms 合帧、带 `from` 偏移；pi RPC 与 ACP 同一条路），state 广播降到 400ms 且不写盘、persist 800ms、FTS 索引 300ms 尾随写（`electron/db.mjs`），收尾 `flushStream()` 一次补齐
+- **渲染层只重画正在变的行**：`useChatDelta` + rAF 叠增量；`Message.rev`（`updateMessage` 自增）配 `memo` 比较器；`ChatMessage` / `ThoughtBlock` / `ApprovalRow` / `ToolGroup` / `RichText` 全部 memo，回调签名改成收 message 以保持引用稳定；时间传 `coarseNow(now)`；转录用「冻结历史 + 尾段」缓存；`RichText` 对已闭合围栏前缀只解析一次
+- **滚动跟随是用户意图**（`scrollAnchor.ts`，对齐 ZCode 的 `timelineScrollAnchor`）：48px 贴底；程序化贴底 / 补历史锚定 / 测高不改跟随；layout 阶段 instant 写入，绘制前贴底；上翻只计数「N 条新消息 ↓」；滚到顶部附近自动补一页；切会话记阅读位置（内存 LRU 200）
+- **输入不被广播卡住**：`onState` / `onBotPatch` 走 React `startTransition`
+- 用例 `tests/chat-smooth.test.mjs`（增量按偏移合并 / 重叠与跳号 / 跟随裁决 / 合帧器）；文档 [`docs/arch/ARCH-chat-ui.md`](docs/arch/ARCH-chat-ui.md) §3.11
+
+### Added（图表分析：CSV / 表格 → 18 种图，原生页面）
+- 新页面 **图表分析**（左栏「插件」→ 打开，或 `⌘K` → 打开图表分析）：导入 CSV / TSV / JSON、粘贴 Excel 表格、示例数据 → 左栏按 `recipeSchema` 出字段绑定（X / Y / Value / Color / 分面 + 聚合 / Top N / 对数轴 / 参考线 / 色板）→ 右主面出图，右键导出 PNG / CSV，表格视图可搜 / 排 / 导出 Excel
+- 图表组件来自 `spin-yieldmind-app @ 382da0c` 的 chartkit（裁剪到在用的 30 个模块），落在 `src/analytics/`：**原生 React 树，不是 iframe** —— 直接吃 design-system token，暗色不用再靠 postMessage 同步
+- `src/analytics/chartkit.css` 把 YieldMind 的 `--ink-*` / `--surface-*` 映射到 Cockpit token 一次，30 个组件一行未改；`ContextMenu` 重写成不依赖 zustand
+- 插件 `ai.cockpit.analytics` 只剩 manifest + `main.mjs`：存「上次看到哪儿」（数据集 + 配方，>4MB 丢行留配方），权限只要 `ui:view`，数据不上网
+- 命令面板的「打开 <插件视图>」入口改成通用（原先只认 DeckCraft），另加一条图表明面入口
+- 隔离预览 `npm run preview:analytics`（vite + fixture，不开 Electron）；文档 [`docs/arch/PLUGIN-analytics.md`](docs/arch/PLUGIN-analytics.md)；用例 `tests/analytics-plugin.test.mjs`
+
+### Added（霍格沃茨舞台：点学生 → 魔杖放出呼神护卫）
+- `src/office/hogwarts-scene.ts`：点学生 / 教授（选中机器人）时，那根魔杖挥一下，杖尖银雾凝成一头程序生成的牡鹿，沿固定弧线在长桌上空跑一圈、最后淡出成光屑（同时最多 3 头，同一角色 0.8s 内不重放）
+- 舞台工具（`⋯`）→「演一遍呼神护卫」：和「演一遍弹射 / 演一遍发射」同一个位子，不点人也能看——教授先起手，左右长桌再各来一头，隔 1.15s 依次放出
+- 镜头跟随：鹿在飞时镜头跟着取景（沿当前机位的视线方向平移，鹿始终在画面里、礼堂也不会出画），演完自动回到原机位；舞台工具里可关「镜头跟随呼神护卫」，拖动舞台或换机位就立刻交还镜头（演示途中不会被下一发抢回来）
+- 纯 three.js 渲染层演出：不读 `State`、不进 React、不新增数据；`motion.reduced` / 动效关闭时只原地显形不绕场；场景提示里加了一句入口说明
+
+### Changed（纯聊天 composer：不再选角色，改成 ZCode 那种选项）
+- 纯聊天不再显示 Agent 下拉、作用域、dsh / 主管入口；只留 **模型 + 思考档**（`piOptions` / `piSetModel` / `piSetThinking`，来自 pi RPC 的 `get_available_models` / `get_available_thinking_levels`，思考档用中文短标签）
+- `newThread` 创建/复用空对话时直接登记 pi 会话身份（第一次发送才起进程），所以新对话一打开就有模型 / 思考档可选；只有任务会话还保留 Agent 下拉（那是派活时的执行体）
+
+### Changed（纯聊天改用 pi RPC：像终端里的 CLI 一样顺）
+- 新模块 `electron/agent-session/pi-rpc.mjs`：`pi --mode rpc` 常驻进程（JSONL 命令 / 事件），`prompt / steer / abort / get_state`
+- 纯聊天（无 todo）默认走它，**不再走 ACP**：实测 prompt 18ms 被接受；`text_delta` 流式出字；`tool_execution_*` 落工具行（meta 与 ACP 同形状）；运行中再说话 = `steer` 写进同一轮（`chat-steer` / `injected`），不新开 run；`abort` 停止
+- 新对话第一次 `--session-id`（不存在就建）并写入 `thread.agentSession`；接管来的 pi 会话复用同一条路
+- `newThread` 只复用 `kind === "chat"` 的空会话（以前会把 bot / assistant 的专用 thread 当成新对话）
+- 左栏补「全局对话」段：没有项目作用域的对话也能点到
+
+### Added（借鉴 pilot：统一检索 + 工作台三栏）
+- **knowledge_ask 统一检索**（cherry-pick `cc4d16f`）：`engine=rust` 且二进制可用时一次 SAG2 检索跨 doc / page / source，按 `source_type` 回填 `kind`，`scope=docs|pages|sources` 过滤，引用定位多了「资料原文」；`engine=node` 自动回落旧路径
+- **pi 会话的工具行**：`assistant.content[].toolCall` → 落一条 running 的 tool 消息，`toolResult` 回填输出/状态，meta 与 ACP 的 `toolRecord` 同形状（复用 transcript 的工具行，不新增 UI）
+- **工作台三栏（项目树）**：左栏换成 `WorkbenchSidebar`（项目 → 工作区树，`项目 / 活动 / 工作区` 三视图；活动 = 最近 40 次 run 跨项目，点一下跳到任务或会话；行内 chevron 才展开，点项目不重排）；新工作区 = 在当前项目下开一条空白会话。rail 不动，机器人入口仍在
+
 ### Changed（工作台：对话和终端合成一个窗格的两面，参照 ORCA 的 cover）
 - **对话不再是标签**：`TerminalPanel` 用 `face: "chat" | "terminal"` 管两面，标签栏只留终端 / 预览 / 任务；右侧常驻 `对话 | 终端`（`.term-face`），`⌘J` 在两面之间来回切。对话面常驻挂载、只切显隐，滚动 / 草稿 / 流式状态不丢，pty 不受影响
 - **对话不用派活**：终端窗格里的对话面在没绑定任务时按纯聊天处理（`act("chat")`，`chatFace`），发一句话不会建任务；隐藏「预览分派 / 只聊 / 作用域 / 主管」这类派活控件，空态改成「接着聊 · 只聊这件事，不会新建任务」。绑定任务的会话仍走原纠偏路径（同一条 run）

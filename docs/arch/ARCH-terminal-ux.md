@@ -235,8 +235,9 @@ node --check electron/preload.cjs
 - 选哪一段：右键「接管为对话（续 pi 会话）…」先列出这个目录最近的 8 段会话（标题 + 日期，`agentSessions` 读同一个目录），点哪段接管哪段；没有会话时给 toast，不打开空菜单。
 - 流式：`pi --mode json` 的 `message_update.text_delta` 直接追加到同一条 assistant 消息（`agent` / `text`），`message_end` / 进程退出时用全文对齐；「停止」杀的是这一轮的子进程（`piChildren`），run 标 `cancelled`，不会被收尾逻辑覆盖。
 - 删除：会话信息菜单里的「删除会话」只删**本地** thread / messages / 已结束的 run（`deleteThread`，任务会话不允许）；磁盘上的 pi 会话文件不动，随时可以再接管回来。
-- 边界：只支持 pi（claude / codex 的 session 文件与结构化输出各不一样，要各自接）；每轮起进程，**没有 RPC 那种 token 流之外的 steer / 中途审批**；
-  历史与回答只导正文，工具行不回放；删除没有撤销。
+- 工具行：pi 的 `assistant.content[].toolCall` 先落一条 running 的 tool 消息，`toolResult` 回填输出与状态，meta 形状与 ACP 的 `toolRecord` 一致（transcript 直接渲染，没有第二套工具 UI）。
+- 边界：只支持 pi（claude / codex 的 session 文件与结构化输出各不一样，要各自接）；每轮起进程，**没有 RPC 那种 steer / 中途审批**；
+  历史导入只导正文（工具行不回放历史，只回放本次续写产生的）；删除没有撤销。
 
 **Agent 开启方式**：设置 → 执行 → 「Agent 开启方式」（对话 / 终端），落 `agent.chatRuntime`（`updateAgent` 接受该字段，主管强制 ACP）。这是「这条 Agent 的对话用哪种面」的默认值，改完对下一次派活生效。
 

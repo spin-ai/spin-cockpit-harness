@@ -129,6 +129,12 @@ contextBridge.exposeInMainWorld("harness", {
     ipcRenderer.on("harness:bot-delta", handler);
     return () => ipcRenderer.removeListener("harness:bot-delta", handler);
   },
+  /** 聊天正文的流式增量（按帧合并）：{ items: [{ threadId, messageId, kind, from, delta }] } */
+  onChatDelta: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("harness:chat-delta", handler);
+    return () => ipcRenderer.removeListener("harness:chat-delta", handler);
+  },
   onBotThought: (cb) => {
     const handler = (_event, payload) => cb(payload);
     ipcRenderer.on("harness:bot-thought", handler);

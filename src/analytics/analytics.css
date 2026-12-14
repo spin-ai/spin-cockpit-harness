@@ -1,0 +1,399 @@
+@import "./chartkit.css";
+
+/* ==========================================================================
+   图表分析面板：挂在插件工作台右栏（Chat 在左、面板在右，宽度常见 420–700）。
+   一行 chrome（类型 / 字段 / 选项 + 视图切换 + ⋯），字段与选项是折叠面板，
+   图落在画布上（不套卡片），底部一行数据源 + 联动提示。
+   ========================================================================== */
+
+.analytics {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  padding: 10px 12px 8px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.analytics-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: none;
+}
+
+.analytics-bar .spacer { flex: 1; }
+
+.analytics-bar .meta {
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.analytics-bar .btn.tiny.icon {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.analytics-bar .btn.tiny.on {
+  background: var(--surface-selected);
+  color: var(--fg);
+}
+
+.an-type {
+  height: 26px;
+  min-width: 0;
+  flex: 0 1 160px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* 字段 / 选项：折叠面板，不占常驻一栏 */
+.analytics-panel {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  max-height: 44%;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+@container (max-width: 460px) {
+  .analytics-panel { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 筛选面板：每个字段一列值清单 */
+.analytics-filter-panel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@container (max-width: 620px) {
+  .analytics-filter-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.analytics-filter-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.analytics-filter-head b { font-size: 12px; font-weight: 600; color: var(--fg); }
+.analytics-filters { display: flex; flex-direction: column; gap: 4px; max-height: 120px; overflow: auto; padding-right: 2px; }
+.analytics-filters label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--fg-2); }
+.an-fchip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  max-width: 240px;
+  padding: 0 4px 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-selected);
+  color: var(--fg-2);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.an-fchip:hover { background: var(--surface-hover); color: var(--fg); }
+.an-fchip .ellipsis { min-width: 0; }
+
+.analytics-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.analytics-field > label {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.analytics-field select,
+.analytics-field input[type="text"],
+.analytics-field input[type="number"] {
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.analytics-field input[type="checkbox"] { margin: 0; }
+
+.analytics-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.analytics-fields label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--fg-2);
+}
+
+.analytics-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.analytics-empty .empty-state { flex: 1; }
+
+.analytics-main {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.analytics-chart {
+  flex: none;
+  padding-top: 2px;
+  overflow: hidden;
+}
+
+.analytics-table {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.analytics-table .cf-table-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.analytics-table .cf-table-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none !important;
+  overflow: auto;
+}
+
+.analytics-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--faint);
+}
+.analytics-foot > span { white-space: nowrap; }
+
+.analytics-foot .ellipsis { min-width: 0; max-width: 45%; }
+
+.analytics-picked {
+  color: var(--fg-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: 460px) {
+  .analytics-hint { display: none; }
+}
+
+/* 热图在缩略图里超出 height：让它自己裁切（chartkit 期望 app.css 的 .hm-scroll 规则，那份没带过来） */
+.analytics .hm-scroll { overflow: auto; }
+
+/* ---- 概览：各图表类型缩略图，一屏扫完；点缩略图看大图，「带入对话」发 PNG + 口径 ---- */
+.analytics-overview {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 2px 2px 4px;
+}
+
+.an-cats { flex: none; display: flex; overflow-x: auto; padding-bottom: 2px; }
+.an-cats > * { flex: none; }
+
+.an-section { display: flex; flex-direction: column; gap: 8px; }
+
+.an-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--faint);
+}
+
+.an-section-title::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+.an-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 12px;
+}
+
+.an-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.an-card.on { border-color: var(--fg-2); }
+
+.an-card-thumb {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.an-card-thumb:hover { background: var(--surface-hover); }
+
+.an-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 2px;
+}
+
+.an-card-title { font-size: 12px; font-weight: 600; color: var(--fg); }
+.an-card-group { font-size: 10.5px; color: var(--faint); }
+.an-card-chart { min-width: 0; height: 176px; overflow: hidden; pointer-events: none; }
+.an-card-chart .recipe-meta,
+.an-card-chart .chart-note { display: none; }
+.an-card-chart .wafer-legend { display: none; }
+.an-card-chart .wafer-card { justify-content: center; }
+
+.wafer-card { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.wafer-card > .wafer-legend { min-width: 112px; }
+[data-theme="dark"] .analytics svg ellipse[fill="#FFFFFF"] { fill: var(--surface-2); }
+.an-card-empty { padding: 24px 4px; text-align: center; font-size: 11px; color: var(--faint); }
+.an-card-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+
+.an-special-name { font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.an-special { display: flex; flex-direction: column; min-height: 0; gap: 8px; padding: 6px 4px; }
+.an-special-splom,
+.an-special-parallel,
+.an-special-pivot { overflow: hidden; }
+.an-special-pivot.is-compact .cf-table-tools { display: none; }
+.an-special-pivot.is-compact .cf-pivot-scroll { max-height: 158px; }
+.an-special-gauge { align-items: center; justify-content: center; padding-top: 4px; }
+.an-special-stacked-head { font-size: 11px; color: var(--faint); }
+.an-special-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 11px; color: var(--fg-2); }
+.an-special-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; }
+.an-special-legend em { font-style: normal; color: var(--faint); }
+
+/* 粘贴面板：面板里的一块浮层，不占常驻位 */
+.analytics-paste {
+  position: absolute;
+  inset: 8px;
+  z-index: var(--z-float);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
+}
+
+.analytics-paste textarea {
+  flex: 1;
+  resize: none;
+  padding: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* ---- 图表右键菜单（chartkit 的 frame / DataTable 调 openContextMenu）----
+   走 portal 挂到 body，所以不能包在 .analytics 里；类名带 an- 前缀避免撞宿主 */
+.an-ctx {
+  position: fixed;
+  z-index: var(--z-menu);
+  min-width: 156px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
+}
+
+.an-ctx-head { padding: 4px 6px 6px; display: flex; flex-direction: column; gap: 1px; }
+.an-ctx-head b { font-size: 11px; font-weight: 600; color: var(--fg); }
+.an-ctx-head span { font-size: 10.5px; color: var(--faint); }
+
+.an-ctx-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.an-ctx-item:hover:not(:disabled) { background: var(--surface-hover); color: var(--fg); }
+.an-ctx-item:disabled { opacity: .45; cursor: default; }
+.an-ctx-item.danger { color: var(--red); }
+.an-ctx-hint { font-size: 10.5px; color: var(--faint); }
+.an-ctx-sep { height: 1px; margin: 4px 2px; background: var(--border); }
+
+/* ---- 暗色：chartkit 的轴线 / 网格 / 文字色是 PALETTE 里的固定 hex（presentation attribute），
+   在暗底上会亮成白线。这里按属性值覆盖成主题色 —— 只碰「结构性」颜色，
+   数据系列色（Bin 红琥珀、Pass 蓝）保持原样，避免同一张图两种配色口径。 */
+[data-theme="dark"] .analytics svg [stroke="#EEF2F7"] { stroke: color-mix(in srgb, var(--fg) 8%, transparent); }
+[data-theme="dark"] .analytics svg [stroke="#CBD5E1"] { stroke: color-mix(in srgb, var(--fg) 18%, transparent); }
+[data-theme="dark"] .analytics svg [fill="#0F172A"] { fill: var(--fg); }
+[data-theme="dark"] .analytics svg [fill="#64748B"] { fill: var(--muted); }
+[data-theme="dark"] .analytics svg [fill="#94A3B8"] { fill: var(--faint); }
+[data-theme="dark"] .analytics svg [stroke="#0F172A"] { stroke: var(--fg); }

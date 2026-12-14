@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, shell, dialog, clipboard, ClipboardItem, Menu, globalShortcut, screen, session, nativeImage, webContents, protocol } from "electron";
 import path from "node:path";
+import { createChatDeltaBatcher } from "./chat-stream.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import { spawn, spawnSync, execFile, execFileSync } from "node:child_process";
@@ -53,8 +54,8 @@ import { createMemory, parseDreamItems } from "./memory/index.mjs";
 import { createPersona } from "./persona/index.mjs";
 import { computeFeatures, computeMeasures, analyzePersonWithLLM, analysisCacheHash, evidenceMatches, looksLikeStat } from "./persona/model.mjs";
 import { createImGateway, formatImCard, formatApprovalCard } from "./im/gateway.mjs";
-import { listPiSessions, readPiMessages } from "./agent-session/pi-sessions.mjs";
-import { runPiTurn, textOfPiContent } from "./agent-session/pi-turn.mjs";
+import { listPiSessions, piSessionExists, readPiMessages } from "./agent-session/pi-sessions.mjs";
+import { PiRpc, textOfPiContent as textOfRpcContent } from "./agent-session/pi-rpc.mjs";
 import { prepareWorktree, removeWorktree, removeStaleWorktrees, repoRoot, listWorktrees, pruneWorktrees, WORKTREE_ROOT, WORKTREE_ROOTS, underWorktreeRoot } from "./worktree.mjs";
 import { pickElement, cancelPick, detachPreview } from "./preview.mjs";
 import { openTunnel, closeTunnel, closeAllTunnels, toRemoteUrl, onTunnelClosed } from "./preview-tunnel.mjs";
@@ -122,6 +123,32 @@ function bundledDshPath() {
     try { if (fs.existsSync(candidate)) { dshBundlePathCache = candidate; break; } } catch { /* ignore */ }
   }
   return dshBundlePathCache;
+}
+
+/** 内置 pi 运行时（打包后在 Resources/pi，开发时在仓库 resources/pi）：
+ *  pi 的 dist/bundle 是纯 JS，用 Electron 的 ELECTRON_RUN_AS_NODE=1 直接跑，不用再带一份 Node。 */
+const PI_BUNDLE_DIR = "pi";
+let piBundleCache; // undefined = 未计算；null = 没有内置 pi
+function bundledPiRuntime() {
+  if (piBundleCache !== undefined) return piBundleCache;
+  piBundleCache = null;
+  const roots = [
+    process.resourcesPath ? path.join(process.resourcesPath, PI_BUNDLE_DIR) : null,
+    path.join(app.getAppPath(), "resources", PI_BUNDLE_DIR),
+    path.join(__dirname, "..", "resources", PI_BUNDLE_DIR),
+  ].filter(Boolean);
+  for (const dir of roots) {
+    const entry = path.join(dir, "dist", "bundle", "cli.js");
+    try {
+      if (!fs.existsSync(entry)) continue;
+      let version = null;
+      try { version = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")).version || null; } catch { /* ignore */ }
+      if (!version) { try { version = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version || null; } catch { /* ignore */ } }
+      piBundleCache = { dir, entry, version };
+      break;
+    } catch { /* ignore */ }
+  }
+  return piBundleCache;
 }
 
 function bundledDshManifest() {
@@ -342,7 +369,7 @@ function sceneSuggestion(projectId) {
 }
 
 // ── Coordination Scene：多 Agent 协作舞台（与执行配置 scenes 分离） ────
-const COORDINATION_TEMPLATES = new Set(["office", "warroom", "carrier", "ate"]);
+const COORDINATION_TEMPLATES = new Set(["office", "warroom", "carrier", "ate", "hogwarts"]);
 /** 旧的流水线模板已下线：库里残留的 factory 读成 carrier，写回时一并迁移。 */
 const TEMPLATE_ALIASES = { factory: "carrier" };
 const COORDINATION_PREFS = {
@@ -430,6 +457,7 @@ function prepareRunWorktree(todo, cwd, runId) {
 function runtimeViews() {
   const caps = new Set(store.state.cliCapabilities || []);
   if (store.state.settings?.dshBinary || bundledDshPath()) caps.add("dsh");
+  if (bundledPiRuntime()) caps.add("pi");
   const out = [];
   for (const host of store.state.hosts) {
     const hostCaps = host.kind === "local"
@@ -457,12 +485,185 @@ function runtimeViews() {
 function executorList() {
   const caps = new Set(store.state.cliCapabilities || []);
   if (store.state.settings?.dshBinary || bundledDshPath()) caps.add("dsh");
+  if (bundledPiRuntime()) caps.add("pi");
   return EXECUTORS.map((e) => ({ ...e, available: caps.has(e.id) }));
 }
 const active = new Map();
 /** pi 续写：runId → 子进程（停止 / 退出要能杀） */
 const piChildren = new Map();
+/** pi 常驻 RPC：threadId → PiRpc（和终端里的 CLI 一样，一个会话一个进程） */
+const piRpcClients = new Map();
+/** 当前这轮：threadId → { runId, streamId, tools: Map(toolCallId → messageId), cancelled } */
+const piTurns = new Map();
+/** threadId → 是否在「终端面」时跑完了（对话按钮上的小点） */
+const piChatAttention = new Set();
+/** pi 的模型 / 思考档：threadId → { at, data }（60 秒缓存，避免每次开 composer 都问一遍） */
+const piMetaCache = new Map();
+
+function piEnsureClient(thread) {
+  const existing = piRpcClients.get(thread.id);
+  if (existing && !existing.closed) return existing;
+  const session = thread.agentSession;
+  const cwd = session.cwd || thread.project || workspaceRoot;
+  // 会话文件没了（清过 ~/.pi / 换机器 / 旧记录）：用 --session-id 重建，
+  // 不要拿 --session 撞一个不存在的会话 —— pi 会立刻退出，用户只看到「pi rpc 已经退出」
+  const exists = session.started ? piSessionExists(cwd, session.id) : false;
+  const pathEnv = dshPathEnv();
+  const bundled = bundledPiRuntime();
+  const client = new PiRpc({
+    cwd, sessionId: session.id, create: !session.started || !exists,
+    ...(bundled
+      // 内置 pi：Electron 自己当 Node 跑 Resources/pi/dist/bundle/cli.js（不依赖 PATH 里的 pi / Node）
+      ? { bin: process.execPath, binArgs: [bundled.entry], env: { ...pathEnv, ELECTRON_RUN_AS_NODE: "1" } }
+      // 回退系统 pi：必须带补过 PATH 的 env（GUI 启动的 PATH 只有 /usr/bin:/bin）
+      : { env: pathEnv }),
+    onEvent: (ev) => piHandleEvent(thread, ev),
+    onExit: () => { piRpcClients.delete(thread.id); },
+  });
+  client.start();
+  session.started = true;
+  piRpcClients.set(thread.id, client);
+  return client;
+}
+
+/** 事件 → messages：正文流式、工具行、结算，都用现有那套 message / meta 形状 */
+function piHandleEvent(thread, ev) {
+  const st = piTurns.get(thread.id);
+  if (!st) return;
+  const run = store.state.runs.find((r) => r.id === st.runId);
+  const push = (content, extra = {}) => store.addMessage(thread.id, st.runId, "tool", "tool", content, extra).id;
+  switch (ev.type) {
+    case "message_start":
+      if (ev.message?.role === "assistant") {
+        st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", "").id;
+        // 行要先出现在渲染层，后面的字走 delta 通道（否则第一段字要等下一次全量广播）
+        flushStream();
+      }
+      break;
+    case "message_update": {
+      const d = ev.assistantMessageEvent;
+      if (d?.type === "thinking_delta" && d.delta) {
+        // 思考流：和 ACP 的 agent_thought_chunk 一样落成 kind=thought，transcript 直接折叠显示
+        if (!st.thoughtId) st.thoughtId = store.addMessage(thread.id, st.runId, "agent", "thought", "", {}, { defer: true }).id;
+        const cur = store.state.messages.find((m) => m.id === st.thoughtId);
+        const before = cur?.content || "";
+        store.updateMessage(st.thoughtId, { content: `${before}${d.delta}` }, { deferPersist: true });
+        sendChatDelta({ threadId: thread.id, messageId: st.thoughtId, kind: "thought", from: before.length, delta: d.delta });
+        broadcastStream();
+        break;
+      }
+      if (d?.type !== "text_delta" || !d.delta) break;
+      const isNew = !st.streamId;
+      if (isNew) st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", "", {}, { defer: true }).id;
+      const current = store.state.messages.find((m) => m.id === st.streamId);
+      const before = current?.content || "";
+      store.updateMessage(st.streamId, { content: `${before}${d.delta}` }, { deferPersist: true });
+      sendChatDelta({ threadId: thread.id, messageId: st.streamId, kind: "text", from: before.length, delta: d.delta });
+      if (isNew) flushStream(); else broadcastStream();
+      break;
+    }
+    case "message_end": {
+      const msg = ev.message;
+      if (msg?.role === "assistant") {
+        const text = textOfRpcContent(msg.content);
+        if (!st.streamId && text) st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", text).id;
+        else if (st.streamId) store.updateMessage(st.streamId, { content: text }, { index: "now" });
+        st.streamId = null;
+        st.lastText = text || st.lastText || "";
+        flushStream();
+      } else if (msg?.role === "toolResult") {
+        piFinishTool(thread, st, String(msg.toolCallId || ""), textOfRpcContent(msg.content), Boolean(msg.isError));
+      }
+      // 用量落账：pi 的 assistant 消息带 usage（input/output/cost），累计到 run 上
+      const usage = msg?.usage || ev.usage;
+      if (usage && (usage.input || usage.output || usage.cost?.total)) {
+        const r = store.state.runs.find((x) => x.id === st.runId);
+        if (r) {
+          r.tokensIn = (r.tokensIn || 0) + Number(usage.input || 0);
+          r.tokensOut = (r.tokensOut || 0) + Number(usage.output || 0);
+          r.cost = Math.round(((r.cost || 0) + Number(usage.cost?.total || 0)) * 10000) / 10000;
+          r.usageSource = "reported";
+        }
+      }
+      break;
+    }
+    case "tool_execution_start": {
+      const id = String(ev.toolCallId || "");
+      const mid = push("", {
+        meta: {
+          title: ev.toolName || "tool", kind: ev.toolName || "tool",
+          status: "running", statusKind: "running",
+          hint: toolArgHint(ev.args), input: JSON.stringify(ev.args || {}).slice(0, 6000),
+        },
+      });
+      if (id) st.tools.set(id, mid);
+      broadcast();
+      break;
+    }
+    case "tool_execution_update": {
+      const mid = st.tools.get(String(ev.toolCallId || ""));
+      if (!mid) break;
+      const text = textOfRpcContent(ev.partialResult?.content);
+      if (text) store.updateMessage(mid, { content: text.slice(0, 4000) });
+      break;
+    }
+    case "tool_execution_end":
+      piFinishTool(thread, st, String(ev.toolCallId || ""), textOfRpcContent(ev.result?.content), Boolean(ev.isError), ev.durationMs);
+      broadcast();
+      break;
+    case "extension_ui_request": {
+      const client = piRpcClients.get(thread.id);
+      const method = String(ev.method || "");
+      const title = String(ev.title || ev.message || "").slice(0, 120);
+      if (method === "notify" || method === "setStatus" || method === "setWidget" || method === "setTitle" || method === "set_editor_text") break;
+      if (method === "confirm") {
+        client?.send({ type: "extension_ui_response", id: ev.id, confirmed: true });
+        store.addMessage(thread.id, st.runId, "system", "system", `pi 请求确认：${title || "（无标题）"} · 已自动同意`);
+      } else if (method === "select" || method === "input" || method === "editor") {
+        client?.send({ type: "extension_ui_response", id: ev.id, cancelled: true });
+        store.addMessage(thread.id, st.runId, "system", "system", `pi 需要你补充信息：${title || method}（已跳过，直接说一句再试）`);
+      }
+      broadcast();
+      break;
+    }
+    case "auto_retry_end":
+      if (ev.success === false && ev.finalError) store.addMessage(thread.id, st.runId, "system", "error", String(ev.finalError).slice(0, 600));
+      break;
+    case "agent_settled": {
+      piTurns.delete(thread.id);
+      piChatAttention.add(thread.id);
+      if (!run || !["running", "waiting_input"].includes(run.status)) break;
+      run.status = st.cancelled || ev.aborted ? "cancelled" : "completed";
+      run.endedAt = Date.now();
+      if (run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
+      if (st.lastText) setRunResult(run, st.lastText, "pi_json");
+      broadcast();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+function piFinishTool(thread, st, id, text, isError, durationMs) {
+  const mid = st.tools.get(id);
+  const meta = {
+    status: isError ? "error" : "completed",
+    statusKind: isError ? "error" : "completed",
+    output: String(text || "").slice(0, 6000),
+    ...(durationMs ? { durationMs } : {}),
+  };
+  if (mid) {
+    const current = store.state.messages.find((m) => m.id === mid);
+    store.updateMessage(mid, { content: String(text || "").slice(0, 4000), meta: { ...(current?.meta || {}), ...meta } });
+  } else if (text) {
+    store.addMessage(thread.id, st.runId, "tool", "tool", text.slice(0, 4000), { meta });
+  }
+}
 let pluginHost = null;
+/** pluginHost 起来前先挂 protocol handler：handler 里等这个 promise（避免启动竞态导致 ERR_UNKNOWN_URL_SCHEME） */
+let pluginHostReadyResolve = null;
+const pluginHostReady = new Promise((resolve) => { pluginHostReadyResolve = resolve; });
 /** Mission MCP：每个 supervisor run 一个 token，只允许操作自己的 Mission */
 const mcpTokens = new Map();
 let mcpServer = null;
@@ -887,6 +1088,47 @@ function broadcast() {
 }
 
 /**
+ * 流式正文的轻量通道（ZCode 那种「delta 只带这一句，不重发整个世界」）。
+ *
+ * 每段 text_delta 都走 broadcast() 会：整份 snapshot 序列化 + IPC + 渲染层全量重渲染
+ * + 整库 persist —— 长会话里就是幻灯片。现在：
+ *  - 正文增量 16ms 一帧合并，发 harness:chat-delta：{ items: [{ threadId, messageId, kind, from, delta }] }
+ *  - 结构没变时 state 广播降到 400ms 一次且不写盘，persist 800ms 一次
+ *  - 收尾（message_end / 工具事件 / 中断）走 flushStream() → 立刻全量广播 + 落盘
+ */
+const CHAT_DELTA_FRAME_MS = 16;
+const STREAM_BROADCAST_MS = 400;
+const STREAM_PERSIST_MS = 800;
+let streamBroadcastTimer = 0;
+let streamPersistTimer = 0;
+const chatDeltaBatcher = createChatDeltaBatcher({
+  frameMs: CHAT_DELTA_FRAME_MS,
+  send: (items) => { if (items.length && win && !win.isDestroyed()) win.webContents.send("harness:chat-delta", { items }); },
+});
+const sendChatDelta = (item) => chatDeltaBatcher.push(item);
+
+/** 流式中的全量广播：降频、不每次都写盘（收尾时 flushStream 会补齐） */
+function broadcastStream() {
+  if (!streamBroadcastTimer) {
+    streamBroadcastTimer = setTimeout(() => {
+      streamBroadcastTimer = 0;
+      if (win && !win.isDestroyed()) win.webContents.send("harness:state", snapshot());
+    }, STREAM_BROADCAST_MS);
+  }
+  if (!streamPersistTimer) {
+    streamPersistTimer = setTimeout(() => { streamPersistTimer = 0; store.persist(); }, STREAM_PERSIST_MS);
+  }
+}
+
+/** 收尾：把还在排队的增量立刻发完，再全量广播 + 落盘 */
+function flushStream() {
+  chatDeltaBatcher.flush();
+  if (streamBroadcastTimer) { clearTimeout(streamBroadcastTimer); streamBroadcastTimer = 0; }
+  if (streamPersistTimer) { clearTimeout(streamPersistTimer); streamPersistTimer = 0; }
+  broadcast();
+}
+
+/**
  * 作用域增量：只推这个 bot 变了的切片（500ms 合并），渲染层按 botId 替换。
  * 全量 `harness:state` 保留作首帧与兜底——patch 只是把「为一行字重发整个世界」换掉。
  */
@@ -1032,6 +1274,8 @@ function seed() {
   state.cliCapabilities = bins.filter((bin) => spawnSync("which", [bin], { encoding: "utf8", env: searchEnv }).status === 0);
   // 内置 dsh 即使不在 PATH 里也算可用
   if (bundledDshPath() && !state.cliCapabilities.includes("dsh")) state.cliCapabilities.unshift("dsh");
+  // 内置 pi（Resources/pi）同理：打包后不带全局 pi 也能直接聊
+  if (bundledPiRuntime() && !state.cliCapabilities.includes("pi")) state.cliCapabilities.unshift("pi");
   for (const a of state.agents) {
     if (!a.alias) a.alias = uniqueAlias(a.cli || a.name || "agent");
     if (!a.projectId) a.projectId = state.activeProjectId;
@@ -1691,22 +1935,40 @@ function applyPlan(todo, entries) {
 function handleUpdate(run, todo, handle, u) {
   const threadId = handle.threadId || (todo ? threadForTodo(todo).id : run.threadId);
   handle.threadId = threadId;
+  /** 这一段只是正文/思考增量：只发 delta + 降频广播，末尾不再每次全量 broadcast() */
+  let streamChunk = false;
   if (u.sessionUpdate === "agent_message_chunk") {
     const text = u.content?.text;
     if (!text) return;
-    if (!handle.streamId) handle.streamId = store.addMessage(threadId, run.id, "agent", "text", text).id;
-    else {
+    if (!handle.streamId) {
+      handle.streamId = store.addMessage(threadId, run.id, "agent", "text", text, {}, { defer: true }).id;
+      sendChatDelta({ threadId, messageId: handle.streamId, kind: "text", from: 0, delta: text });
+      // 新行先落地到渲染层，再走 delta
+      flushStream();
+      streamChunk = true;
+      return;
+    } else {
       const m = store.state.messages.find((x) => x.id === handle.streamId);
-      store.updateMessage(handle.streamId, { content: (m?.content || "") + text });
+      const before = m?.content || "";
+      store.updateMessage(handle.streamId, { content: before + text }, { deferPersist: true });
+      sendChatDelta({ threadId, messageId: handle.streamId, kind: "text", from: before.length, delta: text });
     }
+    streamChunk = true;
+    broadcastStream();
   } else if (u.sessionUpdate === "agent_thought_chunk") {
     const text = u.content?.text;
     if (!text) return;
-    if (!handle.thoughtId) handle.thoughtId = store.addMessage(threadId, run.id, "agent", "thought", text).id;
-    else {
+    if (!handle.thoughtId) {
+      handle.thoughtId = store.addMessage(threadId, run.id, "agent", "thought", text, {}, { defer: true }).id;
+      sendChatDelta({ threadId, messageId: handle.thoughtId, kind: "thought", from: 0, delta: text });
+    } else {
       const m = store.state.messages.find((x) => x.id === handle.thoughtId);
-      store.updateMessage(handle.thoughtId, { content: (m?.content || "") + text });
+      const before = m?.content || "";
+      store.updateMessage(handle.thoughtId, { content: before + text }, { deferPersist: true });
+      sendChatDelta({ threadId, messageId: handle.thoughtId, kind: "thought", from: before.length, delta: text });
     }
+    streamChunk = true;
+    broadcastStream();
   } else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
     const key = u.toolCallId || store.nextId("tool");
     const existing = handle.tools.get(key);
@@ -1763,7 +2025,7 @@ function handleUpdate(run, todo, handle, u) {
     if (applyPlan(todo, planEntries(u, "plan"))) store.addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`);
     else store.addEvent("run.plan", `run.plan ${(u.entries || []).length} steps`);
   }
-  broadcast();
+  if (!streamChunk) flushStream();
 }
 
 function startWikiMcpServer() {
@@ -2042,6 +2304,10 @@ function probeLocalHost(host) {
   }
   if (bundledDshPath() && !caps.some((c) => c.cli === "dsh")) {
     caps.unshift({ cli: "dsh", path: bundledDshPath(), version: bundledDshManifest()?.version || "bundled" });
+  }
+  if (bundledPiRuntime() && !caps.some((c) => c.cli === "pi")) {
+    const pi = bundledPiRuntime();
+    caps.unshift({ cli: "pi", path: pi.entry, version: pi.version || "bundled" });
   }
   host.caps = caps;
   host.status = "online";
@@ -3764,6 +4030,10 @@ function releaseBrowserTokens(runId) {
 /** 改完 IM 配置要重启网关，否则 enabled 之后不会自动 listen */
 function restartImGateway() {
   try { imGateway?.stop(); } catch { /* ignore */ }
+  // pi 会话是长驻子进程：不主动关，退出应用后会残留
+  for (const [, client] of piRpcClients) { try { client.close(); } catch { /* ignore */ } }
+  piRpcClients.clear();
+  piTurns.clear();
   imGateway = null;
   try { startImGateway(); } catch (err) { console.warn(`[im] restart failed: ${String(err?.message || err)}`); }
 }
@@ -8844,17 +9114,33 @@ const actions = {
   // ── 会话：单一输入路径 ────────────────────────────────────────────────
   newThread: ({ projectId } = {}) => {
     // 默认新建全局对话；显式传 projectId 时才创建项目作用域的会话
+    // 只复用普通空会话：bot / assistant 的专用 thread 也是 todoId 为空，不能拿来当新对话
+    const reusable = (t) => !t.todoId && (t.kind || "chat") === "chat";
     const empty = projectId
-      ? store.state.threads.find((t) => !t.todoId && t.projectId === projectId)
-      : store.state.threads.find((t) => !t.todoId && !t.projectId);
+      ? store.state.threads.find((t) => reusable(t) && t.projectId === projectId)
+      : store.state.threads.find((t) => reusable(t) && !t.projectId);
     if (empty) {
       if (!empty.agentId || !chatRunnable(store.state.agents.find((a) => a.id === empty.agentId))) {
         empty.agentId = defaultChatAgent(empty.projectId || store.state.activeProjectId)?.id || null;
+      }
+      // 复用的空会话也升级成 pi：纯聊天不再需要「选角色」
+      if (cliAvailable("pi") && !empty.agentSession) {
+        const project = store.state.projects.find((p) => p.id === empty.projectId);
+        empty.chatOnly = true;
+        empty.agentId = null;
+        empty.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || workspaceRoot, started: false };
       }
       empty.updatedAt = now();
       return empty;
     }
     const thread = newThreadRecord({ projectId: projectId || null, title: "新任务" });
+    // 纯聊天不用选角色：默认就是 pi 会话（第一次发送时才起进程），这里先把会话身份登记好
+    if (cliAvailable("pi")) {
+      const project = projectId ? store.state.projects.find((p) => p.id === projectId) : null;
+      thread.chatOnly = true;
+      thread.agentId = null;
+      thread.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || workspaceRoot, started: false };
+    }
     store.state.threads.push(thread);
     store.addEvent("thread.created", `thread.created ${thread.id} scope=${thread.projectId || "global"}`);
     return thread;
@@ -9159,6 +9445,47 @@ const actions = {
     return { mode: "run", threadId: thread.id, todoId: boundTodo.id, runId: run.id };
   },
   /** 纯聊天：无 Todo 的受管对话 Run（消息挂 thread，run.threadId 关联）；可随时 promoteThreadToTodo 转为任务。 */
+  /**
+   * 对话的「选项」：ZCode 那种 model / thinking，不是「选角色」。
+   * 纯聊天已经跑在 pi 上，Agent 由会话自己决定；这里只暴露模型与思考档。
+   */
+  piOptions: async ({ threadId } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(threadId || ""));
+    if (!thread?.agentSession || thread.agentSession.agent !== "pi") return { pi: false };
+    const client = piEnsureClient(thread);
+    const cached = piMetaCache.get(thread.id);
+    if (cached && Date.now() - cached.at < 60_000) return { pi: true, ...cached.data };
+    const [state, models, levels] = await Promise.all([
+      client.getState().catch(() => ({})),
+      client.request("get_available_models").catch(() => ({ models: [] })),
+      client.request("get_available_thinking_levels").catch(() => ({ levels: [] })),
+    ]);
+    const data = {
+      model: state?.model ? { provider: state.model.provider, id: state.model.id, name: state.model.name || state.model.id } : null,
+      thinking: state?.thinkingLevel || null,
+      models: (models?.models || []).map((m) => ({ provider: m.provider, id: m.id, name: m.name || m.id })),
+      levels: levels?.levels || levels || [],
+    };
+    piMetaCache.set(thread.id, { at: Date.now(), data });
+    return { pi: true, ...data };
+  },
+  piSetModel: async ({ threadId, provider, id } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(threadId || ""));
+    if (!thread?.agentSession) throw new Error("这个会话没有 pi 会话");
+    const client = piEnsureClient(thread);
+    const model = await client.request("set_model", { provider, modelId: id });
+    piMetaCache.delete(thread.id);
+    broadcast();
+    return { model: model?.id || id };
+  },
+  piSetThinking: async ({ threadId, level } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(threadId || ""));
+    if (!thread?.agentSession) throw new Error("这个会话没有 pi 会话");
+    const client = piEnsureClient(thread);
+    await client.request("set_thinking_level", { level });
+    piMetaCache.delete(thread.id);
+    return { level };
+  },
   /** 这个目录里可接管的 agent 会话（目前只有 pi：读它的 sessions 目录） */
   agentSessions: ({ cwd } = {}) => {
     const dir = cwd || activeProject()?.path || workspaceRoot;
@@ -9179,6 +9506,9 @@ const actions = {
     const messages = store.state.messages.filter((m) => m.threadId === thread.id).length;
     store.state.messages = store.state.messages.filter((m) => m.threadId !== thread.id);
     store.state.runs = store.state.runs.filter((r) => r.threadId !== thread.id);
+    try { piRpcClients.get(thread.id)?.close(); } catch { /* ignore */ }
+    piRpcClients.delete(thread.id);
+    piTurns.delete(thread.id);
     store.state.threads = store.state.threads.filter((t) => t.id !== thread.id);
     store.addEvent("thread.deleted", `thread.deleted ${thread.id}`);
     broadcast();
@@ -9247,7 +9577,7 @@ const actions = {
     broadcast();
     return { threadId: thread.id, runId: run.id, adopted: true };
   },
-  chat: async ({ threadId, text, agentId, projectId }) => {
+  chat: async ({ threadId, text, agentId, projectId, context = null }) => {
     const value = String(text || "").trim();
     if (!value) throw new Error("内容不能为空");
     const thread = resolveThread({ threadId, projectId, agentId });
@@ -9261,61 +9591,83 @@ const actions = {
       broadcast();
       return { mode: "chat-steer", threadId: thread.id, runId: adopted.id, delivery };
     }
-    // 接管来的 pi 会话：每轮 `pi --mode json --session <id>` 续写同一段磁盘会话
-    if (thread.agentSession?.agent === "pi") {
-      const busy = store.state.runs.some((r) => r.threadId === thread.id && r.runtime === "pi-json" && ["running", "queued"].includes(r.status));
-      if (busy) throw new Error("上一轮还在跑，等它结束再继续");
-      const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
-      const cwd = thread.agentSession.cwd || project?.path || thread.project || workspaceRoot;
+    /**
+     * 纯聊天默认走 pi 的常驻 RPC（和终端里的 CLI 同一套体验：边跑边出字、写工具行、能纠偏）。
+     * ACP 只留给「派活 / 任务 run」——它的结构化协议对聊天来说太重，起一轮的延迟也明显。
+     * 接管来的 pi 会话（agentSession 已存在）走的是同一条路，只是 --session 指向磁盘上那段会话。
+     */
+    if (!thread.todoId && cliAvailable("pi")) {
+      if (!thread.agentSession) {
+        const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+        thread.agentSession = {
+          agent: "pi",
+          id: crypto.randomUUID(),
+          cwd: project?.path || thread.project || workspaceRoot,
+          started: false,
+        };
+        thread.chatOnly = true;
+        thread.agentId = null;
+      }
+      let client = piEnsureClient(thread);
+      let state = await client.getState().catch(() => ({ isStreaming: false }));
+      if (client.closed) {
+        // 进程一起来就退了（会话找不到 / PATH 变了 / 参数不认）：丢掉重建成新会话，再试一次
+        piRpcClients.delete(thread.id);
+        thread.agentSession.started = false;
+        client = piEnsureClient(thread);
+        state = await client.getState().catch(() => ({ isStreaming: false }));
+        if (client.closed) throw new Error(`pi 起不来：${client.exitReason || "pi rpc 已经退出"}`);
+      }
+      if (state.isStreaming) {
+        // 运行中再说话 = 纠偏：写进同一轮，不新开 run（CLI 里打字就是这种感觉）
+        const active = piTurns.get(thread.id);
+        const userMsg = store.addMessage(thread.id, active?.runId || null, "user", "text", value);
+        try {
+          await client.steer(value);
+          store.updateMessage(userMsg.id, { delivery: "injected", injected: true });
+          broadcast();
+          return { mode: "chat-steer", threadId: thread.id, runId: active?.runId ?? null, delivery: "injected" };
+        } catch (err) {
+          store.updateMessage(userMsg.id, { delivery: "failed" });
+          throw err;
+        }
+      }
+      // 标题：第一条用户消息就是会话名（ZCode / ORCA 都是这个习惯），同时写进 pi 的 session name
+      if (!thread.title || thread.title === "新任务" || thread.title === "对话") {
+        const nextTitle = value.replace(/\s+/g, " ").trim().slice(0, 40);
+        if (nextTitle) {
+          thread.title = nextTitle;
+          thread.updatedAt = now();
+          void client.setSessionName(nextTitle).catch(() => { /* 老版本没有这个命令就算了 */ });
+        }
+      }
+      // 预览里拾取的元素：拼成一行上下文，pi 的 prompt 里能看到 selector / 文件:行
+      const contextLine = context?.selector
+        ? `\n\n[界面上下文] ${context.selector}${context.source?.file ? ` (${context.source.file}${context.source.line ? `:${context.source.line}` : ""})` : ""}`
+        : "";
+      const promptText = `${value}${contextLine}`;
       const run = {
-        id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: thread.agentId || null,
-        status: "running", trigger: "pi-session", kind: "worker", delegationId: null,
+        id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: null,
+        status: "running", trigger: "chat", kind: "worker", delegationId: null,
         startedAt: Date.now(), endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
-        cwd, branch: null, hostId: null, createdAt: now(), tokensIn: null, tokensOut: null,
-        usageSource: "unknown", errorClass: null, exitCode: null, queueWaitMs: null,
-        durationMs: null, queueReason: null, terminalId: null, runtime: "pi-json",
+        cwd: thread.agentSession.cwd || workspaceRoot, branch: null, hostId: null, createdAt: now(),
+        tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null, exitCode: null,
+        queueWaitMs: null, durationMs: null, queueReason: null, terminalId: null, runtime: "pi-rpc",
       };
       store.state.runs.push(run);
       store.addMessage(thread.id, run.id, "user", "text", value);
-      store.addEvent("run.started", `run.started pi-session thread=${thread.id}`);
+      piTurns.set(thread.id, { runId: run.id, streamId: null, tools: new Map(), cancelled: false, lastText: "" });
+      store.addEvent("run.started", `run.started pi-rpc thread=${thread.id}`);
       broadcast();
-      // 流式：text_delta 直接追加到同一条 assistant 消息，结束再用 message_end 的全文对齐
-      let streamId = null;
-      const pushDelta = (delta) => {
-        if (!streamId) streamId = store.addMessage(thread.id, run.id, "agent", "text", delta).id;
-        else {
-          const m = store.state.messages.find((x) => x.id === streamId);
-          store.updateMessage(streamId, { content: (m?.content || "") + delta });
-        }
-        broadcast();
-      };
-      // 不阻塞这次 send：进程在后台跑
-      void runPiTurn({
-        cwd, sessionId: thread.agentSession.id, text: value,
-        onSpawn: (child) => piChildren.set(run.id, child),
-        onDelta: pushDelta,
-      }).then((res) => {
-        piChildren.delete(run.id);
+      void client.prompt(promptText).catch((err) => {
+        piTurns.delete(thread.id);
         const current = store.state.runs.find((r) => r.id === run.id);
         if (!current) return;
-        const finalText = res.assistantText || "";
-        const texts = (res.messages || []).filter((m) => m?.role === "assistant").map((m) => textOfPiContent(m.content)).filter(Boolean);
-        if (streamId && finalText) store.updateMessage(streamId, { content: finalText });
-        else if (!streamId) {
-          const text2 = finalText || texts[texts.length - 1] || "";
-          if (text2) streamId = store.addMessage(thread.id, run.id, "agent", "text", text2).id;
-        }
-        const cancelled = current.status === "cancelled";
-        if (!finalText && res.error && !cancelled) store.addMessage(thread.id, run.id, "system", "error", `pi 会话续写失败：${res.error}`);
-        if (!cancelled) {
-          current.status = res.ok && finalText ? "completed" : "failed";
-          current.error = current.status === "failed" ? (res.error || "没有拿到回答") : null;
-        }
+        current.status = "failed";
         current.endedAt = Date.now();
-        if (current.startedAt) current.durationMs = Math.max(0, current.endedAt - current.startedAt);
-        current.exitCode = typeof res.code === "number" ? res.code : null;
-        if (finalText) setRunResult(current, finalText, "pi_json");
-        store.addEvent(current.status === "completed" ? "run.finished" : current.status === "cancelled" ? "run.cancelled" : "run.failed", `run.${current.status} pi-session`);
+        current.error = String(err?.message || err);
+        store.addMessage(thread.id, run.id, "system", "error", `pi 没接住这句话：${current.error}`);
+        store.addEvent("run.failed", `run.failed pi-rpc ${current.error}`.slice(0, 200));
         broadcast();
       });
       return { mode: "pi-run", threadId: thread.id, runId: run.id };
@@ -9727,6 +10079,15 @@ const actions = {
       if (info) { info.closedByUser = true; settleTerminalRun(info, "cancelled"); }
       const term = terminals.get(run.terminalId);
       if (term) { try { term.kill(); } catch { /* ignore */ } terminals.delete(run.terminalId); }
+    }
+    // pi RPC：先标取消再 abort，agent_settled 回来时不会再改成 completed
+    const piClient = piRpcClients.get(run.threadId);
+    if (run.runtime === "pi-rpc" && piClient) {
+      const st = piTurns.get(run.threadId);
+      if (st) st.cancelled = true;
+      run.status = "cancelled"; run.endedAt = now();
+      if (run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
+      void piClient.abort().catch(() => { /* 已经停了 */ });
     }
     // pi 续写：杀子进程；状态由收尾逻辑写（标 cancelled 后不再覆盖）
     const piChild = piChildren.get(runId);
@@ -11280,24 +11641,9 @@ app.whenReady().then(async () => {
   startDeckMcpServer();
   // 预览会话必须在使用前配好（持久分区 / 站点权限 / 证书策略）
   configurePreviewSession();
-  await createWindow();
-  // 全局快速记录（app.quickCapture，见 src/shortcuts.ts）：不切主窗口，直接把剪贴板内容变成 Wiki draft。
-  // 原来是 ⇧⌘K：既和终端「清屏」同名，又因为是系统级注册会把别的应用里的 ⇧⌘K 一起吞掉，所以挪到 ⌃⌥⌘K。
-  // 这里是主进程，拿不到渲染层的绑定表，改键时两处都要改（verify:shortcuts 会核对这条注释）。
-  try {
-    globalShortcut.register(process.platform === "darwin" ? "Control+Alt+Command+K" : "Control+Alt+Shift+K", () => openQuickCapture());
-  } catch { /* 快捷键被占用时不影响启动 */ }
-  try {
-    const { PluginHost } = await import("./plugins/host.mjs");
-    pluginHost = new PluginHost({
-      app, getWin: () => win, store, actions, dialog,
-      onChange: () => broadcast(),
-      seal: encSecret, open: decSecret,
-    });
-    await pluginHost.start();
-  } catch (err) {
-    console.warn(`[plugins] host start failed: ${String(err?.message || err)}`);
-  }
+  // 插件静态资源协议必须在窗口加载前挂上：渲染层早一步请求 plugin://（图标 / 面板 UI）
+  // 会拿到 ERR_UNKNOWN_URL_SCHEME，而且 <img> 不会自动重试（图标一直破图、要刷新才好）。
+  // handler 里 await pluginHostReady，等宿主起来再取包内文件。
   // 插件 UI 静态资源：plugin://<pluginId>/<entry>，只服务插件目录内的文件。
   try {
     protocol.handle("plugin", async (request) => {
@@ -11305,6 +11651,8 @@ app.whenReady().then(async () => {
         const url = new URL(request.url);
         const pluginId = decodeURIComponent(url.hostname);
         const rel = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+        // 窗口先加载、插件宿主后起：这里等它就绪再取包内文件
+        await pluginHostReady;
         const file = pluginHost?.uiAsset(pluginId, rel);
         if (!file) return new Response("not found", { status: 404 });
         const ext = path.extname(file).toLowerCase();
@@ -11338,6 +11686,26 @@ app.whenReady().then(async () => {
     });
   } catch (err) {
     console.warn(`[plugins] plugin:// protocol failed: ${String(err?.message || err)}`);
+  }
+  await createWindow();
+  // 全局快速记录（app.quickCapture，见 src/shortcuts.ts）：不切主窗口，直接把剪贴板内容变成 Wiki draft。
+  // 原来是 ⇧⌘K：既和终端「清屏」同名，又因为是系统级注册会把别的应用里的 ⇧⌘K 一起吞掉，所以挪到 ⌃⌥⌘K。
+  // 这里是主进程，拿不到渲染层的绑定表，改键时两处都要改（verify:shortcuts 会核对这条注释）。
+  try {
+    globalShortcut.register(process.platform === "darwin" ? "Control+Alt+Command+K" : "Control+Alt+Shift+K", () => openQuickCapture());
+  } catch { /* 快捷键被占用时不影响启动 */ }
+  try {
+    const { PluginHost } = await import("./plugins/host.mjs");
+    pluginHost = new PluginHost({
+      app, getWin: () => win, store, actions, dialog,
+      onChange: () => broadcast(),
+      seal: encSecret, open: decSecret,
+    });
+    await pluginHost.start();
+  } catch (err) {
+    console.warn(`[plugins] host start failed: ${String(err?.message || err)}`);
+  } finally {
+    pluginHostReadyResolve?.();
   }
   try { startImGateway(); } catch (err) { console.warn(`[im] start failed: ${String(err?.message || err)}`); }
   // 机器人现在是工作区左栏的一段（没有独立页面），启动时就要落种子，不能等打开 Bot 页才创建
@@ -11396,6 +11764,10 @@ app.on("before-quit", (event) => {
   try { wikiMcpServer?.close(); } catch { /* ignore */ }
   try { agentBridgeServer?.close(); } catch { /* ignore */ }
   try { imGateway?.stop(); } catch { /* ignore */ }
+  // pi 会话是长驻子进程：不主动关，退出应用后会残留
+  for (const [, client] of piRpcClients) { try { client.close(); } catch { /* ignore */ } }
+  piRpcClients.clear();
+  piTurns.clear();
   void pluginHost?.stopAll();
   // 正常退出也要结算：否则下次启动前卡片一直是「进行中」
   try {

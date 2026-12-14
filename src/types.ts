@@ -270,11 +270,11 @@ export interface BotTurn {
 }
 
 /** 多 bot 协作场景：与执行配置 Scene 分离；config 里是阵容 / 呈现偏好。 */
-export type CoordinationTemplate = "office" | "warroom" | "carrier" | "ate";
+export type CoordinationTemplate = "office" | "warroom" | "carrier" | "ate" | "hogwarts";
 export type CoordinationLight = "auto" | "dawn" | "day" | "dusk" | "night";
 /** 3D 舞台机位：总览 / 舰首 / 舰岛 / 着舰道 / 俯视（航母舞台用） */
 /* 舞台机位：航母（舰首 / 舰岛 / 着舰道 / 俯视）与发射指挥（大屏 / 长桌 / 工位）共用一份存储 */
-export type CoordinationStageView = "overview" | "bow" | "island" | "landing" | "top" | "screen" | "desk" | "gate" | "probe" | "handler";
+export type CoordinationStageView = "overview" | "bow" | "island" | "landing" | "top" | "screen" | "desk" | "gate" | "probe" | "handler" | "dais" | "board" | "benches";
 export interface CoordinationMotion {
   tier: "calm" | "full" | "off";
   walk: number;
@@ -404,7 +404,7 @@ export interface PluginRecord {
 }
 export interface PluginCommand { pluginId: string; id: string; title: string; description?: string; }
 /** 插件 manifest 声明的 UI view；first-party 走已注册组件，workbench.panel/page 走 plugin:// iframe */
-export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; entry?: string; }
+export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; entry?: string; /** 原生面板：渲染层直接挂 React 组件，没有 entry */ native?: boolean; }
 export interface PluginCatalogEntry {
   id: string; slug?: string; name: string; version: string; publisher?: string; description?: string;
   /** 图标名（还没安装时用；装上之后优先用包里的 manifest.icon） */
@@ -459,7 +459,7 @@ export interface MessageMeta {
   allow?: boolean;
   optionId?: string | null;
 }
-export interface Message { id: string; threadId: string; todoId: string | null; runId: string | null; role: string; kind: string; content: string; injected: boolean; delivery?: Delivery; context?: ElementContext | null; /** ACP 工具调用原始参数 / 完整输出（轨迹用） */ meta?: MessageMeta | null; createdAt: number; /** 被编辑后的新版本取代时指向新 run，UI 不再展示 */ supersededBy?: string | null; }
+export interface Message { id: string; threadId: string; todoId: string | null; runId: string | null; role: string; kind: string; content: string; injected: boolean; delivery?: Delivery; context?: ElementContext | null; /** ACP 工具调用原始参数 / 完整输出（轨迹用） */ meta?: MessageMeta | null; createdAt: number; /** 每次 updateMessage 自增：渲染层按它判断这一行有没有变（避免深比 content） */ rev?: number; /** 被编辑后的新版本取代时指向新 run，UI 不再展示 */ supersededBy?: string | null; }
 export interface Artifact { id: string; todoId: string; runId: string; kind: string; title: string; origin: string; ref: string; deepLink: string; createdAt: number; }
 export interface Event { id: string; ts: number; type: string; text: string; }
 export interface ContextState { dataset?: string; selection?: string[]; figure?: string; canvasElement?: string; activeFile?: string; updatedAt?: number; stale?: boolean; source?: string; }

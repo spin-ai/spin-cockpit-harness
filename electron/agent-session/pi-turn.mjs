@@ -72,7 +72,7 @@ export function runPiTurn({ cwd, sessionId, text, bin = "pi", signal, onMessage 
         }
         if (rec?.type !== "message_end" || !rec.message) continue;
         const role = rec.message.role;
-        if (role !== "assistant" && role !== "tool") continue;
+        if (role !== "assistant" && role !== "toolResult") continue;
         messages.push(rec.message);
         try { onMessage?.(rec.message); } catch { /* 回调失败不影响解析 */ }
       }
@@ -109,6 +109,25 @@ function lastAssistantText(messages) {
     }
   }
   return "";
+}
+
+/** assistant 消息里的工具调用（pi：content 里 type === "toolCall"） */
+export function toolCallsOf(message) {
+  const content = Array.isArray(message?.content) ? message.content : [];
+  return content
+    .filter((block) => block?.type === "toolCall")
+    .map((block) => ({ id: String(block.id || ""), name: String(block.name || "tool"), args: block.arguments || {} }));
+}
+
+/** 工具结果（pi：role === "toolResult"，content 是文本 / 图片块） */
+export function toolResultOf(message) {
+  if (message?.role !== "toolResult") return null;
+  return {
+    id: String(message.toolCallId || ""),
+    name: String(message.toolName || "tool"),
+    text: textOf(message.content),
+    isError: Boolean(message.isError),
+  };
 }
 
 export { textOf as textOfPiContent };

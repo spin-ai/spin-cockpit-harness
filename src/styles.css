@@ -434,10 +434,6 @@ button{cursor:pointer}
 .chat-surface>.chat-pane{flex:1 1 auto;min-width:0;min-height:0;height:auto;max-height:none;border-right:0}
 /* 嵌在标签里：不占一行 chrome，只把「会话与进展」浮在右上角（区域名由标签承担） */
 .chat-pane.is-embedded{position:relative}
-.chat-float-head{position:absolute;top:6px;right:10px;z-index:var(--z-pane);display:flex;justify-content:flex-end;pointer-events:none}
-.chat-float-head>*{pointer-events:auto}
-.chat-float-head .btn.row-menu-trigger{width:20px;height:20px;min-width:20px;padding:0;border:0;background:color-mix(in srgb,var(--surface) 82%, transparent);color:var(--muted);display:grid;place-items:center;border-radius:var(--radius);box-shadow:var(--shadow-1)}
-.chat-float-head .btn.row-menu-trigger:hover{background:var(--surface-hover);color:var(--fg)}
 .term-split-canvas{position:relative;flex:1;width:100%;height:100%;min-width:0;min-height:0}
 .term-pane-leaf{position:absolute;display:flex;min-width:0;min-height:0}
 .term-pane-leaf > .term-instance{flex:1;min-width:0;min-height:0}
@@ -1970,6 +1966,10 @@ button:focus-visible,[role="button"]:focus-visible,a:focus-visible{outline:2px s
 .theme-card-text{display:flex;flex-direction:column;gap:2px;min-width:0}
 .theme-card-text b{font-size:13px;font-weight:600;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .theme-card-text em{font-style:normal;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 外壳选择：复用主题卡，把色块换成结构简图（图自己画描边，外框不再画一遍） */
+.shell-swatch{width:64px;height:40px;align-items:center;justify-content:center;border:0;background:transparent}
+.shell-thumb{display:block;flex:none}
+.set-card-body > .set-row-hint{margin:0 0 8px}
 @media (max-width:760px){.theme-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* 缺模型密钥：Chat 里的可操作卡片 */
@@ -5497,6 +5497,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .plugin-workbench-hint{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--faint);white-space:nowrap;padding-left:8px}
 .plugin-workbench-hint svg{width:11px;height:11px}
 .plugin-workbench-body{flex:1;min-height:0;display:flex;min-width:0}
+.plugin-workbench-native{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .plugin-frame{flex:1;min-width:0;min-height:0;display:flex;background:var(--surface)}
 .plugin-frame iframe{width:100%;height:100%;border:0;background:var(--surface);display:block}
 .plugin-frame-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;font-size:12px;line-height:1.6;color:var(--muted)}
@@ -5755,31 +5756,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="orca"] .ph-meta{font-size:11px}
 :root[data-shell="orca"] .ph-title-row{min-height:22px}
 
-/* ── ZCode 外壳：右栏是浮层抽屉（side pane），主面吃满宽度 ───────────────
-   抽屉不占网格列（见 App 的 drawerFiles），这里有投影与分隔线把它“浮”起来。
-   收起时退回右侧窄条（CollapsedPane 已有），所以不做遮罩、不抢焦点。 */
-.files-drawer{
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: var(--z-pane);
-  display: flex;
-  min-width: 180px;
-  max-width: 640px;
-  border-left: 1px solid var(--border-strong);
-  background: var(--surface);
-  box-shadow: var(--shadow-float);
-  animation: drawer-in .16s ease-out;
-}
-.files-drawer > *{flex:1;min-width:0}
-@keyframes drawer-in{from{transform:translateX(8px);opacity:.6}to{transform:none;opacity:1}}
-@media (prefers-reduced-motion: reduce){.files-drawer{animation:none}}
-
-/* 抽屉收起态：贴右缘的窄条（同样不占列） */
-.files-drawer-tab{position:absolute;top:0;right:0;bottom:0;z-index:var(--z-pane);width:var(--collapsed-pane-w, 34px);border-left:1px solid var(--border);background:var(--surface)}
-
-
 /* ── 外壳级字号阶梯：三套外壳用各自基线（ZCode 14 / ORCA 13 / Rail 13）────────
    只覆盖「读起来占面积」的那些：标题、页头、导航、行内容、标签、辅助字。
    页面内部的富文本、终端、diff 仍然走各自的设置项，不受影响。 */
@@ -5824,10 +5800,10 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .shell-topnav-btn.on{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
 .shell-topnav-btn em{font-style:normal;font-size:var(--fs-tiny);color:var(--faint)}
 
-/* ── ZCode 抽屉顶部的 tab 排：图标 + 文字，选中用底色 + 微阴影 ─────────────
+/* ── ZCode 外壳右栏的 tab 排：图标 + 文字，选中用底色 + 微阴影 ─────────────
    参考它的 SidePaneTabTrigger（data-active 时 bg-selected + shadow）；文字取自 aria-label，
-   不新增 DOM，也不复制一份标签文字。 */
-.files-drawer .right-tabs{
+   不新增 DOM，也不复制一份标签文字。抽屉模式下线后（右栏是常驻列）选择器挂到 files-pane。 */
+.shell-zcode .files-pane .right-tabs{
   height: 36px;
   padding: 4px 6px;
   gap: 2px;
@@ -5835,7 +5811,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   border-bottom: 1px solid var(--border);
   background: var(--page-canvas);
 }
-.files-drawer .right-tabs button.icon-tab{
+.shell-zcode .files-pane .right-tabs button.icon-tab{
   width: auto;
   height: 26px;
   margin: 0;
@@ -5845,19 +5821,19 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   gap: 6px;
   border-radius: var(--radius-sm);
 }
-.files-drawer .right-tabs button.icon-tab::after{
+.shell-zcode .files-pane .right-tabs button.icon-tab::after{
   content: attr(aria-label);
   font-size: var(--fs-meta);
   line-height: 1;
   white-space: nowrap;
 }
-.files-drawer .right-tabs button.icon-tab.on{
+.shell-zcode .files-pane .right-tabs button.icon-tab.on{
   background: var(--surface);
   color: var(--fg);
   box-shadow: var(--shadow-1);
 }
-.files-drawer .right-tabs .tab-trail{margin-left:auto}
-.files-drawer .right-tabs .tab-trail button.icon-tab::after{content:none}
+.shell-zcode .files-pane .right-tabs .tab-trail{margin-left:auto}
+.shell-zcode .files-pane .right-tabs .tab-trail button.icon-tab::after{content:none}
 
 /* ── ZCode 外壳的工作台左栏：会话列表 ───────────────────────────────────
    它替掉任务列表（主面是会话，不是任务）。宽度沿用 --shell-side。 */
@@ -5879,6 +5855,24 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .zchat-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .zchat-meta{flex:none;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-tiny);color:var(--faint)}
 
+/* ── ZCode 外壳：工作台贴边，不做卡片 ───────────────────────────────────
+   对照 third-part/ZCode：app shell 就是 sidebar | conversation | side pane 三栏贴边，
+   面板之间只有 hairline。画布内边距 + 圆角 + 描边会变成「一堆浮起来的卡片」，
+   和参考产品的信息层级完全不同（这也是上一版被说"做得很烂"的直接原因）。 */
+.shell-zcode .main{padding:0}
+.shell-zcode .left-stack > *,
+.shell-zcode .terminal-slot,
+.shell-zcode .terminal-pane,
+.shell-zcode .chat-pane,
+.shell-zcode .files-pane,
+.shell-zcode .collapsed-pane{border-radius:0}
+/* 对话面已经贴着主面左缘：里面再画一条右边线就是双重描边 */
+.shell-zcode .chat-pane{border-right:0}
+.shell-zcode .terminal-slot{border:0;border-left:1px solid var(--border)}
+.shell-zcode .files-pane{border:0;border-left:1px solid var(--border)}
+.shell-zcode .left-stack > .zchat-side{border:0;border-right:1px solid var(--border)}
+.shell-zcode .left-stack > .collapsed-pane{border:0;border-right:1px solid var(--border)}
+
 /* ZCode 工作台：主面与侧栏都要吃满高度（workspace-view 是 display:contents，
    子项直接参与 .main 的网格，行高必须显式给 1fr，否则内容多高就多高） */
 .shell-zcode .main{grid-template-rows:minmax(0,1fr)}
@@ -5888,3 +5882,44 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 
 /* ZCode 外壳没有 rail 列：标准页要从第 1 列开始铺（否则左边空出任务列那么宽） */
 .shell-zcode .wide{grid-column:1/-1}
+
+/* Pilot workbench: left project tree (projects → workspaces), activity/workspaces views */
+.wb-side{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border-right:1px solid var(--border)}
+.wb-side-head{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--border)}
+.wb-tabs{display:flex;align-items:center;gap:2px;flex:1;min-width:0}
+.wb-tab{height:26px;padding:0 8px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);font-size:11px;font-weight:600;white-space:nowrap}
+.wb-tab:hover{background:var(--surface-hover);color:var(--fg-2)}
+.wb-tab.on{background:var(--surface-selected);color:var(--fg)}
+.wb-side-actions{display:flex;align-items:center;gap:var(--icon-gap);flex:none}
+.wb-scroll{flex:1;min-height:0;overflow:auto;padding:4px 6px 12px}
+.wb-project{margin:2px 0}
+.wb-project-row-wrap{display:flex;align-items:center;gap:0}
+.wb-project-row{display:flex;align-items:center;gap:8px;min-width:0;flex:1;padding:4px 6px;border:0;border-radius:var(--radius-sm);background:transparent;text-align:left}
+.wb-project-row:hover{background:var(--surface-hover)}
+.wb-project-row.on{background:var(--surface-selected);box-shadow:inset 0 0 0 1px var(--border)}
+.wb-project-row .project-mark{width:24px;height:24px;font-size:11px;border-radius:var(--radius-sm)}
+.wb-project-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.wb-project-main b{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-project-main small{font-size:10.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-project-count{font-style:normal;font-size:10.5px;color:var(--faint);flex:none}
+.wb-chev{flex:none;width:20px;height:20px}
+.wb-workspaces{padding:0 0 4px 24px}
+.wb-workspace{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:4px 6px;border:0;border-radius:var(--radius-sm);background:transparent;text-align:left}
+.wb-workspace:hover{background:var(--surface-hover)}
+.wb-workspace.on{background:var(--surface-selected)}
+.wb-workspace-main,.wb-activity .wb-workspace-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.wb-workspace-main b{font-size:12px;font-weight:500;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-workspace-main small{font-size:10.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-workspace .pill{flex:none;height:18px;font-size:10.5px}
+.wb-activity{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;padding:6px;border:0;border-radius:var(--radius-sm);background:transparent;text-align:left}
+.wb-activity:hover{background:var(--surface-hover)}
+.wb-activity.on{background:var(--surface-selected)}
+.wb-run-dot{width:6px;height:6px;flex:none;margin-top:4px;border-radius:50%;background:var(--faint)}
+.wb-run-dot.queued,.wb-run-dot.waiting_input,.wb-run-dot.waiting_plan,.wb-run-dot.waiting_children{background:var(--amber)}
+.wb-run-dot.running{background:var(--brand)}
+.wb-run-dot.completed{background:var(--green)}
+.wb-run-dot.failed{background:var(--red)}
+.wb-run-dot.cancelled,.wb-run-dot.interrupted{background:var(--faint)}
+.face-dot{display:inline-block;width:5px;height:5px;margin-left:4px;border-radius:50%;background:var(--brand);vertical-align:middle}
+.composer-pair{display:inline-flex;align-items:center;gap:2px;min-width:0}
+.composer-pair .composer-select{max-width:132px}
