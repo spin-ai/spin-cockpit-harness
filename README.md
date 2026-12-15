@@ -24,6 +24,10 @@
 
 当前版本：`v0.4.0`（公开 Alpha）—— Alpha 阶段数据库结构、IPC 与 UI 仍可能变化，升级前请备份本地数据。
 
+<p align="center">
+  <img src="docs/assets/readme/bots-light.png" alt="Cockpit Harness · 机器人控制台：对话、工具调用、提问卡与监督台账" width="940" />
+</p>
+
 ## Features
 
 <table>
@@ -80,7 +84,7 @@
 
 ### 插件
 
-内置 Wiki、图表分析、演示文稿、视觉解析、DeepDive 五个插件；插件市场可装 DeckCraft、GridCraft 或你自己的 `.cockpit-plugin`。
+内置 Wiki、图表分析、演示文稿、视觉解析、DeskDive 五个插件；插件市场可装 DeckCraft、GridCraft 或你自己的 `.cockpit-plugin`。
 
 </td>
 <td width="50%" valign="top">
@@ -102,6 +106,23 @@ Rail / Compact / Topbar 只换外壳：栏宽、导航位置与行密度；深�
 - **需求管理**：项目内 RR → IR → SR → US 需求树、追溯矩阵
 - **小龙**：设置助手——查询设置、提议修改，先预览再应用，可撤销
 - **可拖拽布局**：列宽 / 面板尺寸自动记住，面板可收起成窄条；`⌘K` 命令面板
+
+## 截图
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/readme/scene-hogwarts.jpg" alt="霍格沃茨舞台：魔杖放出呼神护卫" /><br /><sub><b>场景 · 霍格沃茨</b>：教授与学生是真实的 Agent / 机器人，点一下，魔杖放出呼神护卫</sub></td>
+<td width="50%"><img src="docs/assets/readme/scene-warroom.jpg" alt="发射指挥舞台：倒计时与发射演示" /><br /><sub><b>场景 · 发射指挥</b>：大屏、阶梯控制台与发射闸门，拉响倒计时</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/assets/readme/scene-carrier.jpg" alt="航母舞台：电磁弹射演示" /><br /><sub><b>场景 · 航母</b>：弹射位 = 并发 run，着舰道 = review / approval</sub></td>
+<td width="50%"><img src="docs/assets/readme/bots-dark.png" alt="机器人控制台（暗色）" /><br /><sub><b>机器人 · 暗色</b>：对话、工具调用、提问卡与监督台账</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/assets/readme/analytics.png" alt="图表分析 dock 面板" /><br /><sub><b>图表分析</b>：CSV / 表格 → 18 种图，点选带着口径进对话</sub></td>
+<td width="50%"><img src="docs/assets/readme/appearance.png" alt="设置 → 外观：三套外壳与 15 套主题" /><br /><sub><b>外观</b>：Rail / Compact / Topbar 三套外壳与 15 套主题</sub></td>
+</tr>
+</table>
 
 ---
 
