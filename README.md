@@ -111,16 +111,16 @@ Rail / Compact / Topbar 只换外壳：栏宽、导航位置与行密度；深�
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/assets/readme/scene-hogwarts.jpg" alt="霍格沃茨舞台：魔杖放出呼神护卫" width="100%" /><br /><sub><b>场景 · 霍格沃茨</b>　教授与学生是真实的 Agent / 机器人，点一下，魔杖放出呼神护卫</sub></td>
-<td width="50%" valign="top"><img src="docs/assets/readme/scene-warroom.jpg" alt="发射指挥舞台：倒计时与发射演示" width="100%" /><br /><sub><b>场景 · 发射指挥</b>　大屏、阶梯控制台与发射闸门，拉响倒计时</sub></td>
+<td width="50%" valign="top"><img src="docs/assets/readme/scene-hogwarts.jpg" alt="霍格沃茨舞台：魔杖放出呼神护卫" width="100%" /><br /><sub><b>场景 · 霍格沃茨</b>　点一下，魔杖放出呼神护卫</sub></td>
+<td width="50%" valign="top"><img src="docs/assets/readme/scene-warroom.jpg" alt="发射指挥舞台：倒计时与发射演示" width="100%" /><br /><sub><b>场景 · 发射指挥</b>　倒计时、发射大屏与闸门</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/assets/readme/scene-carrier.jpg" alt="航母舞台：电磁弹射演示" width="100%" /><br /><sub><b>场景 · 航母</b>　弹射位 = 并发 run，着舰道 = review / approval</sub></td>
-<td width="50%" valign="top"><img src="docs/assets/readme/bots-dark.png" alt="机器人控制台（暗色）" width="100%" /><br /><sub><b>机器人 · 暗色</b>　对话、工具调用、提问卡与监督台账</sub></td>
+<td width="50%" valign="top"><img src="docs/assets/readme/scene-carrier.jpg" alt="航母舞台：电磁弹射演示" width="100%" /><br /><sub><b>场景 · 航母</b>　电磁弹射与着舰道</sub></td>
+<td width="50%" valign="top"><img src="docs/assets/readme/bots-dark.png" alt="机器人控制台（暗色）" width="100%" /><br /><sub><b>机器人 · 暗色</b>　对话、工具行与台账</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/assets/readme/analytics.png" alt="图表分析 dock 面板" width="100%" /><br /><sub><b>图表分析</b>　CSV / 表格 → 18 种图，点选带着口径进对话</sub></td>
-<td width="50%" valign="top"><img src="docs/assets/readme/appearance.png" alt="设置 → 外观：三套外壳与 15 套主题" width="100%" /><br /><sub><b>外观</b>　Rail / Compact / Topbar 三套外壳与 15 套主题</sub></td>
+<td width="50%" valign="top"><img src="docs/assets/readme/analytics.png" alt="图表分析 dock 面板" width="100%" /><br /><sub><b>图表分析</b>　图库、筛选与带入对话</sub></td>
+<td width="50%" valign="top"><img src="docs/assets/readme/appearance.png" alt="设置 → 外观：三套外壳与 15 套主题" width="100%" /><br /><sub><b>外观</b>　三套外壳与 15 套主题</sub></td>
 </tr>
 </table>
 
