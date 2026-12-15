@@ -4,8 +4,6 @@
 
 **一句话**：把插件 UI 从「整页视图」扩成「可安装的面板」，工作台负责把面板放在 Chat 右侧；Chat、任务、元素上下文留在 App，插件只贡献工具面。
 
-对应原型：[`deckcraft-workbench.html`](../prototype/deckcraft-workbench.html)（尚未落地）。
-
 ## 0. 结论
 
 - **可做**，分三层：插件包（装）/ 工作台面板（放）/ Host 桥（连）。
@@ -372,4 +370,3 @@ export interface PluginElementContext {
 - [ARCH-ui-context](ARCH-ui-context.md)：预览拾取 → Agent 上下文
 - [ARCH-workbench-execution](ARCH-workbench-execution.md)：任务 / run / 终端的工作台模型
 - [DESIGN-SYSTEM](../DESIGN-SYSTEM.md)：页面外壳、一行 chrome、控件尺寸
-- [原型说明](../prototype/README.md) / [deckcraft-workbench.html](../prototype/deckcraft-workbench.html)

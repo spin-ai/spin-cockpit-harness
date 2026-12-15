@@ -3,7 +3,7 @@
  * 端到端验收：用**真实的** bot 运行时问三个真问题。
  *
  * 为什么要另起一条：`tests/bot/*` 里的 `chatStream` 是假实现，只能证明管道铺好了；
- * `scripts/preview-bot.mjs` 是 mock 的渲染层，只能证明界面长得对。两者都回答不了
+ * 渲染层 mock 只能证明界面长得对。两者都回答不了
  * 「它到底会不会去读、读到的东西会不会进回答」。这个脚本用生产同一份
  * `createBots` + `chatStream` + `workspace.mjs` + git，在本仓库上跑三问，
  * 把每一轮的 `context / cost / stopReason / tools / trace` 原样落下来。

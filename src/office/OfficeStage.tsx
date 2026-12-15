@@ -5,7 +5,7 @@ import { RobotArt } from "./RobotArt";
 import { ZONE_LABEL } from "./motion";
 import "./workbench.css";
 
-/** 舞台画布：与原型 docs/prototype/motion-workbench.html 完全一致的坐标 */
+/** 舞台画布：与历史原型完全一致的坐标 */
 export const STAGE_SIZE = { w: 1340, h: 540 };
 const STATIONS = [
   { x: 344, y: 158 }, { x: 569, y: 158 }, { x: 794, y: 158 },

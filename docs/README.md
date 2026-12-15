@@ -36,7 +36,7 @@
 | 指南 | [`guides/`](guides/)、[`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md)、[`WADE.md`](WADE.md) | 怎么用、UI 硬规则、怎么提 PR | 动手前必须先读的约束 | 维护者 |
 | 叙事 | [`articles/`](articles/) | 对外讲这个故事 | 写文章、做分享 | 作者 |
 
-辅助目录（不属于四层，但有引用关系）：[`migrations/`](migrations/) SQL 迁移、[`prototype/`](prototype/) 静态交互原型、[`assets/`](assets/) 文章配图。
+辅助目录（不属于四层，但有引用关系）：[`migrations/`](migrations/) SQL 迁移、[`assets/`](assets/) 文章配图。
 
 ## 3. 三条阅读路径
 
@@ -149,7 +149,6 @@
 | [`articles/ARTICLE-zhihu-scenarios.md`](articles/ARTICLE-zhihu-scenarios.md) | 叙事 | 记录 | 对外文章：多智能体工作台的场景 |
 | [`articles/ARTICLE-zhihu-bot.md`](articles/ARTICLE-zhihu-bot.md) | 叙事 | 记录 | 对外文章：人格 Bot（Grok Bot / Orca / Rakazo 对照） |
 | [`articles/ARTICLE-zhihu-learn-agent.md`](articles/ARTICLE-zhihu-learn-agent.md) | 叙事 | 记录 | 对外文章：从 0 到 1 学 AI Agent 的课程与资源清单 |
-| [`prototype/README.md`](prototype/README.md) | 架构 | 记录 | 交互原型说明（静态 HTML，不是实现） |
 
 ## 5.1 单一事实源（同一事实只写一处）
 

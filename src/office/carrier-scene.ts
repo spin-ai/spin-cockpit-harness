@@ -1,5 +1,5 @@
 // @ts-nocheck
-// 场景主体移植自 docs/prototype/carrier-3d.js（three.js r149，MIT）；运行时数据由 React 外壳注入。
+// 场景主体移植自历史 3D 原型（three.js r149，MIT）；运行时数据由 React 外壳注入。
 import * as THREE from "three";
 import type { OfficeActor, OfficeModel, OfficeTone, OfficeZone } from "./model";
 import type { CoordinationStageView } from "../types";
@@ -36,7 +36,7 @@ export interface Carrier3DApi {
 
 /**
  * 航母 · 电磁弹射 3D 舞台。
- * 场景 / 舰体 / 甲板 / 舰载机移植自 docs/prototype/carrier-3d.js（three.js r149，MIT），
+ * 场景 / 舰体 / 甲板 / 舰载机移植自历史 3D 原型（three.js r149，MIT），
  * 数据换成真实 OfficeModel：弹射位 = 并发 run，着舰道 = review / approval 串行闸门。
  */
 export function mountCarrier3D(options: MountOptions): Carrier3DApi {

@@ -1,4 +1,4 @@
-/* 完整移植 docs/prototype/motion-workbench.html 的样式，全部作用域在 .offp 下 */
+/* 完整移植历史动效工作台原型的样式，全部作用域在 .offp 下 */
 .offp{
   --font-sans:"Geist Variable","Geist",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
   --mono:"Geist Mono Variable","Geist Mono","SF Mono",SFMono-Regular,ui-monospace,Menlo,Consolas,monospace;

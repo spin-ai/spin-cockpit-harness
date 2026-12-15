@@ -152,7 +152,6 @@ Rail「助手」 / ⇧⌘A / 命令面板
 | `src/styles.css` | 抽屉外壳 + 变更卡（转录 / composer 直接吃 Chat 的 `.chat-*` / `.ds-*`） |
 | `tests/assistant.test.mjs` | 脱敏、校验、预览 → 应用 → 撤销、目录与 `SETTINGS_SPEC` 对齐 |
 | `tests/assistant-session.test.mjs` | 会话复用 turn 表 / 关掉重开有历史 / 工具循环复用 / 提议 → 应用 → 撤销 / 不留第二套 |
-| `scripts/preview-assistant.mjs` + `preview-assistant.html` + `src/preview-assistant.tsx` | 隔离预览：空态 / 流式 / 失败 / 缺 key / 历史重开 / 提议 → 应用 → 撤销，出截图 |
 
 ## 9. 验证
 
@@ -162,7 +161,6 @@ npm test -- assistant      # 纯函数 + 会话语义（两次都跑）
 npm run verify:design      # 抽屉只用 token、不新增外壳、图标行
 npm run verify:ipc         # 仍是 55 个频道（助手全走 harness:action + 现有 bot 流式频道）
 npm run verify:docs        # 状态头 / 索引 / 内链 / 代码引用
-npm run preview:assistant  # 渲染层隔离预览（headless Chrome，不抢焦点），截图在 .preview/
 ```
 
 手工验收（亮色 + 暗色各一遍）：

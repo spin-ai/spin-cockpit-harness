@@ -93,7 +93,6 @@ plugins/analytics/
   plugin.json               ← view: location=workbench.panel，无 entry（原生）
   main.mjs                  ← analytics.state.save / load / clear（快照存插件私有 storage）
   icon.svg
-scripts/preview/analytics/  ← 隔离预览（左 Chat 占位 + 右面板），npm run preview:analytics
 ```
 
 ## 4. 数据与配方
@@ -122,11 +121,7 @@ npm run typecheck && npm run build
 npm run verify:design          # 面板不是一级页面，不进 PageHeader 清单
 npm run verify:plugins
 node tests/analytics-plugin.test.mjs   # 快照往返 / 超限裁剪 / 空状态不落盘
-npm run preview:analytics      # dock 形态隔离预览（左 Chat 占位 + 右面板）
 ```
-
-预览：`?demo=1`（概览 / 5 组 26 张卡）、`&type=pareto`、`&theme=dark`、`&w=440`（窄面板）。点柱子 / 表格行，左侧占位会显示
-composer 的上下文 chip（验证联动）。
 
 ## 7. 与 YieldMind 的差异（改过的三处）
 

@@ -379,7 +379,6 @@ fix（页面引用）→ build（资料无页面）→ fill（无依据）→ pr
 回归：
 
 - `npm test -- memory`（临时目录，不碰 userData）——断言四类遗忘不串味、L1 不进注入、小预算仍有 note、写入闸门、台账归因、索引对账、老库补列；
-- `npm run preview:memory`（vite + headless Chrome + mock `window.harness`，不启动 Electron、不抢焦点）——断言记忆页把「已失效 / 已过期 / 置顶 / 被裁原因 / 两笔预算」表达出来，并出亮色 + 暗色 + Dream 三张截图到 `.preview/`。
 
 评估方式：跑 20 个跨会话任务，对比「开 Dream / 关 Dream」下的返工次数。
 

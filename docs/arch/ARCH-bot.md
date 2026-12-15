@@ -325,8 +325,6 @@ CREATE TABLE bot_turns(id TEXT PRIMARY KEY, bot_id TEXT, channel TEXT,
 
 ## 6. UI（P0 最小）
 
-> 可点的静态原型：[`../prototype/bot.html`](../prototype/bot.html)（三栏 + 「为什么说」审计 + 模拟 tick + 起任务确认）。
-
 - 新页面 `Bot`（复用 `.page` + `PageHeader`）：左侧 bot 列表，中间「对话 + 最近开口」，右侧「人格卡 / 记忆注入 / 配额 / 触发」。
 - 每条主动消息带一条可折叠的「为什么说」：触发源、注入的记忆条目、耗时、tokens。
 - 一键 `暂停`（status=paused）与「静音 1 小时」；暂停后 tick 只记 `silent`。

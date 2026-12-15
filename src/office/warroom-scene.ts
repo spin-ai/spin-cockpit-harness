@@ -5,7 +5,7 @@ import type { CoordinationStageView } from "../types";
 
 /**
  * 作战室 · three.js 3D 舞台
- * 移植自 docs/prototype/warroom-3d.html（Three.js r149，MIT），并接上真实 OfficeModel：
+ * 移植自历史 3D 原型（Three.js r149，MIT），并接上真实 OfficeModel：
  * - 长桌 / 主屏 / 复盘墙 / 发布闸门 / 通讯位对应真实 zone
  * - 角色位置、颜色、姓名牌来自 run / todo 的 tone / status，舞台不新增状态
  * - 文字留在 DOM / CanvasTexture，不用 WebGL 画字

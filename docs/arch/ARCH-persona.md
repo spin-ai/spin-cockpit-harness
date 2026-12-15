@@ -178,4 +178,3 @@ TTL 只给「某段时间内成立」的三类：事件 45 天、承诺 90、硬
 - 表：`people` / `observations` / `relations` / `rejects` / `measures` / `imports` / `messages` / `observation_evidence` / `watched_chats`（独立库，可删可重建）
 - 用例：`npm test -- persona`（四种格式 + 兜底 / 坏 JSON）、`npm test -- persona-lifecycle`（四类遗忘 + 证据累积 + 复审 + 双时间 + 注入预算 + 检索上限 + 人物合并 + 点名注入）、`npm test -- persona-eval`（43 条用例 / 48 条断言：归因 / 该用 / 不该用 / 证据去重 / 适用范围 / 独立事件与迁移 / 关系时间 / 同人异名）
 - 校验：`npm run verify:persona`（接线 + 导入格式 + 生命周期；接线是渲染层 `act("x")` → 主进程动作表 → MCP 工具名三处手抄，改名不会报错只会静默失灵）
-- 预览：`npm run preview:persona`（headless Chrome + vite，注入 mock，不启动 Electron、不抢焦点；出亮 / 暗两版截图）

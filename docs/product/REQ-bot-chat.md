@@ -203,7 +203,7 @@
 | SR-Chat-10 | **输入法状态机**：`compositionstart` → composing；`compositionend` 后吞掉紧随的一次 Enter（`keyCode 229` 兜底）；状态放 `useRef` 不进 React state                                                     | ✗           | IR-Chat-12，改    |
 | SR-Chat-11 | **群聊单条重试**：`botGroupRetry({ messageId })` 只让原成员重答同一句——复用原 owner 那句（不重复落 owner 气泡）、只叫这一个成员、新消息 `meta.retryOf` 指回原条 | ✅ 2026-11-24（`botGroupSend` 接受 `retryOf` / `onlyBotId`） | US-Chat-13，IR-Chat-08 |
 | SR-Chat-12 | **增量广播**：新增 `harness:bot-patch`（只推 bot 相关切片：`botTurns` 尾部、`botGroupMessages` 尾部、`botChats` 摘要）；`harness:state` 全量保留做兜底与首帧                                                   | ✗ 每次全量      | US-Chat-04，改    |
-| SR-Chat-13 | **性能闸门**：`preview-bot.mjs` 断言 200 轮时渲染节点 ≤3000、首屏 `performance.now()` ≤1.5s；基线写进 `COMPARE-chat-window.md` §6                                                                | ◐ 只有功能断言    | US-Chat-04，改    |
+| SR-Chat-13 | **性能闸门**：200 轮时渲染节点 ≤3000、首屏 `performance.now()` ≤1.5s；基线写进 `COMPARE-chat-window.md` §6                                                                | ◐ 只有功能断言    | US-Chat-04，改    |
 | SR-Chat-14 | **可访问性**：转录 `role=log` + `aria-live=polite`；每轮 `aria-label`；textarea / 附件 / 停止按钮均有 `aria-label`；焦点恢复；正文对比度 ≥4.5:1                                                           | ◐ role=log / article / label / Esc / 焦点已做；对比度待核 | IR-Chat-03/07，改 |
 | SR-Chat-15 | **对话内预览**：`InlinePreviewCard` 走 `docs:read`（带进程内缓存），相对路径按这次 run 的 `cwd` 解析；同一时刻最多一张；不新增标签 | ✅ `src/components/InlinePreview.tsx` | IR-Chat-13 |
 | SR-Chat-16 | **轨迹细节**：工具行 `meta.input` / `meta.output` 分段展示；`TrajectoryView` 字段级复制；运行态带 `tokens / 时长` 与 `TTFT` | ✅ `TaskChat` `ToolRow` / `TrajectoryView` `TrField` | IR-Chat-14 |
@@ -217,7 +217,7 @@
 
 | SR | 怎么验 | 通过判据 |
 |---|---|---|
-| SR-Chat-01 | `preview-bot.mjs`：mock 推两条 `bot-tool`，断言 `.ds-tool-line` 出现 `running` → `ok`，且发生在正式消息之前 | 两态都出现，顺序正确 |
+| SR-Chat-01 | 渲染层 mock 推两条 `bot-tool`，断言 `.ds-tool-line` 出现 `running` → `ok`，且发生在正式消息之前 | 两态都出现，顺序正确 |
 | SR-Chat-02 | **历史分页 / 窗口化**：转录先画最近 40 块，点「加载更早」再放一页并保持阅读位置（BOT 与 CHAT 同一口径） | ✅ `Bot.tsx`（40 块） / `TaskChat.tsx`（40 块 + `loadEarlier`） | US-Chat-04 |
 | SR-Chat-08 | **中断语义**：abort → `decision = "interrupted"`，`reply` 保留已生成前缀（≤4000 字）；UI 显示「已停止」；叫停**立刻**收掉本地临时态（发送键马上回来），再刷回合账 | ✅ 2026-11-24（`cancel()` finally 清 streaming / busy，`load()` 取 interrupted 回合） | IR-Chat-01 |
 | SR-Chat-10 | 手动：拼音输入「nihao」候选态按 Enter | 只上屏，不发送；再按 Enter 才发 |

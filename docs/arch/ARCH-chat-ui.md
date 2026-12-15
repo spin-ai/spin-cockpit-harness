@@ -127,7 +127,7 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 切会话 | 一律回到底部 | 阅读位置记忆（renderer 内存，LRU 200）：原来贴底的回来还贴底，离底的恢复像素位置；`scrollbar-gutter: stable` |
 | 输入响应 | 全量 state 同步 setState 会卡住输入 | `onState` / `onBotPatch` 走 `startTransition` |
 
-判据：`tests/chat-smooth.test.mjs`（增量合并 / 跟随裁决 / 合帧器）；`npm run preview:assistant` 回归转录用 Chat 的容器与气泡。
+判据：`tests/chat-smooth.test.mjs`（增量合并 / 跟随裁决 / 合帧器）。
 
 **不做**：虚拟列表（ZCode 用 `@tanstack/react-virtual`；我们用「窗口 40 块 + 冻结历史」先达到同样的 DOM 上界）。
 
@@ -165,7 +165,7 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 会话里的工具行 | 展开后分两段：**参数**（原始入参）与**输出**（完整结果），等宽、可滚动；空段不渲染 |
 | 轨迹视图 | 每条记录的详情按字段列出（原始参数 / 输出 / 用量），每个字段带**整段复制**（贴出去的就是原文，不是截断）；工具 / 终端记录另有「复制整步」 |
 | 用量 | 任务会话的助手记录带上这次 run 的 `tokens · 时长`；bot 回合同样带 `tokens · TTFT`（来自 `bot_turns.trace`） |
-| 判据 | 字段数与内容可复制；空字段不占位；`preview-bot` 断言 `.ds-tr-field` 至少一个且每个都带复制按钮 |
+| 判据 | 字段数与内容可复制；空字段不占位；渲染层断言 `.ds-tr-field` 至少一个且每个都带复制按钮 |
 
 ## 3.8 输入的顺滑（2026-11-24）
 
@@ -194,7 +194,7 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 焦点 | 点选不抢焦点：`mousedown preventDefault`，插入后把光标放到插入内容之后（继续打字不掉） |
 | 歧义 | 短名撞车时插入**全名**，否则发送端会按「写法有歧义」把整句拒掉（见 [`REQ-bot-group`](../product/REQ-bot-group.md) SR-G02） |
 | 可访问性 | 弹层 `role=listbox` + 每行 `role=option` / `aria-selected`；输入框带 `aria-expanded` / `aria-controls` / `aria-activedescendant` |
-| 判据 | `preview-bot` 断言：弹层在 composer 上方、列出全体、`↑↓` 换高亮、`Enter` 插入不发送、焦点回输入框且光标在末尾、空格收层、发送不残留 |
+| 判据 | 渲染层断言：弹层在 composer 上方、列出全体、`↑↓` 换高亮、`Enter` 插入不发送、焦点回输入框且光标在末尾、空格收层、发送不残留 |
 
 ## 3.10 审批：不挡界面，粒度跟任务走（2026-11-24）
 
@@ -218,7 +218,7 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 状态文案 | `waiting_input` 有两种：挂着审批时 run 带 `waitingFor: "approval"` → 进展行写「等你审批」；其余（agent 问了问题）写「等你回答」。两者在任务列表里仍是同一个状态，不改调度 |
 | 自动策略 | `approvalPolicy = allow` 时**不逐条写 system 行**（长任务会被「自动批准：…」刷满）：逐条只记 `run.approval` 事件 + 计数，run 结束时写一条「自动批准 N 次（明细在轨迹里）」；`deny` 会改变这次 run 能做什么，仍然立刻留痕 |
 | 无人值守的前提 | `run_start` 要求任务已是 `full-access`，否则直接回「无人值守要先把这个任务设成「本任务放行」」（`electron/bot/approval.mjs` 的 `UNATTENDED_NEEDS_RELEASE`） |
-| 判据 | `preview-bot`：队列出现时 `modal-mask` 数为 0、点选项按 `optionId` 回传、批完消失；任务审批档选择器可改、放宽要先确认、确认后写 `setTodoPermission`。`tests/bot/approval.test.mjs`：时限默认值 / 覆盖 / 无人值守判定 / 超时说明 |
+| 判据 | 渲染层断言：队列出现时 `modal-mask` 数为 0、点选项按 `optionId` 回传、批完消失；任务审批档选择器可改、放宽要先确认、确认后写 `setTodoPermission`。`tests/bot/approval.test.mjs`：时限默认值 / 覆盖 / 无人值守判定 / 超时说明 |
 
 ## 4. 代码位置
 
@@ -234,12 +234,10 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 对话内预览 | `src/components/InlinePreview.tsx`（`useInlinePreview` / `InlinePreviewCard`）；挂点：`TaskChat`（工具行）与 `Bot.tsx`（`ToolCard` 的 read 家族） |
 | 轨迹细节 | `src/components/TrajectoryView.tsx`（`TrField` 字段复制）；`TaskChat` 的 `ToolRow` 参数/输出两段 |
 | 圆角 token | `src/design-system.css` 的 `--radius-chat-bubble` / `--radius-chat-composer` |
-| 渲染层截图 | `npm run preview:bot` → `.preview/bot-chat.png` / `bot-chat-dark.png` |
 
 ## 5. 验证
 
 - `npm run typecheck` / `npm run build` / `npm run verify:design`
-- `npm run preview:bot`：亮暗各一张截图（含 `bot-mention*.png` 的 @ 弹层）；断言消息正文（代码块 / 列表）、动作（引用 / 分支）、附件、分支 IPC、@ 选择器的键盘 / 焦点 / 收起都在。
 - 重点看：内容列是否居中、用户气泡是否右对齐、工具行是否 24px 一步一行、composer 是否 28px 且发送为圆形、暗色是否同构。
 
 ## 6. 明确未做

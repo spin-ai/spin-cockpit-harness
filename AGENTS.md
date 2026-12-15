@@ -117,9 +117,6 @@ npm run test:e2e          # 端到端需求
 # 专项
 npm run verify:persona
 npm run verify:wade
-npm run preview:persona   # 渲染层预览，不启动窗口
-npm run preview:bot       # 机器人会话页（Chats 列表 / 会话 / 执行树 / 附件）
-npm run preview:memory
 ```
 
 - **快捷键只有一张表**：键帽、匹配、设置页清单全部来自 `src/shortcuts.ts`；组件里不许再写独立的 `e.metaKey && e.key === "x"` 分支。加键 = 表里加一条 + 处理处调 `matchShortcut(e, "<id>")`（`verify:shortcuts` 会拦「有定义没处理 / 有处理没定义 / 同区域撞键」）；系统级键（主进程 `globalShortcut`）要在 `electron/main.mjs` 上标注 id，校验会核对加速键与表一致。
