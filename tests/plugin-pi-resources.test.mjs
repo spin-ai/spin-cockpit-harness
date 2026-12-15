@@ -23,9 +23,9 @@ const mk = (rel, text = "x") => {
   return file;
 };
 
-const skillA = path.join(tmp, "a/skills/deepdive");
+const skillA = path.join(tmp, "a/skills/demo");
 fs.mkdirSync(skillA, { recursive: true });
-mk("a/skills/deepdive/SKILL.md", "---\nname: deepdive\n---\n");
+mk("a/skills/demo/SKILL.md", "---\nname: demo\n---\n");
 const extA = mk("a/extensions/tools.ts", "export default function () {}\n");
 const skillB = path.join(tmp, "b/skills/other");
 fs.mkdirSync(skillB, { recursive: true });
@@ -33,8 +33,8 @@ mk("b/skills/other/SKILL.md", "---\nname: other\n---\n");
 
 const plugins = [
   { id: "com.test.b", enabled: true, path: path.join(tmp, "b"), manifest: { contributes: { skills: ["skills/other"] } } },
-  { id: "com.test.a", enabled: true, path: path.join(tmp, "a"), manifest: { contributes: { skills: [{ path: "skills/deepdive" }], extensions: [{ path: "extensions/tools.ts" }] } } },
-  { id: "com.test.off", enabled: false, path: path.join(tmp, "a"), manifest: { contributes: { skills: ["skills/deepdive"] } } },
+  { id: "com.test.a", enabled: true, path: path.join(tmp, "a"), manifest: { contributes: { skills: [{ path: "skills/demo" }], extensions: [{ path: "extensions/tools.ts" }] } } },
+  { id: "com.test.off", enabled: false, path: path.join(tmp, "a"), manifest: { contributes: { skills: ["skills/demo"] } } },
   { id: "com.test.missing", enabled: true, path: path.join(tmp, "a"), manifest: { contributes: { skills: ["skills/nope"] } } },
 ];
 
@@ -53,7 +53,7 @@ assert.deepEqual(buildPiResourceArgs(plugins), [
 // 3) 去重：同一个绝对路径只传一次
 const duplicate = [
   ...plugins,
-  { id: "com.test.a", enabled: true, path: path.join(tmp, "a"), manifest: { contributes: { skills: [{ path: "skills/deepdive" }] } } },
+  { id: "com.test.a", enabled: true, path: path.join(tmp, "a"), manifest: { contributes: { skills: [{ path: "skills/demo" }] } } },
 ];
 assert.deepEqual(
   buildPiResourceArgs(duplicate),

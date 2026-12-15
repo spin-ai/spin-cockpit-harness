@@ -36,8 +36,15 @@ export const DECISION_PROVIDERS = Object.freeze([
   "heuristic",
   "heuristic-uncalibrated",
   "host",
+  "divina",
+  "divina-uncalibrated",
   "remote",
 ]);
+
+/** 本地 Divina 决策模型走 host 回调，但不需要开启远程开关（服务可只监听本机）。 */
+export function isDivinaProvider(provider) {
+  return provider === "divina" || provider === "divina-uncalibrated";
+}
 
 /**
  * 校准产物路径（方案 §6.4）：显式传入 → `<root>/calibration/<provider>.json` →
@@ -79,13 +86,17 @@ export function resolveSagConfig({ engine, sag } = {}, env = process.env) {
   // 远程决策必须显式开启；没开就退回 heuristic，不报错（设置页可以只读展示）
   const remote = Boolean(resolvedSag.remote ?? ["1", "true", "yes"].includes(String(env.COCKPIT_KNOWLEDGE_REMOTE_DECISION || "")));
   const localProvider = requestedProvider === "heuristic" || requestedProvider === "heuristic-uncalibrated";
-  const provider = localProvider || remote ? requestedProvider : "heuristic-uncalibrated";
+  const localModelProvider = isDivinaProvider(requestedProvider);
+  const provider = localProvider || localModelProvider || remote ? requestedProvider : "heuristic-uncalibrated";
   return {
     engine: engineValue,
     strategy,
     shadow,
     provider,
     remote: provider === "heuristic" || provider === "heuristic-uncalibrated" ? false : remote,
+    // Divina 本地服务地址：设置页可改；默认对齐 `python -m divina serve --port 8080`
+    divinaUrl: String(resolvedSag.divinaUrl ?? env.COCKPIT_KNOWLEDGE_DIVINA_URL ?? "http://127.0.0.1:8080/v1/systemone"),
+    divinaModel: String(resolvedSag.divinaModel ?? env.COCKPIT_KNOWLEDGE_DIVINA_MODEL ?? "divina"),
     budget: { ...SAG_BUDGET, ...(resolvedSag.budget || {}) },
     // 不传就交给 sagd：未校准 → 0.5，已校准 → 产物里验证集挑出的 τ
     tau: Number.isFinite(Number(resolvedSag.tau)) ? Number(resolvedSag.tau) : undefined,
@@ -180,7 +191,7 @@ export function createRustRetriever({
   const calibrationPathOf = () => {
     const current = sagOf();
     const providerName = current.provider || "heuristic-uncalibrated";
-    if (!["heuristic", "host", "remote"].includes(providerName)) return null;
+    if (!["heuristic", "host", "divina", "remote"].includes(providerName)) return null;
     return resolveCalibrationPath({
       root,
       provider: providerName === "heuristic" ? "heuristic" : providerName,
@@ -228,7 +239,8 @@ export function createRustRetriever({
     return rpc.request("configure", {
       strategy: current.strategy || "sag2-local",
       provider: current.provider || "heuristic-uncalibrated",
-      allowRemote: Boolean(current.remote),
+      // Divina 只监听本机时不需要“远程决策”总开关；host/remote 仍必须显式开启。
+      allowRemote: Boolean(current.remote) || isDivinaProvider(current.provider),
       calibrationPath: calibrationPathOf(),
       budget: { ...SAG_BUDGET, ...(current.budget || {}) },
       tau: current.tau,
@@ -461,6 +473,7 @@ export function createRustRetriever({
       provider: current.provider || "heuristic-uncalibrated",
       calibration: calibrationPathOf(),
       remote: Boolean(current.remote),
+      divinaUrl: current.divinaUrl || null,
       indexBytes: fileSize(rustDbFile),
     };
     if (!client) return { ...base, state: "idle" };

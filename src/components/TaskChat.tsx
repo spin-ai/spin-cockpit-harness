@@ -35,6 +35,7 @@ const toolHumanName = (t: (k: string, f?: string) => string, name: string) => {
 type Act = (type: string, payload?: unknown) => Promise<any>;
 type ModelOption = { value: string; name: string; group?: string };
 type ModelCatalog = { models: ModelOption[]; efforts: { value: string; name: string }[]; currentModel?: string; currentEffort?: string; error?: string | null };
+type SlashCommand = { name: string; description?: string; source?: string };
 
 // 同一 Agent 的模型目录在应用生命周期内只探测一次（主进程还有 10 分钟缓存）
 const modelCatalogCache = new Map<string, ModelCatalog>();
@@ -265,6 +266,10 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const [flashId, setFlashId] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
+  const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const slashFetchedRef = useRef("");
   const [modelCatalog, setModelCatalog] = useState<ModelCatalog>({ models: [], efforts: [] });
   const [modelLoading, setModelLoading] = useState(false);
   /** 机器人会话的流式回复：消息要等整轮结束才落库，不在这里拼就看不到“及时回复” */
@@ -412,7 +417,9 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     if (!userInputHistory.length) return false;
     if (dir === 1 && inputHistoryIndex === null) return false;
     if (dir === -1 && inputHistoryIndex === null) {
-      if (text !== "") return false;
+      const el = textRef.current;
+      const atStart = !el || (el.selectionStart === 0 && el.selectionEnd === 0);
+      if (!(text === "" || atStart)) return false;
       e.preventDefault();
       inputHistoryDraft.current = text;
       const next = userInputHistory.length - 1;
@@ -538,6 +545,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
       }
     }
     if (res.todoId) onSelect(res.todoId);
+    if (res.switchThreadId && onOpenThread) onOpenThread(res.switchThreadId);
     if (res.view) window.dispatchEvent(new CustomEvent("harness:view", { detail: res.view }));
     textRef.current?.focus();
   };
@@ -607,6 +615,64 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const regenerateRef = useRef(regenerate);
   regenerateRef.current = regenerate;
   const onRegenerateMessage = useCallback((_m: Message) => void regenerateRef.current(), []);
+
+  // CHAT composer 的 `/` 补全：行首输入 /token 时列出 Cockpit 命令 + 当前 pi 的命令（skill / 模板 / 扩展）
+  const slashMatch = !botThread ? text.match(/^\/([a-zA-Z0-9_.:-]*)$/) : null;
+  const slashOpenRaw = Boolean(slashMatch);
+  useEffect(() => {
+    setSlashCommands([]);
+    slashFetchedRef.current = "";
+    setSlashDismissed(false);
+  }, [thread?.id, botThread]);
+  useEffect(() => {
+    if (!thread?.id || botThread) return;
+    if (!slashOpenRaw) { setSlashDismissed(false); return; }
+    if (slashFetchedRef.current === thread.id) return;
+    slashFetchedRef.current = thread.id;
+    let alive = true;
+    let settled = false;
+    void act("piCommands", { threadId: thread.id, projectId: projectId || undefined })
+      .then((res: { commands?: SlashCommand[] } | null) => {
+        settled = true;
+        if (!alive) return;
+        setSlashCommands(Array.isArray(res?.commands) ? res.commands : []);
+      })
+      .catch(() => {
+        settled = true;
+        if (!alive) return;
+        slashFetchedRef.current = "";
+        setSlashCommands([]);
+      });
+    return () => { alive = false; if (!settled) slashFetchedRef.current = ""; };
+  }, [thread?.id, slashOpenRaw, projectId, act, botThread]);
+  const cockpitSlashCommands = useMemo<SlashCommand[]>(() => [
+    { name: "help", description: t("chat.slash.help", "查看命令"), source: "cockpit" },
+    { name: "project", description: t("chat.slash.project", "添加项目 [路径]"), source: "cockpit" },
+    { name: "task", description: t("chat.slash.task", "新建任务 <标题>"), source: "cockpit" },
+    { name: "view", description: t("chat.slash.view", "切换页面 <工作区/项目/统计/主机/设置>"), source: "cockpit" },
+  ], [t]);
+  const slashItems = useMemo(() => {
+    if (!slashMatch) return [];
+    const q = slashMatch[1].toLowerCase();
+    const all: SlashCommand[] = [...slashCommands, ...cockpitSlashCommands];
+    return all
+      .filter((c) => !q || c.name.toLowerCase().includes(q) || String(c.description || "").toLowerCase().includes(q))
+      .slice(0, 16);
+  }, [slashMatch?.[1], slashCommands, cockpitSlashCommands]);
+  // `/` 弹层先列 pi 命令；内置命令来源为 builtin，其余为扩展 / 模板 / skill
+  const slashOpen = Boolean(slashMatch) && !slashDismissed && slashItems.length > 0;
+  useEffect(() => setSlashIndex(0), [slashMatch?.[1]]);
+  const insertSlash = (cmd: SlashCommand) => {
+    const next = `/${cmd.name} `;
+    updateText(next);
+    setSlashDismissed(true);
+    requestAnimationFrame(() => {
+      const el = textRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.length, next.length);
+    });
+  };
 
   const mentionMatch = text.match(/@([a-zA-Z0-9_.-]*)$/);
   const mentionItems = useMemo(() => {
@@ -1254,6 +1320,23 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
             sendLabel={blockedReason ?? sendLabel}
             sendClassName={`mode-${baseMode}`}
             before={<>
+            {slashOpen && (
+              <div className="mention-pop slash-pop" role="listbox" aria-label={t("chat.slash.label", "斜杠命令")}>
+                {slashItems.map((c, i) => (
+                  <button
+                    key={`${c.source || ""}:${c.name}`}
+                    role="option"
+                    aria-selected={i === slashIndex}
+                    className={i === slashIndex ? "on" : ""}
+                    onMouseEnter={() => setSlashIndex(i)}
+                    onMouseDown={(e) => { e.preventDefault(); insertSlash(c); }}
+                  >
+                    <span className="mono">/{c.name}</span>
+                    <span className="tiny muted ellipsis">{c.description || c.source || ""}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {mentionOpen && (
               <div className="mention-pop">
                 {mentionItems.slice(0, 8).map((m, i) => (
@@ -1485,6 +1568,13 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                 )}
             </>}
             onKeyDown={(e) => {
+              if (slashOpen) {
+                const size = slashItems.length;
+                if (e.key === "ArrowDown") { e.preventDefault(); setSlashIndex((i) => (i + 1) % size); return true; }
+                if (e.key === "ArrowUp") { e.preventDefault(); setSlashIndex((i) => (i - 1 + size) % size); return true; }
+                if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); const item = slashItems[slashIndex]; if (item) insertSlash(item); return true; }
+                if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(true); return true; }
+              }
               if (mentionOpen) {
                 const size = Math.min(mentionItems.length, 8);
                 if (e.key === "ArrowDown") { e.preventDefault(); setMentionIndex((i) => (i + 1) % size); return true; }

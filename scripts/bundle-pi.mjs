@@ -91,6 +91,8 @@ const { dir: srcDir, pkg } = found;
 const RUNTIME_DEPS = [
   "node_modules/jiti",
   "node_modules/@silvia-odwyer/photon-node",
+  // codemode 的 wasm 运行时：默认 MCP exposure=codemode 时需要，漏了会让 codemode 直接报 Cannot find module
+  "node_modules/quickjs-wasi",
 ];
 const copies = [
   ["dist/bundle", "dist/bundle"],
@@ -99,7 +101,7 @@ const copies = [
 ];
 for (const [rel] of copies) {
   if (!fs.existsSync(path.join(srcDir, rel))) {
-    if (rel === "node_modules/jiti" || rel === "node_modules/@silvia-odwyer/photon-node") continue; // 可选运行时依赖
+    if (rel === "node_modules/jiti" || rel === "node_modules/@silvia-odwyer/photon-node" || rel === "node_modules/quickjs-wasi") continue; // 可选运行时依赖
     fail(`源码包缺少 ${rel}：${srcDir}`);
   }
 }

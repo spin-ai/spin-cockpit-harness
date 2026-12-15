@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-12-14 · 覆盖：Chat 窗口视觉结构（transcript + composer）、对话内预览 / 轨迹细节 / 长会话窗口化与查找，BOT / CHAT 共用
+> 层：架构 · 状态：已落地 · 核对：2026-12-15 · 覆盖：Chat 窗口视觉结构（transcript + composer）、对话内预览 / 轨迹细节 / 长会话窗口化与查找，BOT / CHAT 共用
 
 # Chat UI（会话界面）
 
@@ -89,6 +89,7 @@
 - Composer 是 DeepSeek 的 28px 卡片：上方输入、下方两栏；发送是 34px 圆形箭头（disabled = 0.4）。
 - 模型 / 思考档保留为无边框 chip select；任务会话多一个 Agent 下拉（派活执行体），纯聊天没有作用域 / 工具开关 / 角色选择；不再显示 Enter 提示文案。
 - 发送按钮的颜色语义（派活 / 纠偏 / 只聊）只通过 `title` / `aria-label` 体现，圆形仍是蓝色。
+- `/` 补全（2026-12-15）：行首输入 `/` 时在 composer 上方列出 Cockpit 命令（`/help` `/project` `/task` `/view`）、当前 pi 会话的 `get_commands`（skill / 模板 / 扩展，含 `/skill:deskdive`）和 pi 内置命令（`/clear` `/new` `/compact` `/model` `/thinking` `/name` `/session` `/copy` `/export` `/reload` `/clone` 等；`get_commands` 不返回内置命令，由主进程 `runPiBuiltinCommand` 接住并映射到 pi RPC / Cockpit 动作）；`↑↓` 选、`Enter`/`Tab` 插入不发送、`Esc` 收起。非 Cockpit / 非内置的 `/...` 直接透传给 pi。
 
 ### 3.5 窄面板
 
@@ -177,6 +178,7 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 聚焦可见 | composer `:focus-within` 给 **1px hairline**（`outline:1px solid var(--border-strong)`，`outline-offset:-1px`）；不发蓝、不做整块 ring（以前 `:focus-within` 和默认是同一条 `box-shadow`，等于没有反馈） |
 | 失败卡 | 发送失败落在**对话里**（`.ds-fail`：原因两行 + 复制 + 收起 + 重试），不再只有页头 banner；重试有回合就按 `turnId` 重跑，没有回合就把原文再发一次（不复制消息、不动草稿） |
 | 上下文账 | composer 上方一行：`上下文 12.3k 字符 · 记忆 62% · 8.0k/12.9k · 历史 10 条`；`memoryUsedPct ≥80%` 用琥珀**文字**（不做进度条，不编模型上限） |
+| 历史翻阅 | CHAT / 小龙 / BOT composer 都支持 `↑` / `↓` 翻阅已发送消息：草稿为空或光标在开头时 `↑` 取上一条（非空草稿会先存起来），`↓` 返回较新的一条，到底部恢复草稿；输入框有 `@` 或 `/` 弹层时方向键优先给弹层。实现见 `src/components/chat/useComposerHistory.ts` |
 | 阅读位置 | 采样 `offset = 那一轮的视口内 y`；还原用 `contentTop - offset`（2026-11-24 修正：原先写 `contentTop + offset`，落点整体偏出两倍）；切走再回来每次都还原，不是只还原第一次 |
 | 草稿 | `bot_ui` 按字段合并（只写 scroll 不清草稿）；**切换会话的那一帧不落盘**——那一帧 `draft` 还是上一条的值，写进新 key 会冲掉那条会话的草稿 |
 

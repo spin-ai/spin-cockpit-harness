@@ -1778,7 +1778,7 @@ async function startRun(run, todo, agent) {
       wikiMemory ? `知识库索引（需要详情时使用 wiki_search / wiki_read_page；写入用 wiki_upsert_draft）：\n${wikiMemory}` : "",
       personaBlock,
       // 桌面操作：只给「怎么用」，不重复工具清单；隐私规则写在最后一条
-      store.state.settings?.agentDesktopEnabled
+      agentDesktopPluginEnabled()
         ? [
           "桌面操作（agent_desktop MCP 已开启）：",
           "- 先 desktop_snapshot 拿 @snapshot:ref，再 desktop_click / desktop_type；ref 只属于那次快照，UI 变了必须重新快照。",
@@ -2462,15 +2462,14 @@ const SETTINGS_SPEC = {
   previewPermissionSites: { kind: "string", fallback: "", max: 20000 },
   // Agent 能不能操作预览页（browser_* 工具）；关掉就不给 run 挂浏览器 MCP
   previewAgentControl: { kind: "boolean", fallback: true },
-  // 桌面操作 MCP（agent-desktop）：默认关，开了才会给 Agent 挂 desktop_* 工具
-  agentDesktopEnabled: { kind: "boolean", fallback: false },
   contextDetail: { kind: "enum", values: ["compact", "standard"], fallback: "standard" },
   // 云端向量索引（Ark embedding）：默认关，开了才会把正文分块发出去
   knowledgeCloudIndex: { kind: "boolean", fallback: false },
   // 检索内核：node = 现状（单轮 FTS+向量+RRF）；rust = sagd（SAG2 多跳 + 拒答闸门）
   knowledgeEngine: { kind: "enum", values: ["node", "rust"], fallback: "node" },
   knowledgeRetrieval: { kind: "enum", values: ["hybrid", "sag2-local"], fallback: "hybrid" },
-  knowledgeDecisionProvider: { kind: "enum", values: ["heuristic-uncalibrated", "heuristic", "host"], fallback: "heuristic-uncalibrated" },
+  knowledgeDecisionProvider: { kind: "enum", values: ["heuristic-uncalibrated", "heuristic", "host", "divina", "divina-uncalibrated"], fallback: "heuristic-uncalibrated" },
+  knowledgeDivinaUrl: { kind: "string", fallback: "http://127.0.0.1:8080/v1/systemone", max: 500 },
   knowledgeRemoteDecision: { kind: "boolean", fallback: false },
   knowledgeSagShadow: { kind: "boolean", fallback: false },
   // 级联：只用 heuristic 筛出不确定候选再送远程（0/0 = 关闭）
@@ -2691,8 +2690,13 @@ const COCKPIT_HELP = [
   "/project [路径]   添加项目",
   "/task <标题>     新建任务",
   "/view <页面>     切换页面（工作区/项目/统计/主机/设置）",
+  "/skill:<名字>    调用 pi skill（如 /skill:deskdive）",
+  "/clear           清空当前 pi 会话",
+  "/compact [指令]  压缩当前上下文",
+  "/model [模型]    查看 / 切换模型",
+  "/thinking [档]   查看 / 设置思考档",
   "/help            查看命令",
-  "也可以直接说：添加项目、新建任务 xxx、打开设置",
+  "输入 / 打开完整命令补全；也可以直接说：添加项目、新建任务 xxx、打开设置",
 ].join("\n");
 
 function cockpitCommandOf(raw) {
@@ -2705,7 +2709,8 @@ function cockpitCommandOf(raw) {
     if (name === "task" || name === "new-task") return { kind: "task", arg };
     if (name === "view") return { kind: "view", arg };
     if (name === "help") return { kind: "help" };
-    return { kind: "unknown", arg: name };
+    // 其余以 / 开头的是 pi 的命令（/skill:xxx、/template、扩展命令），不要当成未知 cockpit 命令吃掉
+    return null;
   }
   const addProject = text.match(/^(?:帮我|请)?\s*(?:添加|新建|导入)\s*(?:一个)?\s*项目(?:\s*[:：,，]?\s*)([\s\S]*)$/);
   if (addProject) return { kind: "project", arg: addProject[1].trim() };
@@ -2756,6 +2761,212 @@ async function runCockpitCommand(command, thread) {
     return { message: `已打开${command.arg}`, view };
   }
   return { message: COCKPIT_HELP };
+}
+
+/** pi 内置斜杠命令：get_commands 不包含这些（它们原本只在 pi TUI 里处理），Chat 里由主进程接住。 */
+const PI_BUILTIN_COMMANDS = [
+  { name: "clear", description: "清空当前会话并重启 pi 上下文", source: "builtin" },
+  { name: "new", description: "新建一个会话", source: "builtin" },
+  { name: "compact", description: "压缩当前上下文（/compact [指令]）", source: "builtin" },
+  { name: "model", description: "查看 / 切换模型（/model provider/id）", source: "builtin" },
+  { name: "thinking", description: "查看 / 设置思考档（/thinking level）", source: "builtin" },
+  { name: "name", description: "查看 / 设置会话名称", source: "builtin" },
+  { name: "session", description: "查看当前会话统计", source: "builtin" },
+  { name: "copy", description: "复制最近一条回答", source: "builtin" },
+  { name: "export", description: "导出当前会话为 HTML（/export [path]）", source: "builtin" },
+  { name: "reload", description: "重载 pi 运行时（扩展 / skill / 插件）", source: "builtin" },
+  { name: "clone", description: "复制当前会话分支", source: "builtin" },
+  { name: "settings", description: "打开 Cockpit 设置", source: "builtin" },
+  { name: "hotkeys", description: "查看常用快捷键", source: "builtin" },
+  { name: "resume", description: "切换会话（用左侧会话列表）", source: "builtin" },
+  { name: "tree", description: "会话树（暂未接入 Chat）", source: "builtin" },
+  { name: "fork", description: "从历史消息分叉（暂未接入 Chat）", source: "builtin" },
+  { name: "trust", description: "项目信任（暂未接入 Chat）", source: "builtin" },
+  { name: "login", description: "登录提供商（终端 pi auth login）", source: "builtin" },
+  { name: "logout", description: "退出提供商登录", source: "builtin" },
+  { name: "import", description: "导入会话 JSONL（暂未接入 Chat）", source: "builtin" },
+  { name: "share", description: "分享会话（暂未接入 Chat）", source: "builtin" },
+  { name: "bug", description: "准备 bug 报告（暂未接入 Chat）", source: "builtin" },
+  { name: "changelog", description: "查看更新日志", source: "builtin" },
+  { name: "quit", description: "退出 pi（Cockpit 请关闭窗口）", source: "builtin" },
+];
+const PI_BUILTIN_NAMES = new Set(PI_BUILTIN_COMMANDS.map((c) => c.name));
+
+function piSlashCommandOf(raw) {
+  const text = String(raw || "").trim();
+  if (!text.startsWith("/")) return null;
+  const m = text.match(/^\/([a-zA-Z0-9_@.:-]+)(?:\s+([\s\S]*))?$/);
+  if (!m) return null;
+  const name = m[1].toLowerCase();
+  if (!PI_BUILTIN_NAMES.has(name)) return null;
+  return { name, arg: (m[2] || "").trim() };
+}
+
+/** 纯聊天会话懒创建 pi 身份（与 chat / newThread 同一口径） */
+function ensurePiSession(thread, projectId) {
+  if (thread.agentSession?.agent === "pi") return thread.agentSession;
+  if (thread.todoId) return null;
+  const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+  thread.agentSession = {
+    agent: "pi",
+    id: crypto.randomUUID(),
+    cwd: project?.path || thread.project || workspaceRoot,
+    started: false,
+  };
+  thread.chatOnly = true;
+  thread.agentId = null;
+  return thread.agentSession;
+}
+
+async function runPiBuiltinCommand(command, thread, { projectId } = {}) {
+  const name = command.name;
+  const arg = command.arg || "";
+  if (name === "new") {
+    const created = actions.newThread({ projectId: thread.projectId || projectId || undefined });
+    return { message: `已新建会话${created?.title ? `：${created.title}` : ""}`, switchThreadId: created?.id || null };
+  }
+  if (name === "clear") {
+    if (thread.todoId) return { message: "/clear 只用于纯聊天会话；任务会话不能清空消息。" };
+    ensurePiSession(thread, projectId);
+    try { piRpcClients.get(thread.id)?.close(); } catch { /* ignore */ }
+    piRpcClients.delete(thread.id);
+    piTurns.delete(thread.id);
+    piChatAttention.delete(thread.id);
+    piMetaCache.delete(thread.id);
+    store.state.messages = store.state.messages.filter((m) => m.threadId !== thread.id);
+    store.state.runs = store.state.runs.filter((r) => r.threadId !== thread.id);
+    const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+    thread.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || thread.project || workspaceRoot, started: false };
+    thread.chatOnly = true;
+    thread.agentId = null;
+    thread.title = "新任务";
+    thread.updatedAt = Date.now();
+    store.persist();
+    broadcast();
+    return { cleared: true, message: "" };
+  }
+  if (name === "settings") return { message: "已打开设置", view: "settings" };
+  if (name === "hotkeys") return { message: "⌘K 命令面板 · ⌘N 新建会话 · ⌘J 切换对话/终端 · ⌘F 会话内查找 · ⌘0 字号复位（完整快捷键见设置）" };
+  const hints = {
+    resume: "Cockpit 里用左侧会话列表切换会话；/resume 交互选择暂未接入。",
+    tree: "/tree 暂未接入 Chat；可用左侧会话列表切换已有会话。",
+    fork: "/fork 暂未接入 Chat；可用消息的「编辑重发」从历史提问继续。",
+    trust: "项目信任由 pi 在启动时处理，Cockpit 暂未提供 /trust 交互。",
+    login: "请在终端运行 `pi auth login <provider>`，或在 Cockpit 设置里配置模型密钥。",
+    logout: "请在终端运行 `pi auth logout`。",
+    import: "/import 暂未接入 Chat。",
+    share: "/share 暂未接入 Chat（避免把会话内容上传到外部）。",
+    bug: "/bug 暂未接入 Chat。",
+    changelog: "更新日志见仓库 CHANGELOG.md。",
+    quit: "Cockpit 中请关闭窗口；/quit 只退出 pi 终端进程。",
+  };
+  if (hints[name]) return { message: hints[name] };
+  if (name === "reload") {
+    if (thread.agentSession?.agent !== "pi" && thread.todoId) return { message: "/reload 只在 pi 会话里可用。" };
+    try { piRpcClients.get(thread.id)?.close(); } catch { /* ignore */ }
+    piRpcClients.delete(thread.id);
+    piTurns.delete(thread.id);
+    piMetaCache.delete(thread.id);
+    return { message: "pi 运行时已重载，下一条消息生效。" };
+  }
+  const session = ensurePiSession(thread, projectId);
+  if (!session) return { message: `这个会话不是 pi 会话；/${name} 只在 pi 对话里可用。` };
+  const client = piEnsureClient(thread);
+  try {
+    if (name === "compact") {
+      const res = await client.request("compact", arg ? { customInstructions: arg } : {});
+      const before = Number(res?.tokensBefore || 0);
+      const after = Number(res?.estimatedTokensAfter || 0);
+      return { message: `已压缩上下文${before ? `：${before} → ${after} tokens` : ""}` };
+    }
+    if (name === "model") {
+      const [st, modelsRes] = await Promise.all([
+        client.getState().catch(() => ({})),
+        client.request("get_available_models").catch(() => ({ models: [] })),
+      ]);
+      const models = Array.isArray(modelsRes?.models) ? modelsRes.models : [];
+      if (!arg) {
+        const cur = st?.model ? `${st.model.provider}/${st.model.id}` : "unknown";
+        return { message: `当前模型：${st?.model?.name || cur}\n可用模型：\n${models.map((m) => `- ${m.provider}/${m.id}${m.name && m.name !== m.id ? ` (${m.name})` : ""}`).join("\n") || "（无）"}` };
+      }
+      const q = arg.toLowerCase();
+      const hit = models.find((m) => `${m.provider}/${m.id}`.toLowerCase() === q)
+        || models.find((m) => String(m.id || "").toLowerCase() === q)
+        || models.find((m) => String(m.name || "").toLowerCase() === q)
+        || models.find((m) => `${m.provider}/${m.id} ${m.name || ""}`.toLowerCase().includes(q));
+      if (!hit) return { message: `找不到模型：${arg}\n可用：${models.map((m) => `${m.provider}/${m.id}`).join("、") || "（无）"}` };
+      await client.request("set_model", { provider: hit.provider, modelId: hit.id });
+      piMetaCache.delete(thread.id);
+      broadcast();
+      return { message: `已切换模型：${hit.name || hit.id}` };
+    }
+    if (name === "thinking") {
+      const [st, levelsRes] = await Promise.all([
+        client.getState().catch(() => ({})),
+        client.request("get_available_thinking_levels").catch(() => ({ levels: [] })),
+      ]);
+      const levels = Array.isArray(levelsRes?.levels) ? levelsRes.levels : [];
+      if (!arg) return { message: `当前思考档：${st?.thinkingLevel || "unknown"}\n可用：${levels.join(" / ") || "off"}` };
+      const level = arg.toLowerCase();
+      if (levels.length && !levels.includes(level)) return { message: `不支持的思考档：${arg}\n可用：${levels.join(" / ")}` };
+      await client.request("set_thinking_level", { level });
+      piMetaCache.delete(thread.id);
+      broadcast();
+      return { message: `思考档已设为：${level}` };
+    }
+    if (name === "name") {
+      if (!arg) {
+        const st = await client.getState().catch(() => ({}));
+        return { message: `会话名称：${st?.sessionName || thread.title || "（未命名）"}` };
+      }
+      await client.setSessionName(arg);
+      thread.title = arg;
+      thread.updatedAt = Date.now();
+      broadcast();
+      return { message: `会话已命名为：${arg}` };
+    }
+    if (name === "session") {
+      const [st, stats] = await Promise.all([
+        client.getState().catch(() => ({})),
+        client.request("get_session_stats").catch(() => ({})),
+      ]);
+      const tok = stats?.tokens || {};
+      const ctx = stats?.contextUsage;
+      const lines = [
+        `会话：${st?.sessionName || thread.title || "（未命名）"} · ${st?.sessionId || session.id}`,
+        `模型：${st?.model?.name || (st?.model ? `${st.model.provider}/${st.model.id}` : "unknown")} · 思考 ${st?.thinkingLevel || "off"}`,
+        `消息：${Number(stats?.totalMessages || 0)}（用户 ${Number(stats?.userMessages || 0)} / 助手 ${Number(stats?.assistantMessages || 0)}）· 工具 ${Number(stats?.toolCalls || 0)}`,
+        `tokens：${Number(tok.total || 0)}（入 ${Number(tok.input || 0)} / 出 ${Number(tok.output || 0)} / 缓存 ${Number(tok.cacheRead || 0)}）· 费用 $${Number(stats?.cost || 0).toFixed(4)}`,
+      ];
+      if (ctx) lines.push(`上下文：${ctx.tokens ?? "?"} / ${ctx.contextWindow ?? "?"}（${ctx.percent ?? "?"}%）`);
+      return { message: lines.join("\n") };
+    }
+    if (name === "copy") {
+      const res = await client.request("get_last_assistant_text");
+      const text = String(res?.text || "");
+      if (!text) return { message: "没有可复制的助手回答" };
+      clipboard.writeText(text);
+      return { message: "已复制最近一条回答" };
+    }
+    if (name === "export") {
+      const res = await client.request("export_html", arg ? { outputPath: arg } : {});
+      return { message: `已导出会话：${res?.path || arg || "HTML"}` };
+    }
+    if (name === "clone") {
+      const res = await client.request("clone");
+      if (res?.cancelled) return { message: "已取消复制会话" };
+      const st = await client.getState().catch(() => ({}));
+      if (st?.sessionId) thread.agentSession.id = String(st.sessionId);
+      if (st?.sessionFile) thread.agentSession.file = String(st.sessionFile);
+      thread.agentSession.started = true;
+      piMetaCache.delete(thread.id);
+      broadcast();
+      return { message: "已复制当前会话分支" };
+    }
+    return { message: `/${name} 暂未接入 Chat。` };
+  } catch (err) {
+    return { message: `/${name} 失败：${err?.message || err}` };
+  }
 }
 
 // ── Chat 模型目录：走 ACP session/new 的 configOptions（cache 10 分钟）──
@@ -4014,22 +4225,42 @@ async function browserMcpServers(run) {
   }
 }
 
-/** agent-desktop 是外部 CLI（npm i -g），不打包进安装包；这里只做「找得到才挂 MCP」 */
-function agentDesktopBin() {
-  const candidates = [
-    "/opt/homebrew/bin/agent-desktop",
-    "/usr/local/bin/agent-desktop",
-    path.join(os.homedir(), ".local", "bin", "agent-desktop"),
-    path.join(os.homedir(), ".bun", "bin", "agent-desktop"),
-  ];
-  for (const file of candidates) { try { if (fs.existsSync(file)) return file; } catch { /* ignore */ } }
-  return "agent-desktop";
+const AGENT_DESKTOP_PLUGIN_ID = "ai.cockpit.agentdesktop";
+/** Agent Desktop 插件启用状态（旧的 agentDesktopEnabled 设置项已下线，单一入口是插件市场/设置 → 插件） */
+function agentDesktopPluginEnabled() {
+  return Boolean((store.state.plugins || []).some((p) => p.id === AGENT_DESKTOP_PLUGIN_ID && p.enabled));
 }
 
-/** 桌面操作 MCP：给 Agent 读 accessibility tree / 点按；默认关闭，设置里显式开启 */
+/** agent-desktop 是外部 CLI（npm i -g / 插件命令安装），不打包进安装包；这里只做「找得到才挂 MCP」 */
+function agentDesktopBin() {
+  const names = process.platform === "win32" ? ["agent-desktop.exe", "agent-desktop.cmd"] : ["agent-desktop"];
+  const candidates = [];
+  if (process.env.AGENT_DESKTOP_BIN) candidates.push(process.env.AGENT_DESKTOP_BIN);
+  if (process.platform === "win32") {
+    const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+    for (const name of names) candidates.push(path.join(appData, "npm", name));
+  } else {
+    candidates.push(
+      "/opt/homebrew/bin/agent-desktop",
+      "/usr/local/bin/agent-desktop",
+      path.join(os.homedir(), ".local", "bin", "agent-desktop"),
+      path.join(os.homedir(), ".bun", "bin", "agent-desktop"),
+    );
+  }
+  for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
+    if (!dir) continue;
+    for (const name of names) candidates.push(path.join(dir, name));
+  }
+  for (const file of candidates) { try { if (fs.existsSync(file)) return file; } catch { /* ignore */ } }
+  return "";
+}
+
+/** 桌面操作 MCP：给 ACP run 读 accessibility tree / 点按；由 Agent Desktop 插件启停控制 */
 function desktopMcpServers() {
-  if (!store.state.settings?.agentDesktopEnabled) return [];
-  return [{ name: "agent_desktop", command: agentDesktopBin(), args: ["mcp"], env: [] }];
+  if (!agentDesktopPluginEnabled()) return [];
+  const bin = agentDesktopBin();
+  if (!bin) return [];
+  return [{ name: "agent_desktop", command: bin, args: ["mcp"], env: [] }];
 }
 
 function releaseBrowserTokens(runId) {
@@ -6121,6 +6352,7 @@ function knowledge() {
       sag: () => ({
         strategy: store?.state?.settings?.knowledgeRetrieval || "hybrid",
         provider: store?.state?.settings?.knowledgeDecisionProvider || "heuristic-uncalibrated",
+        divinaUrl: store?.state?.settings?.knowledgeDivinaUrl || "http://127.0.0.1:8080/v1/systemone",
         remote: store?.state?.settings?.knowledgeRemoteDecision === true,
         shadow: store?.state?.settings?.knowledgeSagShadow === true,
         cascadeLow: store?.state?.settings?.knowledgeCascadeLow,
@@ -9495,6 +9727,29 @@ const actions = {
     piMetaCache.delete(thread.id);
     return { level };
   },
+  /** CHAT composer 的 `/` 补全：列 pi 当前会话可用命令（扩展 / 模板 / skill） */
+  piCommands: async ({ threadId, projectId } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(threadId || ""));
+    if (!thread) return { pi: false, commands: [] };
+    if (!thread.todoId && cliAvailable("pi")) ensurePiSession(thread, projectId);
+    if (thread.agentSession?.agent !== "pi") return { pi: false, commands: [] };
+    try {
+      const client = piEnsureClient(thread);
+      const res = await client.request("get_commands");
+      const commands = (Array.isArray(res?.commands) ? res.commands : [])
+        .map((c) => ({
+          name: String(c?.name || ""),
+          description: String(c?.description || ""),
+          source: String(c?.source || ""),
+        }))
+        .filter((c) => c.name);
+      const names = new Set(commands.map((c) => c.name));
+      const merged = [...commands, ...PI_BUILTIN_COMMANDS.filter((c) => !names.has(c.name))];
+      return { pi: true, commands: merged };
+    } catch (err) {
+      return { pi: false, commands: PI_BUILTIN_COMMANDS, error: String(err?.message || err) };
+    }
+  },
   /** 这个目录里可接管的 agent 会话（目前只有 pi：读它的 sessions 目录） */
   agentSessions: ({ cwd } = {}) => {
     const dir = cwd || activeProject()?.path || workspaceRoot;
@@ -9591,6 +9846,24 @@ const actions = {
     if (!value) throw new Error("内容不能为空");
     const thread = resolveThread({ threadId, projectId, agentId });
     if (thread.todoId) return actions.send({ threadId: thread.id, text: value, agentId, projectId });
+    const command = cockpitCommandOf(value);
+    if (command) {
+      store.addMessage(thread.id, null, "user", "text", value, context ? { context } : {});
+      const result = await runCockpitCommand(command, thread);
+      store.addMessage(thread.id, null, "system", "system", result.message);
+      broadcast();
+      return { mode: "command", threadId: thread.id, ...result };
+    }
+    const piBuiltin = piSlashCommandOf(value);
+    if (piBuiltin) {
+      const result = await runPiBuiltinCommand(piBuiltin, thread, { projectId });
+      if (!result.cleared) {
+        store.addMessage(thread.id, null, "user", "text", value, context ? { context } : {});
+        if (result.message) store.addMessage(thread.id, null, "system", "system", result.message);
+      }
+      broadcast();
+      return { mode: "command", threadId: thread.id, ...result };
+    }
     // 接管来的终端：这轮对话就是同一条 pty，别新建 run、别换 Agent
     const adopted = [...store.state.runs].reverse().find((r) => r.threadId === thread.id && r.terminalId
       && ["running", "waiting_input", "queued"].includes(r.status));

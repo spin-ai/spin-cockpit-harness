@@ -74,7 +74,7 @@ export function pluginPiResourcePaths(plugins = []) {
   return { skills, extensions };
 }
 
-/** 转成 pi CLI 参数，例如 ["--skill", "/.../skills/deepdive", "--extension", "/.../extensions/tools.ts"] */
+/** 转成 pi CLI 参数，例如 ["--skill", "/.../skills/demo", "--extension", "/.../extensions/tools.ts"] */
 export function buildPiResourceArgs(plugins = []) {
   const { skills, extensions } = pluginPiResourcePaths(plugins);
   const args = [];

@@ -188,8 +188,12 @@
         "to": "plugins/analytics"
       },
       {
-        "from": "plugins/deepdive",
-        "to": "plugins/deepdive"
+        "from": "plugins/deskdive",
+        "to": "plugins/deskdive"
+      },
+      {
+        "from": "plugins/agentdesktop",
+        "to": "plugins/agentdesktop"
       },
       {
         "from": "resources/bin",

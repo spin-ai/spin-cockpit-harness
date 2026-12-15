@@ -27,7 +27,8 @@ This file summarizes the third-party software distributed with, or used to build
 
 | Component | License | Project |
 |---|---|---|
-| DeepDive skill (plugin `ai.cockpit.deepdive`) | MIT | https://github.com/Socialpranker/deepdive |
+| DeskDive skill / protocol notice (plugin `ai.cockpit.deskdive`) | MIT OR Apache-2.0 | https://github.com/lymvista/DeskDive |
+| Agent Desktop skill / license (plugin `ai.cockpit.agentdesktop`) | Apache-2.0 | https://github.com/vercel-labs/agent-desktop |
 
 ## Bundled Agent runtime
 

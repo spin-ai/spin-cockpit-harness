@@ -45,6 +45,7 @@ const DEFAULTS: Partial<Record<keyof SettingsModel, unknown>> = {
   previewHomeUrl: "http://localhost:5173/", elementScreenshots: true, previewIgnoreCertErrors: false, previewPermissionSites: "", previewAgentControl: true, contextDetail: "standard", worktreeMode: "auto",
   knowledgeCloudIndex: false,
   knowledgeEngine: "node", knowledgeRetrieval: "hybrid", knowledgeDecisionProvider: "heuristic-uncalibrated",
+  knowledgeDivinaUrl: "http://127.0.0.1:8080/v1/systemone",
   knowledgeRemoteDecision: false, knowledgeSagShadow: false, knowledgeCascadeLow: 0, knowledgeCascadeHigh: 0,
   dshEnv: "",
   imEnabled: false, imTelegramToken: "", imTelegramAllow: "", imWebhookUrl: "", imWebhookToken: "", imInboundPort: 0, imAllowIds: "",
@@ -97,7 +98,8 @@ const SEARCH_INDEX: { section: Section; title: string; hint?: string; k?: string
   { section: "data", title: "云端向量索引", k: "knowledgeCloudIndex", hint: "开启后资料正文分块会发往 Ark embedding" },
   { section: "data", title: "检索内核", k: "knowledgeEngine", hint: "node = 单轮；rust = SAG2 多跳 + 拒答" },
   { section: "data", title: "检索策略", k: "knowledgeRetrieval", hint: "仅 Rust 内核生效" },
-  { section: "data", title: "决策 provider", k: "knowledgeDecisionProvider", hint: "host 会把候选片段发给外部模型" },
+  { section: "data", title: "决策 provider", k: "knowledgeDecisionProvider", hint: "host 调外部模型；divina 调本地决策模型" },
+  { section: "data", title: "Divina 地址", k: "knowledgeDivinaUrl", hint: "本地 Divina Jev 兼容服务" },
   { section: "data", title: "远程决策", k: "knowledgeRemoteDecision", hint: "总开关；默认关" },
   { section: "data", title: "影子对比", k: "knowledgeSagShadow", hint: "双跑只记指标，不改返回" },
   { section: "preview", title: "上下文详细度", k: "contextDetail", hint: "注入 Chat 的 UI 上下文详略" },
@@ -616,19 +618,6 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
               ))}
             </Card>
 
-            <Card title="桌面操作（agent-desktop）">
-              <Row k="agentDesktopEnabled" title="桌面应用操作" hint="挂载 agent-desktop 的 MCP，可读可访问性树并点按控件；开启后 Agent 能读到当前窗口里的文字">
-                <Toggle value={Boolean(settings.agentDesktopEnabled)} onChange={async (v) => {
-                  if (v && !(await confirmDialog("开启后，Agent 可以读取你桌面上任意窗口的可访问性内容，并点击/输入。只在受控环境下开启。确认开启？"))) return;
-                  void set({ agentDesktopEnabled: v });
-                }} />
-              </Row>
-              <div className="settings-note">
-                依赖外部 CLI：<code>npm i -g agent-desktop</code>（不在安装包里）。macOS 首次需要授予「辅助功能」权限：
-                <code>agent-desktop permissions --guide</code>。截图能力需要「屏幕录制」权限，本集成只用可访问性树，不需要截图。
-              </div>
-            </Card>
-
             <Card title="运行环境（只读）">
               <Row title="pi 会话权限" hint="纯聊天默认走 pi，它没有逐条审批：工具直接以本机用户权限执行（和 CLI 里一样）。要收紧只能在 pi 侧装扩展做门禁，这里不提供开关">
                 <span className="muted small">完全访问</span>
@@ -896,16 +885,25 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
                   <option value="sag2-local">sag2-local（多跳）</option>
                 </select>
               </Row>
-              <Row title="决策 provider" hint="未校准 heuristic 最快；host 由 Node 调外部模型，必须先在本地校准集上过 ECE/Brier 闸门">
+              <Row title="决策 provider" hint="heuristic 最快；host 由 Node 调 Ark 外部模型；divina 调本地 Jev 兼容决策模型（divina 需校准产物，divina-uncalibrated 用于联调/测试）">
                 <select
                   className="settings-control"
                   value={settings.knowledgeDecisionProvider || "heuristic-uncalibrated"}
-                  onChange={(e) => void set({ knowledgeDecisionProvider: e.target.value as "heuristic-uncalibrated" | "heuristic" | "host" })}
+                  onChange={(e) => void set({ knowledgeDecisionProvider: e.target.value as "heuristic-uncalibrated" | "heuristic" | "host" | "divina" | "divina-uncalibrated" })}
                 >
                   <option value="heuristic-uncalibrated">heuristic（未校准）</option>
                   <option value="heuristic">heuristic（校准产物）</option>
                   <option value="host">host（Node 回调远程模型）</option>
+                  <option value="divina">divina（本地决策模型，需校准）</option>
+                  <option value="divina-uncalibrated">divina（本地决策模型，未校准测试）</option>
                 </select>
+              </Row>
+              <Row title="Divina 地址" hint="本地 `python -m divina serve --port 8080` 的 Jev 兼容地址；仅 provider=divina* 时调用">
+                <TextSetting
+                  value={settings.knowledgeDivinaUrl || "http://127.0.0.1:8080/v1/systemone"}
+                  placeholder="http://127.0.0.1:8080/v1/systemone"
+                  onCommit={(v) => void set({ knowledgeDivinaUrl: v })}
+                />
               </Row>
               <Row
                 title="远程决策"

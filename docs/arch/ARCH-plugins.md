@@ -5,13 +5,13 @@
 > **状态：P0 已实现，P1/P2 持续中。**
 > 已落地：manifest 发现、utilityProcess 加载、命令、事件、插件私有 storage、**contributes.settings → 设置页渲染（secret 不回读且用 safeStorage 加密落盘，启动时把历史明文迁成 `enc:`）**、**contributes.views → state.pluginViews**、**插件市场一级页面（rail「插件」）——本机插件目录 + 可打开的视图，插件视图不再各自占 rail（视觉解析从 rail 移入）**、**contributes.skills / contributes.extensions → pi `--skill` / `--extension`（`electron/plugins/pi-resources.mjs` + `PluginHost.piResourceArgs()` + `piEnsureClient`）**、**长任务取消通道（主进程 cancel → 插件 abort）**、Settings → 插件、内置 Notes（first-party）、zip/folder 安装/启用/禁用/卸载。
 > 尚未落地：Executor 注册、Agent tools/MCP 直接注册（pi skill/extension 已可通过插件包提供）、sandbox UI view（第三方视图仍需在 renderer 里注册组件，登记点 `src/components/PluginMarket.tsx` 的 `VIEW_TARGETS`）、签名/远程市场。
-> first-party 插件（`plugins/`）：[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes）、[`ARCH-pptx-generation.md`](ARCH-pptx-generation.md)（演示文稿）、[`ARCH-zhulong-integration.md`](ARCH-zhulong-integration.md)（视觉解析）、[`PLUGIN-analytics.md`](PLUGIN-analytics.md)（图表分析）、`plugins/deepdive`（DeepDive 调研 skill + web 工具扩展）。社区插件目录在 `plugins/catalog.json`（DeckCraft / GridCraft），插件市场按它展示；manifest 顶层 `icon` 优先（`plugin://` 取包内文件），`plugin://` 协议在窗口加载前注册。
+> first-party 插件（`plugins/`）：[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes）、[`ARCH-pptx-generation.md`](ARCH-pptx-generation.md)（演示文稿）、[`ARCH-zhulong-integration.md`](ARCH-zhulong-integration.md)（视觉解析）、[`PLUGIN-analytics.md`](PLUGIN-analytics.md)（图表分析）、`plugins/deskdive`（DeskDive 桌面操控 skill + 共享 MCP 桥 + 扁平工具 + 二进制安装命令）、`plugins/agentdesktop`（Agent Desktop 可访问性树工具 + ACP MCP + CLI 状态/安装命令，默认关闭）。社区插件目录在 `plugins/catalog.json`（DeckCraft / GridCraft），插件市场按它展示；manifest 顶层 `icon` 优先（`plugin://` 取包内文件），`plugin://` 协议在窗口加载前注册。
 
 ---
 
 > **2026-11-29 复核**：`electron/plugins/host.mjs` 的 utilityProcess 加载、`cancel()` 通道、zip / folder 安装（`PluginHost.installFromUrl` 已有签名与大小上限）；`src/components/PluginMarket.tsx` 的 `VIEW_TARGETS` 仍是第三方视图的唯一登记点；Executor 注册 / Agent tools / sandbox UI / 远程市场未做。插件面板（panel / page）与工作台分栏另见 [`ARCH-plugin-panels.md`](ARCH-plugin-panels.md)。
 >
-> **2026-12-15 补充**：`contributes.skills` / `contributes.extensions` 已可由已启用插件贡献给 pi（`--skill` / `--extension`）；插件启停后空闲会话在下一条消息换新参数，正在跑的一轮保留旧进程。首个消费者是 `plugins/deepdive`（样包，`web_search` / `web_fetch` 由扩展提供；命名子 agent 尚未移植）。
+> **2026-12-15 补充**：`contributes.skills` / `contributes.extensions` 已可由已启用插件贡献给 pi（`--skill` / `--extension`）；插件启停后空闲会话在下一条消息换新参数，正在跑的一轮保留旧进程。消费者：`plugins/deskdive`（`main.mjs` 持有共享 `deskdive mcp` 桥，`extensions/deskdive-mcp.ts` 暴露扁平 `deskdive_*` 工具）与 `plugins/agentdesktop`（默认关闭，`extensions/agentdesktop-tools.ts` 把 `agent-desktop mcp` 的 75 个原始工具收成 `agentdesktop_*`，并通过 `prepareLoadout` 隐藏原始声明；插件启用同时控制 ACP run 的 `desktopMcpServers`）。
 
 ## 1. 边界：Harness 插件 ≠ dsh 插件
 
@@ -155,8 +155,8 @@ resources/plugins/           # 内置插件，只读
     ],
     "executors": [],
     "views": [],
-    "skills": [{ "path": "skills/deepdive" }],
-    "extensions": [{ "path": "extensions/deepdive-tools.ts" }]
+    "skills": [{ "path": "skills/deskdive" }],
+    "extensions": [{ "path": "extensions/deskdive-mcp.ts" }]
   }
 }
 ```

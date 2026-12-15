@@ -84,7 +84,7 @@
 
 ### 插件
 
-内置 Wiki、图表分析、演示文稿、视觉解析、DeskDive 五个插件；插件市场可装 DeckCraft、GridCraft 或你自己的 `.cockpit-plugin`。
+内置 Wiki、图表分析、演示文稿、视觉解析、DeskDive、Agent Desktop 六个插件；插件市场可装 DeckCraft、GridCraft 或你自己的 `.cockpit-plugin`。
 
 </td>
 <td width="50%" valign="top">

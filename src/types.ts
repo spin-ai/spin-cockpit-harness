@@ -504,8 +504,6 @@ export interface Settings {
   previewPermissionSites: string;
   /** Agent 是否可以用 browser_* 工具操作预览页 */
   previewAgentControl: boolean;
-  /** 桌面操作（agent-desktop MCP）：默认关，开启后 Agent 可以读/点桌面窗口 */
-  agentDesktopEnabled?: boolean;
   contextDetail: "compact" | "standard";
   /** 云端向量索引（Ark embedding）：默认 false = 只做本地关键词索引，正文不出网 */
   knowledgeCloudIndex?: boolean;
@@ -513,8 +511,10 @@ export interface Settings {
   knowledgeEngine?: "node" | "rust";
   /** Rust 检索策略：hybrid = 单轮；sag2-local = 多跳 + 决策 */
   knowledgeRetrieval?: "hybrid" | "sag2-local";
-  /** 决策 provider：未校准 heuristic / 校准 logistic / host（Node 回调远程模型） */
-  knowledgeDecisionProvider?: "heuristic-uncalibrated" | "heuristic" | "host";
+  /** 决策 provider：heuristic / host（Node 回调远程模型）/ divina（本地 Jev 兼容决策模型） */
+  knowledgeDecisionProvider?: "heuristic-uncalibrated" | "heuristic" | "host" | "divina" | "divina-uncalibrated";
+  /** 本地 Divina 服务地址（Jev-compatible /v1/systemone） */
+  knowledgeDivinaUrl?: string;
   /** 远程决策总开关：开启后问题与候选片段会发给外部模型 */
   knowledgeRemoteDecision?: boolean;
   /** 影子运行：Node 结果照常返回，Rust 结果只记对比指标 */

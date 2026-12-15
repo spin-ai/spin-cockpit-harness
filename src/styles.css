@@ -733,6 +733,8 @@ body.resizing-row,body.resizing-row *{cursor:row-resize!important;user-select:no
 .mention-pop{position:relative;display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--border);background:var(--surface);max-height:180px;overflow:auto;padding:4px 6px}
 .mention-pop button{display:flex;justify-content:space-between;gap:8px;border:0;background:transparent;text-align:left;padding:6px 8px;border-radius:var(--radius-sm);font-size:13px;color:var(--fg-2)}
 .mention-pop button:hover{background:var(--surface-hover)}
+.slash-pop{max-height:240px}
+.slash-pop button>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* right panel:explorer + session history + preview */
 .right-panel{display:flex;flex-direction:column;min-height:0;background:var(--surface)}

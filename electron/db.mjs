@@ -91,9 +91,6 @@ export const DEFAULT_SETTINGS = {
   previewIgnoreCertErrors: false,  // 自签名 https dev server：开了才信任
   previewPermissionSites: "",      // 预览页站点权限 JSON：{ origin: ["media", ...] }
   previewAgentControl: true,
-  // 桌面操作（agent-desktop MCP）：默认关；开了会给 Agent 读/点桌面窗口的能力
-  // 桌面操作 MCP（agent-desktop）：默认关
-  agentDesktopEnabled: false,
   contextDetail: "standard",      // compact | standard
   knowledgeCloudIndex: false,     // 云端向量索引（Ark embedding）：默认关，关 = 资料一个字节不出网
   imEnabled: false,

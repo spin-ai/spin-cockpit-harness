@@ -1,0 +1,47 @@
+{
+  "id": "ai.cockpit.deskdive",
+  "name": "DeskDive",
+  "slug": "deskdive",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "engines": {
+    "cockpit": ">=0.4.0"
+  },
+  "main": "main.mjs",
+  "defaultEnabled": true,
+  "icon": "icon.svg",
+  "activation": [
+    "onStartup",
+    "onCommand:deskdive.install",
+    "onCommand:deskdive.doctor"
+  ],
+  "permissions": [
+    "net",
+    "process:spawn"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "path": "skills/deskdive"
+      }
+    ],
+    "extensions": [
+      {
+        "path": "extensions/deskdive-mcp.ts"
+      }
+    ],
+    "commands": [
+      {
+        "id": "deskdive.install",
+        "title": "安装 / 更新 DeskDive",
+        "description": "从 GitHub Release 下载对应平台二进制并用 SHA256 校验后安装到 ~/.local/bin/deskdive"
+      },
+      {
+        "id": "deskdive.doctor",
+        "title": "DeskDive 环境体检",
+        "description": "运行 deskdive doctor --json，汇总屏幕 / 点击 / 模型配置缺失项"
+      }
+    ]
+  },
+  "description": "桌面操控代理：本地 Rust 抓屏、点击、键盘 + MCP 工具（desktop_observe / desktop_act / overlay_annotate），支持 DeepSeek / Gemini Live / Ollama / 任意 OpenAI 兼容模型。"
+}
