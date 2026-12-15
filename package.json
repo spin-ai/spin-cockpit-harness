@@ -272,8 +272,14 @@
     "node": ">=22"
   },
   "overrides": {
-    "minimatch@9": "11.0.5",
-    "minimatch@10": "11.0.5",
+    "@electron/asar": "4.3.4",
+    "@electron/universal": "3.0.6",
+    "glob": "14.0.6",
+    "minimatch": "11.0.13",
+    "semver@7": "7.8.6",
+    "tar": "8.1.9",
+    "rimraf": "6.1.5",
+    "temp": "0.9.4",
     "adm-zip": "^0.6.1"
   }
 }
