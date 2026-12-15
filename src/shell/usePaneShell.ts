@@ -1,0 +1,94 @@
+/**
+ * 工作台外壳的「面板状态」：宽度、收起、最大化、窗口宽度。
+ *
+ * 单独抽出来的原因：这些状态在 App.tsx 里散在 200 行里（初始化 + 持久化 +
+ * reset-layout 事件 + 拖拽限制），改外壳时必须能整块替换而不碰业务逻辑。
+ * 这里只管状态与持久化；布局算法在 ./paneLayout.ts。
+ */
+import { useCallback, useEffect, useState } from "react";
+import { useStoredSize } from "../components/Splitter";
+import { PANE_IDS, resizePaneWidth, type PaneId } from "./paneLayout";
+
+const COLLAPSED_KEY = "cmh.layout.collapsed.v2";
+const MAXIMIZED_KEY = "cmh.layout.maximized";
+
+function readCollapsed(): Record<PaneId, boolean> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || "{}");
+    // 右栏（文件 / 会话 / Git）默认收起：终端吃满剩下的宽度，需要时点窄条或打开文件再展开
+    return { todo: !!raw.todo, terminal: !!raw.terminal, files: raw.files !== false };
+  } catch {
+    return { todo: false, terminal: false, files: true };
+  }
+}
+
+function readMaximized(): PaneId | null {
+  try {
+    const raw = localStorage.getItem(MAXIMIZED_KEY);
+    return raw && (PANE_IDS as readonly string[]).includes(raw) ? (raw as PaneId) : null;
+  } catch { return null; }
+}
+
+export function usePaneShell() {
+  /** 助手抽屉（小龙侧栏）：任何页面都能拉开，不切页面、不打断终端 */
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantW, setAssistantW] = useStoredSize("cmh.layout.assistantW", 380, 320, 560);
+  const [todoW, setTodoW] = useStoredSize("cmh.layout.todoW.v2", 360, 240, 560);
+  const [filesW, setFilesW] = useStoredSize("cmh.layout.filesW", 280, 180, 640);
+
+  const [collapsed, setCollapsed] = useState<Record<PaneId, boolean>>(readCollapsed);
+  useEffect(() => {
+    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed)); } catch { /* ignore */ }
+  }, [collapsed]);
+
+  // 面板最大化：把面板铺满工作区（绝对定位），其余面板只隐藏不卸载，pty / 标签都保住
+  const [maximized, setMaximized] = useState<PaneId | null>(readMaximized);
+  useEffect(() => {
+    try { localStorage.setItem(MAXIMIZED_KEY, maximized ?? ""); } catch { /* ignore */ }
+  }, [maximized]);
+
+  // 窗口变窄（或整窗放大）时，固定宽度的侧栏要跟着收，否则工作区会横向溢出
+  const [viewportW, setViewportW] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const reset = () => {
+      setCollapsed({ todo: false, terminal: false, files: false });
+      setMaximized(null);
+    };
+    window.addEventListener("harness:reset-layout", reset);
+    return () => window.removeEventListener("harness:reset-layout", reset);
+  }, []);
+
+  const toggleMaximize = useCallback((id: PaneId) => {
+    setMaximized((current) => (current === id ? null : id));
+  }, []);
+
+  const togglePane = useCallback((id: PaneId) => {
+    // 收起被最大化的面板时先还原，否则会把整屏收成一条窄带
+    setMaximized((current) => (current === id ? null : current));
+    setCollapsed((current) => ({ ...current, [id]: !current[id] }));
+  }, []);
+
+  // 拖拽时按窗口宽度限制，避免把中间 / 右侧面板挤出可视区。
+  const resizeTodo = useCallback((delta: number) => {
+    setTodoW((w) => resizePaneWidth("todo", w, delta, { viewportW: window.innerWidth, todoW: w, filesW }));
+  }, [setTodoW, filesW]);
+
+  const resizeFiles = useCallback((delta: number) => {
+    setFilesW((w) => resizePaneWidth("files", w, delta, { viewportW: window.innerWidth, todoW, filesW: w }));
+  }, [setFilesW, todoW]);
+
+  return {
+    assistantOpen, setAssistantOpen, assistantW, setAssistantW,
+    todoW, filesW,
+    collapsed, setCollapsed, togglePane,
+    maximized, setMaximized, toggleMaximize,
+    viewportW,
+    resizeTodo, resizeFiles,
+  };
+}

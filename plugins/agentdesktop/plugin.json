@@ -1,0 +1,53 @@
+{
+  "id": "ai.cockpit.agentdesktop",
+  "name": "Agent Desktop",
+  "slug": "agent-desktop",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "engines": {
+    "cockpit": ">=0.4.0"
+  },
+  "main": "main.mjs",
+  "defaultEnabled": false,
+  "icon": "icon.svg",
+  "activation": [
+    "onStartup",
+    "onCommand:agentdesktop.status",
+    "onCommand:agentdesktop.install",
+    "onCommand:agentdesktop.guide"
+  ],
+  "permissions": [
+    "net",
+    "process:spawn"
+  ],
+  "contributes": {
+    "skills": [
+      {
+        "path": "skills/agent-desktop"
+      }
+    ],
+    "extensions": [
+      {
+        "path": "extensions/agentdesktop-tools.ts"
+      }
+    ],
+    "commands": [
+      {
+        "id": "agentdesktop.status",
+        "title": "Agent Desktop 状态体检",
+        "description": "运行 agent-desktop status，检查 CLI、辅助功能权限与平台支持"
+      },
+      {
+        "id": "agentdesktop.install",
+        "title": "安装 Agent Desktop CLI",
+        "description": "执行 npm install -g agent-desktop（装完需要重启会话）"
+      },
+      {
+        "id": "agentdesktop.guide",
+        "title": "打开 Agent Desktop 权限引导",
+        "description": "运行 agent-desktop permissions --guide，打开系统权限设置引导"
+      }
+    ]
+  },
+  "description": "通过系统可访问性树操作桌面应用（默认 headless、不动鼠标不抢焦点）：snapshot / find / click / type / press / select / launch / focus_window；支持 macOS / Windows / Linux，默认关闭。"
+}

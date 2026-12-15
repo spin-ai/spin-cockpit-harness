@@ -1,7 +1,6 @@
 import { useT } from "../i18n";
 import { shellGlyph } from "./ShellIcons";
 import { keyHint } from "../shortcuts";
-import { BotIcon } from "./Icons";
 
 /**
  * rail：只放「对象」和「库」，不放入口性的容器（原型 owner-workspaces.html）。
@@ -16,7 +15,6 @@ export type View = "workspace" | "terminal" | "scene" | "projects" | "requiremen
 
 const icon = (name: string) => {
   const common = { width: 19, height: 19, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
-  if (name === "bot") return <BotIcon size={19} />;
   if (name === "assistant") return <svg {...common}><path d="M12 3.5l1.7 4.4 4.4 1.7-4.4 1.7L12 15.7l-1.7-4.4L5.9 9.6l4.4-1.7L12 3.5Z" /><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" /></svg>;
   if (name === "terminal") return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>;
   if (name === "projects") return <svg {...common}><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h3.4l1.7 2h7.9A1.5 1.5 0 0 1 20 9.5v7A1.5 1.5 0 0 1 18.5 18h-13A1.5 1.5 0 0 1 4 16.5z" /></svg>;
@@ -30,59 +28,58 @@ const icon = (name: string) => {
   return <svg {...common}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>;
 };
 
-export function Rail({ view, onChange, badges = {}, assistantOpen = false, onToggleAssistant }: { view: View; onChange: (v: View) => void; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void }) {
+export function Rail({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant }: { view: View; onChange: (v: View) => void; notesEnabled?: boolean; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void }) {
   /** 当前外壳：决定导航用哪套图标（ORCA / ZCode 用 lucide，其它用自绘） */
   const shell = (typeof document !== "undefined" ? document.documentElement.dataset.shell : "rail") || "rail";
   const GlyphIcon = (name: string, fallback: React.ReactNode) => {
     const Glyph = shell === "rail" ? null : shellGlyph(name);
     return Glyph ? <Glyph size={shell === "zcode" ? 17 : 16} strokeWidth={shell === "zcode" ? 1.9 : 1.75} aria-hidden /> : fallback;
   };
+
   const t = useT();
-  // Pilot：只保留三个一级入口；项目 / 机器人列表在「工作台 / 机器人」页里，不占 rail。
-  const items: { id: View; label: string; title?: string }[] = [
-    { id: "bots", label: t("nav.bots"), title: t("nav.bots") },
+  const items: { id: View; label: string }[] = [
+    { id: "workspace", label: t("nav.workspace") },
     { id: "terminal", label: t("nav.terminal") },
-    { id: "plugins", label: t("page.plugins"), title: t("page.plugins") },
+    { id: "projects", label: t("nav.projects") },
   ];
+  const mid: { id: View; label: string }[] = [{ id: "scene", label: t("nav.scene") }];
+  const libs: { id: View; label: string }[] = [
+    { id: "memory", label: t("nav.memory") },
+    ...(notesEnabled ? [{ id: "notes" as View, label: t("nav.knowledge") }] : []),
+    { id: "persona", label: t("nav.people") },
+  ];
+  // 插件视图不再各自占 rail：统一进「插件市场」（视觉解析是其中最上面的一张）
+  const after: { id: View; label: string; title?: string }[] = [{ id: "plugins" as View, label: t("nav.plugins"), title: t("page.plugins") }];
+
+  const renderItem = (it: { id: View; label: string; title?: string }) => (
+    <button key={it.id} className={`rail-btn ${view === it.id ? "on" : ""}`} onClick={() => onChange(it.id)} title={badges[it.id] ? `${it.title || it.label} · ${badges[it.id]} 项` : (it.title || it.label)}>
+      {GlyphIcon(it.id, icon(it.id === "workspace" ? "bot" : it.id === "notes" ? "note" : it.id === "zhulong" ? "scan" : it.id))}
+      <span>{it.label}</span>
+      {badges[it.id] ? <em className={`rail-badge ${it.id === "workspace" ? "run" : ""}`}>{badges[it.id]! > 99 ? "99+" : badges[it.id]}</em> : null}
+    </button>
+  );
 
   return (
     <nav className="rail">
-      {items.map((it) => {
-        const on = view === it.id || (it.id === "bots" && view === "bot");
-        return (
-          <button
-            key={it.id}
-            className={`rail-btn ${on ? "on" : ""}`}
-            onClick={() => onChange(it.id)}
-            title={badges[it.id] ? `${it.title || it.label} · ${badges[it.id]} 项` : (it.title || it.label)}
-          >
-            {GlyphIcon(it.id === "bots" ? "workspace" : it.id, icon(it.id === "bots" ? "bot" : it.id))}
-            <span>{it.label}</span>
-            {badges[it.id] ? <em className="rail-badge">{badges[it.id]! > 99 ? "99+" : badges[it.id]}</em> : null}
-          </button>
-        );
-      })}
+      {items.map(renderItem)}
+      <div className="rail-sep" />
+      {mid.map(renderItem)}
+      <div className="rail-sep" />
+      {libs.map(renderItem)}
+      {after.length > 0 && <div className="rail-sep" />}
+      {after.map(renderItem)}
       <div className="rail-bottom">
         {onToggleAssistant && (
           <button
             className={`rail-btn ${assistantOpen ? "on" : ""}`}
             onClick={onToggleAssistant}
-            title={`${t("nav.assistant")} · ${keyHint("app.assistant")}`}
-            aria-label={t("nav.assistant")}
+            title={`小龙 · ${keyHint("app.assistant")}`}
+            aria-label="小龙"
             aria-pressed={assistantOpen}
-          >
-            {GlyphIcon("assistant", icon("assistant"))}
-            <span>{t("nav.assistant")}</span>
-          </button>
+          >{GlyphIcon("assistant", icon("assistant"))}<span>{t("nav.assistant")}</span></button>
         )}
-        <button className={`rail-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")} title={t("nav.guide")}>
-          {GlyphIcon("guide", icon("guide"))}
-          <span>{t("nav.guide")}</span>
-        </button>
-        <button className={`rail-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")} title={t("nav.settings")}>
-          {GlyphIcon("settings", icon("settings"))}
-          <span>{t("nav.settings")}</span>
-        </button>
+        <button className={`rail-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")}>{GlyphIcon("guide", icon("guide"))}<span>{t("nav.guide")}</span></button>
+        <button className={`rail-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")}>{GlyphIcon("settings", icon("settings"))}<span>{t("nav.settings")}</span></button>
       </div>
     </nav>
   );

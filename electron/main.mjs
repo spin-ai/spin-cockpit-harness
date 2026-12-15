@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, shell, dialog, clipboard, ClipboardItem, Menu, globalShortcut, screen, session, nativeImage, webContents, protocol } from "electron";
 import path from "node:path";
+import { createChatDeltaBatcher } from "./chat-stream.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import { spawn, spawnSync, execFile, execFileSync } from "node:child_process";
@@ -41,7 +42,6 @@ import { describeRoutine, nextRunAt, normalizeRoutine } from "./bot/routine.mjs"
 import { BOT_TOOL_META, matchBotRef, redactToolArgs, redactToolResult } from "./bot/tools.mjs";
 import { createItems } from "./bot/items.mjs";
 import { BOT_PATCH_MERGE_MS, buildBotPatch, mergeBotPatch } from "./bot/patch.mjs";
-import { STATE_PATCH_FLUSH_MS, buildStatePatch, mergeStatePatch } from "./state-patch.mjs";
 import { clipChars, grepWorkspace, listWorkspace, readWorkspaceFile } from "./bot/workspace.mjs";
 import { redactSecrets } from "./redact.mjs";
 import { agentCliBinName, agentCliShimContent, clipAgentText, remoteAgentCliShimContent } from "./agent-bridge.mjs";
@@ -54,6 +54,8 @@ import { createMemory, parseDreamItems } from "./memory/index.mjs";
 import { createPersona } from "./persona/index.mjs";
 import { computeFeatures, computeMeasures, analyzePersonWithLLM, analysisCacheHash, evidenceMatches, looksLikeStat } from "./persona/model.mjs";
 import { createImGateway, formatImCard, formatApprovalCard } from "./im/gateway.mjs";
+import { listPiSessions, piSessionExists, readPiMessages } from "./agent-session/pi-sessions.mjs";
+import { PiRpc, textOfPiContent as textOfRpcContent } from "./agent-session/pi-rpc.mjs";
 import { prepareWorktree, removeWorktree, removeStaleWorktrees, repoRoot, listWorktrees, pruneWorktrees, WORKTREE_ROOT, WORKTREE_ROOTS, underWorktreeRoot } from "./worktree.mjs";
 import { pickElement, cancelPick, detachPreview } from "./preview.mjs";
 import { openTunnel, closeTunnel, closeAllTunnels, toRemoteUrl, onTunnelClosed } from "./preview-tunnel.mjs";
@@ -121,6 +123,32 @@ function bundledDshPath() {
     try { if (fs.existsSync(candidate)) { dshBundlePathCache = candidate; break; } } catch { /* ignore */ }
   }
   return dshBundlePathCache;
+}
+
+/** 内置 pi 运行时（打包后在 Resources/pi，开发时在仓库 resources/pi）：
+ *  pi 的 dist/bundle 是纯 JS，用 Electron 的 ELECTRON_RUN_AS_NODE=1 直接跑，不用再带一份 Node。 */
+const PI_BUNDLE_DIR = "pi";
+let piBundleCache; // undefined = 未计算；null = 没有内置 pi
+function bundledPiRuntime() {
+  if (piBundleCache !== undefined) return piBundleCache;
+  piBundleCache = null;
+  const roots = [
+    process.resourcesPath ? path.join(process.resourcesPath, PI_BUNDLE_DIR) : null,
+    path.join(app.getAppPath(), "resources", PI_BUNDLE_DIR),
+    path.join(__dirname, "..", "resources", PI_BUNDLE_DIR),
+  ].filter(Boolean);
+  for (const dir of roots) {
+    const entry = path.join(dir, "dist", "bundle", "cli.js");
+    try {
+      if (!fs.existsSync(entry)) continue;
+      let version = null;
+      try { version = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")).version || null; } catch { /* ignore */ }
+      if (!version) { try { version = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version || null; } catch { /* ignore */ } }
+      piBundleCache = { dir, entry, version };
+      break;
+    } catch { /* ignore */ }
+  }
+  return piBundleCache;
 }
 
 function bundledDshManifest() {
@@ -341,7 +369,7 @@ function sceneSuggestion(projectId) {
 }
 
 // ── Coordination Scene：多 Agent 协作舞台（与执行配置 scenes 分离） ────
-const COORDINATION_TEMPLATES = new Set(["office", "warroom", "carrier", "ate"]);
+const COORDINATION_TEMPLATES = new Set(["office", "warroom", "carrier", "ate", "hogwarts"]);
 /** 旧的流水线模板已下线：库里残留的 factory 读成 carrier，写回时一并迁移。 */
 const TEMPLATE_ALIASES = { factory: "carrier" };
 const COORDINATION_PREFS = {
@@ -429,6 +457,7 @@ function prepareRunWorktree(todo, cwd, runId) {
 function runtimeViews() {
   const caps = new Set(store.state.cliCapabilities || []);
   if (store.state.settings?.dshBinary || bundledDshPath()) caps.add("dsh");
+  if (bundledPiRuntime()) caps.add("pi");
   const out = [];
   for (const host of store.state.hosts) {
     const hostCaps = host.kind === "local"
@@ -456,10 +485,194 @@ function runtimeViews() {
 function executorList() {
   const caps = new Set(store.state.cliCapabilities || []);
   if (store.state.settings?.dshBinary || bundledDshPath()) caps.add("dsh");
+  if (bundledPiRuntime()) caps.add("pi");
   return EXECUTORS.map((e) => ({ ...e, available: caps.has(e.id) }));
 }
 const active = new Map();
+/** pi 续写：runId → 子进程（停止 / 退出要能杀） */
+const piChildren = new Map();
+/** pi 常驻 RPC：threadId → PiRpc（和终端里的 CLI 一样，一个会话一个进程） */
+const piRpcClients = new Map();
+/** 当前这轮：threadId → { runId, streamId, tools: Map(toolCallId → messageId), cancelled } */
+const piTurns = new Map();
+/** threadId → 是否在「终端面」时跑完了（对话按钮上的小点） */
+const piChatAttention = new Set();
+/** pi 的模型 / 思考档：threadId → { at, data }（60 秒缓存，避免每次开 composer 都问一遍） */
+const piMetaCache = new Map();
+
+function piEnsureClient(thread) {
+  const extraArgs = pluginHost?.piResourceArgs?.() || [];
+  const resourceKey = JSON.stringify(extraArgs);
+  const existing = piRpcClients.get(thread.id);
+  if (existing && !existing.closed) {
+    // 插件启停改了 --skill / --extension：空闲会话下次再起进程时换新参数；
+    // 正在跑的一轮保留旧进程，别把用户正在进行的会话从中截断。
+    if (existing.resourceKey === resourceKey || piTurns.has(thread.id)) return existing;
+    existing.close();
+    piRpcClients.delete(thread.id);
+  }
+  const session = thread.agentSession;
+  const cwd = session.cwd || thread.project || workspaceRoot;
+  // 会话文件没了（清过 ~/.pi / 换机器 / 旧记录）：用 --session-id 重建，
+  // 不要拿 --session 撞一个不存在的会话 —— pi 会立刻退出，用户只看到「pi rpc 已经退出」
+  const exists = session.started ? piSessionExists(cwd, session.id) : false;
+  const pathEnv = dshPathEnv();
+  const bundled = bundledPiRuntime();
+  const client = new PiRpc({
+    cwd, sessionId: session.id, create: !session.started || !exists, extraArgs,
+    ...(bundled
+      // 内置 pi：Electron 自己当 Node 跑 Resources/pi/dist/bundle/cli.js（不依赖 PATH 里的 pi / Node）
+      ? { bin: process.execPath, binArgs: [bundled.entry], env: { ...pathEnv, ELECTRON_RUN_AS_NODE: "1" } }
+      // 回退系统 pi：必须带补过 PATH 的 env（GUI 启动的 PATH 只有 /usr/bin:/bin）
+      : { env: pathEnv }),
+    onEvent: (ev) => piHandleEvent(thread, ev),
+    onExit: () => { piRpcClients.delete(thread.id); },
+  });
+  client.resourceKey = resourceKey;
+  client.start();
+  session.started = true;
+  piRpcClients.set(thread.id, client);
+  return client;
+}
+
+/** 事件 → messages：正文流式、工具行、结算，都用现有那套 message / meta 形状 */
+function piHandleEvent(thread, ev) {
+  const st = piTurns.get(thread.id);
+  if (!st) return;
+  const run = store.state.runs.find((r) => r.id === st.runId);
+  const push = (content, extra = {}) => store.addMessage(thread.id, st.runId, "tool", "tool", content, extra).id;
+  switch (ev.type) {
+    case "message_start":
+      if (ev.message?.role === "assistant") {
+        st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", "").id;
+        // 行要先出现在渲染层，后面的字走 delta 通道（否则第一段字要等下一次全量广播）
+        flushStream();
+      }
+      break;
+    case "message_update": {
+      const d = ev.assistantMessageEvent;
+      if (d?.type === "thinking_delta" && d.delta) {
+        // 思考流：和 ACP 的 agent_thought_chunk 一样落成 kind=thought，transcript 直接折叠显示
+        if (!st.thoughtId) st.thoughtId = store.addMessage(thread.id, st.runId, "agent", "thought", "", {}, { defer: true }).id;
+        const cur = store.state.messages.find((m) => m.id === st.thoughtId);
+        const before = cur?.content || "";
+        store.updateMessage(st.thoughtId, { content: `${before}${d.delta}` }, { deferPersist: true });
+        sendChatDelta({ threadId: thread.id, messageId: st.thoughtId, kind: "thought", from: before.length, delta: d.delta });
+        broadcastStream();
+        break;
+      }
+      if (d?.type !== "text_delta" || !d.delta) break;
+      const isNew = !st.streamId;
+      if (isNew) st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", "", {}, { defer: true }).id;
+      const current = store.state.messages.find((m) => m.id === st.streamId);
+      const before = current?.content || "";
+      store.updateMessage(st.streamId, { content: `${before}${d.delta}` }, { deferPersist: true });
+      sendChatDelta({ threadId: thread.id, messageId: st.streamId, kind: "text", from: before.length, delta: d.delta });
+      if (isNew) flushStream(); else broadcastStream();
+      break;
+    }
+    case "message_end": {
+      const msg = ev.message;
+      if (msg?.role === "assistant") {
+        const text = textOfRpcContent(msg.content);
+        if (!st.streamId && text) st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", text).id;
+        else if (st.streamId) store.updateMessage(st.streamId, { content: text }, { index: "now" });
+        st.streamId = null;
+        st.lastText = text || st.lastText || "";
+        flushStream();
+      } else if (msg?.role === "toolResult") {
+        piFinishTool(thread, st, String(msg.toolCallId || ""), textOfRpcContent(msg.content), Boolean(msg.isError));
+      }
+      // 用量落账：pi 的 assistant 消息带 usage（input/output/cost），累计到 run 上
+      const usage = msg?.usage || ev.usage;
+      if (usage && (usage.input || usage.output || usage.cost?.total)) {
+        const r = store.state.runs.find((x) => x.id === st.runId);
+        if (r) {
+          r.tokensIn = (r.tokensIn || 0) + Number(usage.input || 0);
+          r.tokensOut = (r.tokensOut || 0) + Number(usage.output || 0);
+          r.cost = Math.round(((r.cost || 0) + Number(usage.cost?.total || 0)) * 10000) / 10000;
+          r.usageSource = "reported";
+        }
+      }
+      break;
+    }
+    case "tool_execution_start": {
+      const id = String(ev.toolCallId || "");
+      const mid = push("", {
+        meta: {
+          title: ev.toolName || "tool", kind: ev.toolName || "tool",
+          status: "running", statusKind: "running",
+          hint: toolArgHint(ev.args), input: JSON.stringify(ev.args || {}).slice(0, 6000),
+        },
+      });
+      if (id) st.tools.set(id, mid);
+      broadcast();
+      break;
+    }
+    case "tool_execution_update": {
+      const mid = st.tools.get(String(ev.toolCallId || ""));
+      if (!mid) break;
+      const text = textOfRpcContent(ev.partialResult?.content);
+      if (text) store.updateMessage(mid, { content: text.slice(0, 4000) });
+      break;
+    }
+    case "tool_execution_end":
+      piFinishTool(thread, st, String(ev.toolCallId || ""), textOfRpcContent(ev.result?.content), Boolean(ev.isError), ev.durationMs);
+      broadcast();
+      break;
+    case "extension_ui_request": {
+      const client = piRpcClients.get(thread.id);
+      const method = String(ev.method || "");
+      const title = String(ev.title || ev.message || "").slice(0, 120);
+      if (method === "notify" || method === "setStatus" || method === "setWidget" || method === "setTitle" || method === "set_editor_text") break;
+      if (method === "confirm") {
+        client?.send({ type: "extension_ui_response", id: ev.id, confirmed: true });
+        store.addMessage(thread.id, st.runId, "system", "system", `pi 请求确认：${title || "（无标题）"} · 已自动同意`);
+      } else if (method === "select" || method === "input" || method === "editor") {
+        client?.send({ type: "extension_ui_response", id: ev.id, cancelled: true });
+        store.addMessage(thread.id, st.runId, "system", "system", `pi 需要你补充信息：${title || method}（已跳过，直接说一句再试）`);
+      }
+      broadcast();
+      break;
+    }
+    case "auto_retry_end":
+      if (ev.success === false && ev.finalError) store.addMessage(thread.id, st.runId, "system", "error", String(ev.finalError).slice(0, 600));
+      break;
+    case "agent_settled": {
+      piTurns.delete(thread.id);
+      piChatAttention.add(thread.id);
+      if (!run || !["running", "waiting_input"].includes(run.status)) break;
+      run.status = st.cancelled || ev.aborted ? "cancelled" : "completed";
+      run.endedAt = Date.now();
+      if (run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
+      if (st.lastText) setRunResult(run, st.lastText, "pi_json");
+      broadcast();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+function piFinishTool(thread, st, id, text, isError, durationMs) {
+  const mid = st.tools.get(id);
+  const meta = {
+    status: isError ? "error" : "completed",
+    statusKind: isError ? "error" : "completed",
+    output: String(text || "").slice(0, 6000),
+    ...(durationMs ? { durationMs } : {}),
+  };
+  if (mid) {
+    const current = store.state.messages.find((m) => m.id === mid);
+    store.updateMessage(mid, { content: String(text || "").slice(0, 4000), meta: { ...(current?.meta || {}), ...meta } });
+  } else if (text) {
+    store.addMessage(thread.id, st.runId, "tool", "tool", text.slice(0, 4000), { meta });
+  }
+}
 let pluginHost = null;
+/** pluginHost 起来前先挂 protocol handler：handler 里等这个 promise（避免启动竞态导致 ERR_UNKNOWN_URL_SCHEME） */
+let pluginHostReadyResolve = null;
+const pluginHostReady = new Promise((resolve) => { pluginHostReadyResolve = resolve; });
 /** Mission MCP：每个 supervisor run 一个 token，只允许操作自己的 Mission */
 const mcpTokens = new Map();
 let mcpServer = null;
@@ -878,55 +1091,50 @@ function snapshot() {
   };
 }
 
-/**
- * 全量快照的合并窗口。`broadcast()` 在流式 / 批量路径上会被连调用几十次，每次都深拷贝整份
- * state 过 IPC（4000 条消息 ≈4MB / ≈55ms，见 docs/arch/ARCH-workbench-execution.md）。
- * 这里做成「前导 + 尾随」的 140ms 节流：单次动作照旧立刻推（体感不变），burst 收进一包。
- */
-const BROADCAST_MERGE_MS = 140;
-let broadcastTimer = null;
-let lastBroadcastAt = 0;
-
-function broadcastNow() {
-  lastBroadcastAt = Date.now();
-  if (broadcastTimer) { clearTimeout(broadcastTimer); broadcastTimer = null; }
+function broadcast() {
   if (win && !win.isDestroyed()) win.webContents.send("harness:state", snapshot());
   store.persist();
 }
 
-function broadcast() {
-  const since = Date.now() - lastBroadcastAt;
-  if (!broadcastTimer && since >= BROADCAST_MERGE_MS) { broadcastNow(); return; }
-  if (!broadcastTimer) broadcastTimer = setTimeout(broadcastNow, Math.max(0, BROADCAST_MERGE_MS - since));
+/**
+ * 流式正文的轻量通道（ZCode 那种「delta 只带这一句，不重发整个世界」）。
+ *
+ * 每段 text_delta 都走 broadcast() 会：整份 snapshot 序列化 + IPC + 渲染层全量重渲染
+ * + 整库 persist —— 长会话里就是幻灯片。现在：
+ *  - 正文增量 16ms 一帧合并，发 harness:chat-delta：{ items: [{ threadId, messageId, kind, from, delta }] }
+ *  - 结构没变时 state 广播降到 400ms 一次且不写盘，persist 800ms 一次
+ *  - 收尾（message_end / 工具事件 / 中断）走 flushStream() → 立刻全量广播 + 落盘
+ */
+const CHAT_DELTA_FRAME_MS = 16;
+const STREAM_BROADCAST_MS = 400;
+const STREAM_PERSIST_MS = 800;
+let streamBroadcastTimer = 0;
+let streamPersistTimer = 0;
+const chatDeltaBatcher = createChatDeltaBatcher({
+  frameMs: CHAT_DELTA_FRAME_MS,
+  send: (items) => { if (items.length && win && !win.isDestroyed()) win.webContents.send("harness:chat-delta", { items }); },
+});
+const sendChatDelta = (item) => chatDeltaBatcher.push(item);
+
+/** 流式中的全量广播：降频、不每次都写盘（收尾时 flushStream 会补齐） */
+function broadcastStream() {
+  if (!streamBroadcastTimer) {
+    streamBroadcastTimer = setTimeout(() => {
+      streamBroadcastTimer = 0;
+      if (win && !win.isDestroyed()) win.webContents.send("harness:state", snapshot());
+    }, STREAM_BROADCAST_MS);
+  }
+  if (!streamPersistTimer) {
+    streamPersistTimer = setTimeout(() => { streamPersistTimer = 0; store.persist(); }, STREAM_PERSIST_MS);
+  }
 }
 
-/**
- * 流式增量（P0-1）：只推这次真的变了的行，40ms 合并一包（见 state-patch.mjs 的窗口说明）。
- *
- * `handleUpdate` 每收到一个 ACP chunk 就调一次 `broadcast()` → 整份快照深拷贝过 IPC +
- * 整库重写落盘，代价随会话长度线性增长。这里换成「按行 upsert」：一包通常几十 KB。
- *
- * 约束：**只做 upsert，不做删除**。删行（清会话 / 删任务 / 忘审批）必须走全量 `broadcast()`，
- * 否则渲染层会保留已经没了的行。
- */
-const STREAM_PERSIST_MS = 1000; // 流式期间落盘节流窗口（整库重写是 O(全库行数)）
-let pendingPatch = null;
-let patchTimer = null;
-
-function broadcastPatch(rows) {
-  const patch = buildStatePatch(rows);
-  if (!patch) return;
-  pendingPatch = pendingPatch ? mergeStatePatch(pendingPatch, patch) : patch;
-  if (!patchTimer) {
-    patchTimer = setTimeout(() => {
-      patchTimer = null;
-      const out = pendingPatch;
-      pendingPatch = null;
-      if (out && win && !win.isDestroyed()) win.webContents.send("harness:patch", out);
-    }, STATE_PATCH_FLUSH_MS);
-  }
-  // 流式期间不跟着每个 chunk 重写整库：1s 一次的检查点足够崩溃恢复，回合结束时再 flush 一次
-  store.persist(STREAM_PERSIST_MS);
+/** 收尾：把还在排队的增量立刻发完，再全量广播 + 落盘 */
+function flushStream() {
+  chatDeltaBatcher.flush();
+  if (streamBroadcastTimer) { clearTimeout(streamBroadcastTimer); streamBroadcastTimer = 0; }
+  if (streamPersistTimer) { clearTimeout(streamPersistTimer); streamPersistTimer = 0; }
+  broadcast();
 }
 
 /**
@@ -1075,6 +1283,8 @@ function seed() {
   state.cliCapabilities = bins.filter((bin) => spawnSync("which", [bin], { encoding: "utf8", env: searchEnv }).status === 0);
   // 内置 dsh 即使不在 PATH 里也算可用
   if (bundledDshPath() && !state.cliCapabilities.includes("dsh")) state.cliCapabilities.unshift("dsh");
+  // 内置 pi（Resources/pi）同理：打包后不带全局 pi 也能直接聊
+  if (bundledPiRuntime() && !state.cliCapabilities.includes("pi")) state.cliCapabilities.unshift("pi");
   for (const a of state.agents) {
     if (!a.alias) a.alias = uniqueAlias(a.cli || a.name || "agent");
     if (!a.projectId) a.projectId = state.activeProjectId;
@@ -1256,10 +1466,8 @@ function dshPermissionMode(todo) {
 async function startRun(run, todo, agent) {
   const host = store.state.hosts.find((h) => h.id === agent.hostId);
   const isRemote = host?.kind === "ssh";
-  // 纯聊天 run 没有 Todo：cwd 回落到会话/Agent 的目录，thread 按 run.threadId 找
-  const baseCwd = todo?.cwd || run.cwd || agent.cwd || workspaceRoot;
-  const thread = todo ? threadForTodo(todo) : (store.state.threads.find((t) => t.id === run.threadId) || null);
-  if (!thread) throw new Error("聊天 run 找不到对应的会话（thread 已被删除）");
+  const baseCwd = todo.cwd || agent.cwd || workspaceRoot;
+  const thread = threadForTodo(todo);
   // 最后一道闸：没有对应 executor 的 CLI 不能悄悄用 dsh 跑
   const executorErr = chatAgentError(agent);
   if (executorErr) {
@@ -1268,9 +1476,10 @@ async function startRun(run, todo, agent) {
     run.error = executorErr;
     run.errorClass = "unsupported_cli";
     setRunResult(run, executorErr, "error");
-    if (todo) { todo.status = "todo"; todo.lastRunFailed = true; }
+    todo.status = "todo";
+    todo.lastRunFailed = true;
     store.addMessage(thread.id, run.id, "system", "error", `run 失败：${executorErr}`);
-    store.addEvent("run.failed", `run.failed todo=${todo?.key || run.id} ${executorErr}`);
+    store.addEvent("run.failed", `run.failed todo=${todo.key} ${executorErr}`);
     broadcast();
     tick();
     return;
@@ -1325,7 +1534,7 @@ async function startRun(run, todo, agent) {
   run.queueWaitMs = run.createdAt ? Math.max(0, run.startedAt - run.createdAt) : null;
   if (todo) { todo.status = "in_progress"; todo.lastRunFailed = false; }
   store.addMessage(thread.id, run.id, "system", "system", `run ${run.id} started · ${agent.name}`);
-  store.addEvent("run.started", `run.started todo=${todo?.key || run.id} agent=${agent.name} cwd=${cwd}`);
+  store.addEvent("run.started", `run.started todo=${todo.key} agent=${agent.name} cwd=${cwd}`);
   pluginHost?.emit("run.started", { runId: run.id, todoId: todo?.id ?? null, title: todo?.title || "", agentId: agent.id });
   broadcast();
 
@@ -1447,7 +1656,7 @@ async function startRun(run, todo, agent) {
     patches: process.env.COCKPIT_TEST_DSH_PATCH ? [process.env.COCKPIT_TEST_DSH_PATCH] : [],
     mcpServers: [...wikiMcpServers(run.id), ...deckMcpServers(run.id), ...browserMcp, ...desktopMcpServers(), ...harnessMcp],
   });
-  const handle = { client, threadId: thread.id, streamId: null, thoughtId: null, streamMsg: null, thoughtMsg: null, needsIndex: null, tools: new Map(), toolMeta: new Map(), done: false, stderr: "" };
+  const handle = { client, threadId: thread.id, streamId: null, thoughtId: null, tools: new Map(), toolMeta: new Map(), done: false, stderr: "" };
   active.set(run.id, handle);
 
   client.on("stderr", (text) => {
@@ -1484,7 +1693,7 @@ async function startRun(run, todo, agent) {
       id: `ap-${params.requestId}`,
       requestId: params.requestId,
       runId: run.id,
-      todoId: todo?.id ?? null,
+      todoId: todo.id,
       title: params.title || "需要审批",
       description: params.description || "",
       options: (params.options || []).map((o) => ({ id: o.optionId, name: o.name, kind: o.kind })),
@@ -1495,7 +1704,7 @@ async function startRun(run, todo, agent) {
     store.addMessage(thread.id, run.id, "system", "system", `等待审批：${approval.title}`);
     broadcast();
     try {
-      const chatId = todo ? Object.keys(imSessions).find((k) => imSessions[k] === todo.id) : null;
+      const chatId = Object.keys(imSessions).find((k) => imSessions[k] === todo.id);
       if (chatId && imGateway) void imGateway.send(formatApprovalCard({ title: approval.title, description: approval.desc || approval.description, options: approval.options }), { to: chatId }).catch(() => {});
     } catch { /* ignore */ }
   });
@@ -1532,7 +1741,7 @@ async function startRun(run, todo, agent) {
       .filter((m) => m.threadId === thread.id && m.runId === run.id && m.role === "user");
     const instructions = userMessages
       .map((m) => String(m.content || "").trim())
-      .filter((text) => text && (!todo || (text !== todo.title && text.replace(/@[a-zA-Z0-9_.-]+/g, "").trim() !== todo.title)));
+      .filter((text) => text && text !== todo.title && text.replace(/@[a-zA-Z0-9_.-]+/g, "").trim() !== todo.title);
     const contexts = userMessages
       .filter((m) => m.context)
       .map((m) => formatContext(m.context, contextDetail()))
@@ -1551,7 +1760,7 @@ async function startRun(run, todo, agent) {
     let personaBlock = "";
     try {
       const named = persona().injectForText({
-        text: [todo?.title, todo?.desc, ...instructions].filter(Boolean).join("\n"),
+        text: [todo.title, todo.desc, ...instructions].filter(Boolean).join("\n"),
         maxChars: 600,
         limit: 3,
       });
@@ -1560,17 +1769,16 @@ async function startRun(run, todo, agent) {
       }
     } catch { /* 人物库不可用不影响跑 run */ }
     const prompt = [
-      // 纯聊天（无 Todo）不套「任务 / 验收」框架：用户说的话就是全部意图
-      todo ? `任务：${todo.title}` : "",
-      todo?.desc ? `描述：${todo.desc}` : "",
-      todo?.acceptance?.length ? `验收：${todo.acceptance.join("；")}` : "",
+      `任务：${todo.title}`,
+      todo.desc ? `描述：${todo.desc}` : "",
+      todo.acceptance?.length ? `验收：${todo.acceptance.join("；")}` : "",
       instructions.length ? `补充指令：\n${instructions.map((text) => `- ${text}`).join("\n")}` : "",
       contexts.length ? `界面上下文：\n${contexts.join("\n\n")}` : "",
       layers ? `${layers}\n（详情用 memory_search / wiki_search；写观察用 memory_note_write，写页面用 wiki_upsert_draft）` : "",
       wikiMemory ? `知识库索引（需要详情时使用 wiki_search / wiki_read_page；写入用 wiki_upsert_draft）：\n${wikiMemory}` : "",
       personaBlock,
       // 桌面操作：只给「怎么用」，不重复工具清单；隐私规则写在最后一条
-      store.state.settings?.agentDesktopEnabled
+      agentDesktopPluginEnabled()
         ? [
           "桌面操作（agent_desktop MCP 已开启）：",
           "- 先 desktop_snapshot 拿 @snapshot:ref，再 desktop_click / desktop_type；ref 只属于那次快照，UI 变了必须重新快照。",
@@ -1668,8 +1876,6 @@ async function startRun(run, todo, agent) {
   } finally {
     handle.done = true;
     if (run.endedAt && run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
-    // 流式期间索引是延后的（每个 chunk 重建 FTS 是 O(回答长度²)）：回合结束按最终正文补一次
-    flushDeferredIndex(handle);
     settlePendingSteers(run.id);
     releaseWikiToken(run.id);
     releaseDeckToken(run.id);
@@ -1735,77 +1941,43 @@ function applyPlan(todo, entries) {
   return true;
 }
 
-/**
- * 流式期间不重建 FTS 索引（每个 chunk 都对累积全文做一遍 bigram 切分，代价是回答长度的平方），
- * 只把「改过的消息 id」记在 handle 上，回合结束时按最终正文补建一次。
- * 非流式路径（updateMessage 的缺省行为）仍然即时建索引。
- */
-function flushDeferredIndex(handle) {
-  const ids = handle?.needsIndex;
-  if (!ids || !ids.size) return;
-  const pending = [...ids];
-  ids.clear();
-  const byId = new Map(store.state.messages.map((m) => [m.id, m]));
-  // 一拍只补 40 条：一个长回合可能攒下几百条工具行，一次补完会卡住「run 结束」那次广播
-  const step = () => {
-    for (let i = 0; i < 40 && pending.length; i += 1) {
-      const m = byId.get(pending.shift());
-      if (!m) continue;
-      try { store.reindexMessage(m); } catch (err) { console.warn(`[memory] reindex failed: ${String(err?.message || err)}`); }
-    }
-    if (pending.length) setTimeout(step, 0);
-  };
-  setTimeout(step, 0);
-}
-
 function handleUpdate(run, todo, handle, u) {
   const threadId = handle.threadId || (todo ? threadForTodo(todo).id : run.threadId);
   handle.threadId = threadId;
-  // 流式热路径：这一条 update 改了哪些行，交给 broadcastPatch 40ms 合成一包。
-  // 不再 `broadcast()` —— 那是整份快照深拷贝，代价随会话长度线性增长。
-  const changed = {};
-  const put = (key, row) => { if (row && row.id) (changed[key] ||= []).push(row); };
-  /** 流式期间延后建 FTS 索引（每个 chunk 重建一次是 O(回答长度²)），回合结束时补 */
-  const deferIndex = (id) => { if (id) (handle.needsIndex ||= new Set()).add(id); };
-  /** addEvent 是 unshift：只把新冒头的那条带进包，别把 300 条日志整表扛过去 */
-  const addEvent = (...args) => {
-    store.addEvent(...args);
-    const fresh = store.state.events[0];
-    if (fresh) (changed.events ||= []).push(fresh);
-  };
-  /** 流式拼接：缓存消息引用，别每个 chunk 线性扫一遍全库消息 */
-  const streamed = (slot, id) => handle[slot] || (handle[slot] = store.state.messages.find((x) => x.id === id));
-  /** addMessage 会顺带把 thread.updatedAt 往后推（侧栏按更新时间排序），这一行也得跟着走增量 */
-  const putThread = () => put("threads", store.state.threads.find((t) => t.id === threadId));
-
+  /** 这一段只是正文/思考增量：只发 delta + 降频广播，末尾不再每次全量 broadcast() */
+  let streamChunk = false;
   if (u.sessionUpdate === "agent_message_chunk") {
     const text = u.content?.text;
     if (!text) return;
     if (!handle.streamId) {
-      const msg = store.addMessage(threadId, run.id, "agent", "text", text);
-      handle.streamId = msg.id;
-      handle.streamMsg = msg;
-      put("messages", msg);
-      putThread();
+      handle.streamId = store.addMessage(threadId, run.id, "agent", "text", text, {}, { defer: true }).id;
+      sendChatDelta({ threadId, messageId: handle.streamId, kind: "text", from: 0, delta: text });
+      // 新行先落地到渲染层，再走 delta
+      flushStream();
+      streamChunk = true;
+      return;
     } else {
-      const m = streamed("streamMsg", handle.streamId);
-      put("messages", store.updateMessage(handle.streamId, { content: (m?.content || "") + text }, { deferIndex: true, persistMs: STREAM_PERSIST_MS }));
-      deferIndex(handle.streamId);
+      const m = store.state.messages.find((x) => x.id === handle.streamId);
+      const before = m?.content || "";
+      store.updateMessage(handle.streamId, { content: before + text }, { deferPersist: true });
+      sendChatDelta({ threadId, messageId: handle.streamId, kind: "text", from: before.length, delta: text });
     }
+    streamChunk = true;
+    broadcastStream();
   } else if (u.sessionUpdate === "agent_thought_chunk") {
     const text = u.content?.text;
     if (!text) return;
     if (!handle.thoughtId) {
-      const msg = store.addMessage(threadId, run.id, "agent", "thought", text);
-      handle.thoughtId = msg.id;
-      handle.thoughtMsg = msg;
-      put("messages", msg);
-      putThread();
+      handle.thoughtId = store.addMessage(threadId, run.id, "agent", "thought", text, {}, { defer: true }).id;
+      sendChatDelta({ threadId, messageId: handle.thoughtId, kind: "thought", from: 0, delta: text });
     } else {
-      const m = streamed("thoughtMsg", handle.thoughtId);
-      put("messages", store.updateMessage(handle.thoughtId, { content: (m?.content || "") + text }, { deferIndex: true, persistMs: STREAM_PERSIST_MS }));
-      deferIndex(handle.thoughtId);
+      const m = store.state.messages.find((x) => x.id === handle.thoughtId);
+      const before = m?.content || "";
+      store.updateMessage(handle.thoughtId, { content: before + text }, { deferPersist: true });
+      sendChatDelta({ threadId, messageId: handle.thoughtId, kind: "thought", from: before.length, delta: text });
     }
+    streamChunk = true;
+    broadcastStream();
   } else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
     const key = u.toolCallId || store.nextId("tool");
     const existing = handle.tools.get(key);
@@ -1840,37 +2012,29 @@ function handleUpdate(run, todo, handle, u) {
       output: output.slice(0, 6000),
     };
     // agent 用 todo_write 维护自己的清单：同步到任务的 subtasks，TODO LIST 行内可见
-    if (applyPlan(todo, planEntries(u, title))) { addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`); put("todos", todo); }
-    if (existing) put("messages", store.updateMessage(existing, { content, meta: toolRecord }, { deferIndex: true, persistMs: STREAM_PERSIST_MS }));
-    else {
-      const msg = store.addMessage(threadId, run.id, "tool", "tool", content, { meta: toolRecord });
-      handle.tools.set(key, msg.id);
-      put("messages", msg);
-      putThread();
-    }
-    deferIndex(existing || handle.tools.get(key));
-    addEvent("run.tool", `run.tool ${title} ${status}`);
+    if (applyPlan(todo, planEntries(u, title))) store.addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`);
+    if (existing) store.updateMessage(existing, { content, meta: toolRecord });
+    else handle.tools.set(key, store.addMessage(threadId, run.id, "tool", "tool", content, { meta: toolRecord }).id);
+    store.addEvent("run.tool", `run.tool ${title} ${status}`);
     const raw = u.rawInput || {};
     const rawFile = raw.path || raw.file_path || raw.filePath;
     if (rawFile && todo) {
       const file = path.isAbsolute(String(rawFile)) ? String(rawFile) : path.join(run.cwd || todo.cwd || workspaceRoot, String(rawFile));
       if (!store.state.artifacts.some((a) => a.todoId === todo.id && a.ref === file)) {
-        const artifact = {
+        store.state.artifacts.push({
           id: store.nextId("a"), todoId: todo.id, runId: run.id, kind: "file",
           title: path.basename(file), origin: "agent", ref: file,
           deepLink: `yieldmind-ide://open?path=${encodeURIComponent(file)}`, createdAt: Date.now(),
-        };
-        store.state.artifacts.push(artifact);
-        put("artifacts", artifact);
-        addEvent("artifact.created", `artifact.created ${file}`);
+        });
+        store.addEvent("artifact.created", `artifact.created ${file}`);
       }
     }
   } else if (u.sessionUpdate === "plan") {
     // 标准 ACP plan 更新（Claude Code 等）：同样落到任务的 subtasks
-    if (applyPlan(todo, planEntries(u, "plan"))) { addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`); put("todos", todo); }
-    else addEvent("run.plan", `run.plan ${(u.entries || []).length} steps`);
+    if (applyPlan(todo, planEntries(u, "plan"))) store.addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`);
+    else store.addEvent("run.plan", `run.plan ${(u.entries || []).length} steps`);
   }
-  broadcastPatch(changed);
+  if (!streamChunk) flushStream();
 }
 
 function startWikiMcpServer() {
@@ -2150,6 +2314,10 @@ function probeLocalHost(host) {
   if (bundledDshPath() && !caps.some((c) => c.cli === "dsh")) {
     caps.unshift({ cli: "dsh", path: bundledDshPath(), version: bundledDshManifest()?.version || "bundled" });
   }
+  if (bundledPiRuntime() && !caps.some((c) => c.cli === "pi")) {
+    const pi = bundledPiRuntime();
+    caps.unshift({ cli: "pi", path: pi.entry, version: pi.version || "bundled" });
+  }
   host.caps = caps;
   host.status = "online";
   host.version = caps.find((c) => c.cli === "dsh")?.version || `${caps.length} CLI`;
@@ -2251,7 +2419,7 @@ const SETTINGS_SPEC = {
   defaultView: { kind: "enum", values: ["workspace", "projects", "stats", "hosts"], fallback: "workspace" },
   /** 会议/组会默认包含的项目 id（空 = 自动挑有活动的） */
   groupProjects: { kind: "stringList", max: 40, fallback: [] },
-  shellStyle: { kind: "enum", values: ["rail", "orca", "zcode"], fallback: "rail" },
+  shellStyle: { kind: "enum", values: ["rail", "compact", "topbar"], fallback: "rail" },
   theme: { kind: "enum", values: ["system", "light", "paper", "ink", "xuan", "stone", "dawn", "clay", "dark", "midnight", "forest", "graphite", "inkdark", "pine", "violet"], fallback: "system" },
   uiLanguage: { kind: "enum", values: ["zh", "en"], fallback: "zh" },
   chatFontSize: { kind: "number", min: 11, max: 16, fallback: 13 },
@@ -2294,15 +2462,14 @@ const SETTINGS_SPEC = {
   previewPermissionSites: { kind: "string", fallback: "", max: 20000 },
   // Agent 能不能操作预览页（browser_* 工具）；关掉就不给 run 挂浏览器 MCP
   previewAgentControl: { kind: "boolean", fallback: true },
-  // 桌面操作 MCP（agent-desktop）：默认关，开了才会给 Agent 挂 desktop_* 工具
-  agentDesktopEnabled: { kind: "boolean", fallback: false },
   contextDetail: { kind: "enum", values: ["compact", "standard"], fallback: "standard" },
   // 云端向量索引（Ark embedding）：默认关，开了才会把正文分块发出去
   knowledgeCloudIndex: { kind: "boolean", fallback: false },
   // 检索内核：node = 现状（单轮 FTS+向量+RRF）；rust = sagd（SAG2 多跳 + 拒答闸门）
   knowledgeEngine: { kind: "enum", values: ["node", "rust"], fallback: "node" },
   knowledgeRetrieval: { kind: "enum", values: ["hybrid", "sag2-local"], fallback: "hybrid" },
-  knowledgeDecisionProvider: { kind: "enum", values: ["heuristic-uncalibrated", "heuristic", "host"], fallback: "heuristic-uncalibrated" },
+  knowledgeDecisionProvider: { kind: "enum", values: ["heuristic-uncalibrated", "heuristic", "host", "divina", "divina-uncalibrated"], fallback: "heuristic-uncalibrated" },
+  knowledgeDivinaUrl: { kind: "string", fallback: "http://127.0.0.1:8080/v1/systemone", max: 500 },
   knowledgeRemoteDecision: { kind: "boolean", fallback: false },
   knowledgeSagShadow: { kind: "boolean", fallback: false },
   // 级联：只用 heuristic 筛出不确定候选再送远程（0/0 = 关闭）
@@ -2521,11 +2688,15 @@ const VIEW_TARGETS = {
 
 const COCKPIT_HELP = [
   "/project [路径]   添加项目",
-  "/task <标题>     新建任务（显式动作；普通发消息只聊天，不建任务）",
-  "/mission <目标>  起一条 Mission（主管规划 → 拆任务；需要 Super Agent）",
+  "/task <标题>     新建任务",
   "/view <页面>     切换页面（工作区/项目/统计/主机/设置）",
+  "/skill:<名字>    调用 pi skill（如 /skill:deskdive）",
+  "/clear           清空当前 pi 会话",
+  "/compact [指令]  压缩当前上下文",
+  "/model [模型]    查看 / 切换模型",
+  "/thinking [档]   查看 / 设置思考档",
   "/help            查看命令",
-  "也可以直接说：添加项目、新建任务 xxx、打开设置",
+  "输入 / 打开完整命令补全；也可以直接说：添加项目、新建任务 xxx、打开设置",
 ].join("\n");
 
 function cockpitCommandOf(raw) {
@@ -2536,10 +2707,10 @@ function cockpitCommandOf(raw) {
     const arg = (slash[2] || "").trim();
     if (name === "project" || name === "add-project" || name === "open-project") return { kind: "project", arg };
     if (name === "task" || name === "new-task") return { kind: "task", arg };
-    if (name === "mission" || name === "new-mission") return { kind: "mission", arg };
     if (name === "view") return { kind: "view", arg };
     if (name === "help") return { kind: "help" };
-    return { kind: "unknown", arg: name };
+    // 其余以 / 开头的是 pi 的命令（/skill:xxx、/template、扩展命令），不要当成未知 cockpit 命令吃掉
+    return null;
   }
   const addProject = text.match(/^(?:帮我|请)?\s*(?:添加|新建|导入)\s*(?:一个)?\s*项目(?:\s*[:：,，]?\s*)([\s\S]*)$/);
   if (addProject) return { kind: "project", arg: addProject[1].trim() };
@@ -2584,23 +2755,218 @@ async function runCockpitCommand(command, thread) {
       return { message: `创建任务失败：${err?.message || err}` };
     }
   }
-  if (command.kind === "mission") {
-    if (!command.arg) return { message: "用法：/mission <目标>" };
-    try {
-      const own = store.state.agents.find((a) => a.id === thread.agentId && (a.role || "worker") === "supervisor") || null;
-      const agent = own || store.state.agents.find((a) => (a.role || "worker") === "supervisor" && chatRunnable(a)) || null;
-      const { mission } = createMissionForThread(thread, agent, command.arg);
-      return { message: `已创建 Mission ${mission.key} ${mission.title}（主管开始规划）`, view: "workspace", todoId: mission.id };
-    } catch (err) {
-      return { message: `创建 Mission 失败：${err?.message || err}` };
-    }
-  }
   if (command.kind === "view") {
     const view = VIEW_TARGETS[command.arg];
     if (!view) return { message: `未知页面：${command.arg}\n\n${COCKPIT_HELP}` };
     return { message: `已打开${command.arg}`, view };
   }
   return { message: COCKPIT_HELP };
+}
+
+/** pi 内置斜杠命令：get_commands 不包含这些（它们原本只在 pi TUI 里处理），Chat 里由主进程接住。 */
+const PI_BUILTIN_COMMANDS = [
+  { name: "clear", description: "清空当前会话并重启 pi 上下文", source: "builtin" },
+  { name: "new", description: "新建一个会话", source: "builtin" },
+  { name: "compact", description: "压缩当前上下文（/compact [指令]）", source: "builtin" },
+  { name: "model", description: "查看 / 切换模型（/model provider/id）", source: "builtin" },
+  { name: "thinking", description: "查看 / 设置思考档（/thinking level）", source: "builtin" },
+  { name: "name", description: "查看 / 设置会话名称", source: "builtin" },
+  { name: "session", description: "查看当前会话统计", source: "builtin" },
+  { name: "copy", description: "复制最近一条回答", source: "builtin" },
+  { name: "export", description: "导出当前会话为 HTML（/export [path]）", source: "builtin" },
+  { name: "reload", description: "重载 pi 运行时（扩展 / skill / 插件）", source: "builtin" },
+  { name: "clone", description: "复制当前会话分支", source: "builtin" },
+  { name: "settings", description: "打开 Cockpit 设置", source: "builtin" },
+  { name: "hotkeys", description: "查看常用快捷键", source: "builtin" },
+  { name: "resume", description: "切换会话（用左侧会话列表）", source: "builtin" },
+  { name: "tree", description: "会话树（暂未接入 Chat）", source: "builtin" },
+  { name: "fork", description: "从历史消息分叉（暂未接入 Chat）", source: "builtin" },
+  { name: "trust", description: "项目信任（暂未接入 Chat）", source: "builtin" },
+  { name: "login", description: "登录提供商（终端 pi auth login）", source: "builtin" },
+  { name: "logout", description: "退出提供商登录", source: "builtin" },
+  { name: "import", description: "导入会话 JSONL（暂未接入 Chat）", source: "builtin" },
+  { name: "share", description: "分享会话（暂未接入 Chat）", source: "builtin" },
+  { name: "bug", description: "准备 bug 报告（暂未接入 Chat）", source: "builtin" },
+  { name: "changelog", description: "查看更新日志", source: "builtin" },
+  { name: "quit", description: "退出 pi（Cockpit 请关闭窗口）", source: "builtin" },
+];
+const PI_BUILTIN_NAMES = new Set(PI_BUILTIN_COMMANDS.map((c) => c.name));
+
+function piSlashCommandOf(raw) {
+  const text = String(raw || "").trim();
+  if (!text.startsWith("/")) return null;
+  const m = text.match(/^\/([a-zA-Z0-9_@.:-]+)(?:\s+([\s\S]*))?$/);
+  if (!m) return null;
+  const name = m[1].toLowerCase();
+  if (!PI_BUILTIN_NAMES.has(name)) return null;
+  return { name, arg: (m[2] || "").trim() };
+}
+
+/** 纯聊天会话懒创建 pi 身份（与 chat / newThread 同一口径） */
+function ensurePiSession(thread, projectId) {
+  if (thread.agentSession?.agent === "pi") return thread.agentSession;
+  if (thread.todoId) return null;
+  const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+  thread.agentSession = {
+    agent: "pi",
+    id: crypto.randomUUID(),
+    cwd: project?.path || thread.project || workspaceRoot,
+    started: false,
+  };
+  thread.chatOnly = true;
+  thread.agentId = null;
+  return thread.agentSession;
+}
+
+async function runPiBuiltinCommand(command, thread, { projectId } = {}) {
+  const name = command.name;
+  const arg = command.arg || "";
+  if (name === "new") {
+    const created = actions.newThread({ projectId: thread.projectId || projectId || undefined });
+    return { message: `已新建会话${created?.title ? `：${created.title}` : ""}`, switchThreadId: created?.id || null };
+  }
+  if (name === "clear") {
+    if (thread.todoId) return { message: "/clear 只用于纯聊天会话；任务会话不能清空消息。" };
+    ensurePiSession(thread, projectId);
+    try { piRpcClients.get(thread.id)?.close(); } catch { /* ignore */ }
+    piRpcClients.delete(thread.id);
+    piTurns.delete(thread.id);
+    piChatAttention.delete(thread.id);
+    piMetaCache.delete(thread.id);
+    store.state.messages = store.state.messages.filter((m) => m.threadId !== thread.id);
+    store.state.runs = store.state.runs.filter((r) => r.threadId !== thread.id);
+    const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+    thread.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || thread.project || workspaceRoot, started: false };
+    thread.chatOnly = true;
+    thread.agentId = null;
+    thread.title = "新任务";
+    thread.updatedAt = Date.now();
+    store.persist();
+    broadcast();
+    return { cleared: true, message: "" };
+  }
+  if (name === "settings") return { message: "已打开设置", view: "settings" };
+  if (name === "hotkeys") return { message: "⌘K 命令面板 · ⌘N 新建会话 · ⌘J 切换对话/终端 · ⌘F 会话内查找 · ⌘0 字号复位（完整快捷键见设置）" };
+  const hints = {
+    resume: "Cockpit 里用左侧会话列表切换会话；/resume 交互选择暂未接入。",
+    tree: "/tree 暂未接入 Chat；可用左侧会话列表切换已有会话。",
+    fork: "/fork 暂未接入 Chat；可用消息的「编辑重发」从历史提问继续。",
+    trust: "项目信任由 pi 在启动时处理，Cockpit 暂未提供 /trust 交互。",
+    login: "请在终端运行 `pi auth login <provider>`，或在 Cockpit 设置里配置模型密钥。",
+    logout: "请在终端运行 `pi auth logout`。",
+    import: "/import 暂未接入 Chat。",
+    share: "/share 暂未接入 Chat（避免把会话内容上传到外部）。",
+    bug: "/bug 暂未接入 Chat。",
+    changelog: "更新日志见仓库 CHANGELOG.md。",
+    quit: "Cockpit 中请关闭窗口；/quit 只退出 pi 终端进程。",
+  };
+  if (hints[name]) return { message: hints[name] };
+  if (name === "reload") {
+    if (thread.agentSession?.agent !== "pi" && thread.todoId) return { message: "/reload 只在 pi 会话里可用。" };
+    try { piRpcClients.get(thread.id)?.close(); } catch { /* ignore */ }
+    piRpcClients.delete(thread.id);
+    piTurns.delete(thread.id);
+    piMetaCache.delete(thread.id);
+    return { message: "pi 运行时已重载，下一条消息生效。" };
+  }
+  const session = ensurePiSession(thread, projectId);
+  if (!session) return { message: `这个会话不是 pi 会话；/${name} 只在 pi 对话里可用。` };
+  const client = piEnsureClient(thread);
+  try {
+    if (name === "compact") {
+      const res = await client.request("compact", arg ? { customInstructions: arg } : {});
+      const before = Number(res?.tokensBefore || 0);
+      const after = Number(res?.estimatedTokensAfter || 0);
+      return { message: `已压缩上下文${before ? `：${before} → ${after} tokens` : ""}` };
+    }
+    if (name === "model") {
+      const [st, modelsRes] = await Promise.all([
+        client.getState().catch(() => ({})),
+        client.request("get_available_models").catch(() => ({ models: [] })),
+      ]);
+      const models = Array.isArray(modelsRes?.models) ? modelsRes.models : [];
+      if (!arg) {
+        const cur = st?.model ? `${st.model.provider}/${st.model.id}` : "unknown";
+        return { message: `当前模型：${st?.model?.name || cur}\n可用模型：\n${models.map((m) => `- ${m.provider}/${m.id}${m.name && m.name !== m.id ? ` (${m.name})` : ""}`).join("\n") || "（无）"}` };
+      }
+      const q = arg.toLowerCase();
+      const hit = models.find((m) => `${m.provider}/${m.id}`.toLowerCase() === q)
+        || models.find((m) => String(m.id || "").toLowerCase() === q)
+        || models.find((m) => String(m.name || "").toLowerCase() === q)
+        || models.find((m) => `${m.provider}/${m.id} ${m.name || ""}`.toLowerCase().includes(q));
+      if (!hit) return { message: `找不到模型：${arg}\n可用：${models.map((m) => `${m.provider}/${m.id}`).join("、") || "（无）"}` };
+      await client.request("set_model", { provider: hit.provider, modelId: hit.id });
+      piMetaCache.delete(thread.id);
+      broadcast();
+      return { message: `已切换模型：${hit.name || hit.id}` };
+    }
+    if (name === "thinking") {
+      const [st, levelsRes] = await Promise.all([
+        client.getState().catch(() => ({})),
+        client.request("get_available_thinking_levels").catch(() => ({ levels: [] })),
+      ]);
+      const levels = Array.isArray(levelsRes?.levels) ? levelsRes.levels : [];
+      if (!arg) return { message: `当前思考档：${st?.thinkingLevel || "unknown"}\n可用：${levels.join(" / ") || "off"}` };
+      const level = arg.toLowerCase();
+      if (levels.length && !levels.includes(level)) return { message: `不支持的思考档：${arg}\n可用：${levels.join(" / ")}` };
+      await client.request("set_thinking_level", { level });
+      piMetaCache.delete(thread.id);
+      broadcast();
+      return { message: `思考档已设为：${level}` };
+    }
+    if (name === "name") {
+      if (!arg) {
+        const st = await client.getState().catch(() => ({}));
+        return { message: `会话名称：${st?.sessionName || thread.title || "（未命名）"}` };
+      }
+      await client.setSessionName(arg);
+      thread.title = arg;
+      thread.updatedAt = Date.now();
+      broadcast();
+      return { message: `会话已命名为：${arg}` };
+    }
+    if (name === "session") {
+      const [st, stats] = await Promise.all([
+        client.getState().catch(() => ({})),
+        client.request("get_session_stats").catch(() => ({})),
+      ]);
+      const tok = stats?.tokens || {};
+      const ctx = stats?.contextUsage;
+      const lines = [
+        `会话：${st?.sessionName || thread.title || "（未命名）"} · ${st?.sessionId || session.id}`,
+        `模型：${st?.model?.name || (st?.model ? `${st.model.provider}/${st.model.id}` : "unknown")} · 思考 ${st?.thinkingLevel || "off"}`,
+        `消息：${Number(stats?.totalMessages || 0)}（用户 ${Number(stats?.userMessages || 0)} / 助手 ${Number(stats?.assistantMessages || 0)}）· 工具 ${Number(stats?.toolCalls || 0)}`,
+        `tokens：${Number(tok.total || 0)}（入 ${Number(tok.input || 0)} / 出 ${Number(tok.output || 0)} / 缓存 ${Number(tok.cacheRead || 0)}）· 费用 $${Number(stats?.cost || 0).toFixed(4)}`,
+      ];
+      if (ctx) lines.push(`上下文：${ctx.tokens ?? "?"} / ${ctx.contextWindow ?? "?"}（${ctx.percent ?? "?"}%）`);
+      return { message: lines.join("\n") };
+    }
+    if (name === "copy") {
+      const res = await client.request("get_last_assistant_text");
+      const text = String(res?.text || "");
+      if (!text) return { message: "没有可复制的助手回答" };
+      clipboard.writeText(text);
+      return { message: "已复制最近一条回答" };
+    }
+    if (name === "export") {
+      const res = await client.request("export_html", arg ? { outputPath: arg } : {});
+      return { message: `已导出会话：${res?.path || arg || "HTML"}` };
+    }
+    if (name === "clone") {
+      const res = await client.request("clone");
+      if (res?.cancelled) return { message: "已取消复制会话" };
+      const st = await client.getState().catch(() => ({}));
+      if (st?.sessionId) thread.agentSession.id = String(st.sessionId);
+      if (st?.sessionFile) thread.agentSession.file = String(st.sessionFile);
+      thread.agentSession.started = true;
+      piMetaCache.delete(thread.id);
+      broadcast();
+      return { message: "已复制当前会话分支" };
+    }
+    return { message: `/${name} 暂未接入 Chat。` };
+  } catch (err) {
+    return { message: `/${name} 失败：${err?.message || err}` };
+  }
 }
 
 // ── Chat 模型目录：走 ACP session/new 的 configOptions（cache 10 分钟）──
@@ -3251,7 +3617,6 @@ async function startSupervisorRun(run, mission, agent) {
   });
   const handle = {
     client, threadId: thread.id, streamId: null, thoughtId: null, tools: new Map(),
-    streamMsg: null, thoughtMsg: null, needsIndex: null,
     toolMeta: new Map(),
     done: false, stderr: "", kind: "supervisor", missionId: mission.id,
     prompting: false, queue: [],
@@ -3300,9 +3665,6 @@ async function startSupervisorRun(run, mission, agent) {
     await supervisorPrompt(run, mission, handle, `${supervisorInitialPrompt(mission, agent)}${memoryText ? `\n\n记忆索引：\n${memoryText}` : ""}`);
   } catch (err) {
     if (!handle.done) failMission(mission, err?.message || err);
-  } finally {
-    // 主管 run 没有下面那条 ACP 主循环的 finally：这里补一次，别让延后的索引永远没人建
-    flushDeferredIndex(handle);
   }
 }
 
@@ -3863,22 +4225,42 @@ async function browserMcpServers(run) {
   }
 }
 
-/** agent-desktop 是外部 CLI（npm i -g），不打包进安装包；这里只做「找得到才挂 MCP」 */
-function agentDesktopBin() {
-  const candidates = [
-    "/opt/homebrew/bin/agent-desktop",
-    "/usr/local/bin/agent-desktop",
-    path.join(os.homedir(), ".local", "bin", "agent-desktop"),
-    path.join(os.homedir(), ".bun", "bin", "agent-desktop"),
-  ];
-  for (const file of candidates) { try { if (fs.existsSync(file)) return file; } catch { /* ignore */ } }
-  return "agent-desktop";
+const AGENT_DESKTOP_PLUGIN_ID = "ai.cockpit.agentdesktop";
+/** Agent Desktop 插件启用状态（旧的 agentDesktopEnabled 设置项已下线，单一入口是插件市场/设置 → 插件） */
+function agentDesktopPluginEnabled() {
+  return Boolean((store.state.plugins || []).some((p) => p.id === AGENT_DESKTOP_PLUGIN_ID && p.enabled));
 }
 
-/** 桌面操作 MCP：给 Agent 读 accessibility tree / 点按；默认关闭，设置里显式开启 */
+/** agent-desktop 是外部 CLI（npm i -g / 插件命令安装），不打包进安装包；这里只做「找得到才挂 MCP」 */
+function agentDesktopBin() {
+  const names = process.platform === "win32" ? ["agent-desktop.exe", "agent-desktop.cmd"] : ["agent-desktop"];
+  const candidates = [];
+  if (process.env.AGENT_DESKTOP_BIN) candidates.push(process.env.AGENT_DESKTOP_BIN);
+  if (process.platform === "win32") {
+    const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+    for (const name of names) candidates.push(path.join(appData, "npm", name));
+  } else {
+    candidates.push(
+      "/opt/homebrew/bin/agent-desktop",
+      "/usr/local/bin/agent-desktop",
+      path.join(os.homedir(), ".local", "bin", "agent-desktop"),
+      path.join(os.homedir(), ".bun", "bin", "agent-desktop"),
+    );
+  }
+  for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
+    if (!dir) continue;
+    for (const name of names) candidates.push(path.join(dir, name));
+  }
+  for (const file of candidates) { try { if (fs.existsSync(file)) return file; } catch { /* ignore */ } }
+  return "";
+}
+
+/** 桌面操作 MCP：给 ACP run 读 accessibility tree / 点按；由 Agent Desktop 插件启停控制 */
 function desktopMcpServers() {
-  if (!store.state.settings?.agentDesktopEnabled) return [];
-  return [{ name: "agent_desktop", command: agentDesktopBin(), args: ["mcp"], env: [] }];
+  if (!agentDesktopPluginEnabled()) return [];
+  const bin = agentDesktopBin();
+  if (!bin) return [];
+  return [{ name: "agent_desktop", command: bin, args: ["mcp"], env: [] }];
 }
 
 function releaseBrowserTokens(runId) {
@@ -3888,6 +4270,10 @@ function releaseBrowserTokens(runId) {
 /** 改完 IM 配置要重启网关，否则 enabled 之后不会自动 listen */
 function restartImGateway() {
   try { imGateway?.stop(); } catch { /* ignore */ }
+  // pi 会话是长驻子进程：不主动关，退出应用后会残留
+  for (const [, client] of piRpcClients) { try { client.close(); } catch { /* ignore */ } }
+  piRpcClients.clear();
+  piTurns.clear();
   imGateway = null;
   try { startImGateway(); } catch (err) { console.warn(`[im] restart failed: ${String(err?.message || err)}`); }
 }
@@ -5315,19 +5701,15 @@ function startImGateway() {
         } catch { /* 没有出站通道不算失败 */ }
         return { mode: "queued", todoId, threadId: created ? threadForTodo(created).id : null };
       }
-      // 兼容：没有可开跑的会话时，「开跑」= 建任务 + 派给默认 Agent 并排队。
-      // 注意：Chat 的普通发送已经不再建任务，所以 IM 这里必须显式走任务链路。
+      // 兼容：没有可开跑的会话时，「开跑」落到旧链路（创建任务并派活）
       let res = null;
-      try {
-        const agent = defaultChatAgent(null) || null;
-        const created = actions.createTodo({ title: String(text).slice(0, 120), desc: `来自 IM ${chatId}`, agentId: agent?.id || null });
-        if (created && agent) {
-          actions.assign({ id: created.id, agentId: agent.id });
-          try { actions.run({ id: created.id }); } catch { /* 排队失败会在任务上显示 */ }
-        }
-        res = { mode: "queued", todoId: created?.id || null, threadId: created ? threadForTodo(created).id : null };
-      } catch (err) { res = { mode: "error", error: String(err?.message || err) }; }
-      const todoId = res?.todoId || null;
+      try { res = await actions.send({ text, projectId: null }); } catch (err) { res = { mode: "error", error: String(err?.message || err) }; }
+      let todoId = res?.todoId || null;
+      if (!todoId && res?.mode === "error") {
+        const queued = actions.createTodo({ title: String(text).slice(0, 120), desc: `来自 IM ${chatId}`, agentId: null });
+        todoId = queued?.id || null;
+        res = { mode: "queued", todoId, threadId: queued ? threadForTodo(queued).id : null };
+      }
       if (todoId) { imSessions[chatId] = todoId; saveImSessions(); }
       try {
         await imGateway.send(
@@ -5768,7 +6150,7 @@ function arkKeyFromSettings() {
   return String(env.ARK_API_KEY || "").trim() || (resolveArkKeyFor() || "");
 }
 
-/* ── 小A同学（全局助手；docs/arch/ARCH-assistant.md）──────────────────
+/* ── 小龙（全局助手；docs/arch/ARCH-assistant.md）──────────────────
  * 助手是 Chat 的一条**专用会话**（threads.kind = "assistant"、固定 id）：
  *  - 消息走 messages 表（关掉再打开还在），回合账走 bot_turns（同一张 turn 表）；
  *  - 流式走现有 harness:bot-delta / bot-tool / bot-phase（按 botId 分片，不新增频道）；
@@ -5778,7 +6160,7 @@ function arkKeyFromSettings() {
 const ASSISTANT_THREAD_ID = "th-assistant";
 /** 流式频道与回合账上的归属（不是 state.bots 里的机器人，不参与群聊 / 主动开口） */
 const ASSISTANT_BOT_ID = "assistant";
-const ASSISTANT_NAME = "小A同学";
+const ASSISTANT_NAME = "小龙";
 
 /** 当前页面 / 项目 / 面板：给助手「用户在哪儿问的」这一点上下文 */
 function assistantScreenText(screen = {}) {
@@ -5817,7 +6199,7 @@ function assistantAppState() {
 
 /**
  * 本地快答：只处理「在哪 / 当前值 / 入口 / 怎么用」这类只读问题。
- * 命中就不走模型——这是小A同学最明显的延迟来源（一次模型 + 一次 settings.read）。
+ * 命中就不走模型——这是小龙最明显的延迟来源（一次模型 + 一次 settings.read）。
  * 改设置、派活、停 run 等动作一律返回 null，继续走模型 + 工具 + 确认。
  */
 function quickAssistantAnswer(question, snapshot) {
@@ -5921,7 +6303,7 @@ function assistantToolRun() {
         note: plan.rows.length ? "这只是提议：用户点「应用」才落盘，应用后能撤销。" : "没有可应用的变更。",
       };
     }
-    return { error: `工具 ${name} 不可用：小A同学当前只有 settings.read / settings.propose` };
+    return { error: `工具 ${name} 不可用：小龙当前只有 settings.read / settings.propose` };
   };
 }
 
@@ -5970,6 +6352,7 @@ function knowledge() {
       sag: () => ({
         strategy: store?.state?.settings?.knowledgeRetrieval || "hybrid",
         provider: store?.state?.settings?.knowledgeDecisionProvider || "heuristic-uncalibrated",
+        divinaUrl: store?.state?.settings?.knowledgeDivinaUrl || "http://127.0.0.1:8080/v1/systemone",
         remote: store?.state?.settings?.knowledgeRemoteDecision === true,
         shadow: store?.state?.settings?.knowledgeSagShadow === true,
         cascadeLow: store?.state?.settings?.knowledgeCascadeLow,
@@ -6090,79 +6473,6 @@ async function deliverHandoffFromOneToOne({ from, handoff, turn, threadId = "", 
   return mail;
 }
 
-/**
- * 纯聊天的一回合：开（或续）一条没有 Todo 的受管 run。
- *
- * 对标 ZCode：Chat 就是「和 Agent 的一条会话」，发消息 = 跑一回合，
- * **不建 Todo、不建 Mission**。任务与 Mission 有自己的显式入口（`/task`、`/mission`、任务列表）。
- */
-async function startChatTurn({ thread, agent, text, extra = {} }) {
-  thread.chatOnly = true;
-  // 已有活跃的纯聊天 run：这句话作为纠偏投给同一个 run，不并行再开一个
-  const activeChatRun = [...store.state.runs].reverse()
-    .find((r) => r.threadId === thread.id && !r.todoId && ["running", "waiting_input"].includes(r.status));
-  const userMsg = store.addMessage(thread.id, activeChatRun?.id || null, "user", "text", text, extra);
-  if (activeChatRun) {
-    const delivery = deliverSteer({ thread, todo: null, run: activeChatRun, messageId: userMsg.id, text });
-    broadcast();
-    return { mode: "chat-steer", threadId: thread.id, runId: activeChatRun.id, delivery };
-  }
-  const project = store.state.projects.find((p) => p.id === (agent.projectId || thread.projectId)) || activeProject();
-  const run = {
-    id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: agent.id, status: "queued",
-    trigger: "chat", kind: "worker", delegationId: null,
-    startedAt: null, endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
-    cwd: project?.path || thread.project || workspaceRoot, branch: null, hostId: agent.hostId || null, createdAt: now(),
-    tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null, exitCode: null,
-    queueWaitMs: null, durationMs: null, queueReason: null, terminalId: null, runtime: null,
-  };
-  store.state.runs.push(run);
-  thread.agentId = agent.id;
-  thread.updatedAt = now();
-  store.updateMessage(userMsg.id, { runId: run.id });
-  store.addEvent("chat.started", `chat.started run=${run.id} agent=${agent.name}`);
-  tick();
-  return { mode: "chat-run", threadId: thread.id, runId: run.id };
-}
-
-/**
- * 显式建 Mission（只从 `/mission` 命令来；Chat 的普通发送不再建 Mission）。
- * 需求变了：Chat 对标 ZCode，是对话面；Mission 是一条明确的产品动作，得有人说出来。
- */
-function createMissionForThread(thread, agent, value, extra = {}) {
-  if (!agent) throw new Error("未找到主管 Agent：先在设置 → 执行里启用 Super Agent");
-  if ((agent.role || "worker") !== "supervisor") throw new Error(`${agent.name || agent.cli} 不是主管 Agent，/mission 需要一个主管`);
-  if (!store.state.settings?.superAgentEnabled) throw new Error("Super Agent 已关闭，请先在设置 → 执行中打开");
-  const agentHost = store.state.hosts.find((h) => h.id === agent.hostId);
-  if (agentHost?.kind === "ssh") throw new Error("Mission 一期只支持本地 supervisor；远程主机暂时只能跑 worker。");
-  const project = store.state.projects.find((p) => p.id === (thread.projectId || agent.projectId)) || activeProject();
-  const cwd = project?.path || thread.project || workspaceRoot;
-  const title = value.replace(/@[a-zA-Z0-9_.-]+/g, "").trim() || value;
-  const userMsg = store.addMessage(thread.id, null, "user", "text", value, extra);
-  const mission = {
-    id: store.nextId("t"), key: `#${store.state.seq}`, title: title.slice(0, 120), desc: "",
-    acceptance: [], status: "queued", agentId: agent.id, priority: "P1", due: "今天",
-    parentId: null, tags: ["mission"], subtasks: [], blockedBy: [],
-    missingWriteback: false, lastRunFailed: false, confirmed: false,
-    projectId: project?.id || null, cwd, kind: "mission", missionState: "planning",
-    createdAt: now(), updatedAt: now(),
-  };
-  store.state.todos.unshift(mission);
-  thread.todoId = mission.id;
-  thread.kind = "mission";
-  thread.title = mission.title;
-  thread.agentId = agent.id;
-  thread.projectId = project?.id || null;
-  thread.project = cwd;
-  thread.chatOnly = false;
-  thread.updatedAt = now();
-  const run = queueRun(mission, agent, "mission", null, "supervisor");
-  store.updateMessage(userMsg.id, { runId: run.id });
-  store.addEvent("mission.created", `mission.created ${mission.key} supervisor=${agent.name}`);
-  tick();
-  return { mission, run };
-}
-
 const actions = {
   /**
    * 插件侧的知识检索桥（只有内置 Wiki 有 `knowledge:search` 权限）：
@@ -6201,7 +6511,7 @@ const actions = {
     };
   },
   /**
-   * 发一句话给小A同学：落 user 消息 → 本地快答 / 工具循环（settings.read / settings.propose）
+   * 发一句话给小龙：落 user 消息 → 本地快答 / 工具循环（settings.read / settings.propose）
    * → 落 agent 消息（提议挂在 meta 上）→ 写一条 bot_turn 审计。
    *
    * 缺 key / 模型失败都**不 throw**：问题与失败原因都进会话（关掉再打开还看得到），
@@ -9045,17 +9355,33 @@ const actions = {
   // ── 会话：单一输入路径 ────────────────────────────────────────────────
   newThread: ({ projectId } = {}) => {
     // 默认新建全局对话；显式传 projectId 时才创建项目作用域的会话
+    // 只复用普通空会话：bot / assistant 的专用 thread 也是 todoId 为空，不能拿来当新对话
+    const reusable = (t) => !t.todoId && (t.kind || "chat") === "chat";
     const empty = projectId
-      ? store.state.threads.find((t) => !t.todoId && t.projectId === projectId)
-      : store.state.threads.find((t) => !t.todoId && !t.projectId);
+      ? store.state.threads.find((t) => reusable(t) && t.projectId === projectId)
+      : store.state.threads.find((t) => reusable(t) && !t.projectId);
     if (empty) {
       if (!empty.agentId || !chatRunnable(store.state.agents.find((a) => a.id === empty.agentId))) {
         empty.agentId = defaultChatAgent(empty.projectId || store.state.activeProjectId)?.id || null;
+      }
+      // 复用的空会话也升级成 pi：纯聊天不再需要「选角色」
+      if (cliAvailable("pi") && !empty.agentSession) {
+        const project = store.state.projects.find((p) => p.id === empty.projectId);
+        empty.chatOnly = true;
+        empty.agentId = null;
+        empty.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || workspaceRoot, started: false };
       }
       empty.updatedAt = now();
       return empty;
     }
     const thread = newThreadRecord({ projectId: projectId || null, title: "新任务" });
+    // 纯聊天不用选角色：默认就是 pi 会话（第一次发送时才起进程），这里先把会话身份登记好
+    if (cliAvailable("pi")) {
+      const project = projectId ? store.state.projects.find((p) => p.id === projectId) : null;
+      thread.chatOnly = true;
+      thread.agentId = null;
+      thread.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || workspaceRoot, started: false };
+    }
     store.state.threads.push(thread);
     store.addEvent("thread.created", `thread.created ${thread.id} scope=${thread.projectId || "global"}`);
     return thread;
@@ -9194,31 +9520,113 @@ const actions = {
     const sceneProjectId = boundTodo?.projectId || allocationProjectId || thread.projectId || projectId || store.state.activeProjectId;
     const agent = requestedAgent || sceneAgentFor(sceneProjectId) || defaultChatAgent(thread.projectId || projectId) || null;
 
-    // ── 草稿会话（没有绑任务）：Chat 就是对话，对标 ZCode 的「单一会话 + 多回合」 ──
-    // 发送 = 开（或续）一条纯聊天 run；**不建 Todo、不建 Mission**。
-    // 任务 / Mission 是显式动作：任务列表、`/task`、`/mission`。
+    // 草稿会话选中主管：创建 Mission，而不是普通 Todo。
+    if (!boundTodo && agent?.role === "supervisor") {
+      if (!store.state.settings?.superAgentEnabled) {
+        store.addMessage(thread.id, null, "system", "error", "Super Agent 已关闭，请先在设置 → 执行中打开。");
+        return { mode: "error", threadId: thread.id };
+      }
+      const agentHost = store.state.hosts.find((h) => h.id === agent.hostId);
+      if (agentHost?.kind === "ssh") {
+        store.addMessage(thread.id, null, "system", "error", "Mission 一期只支持本地 supervisor；远程主机暂时只能跑 worker。");
+        return { mode: "error", threadId: thread.id };
+      }
+      const project = store.state.projects.find((p) => p.id === (thread.projectId || projectId))
+        || store.state.projects.find((p) => p.id === agent.projectId)
+        || activeProject();
+      const cwd = project?.path || thread.project || workspaceRoot;
+      const title = value.replace(/@[a-zA-Z0-9_.-]+/g, "").trim() || value;
+      const userMsg = store.addMessage(thread.id, null, "user", "text", value, extra);
+      const mission = {
+        id: store.nextId("t"), key: `#${store.state.seq}`, title: title.slice(0, 120), desc: "",
+        acceptance: [], status: "queued", agentId: agent.id, priority: "P1", due: "今天",
+        parentId: null, tags: ["mission"], subtasks: [], blockedBy: [],
+        missingWriteback: false, lastRunFailed: false, confirmed: false,
+        projectId: project?.id || null, cwd, kind: "mission", missionState: "planning",
+        createdAt: now(), updatedAt: now(),
+      };
+      store.state.todos.unshift(mission);
+      thread.todoId = mission.id;
+      thread.kind = "mission";
+      thread.title = mission.title;
+      thread.agentId = agent.id;
+      thread.projectId = project?.id || null;
+      thread.project = cwd;
+      thread.chatOnly = false;
+      thread.updatedAt = now();
+      const run = queueRun(mission, agent, "mission", null, "supervisor");
+      store.updateMessage(userMsg.id, { runId: run.id });
+      store.addEvent("mission.created", `mission.created ${mission.key} supervisor=${agent.name}`);
+      tick();
+      return { mode: "mission", threadId: thread.id, todoId: mission.id, runId: run.id };
+    }
+
     if (!boundTodo) {
-      const mention = mentionOf(value);
+      const mention = allocation ? null : mentionOf(value);
+      const userMsg = store.addMessage(thread.id, null, "user", "text", value, extra);
+      // 草稿会话默认派活：没有 @别名 / 元素上下文也直接交给当前 Agent
+      if (!mention && !agent) {
+        store.addMessage(thread.id, null, "system", "error", "未检测到可执行的 Agent：请先在终端启动 Agent，或在 Chat 里点「＋ dsh」纳管。");
+        return { mode: "error", threadId: thread.id };
+      }
       const alias = mention ? mention.toLowerCase() : "";
-      const mentioned = alias ? store.state.agents.find((a) => (a.alias || "").toLowerCase() === alias) || null : null;
-      const picked = mentioned || agent;
-      if (!picked) {
-        store.addMessage(thread.id, null, "system", "error",
-          mention ? `未找到别名 @${mention}：先纳管这个 Agent，或直接用「＋ dsh」建一个` : "未检测到可执行的 Agent：请先纳管一个 ACP Agent（dsh）");
+      const mentionProject = alias ? store.state.projects.find((p) => (p.alias || "").toLowerCase() === alias) || null : null;
+      const mentionAgent = !mention
+        ? agent
+        : mentionProject
+          ? pickChatAgent(thread.agentId) || defaultChatAgent(projectId || thread.projectId) || null
+          : store.state.agents.find((a) => (a.alias || "").toLowerCase() === alias) || null;
+      if (!mentionAgent) {
+        store.addMessage(thread.id, null, "system", "error", `未找到别名 @${mention}：请先在项目终端里启动 Agent，或使用可用别名 ${[...store.state.projects.map((p) => "@" + p.alias)].join(" ")}`);
         return { mode: "error", threadId: thread.id };
       }
-      // Chat 是对话面：终端 Agent（pi / opencode…）没有 ACP 流，不能在这里聊
-      if (chatRuntimeOf(picked) === "terminal") {
-        store.addMessage(thread.id, null, "system", "error",
-          `「${picked.name || picked.cli}」是终端 Agent：Chat 只和 ACP Agent（dsh）对话。要跑它，请把这句话发到一个任务里（任务详情 → 派活）。`);
-        return { mode: "error", threadId: thread.id };
-      }
-      const agentErr = chatAgentError(picked);
+      const agentErr = chatAgentError(mentionAgent);
       if (agentErr) {
         store.addMessage(thread.id, null, "system", "error", agentErr);
         return { mode: "error", threadId: thread.id };
       }
-      return await startChatTurn({ thread, agent: picked, text: value, extra });
+      const project = mentionProject
+        || store.state.projects.find((p) => p.id === (allocationProjectId || thread.projectId || projectId))
+        || store.state.projects.find((p) => p.id === mentionAgent.projectId)
+        || activeProject();
+      const cwd = project?.path || thread.project || workspaceRoot;
+      const title = mention ? (value.replace(/@[a-zA-Z0-9_.-]+/, "").trim() || value) : value;
+      const sceneAcceptance = sceneOf(project?.id).config.acceptance;
+      const todo = {
+        id: store.nextId("t"), key: `#${store.state.seq}`, title: title.slice(0, 120), desc: "", acceptance: sceneAcceptance ? [sceneAcceptance] : [], status: "todo",
+        agentId: mentionAgent.id, priority: "P1", due: "今天", parentId: null, tags: ["chat"], subtasks: [], blockedBy: [],
+        missingWriteback: false, lastRunFailed: false, confirmed: false, projectId: project?.id || null,
+        cwd, createdAt: now(), updatedAt: now(),
+      };
+      store.state.todos.unshift(todo);
+      thread.todoId = todo.id;
+      thread.title = todo.title;
+      thread.agentId = mentionAgent.id;
+      thread.projectId = project?.id || null;
+      thread.project = cwd;
+      thread.chatOnly = false;
+      thread.updatedAt = now();
+      store.addEvent("todo.created", `todo.created ${todo.key} ${mention ? `via @${mention}` : "via element"}`);
+      // 终端 Agent：Chat 只负责派活，真正的工作发生在 pty 里；renderer 拿到参数后创建终端标签。
+      if (chatRuntimeOf(mentionAgent) === "terminal") {
+        const worktree = prepareRunWorktree(todo, cwd, `chat-${Date.now().toString(36)}`);
+        const terminalCwd = worktree.cwd || cwd;
+        if (worktree.created) store.addEvent("run.worktree", `run.worktree ${terminalCwd} @ ${worktree.branch}`);
+        else if (worktree.error) store.addEvent("run.worktree", `worktree skipped: ${worktree.error}`);
+        store.addMessage(thread.id, null, "system", "system", `派活到终端 · ${mentionAgent.name}`);
+        return {
+          mode: "terminal", threadId: thread.id, todoId: todo.id,
+          cwd: terminalCwd, branch: worktree.branch || null,
+          command: mentionAgent.cli, projectId: project?.id || null, agentId: mentionAgent.id,
+          title: todo.title,
+          prompt: context ? `${value}\n\n${formatContext(context, contextDetail())}` : value,
+        };
+      }
+      const run = queueRun(todo, mentionAgent, "chat");
+      // 把这条消息绑定到本轮 run，startRun 才能收集到它的 context
+      store.updateMessage(userMsg.id, { runId: run.id });
+      tick();
+      return { mode: "dispatch", threadId: thread.id, todoId: todo.id };
     }
 
     const activeRun = activeRunOf(boundTodo.id, runId);
@@ -9278,17 +9686,304 @@ const actions = {
     return { mode: "run", threadId: thread.id, todoId: boundTodo.id, runId: run.id };
   },
   /** 纯聊天：无 Todo 的受管对话 Run（消息挂 thread，run.threadId 关联）；可随时 promoteThreadToTodo 转为任务。 */
-  chat: async ({ threadId, text, agentId, projectId }) => {
+  /**
+   * 对话的「选项」：ZCode 那种 model / thinking，不是「选角色」。
+   * 纯聊天已经跑在 pi 上，Agent 由会话自己决定；这里只暴露模型与思考档。
+   */
+  piOptions: async ({ threadId } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(threadId || ""));
+    if (!thread?.agentSession || thread.agentSession.agent !== "pi") return { pi: false };
+    const client = piEnsureClient(thread);
+    const cached = piMetaCache.get(thread.id);
+    if (cached && Date.now() - cached.at < 60_000) return { pi: true, ...cached.data };
+    const [state, models, levels] = await Promise.all([
+      client.getState().catch(() => ({})),
+      client.request("get_available_models").catch(() => ({ models: [] })),
+      client.request("get_available_thinking_levels").catch(() => ({ levels: [] })),
+    ]);
+    const data = {
+      model: state?.model ? { provider: state.model.provider, id: state.model.id, name: state.model.name || state.model.id } : null,
+      thinking: state?.thinkingLevel || null,
+      models: (models?.models || []).map((m) => ({ provider: m.provider, id: m.id, name: m.name || m.id })),
+      levels: levels?.levels || levels || [],
+    };
+    piMetaCache.set(thread.id, { at: Date.now(), data });
+    return { pi: true, ...data };
+  },
+  piSetModel: async ({ threadId, provider, id } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(threadId || ""));
+    if (!thread?.agentSession) throw new Error("这个会话没有 pi 会话");
+    const client = piEnsureClient(thread);
+    const model = await client.request("set_model", { provider, modelId: id });
+    piMetaCache.delete(thread.id);
+    broadcast();
+    return { model: model?.id || id };
+  },
+  piSetThinking: async ({ threadId, level } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(threadId || ""));
+    if (!thread?.agentSession) throw new Error("这个会话没有 pi 会话");
+    const client = piEnsureClient(thread);
+    await client.request("set_thinking_level", { level });
+    piMetaCache.delete(thread.id);
+    return { level };
+  },
+  /** CHAT composer 的 `/` 补全：列 pi 当前会话可用命令（扩展 / 模板 / skill） */
+  piCommands: async ({ threadId, projectId } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(threadId || ""));
+    if (!thread) return { pi: false, commands: [] };
+    if (!thread.todoId && cliAvailable("pi")) ensurePiSession(thread, projectId);
+    if (thread.agentSession?.agent !== "pi") return { pi: false, commands: [] };
+    try {
+      const client = piEnsureClient(thread);
+      const res = await client.request("get_commands");
+      const commands = (Array.isArray(res?.commands) ? res.commands : [])
+        .map((c) => ({
+          name: String(c?.name || ""),
+          description: String(c?.description || ""),
+          source: String(c?.source || ""),
+        }))
+        .filter((c) => c.name);
+      const names = new Set(commands.map((c) => c.name));
+      const merged = [...commands, ...PI_BUILTIN_COMMANDS.filter((c) => !names.has(c.name))];
+      return { pi: true, commands: merged };
+    } catch (err) {
+      return { pi: false, commands: PI_BUILTIN_COMMANDS, error: String(err?.message || err) };
+    }
+  },
+  /** 这个目录里可接管的 agent 会话（目前只有 pi：读它的 sessions 目录） */
+  agentSessions: ({ cwd } = {}) => {
+    const dir = cwd || activeProject()?.path || workspaceRoot;
+    return { cwd: dir, pi: listPiSessions(dir) };
+  },
+  /**
+   * 把磁盘上的 pi 会话接管成对话：读历史落库、thread 记住会话 id，
+   * 之后每条消息都由 `pi --mode json --session <id>` 续写（关掉终端也能继续）。
+   */
+  /** 删除一条无任务的会话（连带消息 / 已结束的 run）；任务会话请走任务自己 */
+  deleteThread: ({ id } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === String(id || ""));
+    if (!thread) throw new Error("会话不存在");
+    if (thread.todoId) throw new Error("任务会话不能在这里删除");
+    if (store.state.runs.some((r) => r.threadId === thread.id && ["running", "queued", "waiting_input"].includes(r.status))) {
+      throw new Error("这个会话还在跑，先停止");
+    }
+    const messages = store.state.messages.filter((m) => m.threadId === thread.id).length;
+    store.state.messages = store.state.messages.filter((m) => m.threadId !== thread.id);
+    store.state.runs = store.state.runs.filter((r) => r.threadId !== thread.id);
+    try { piRpcClients.get(thread.id)?.close(); } catch { /* ignore */ }
+    piRpcClients.delete(thread.id);
+    piTurns.delete(thread.id);
+    store.state.threads = store.state.threads.filter((t) => t.id !== thread.id);
+    store.addEvent("thread.deleted", `thread.deleted ${thread.id}`);
+    broadcast();
+    return { removed: 1, messages };
+  },
+  adoptAgentSession: ({ agent = "pi", id, cwd, latest = false } = {}) => {
+    if (String(agent) !== "pi") throw new Error("目前只支持 pi 会话");
+    const dir = cwd || activeProject()?.path || workspaceRoot;
+    const list = listPiSessions(dir);
+    const session = id
+      ? list.find((s) => s.id === id || s.file.endsWith(`${id}.jsonl`))
+      : list[0];
+    if (!session) throw new Error("这个目录下没有可接管的 pi 会话");
+    const existing = store.state.threads.find((t) => t.agentSession?.agent === "pi" && t.agentSession?.id === session.id);
+    if (existing) return { threadId: existing.id, session: { id: session.id, title: session.title, cwd: session.cwd }, imported: 0, reused: true };
+    const project = store.state.projects.find((p) => p.path && String(session.cwd || "").startsWith(p.path)) || activeProject();
+    const thread = newThreadRecord({ projectId: project?.id || null, title: (session.title || "pi 会话").slice(0, 80) });
+    thread.chatOnly = true;
+    thread.agentSession = { agent: "pi", id: session.id, file: session.file, cwd: session.cwd };
+    store.state.threads.push(thread);
+    let imported = 0;
+    for (const m of readPiMessages(session.file, { limit: 200 })) {
+      store.addMessage(thread.id, null, m.role, "text", m.text);
+      imported += 1;
+    }
+    store.addMessage(thread.id, null, "system", "system", `已接管 pi 会话 · ${session.id.slice(0, 8)}：对话里发的消息会续到这段会话（关掉终端也能继续）`);
+    store.addEvent("agent.adopt", `agent.adopt pi session=${session.id} thread=${thread.id}`);
+    broadcast();
+    return { threadId: thread.id, session: { id: session.id, title: session.title, cwd: session.cwd }, imported, reused: false };
+  },
+  /**
+   * 接管终端：把一条已经在跑的 pty 变成「对话面 = 同一条终端」的会话。
+   * 不改 pty、不重启进程；对话里发的每句话都通过 deliverSteer 写进这条终端。
+   * 这是 ORCA「resume in chat」在我们这种 CLI 终端上的可行版本（不依赖各 CLI 的 session 文件）。
+   */
+  adoptTerminal: ({ terminalId } = {}) => {
+    const tid = String(terminalId || "");
+    if (!tid || !terminals.get(tid)) throw new Error("这条终端已经关闭");
+    const rec = (store.state.terminals || []).find((t) => t.id === tid) || null;
+    const existingRun = rec?.runId ? store.state.runs.find((r) => r.id === rec.runId) : null;
+    const knownThread = existingRun?.threadId || rec?.threadId || null;
+    if (knownThread && store.state.threads.some((t) => t.id === knownThread)) {
+      return { threadId: knownThread, runId: existingRun?.id || rec?.runId || null, adopted: false };
+    }
+    const project = store.state.projects.find((p) => p.id === (rec?.projectId || "")) || activeProject();
+    const thread = newThreadRecord({ projectId: project?.id || null, title: (rec?.title || "终端会话").slice(0, 60) });
+    thread.chatOnly = true;
+    if (rec?.agentId) thread.agentId = rec.agentId;
+    store.state.threads.push(thread);
+    const run = {
+      id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: rec?.agentId || null,
+      status: "running", trigger: "adopt", kind: "worker", delegationId: null,
+      startedAt: Date.now(), endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
+      cwd: rec?.cwd || workspaceRoot, branch: rec?.branch || null, hostId: rec?.hostId || null,
+      createdAt: now(), tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null,
+      exitCode: null, queueWaitMs: null, durationMs: null, queueReason: null,
+      terminalId: tid, runtime: "terminal",
+    };
+    store.state.runs.push(run);
+    // 让 pty 退出时能结算这条 run（settleTerminalRun 靠 info.runId）
+    const info = terminalUrls.get(tid);
+    if (info) info.runId = run.id;
+    syncTerminalRecord(tid, { runId: run.id, threadId: thread.id });
+    store.addMessage(thread.id, run.id, "system", "system", "已接管这条终端：对话里发的每句话都会写进同一个 pty（关掉对话不会停进程）");
+    store.addEvent("terminal.adopt", `terminal.adopt ${tid} thread=${thread.id}`);
+    broadcast();
+    return { threadId: thread.id, runId: run.id, adopted: true };
+  },
+  chat: async ({ threadId, text, agentId, projectId, context = null }) => {
     const value = String(text || "").trim();
     if (!value) throw new Error("内容不能为空");
     const thread = resolveThread({ threadId, projectId, agentId });
     if (thread.todoId) return actions.send({ threadId: thread.id, text: value, agentId, projectId });
+    const command = cockpitCommandOf(value);
+    if (command) {
+      store.addMessage(thread.id, null, "user", "text", value, context ? { context } : {});
+      const result = await runCockpitCommand(command, thread);
+      store.addMessage(thread.id, null, "system", "system", result.message);
+      broadcast();
+      return { mode: "command", threadId: thread.id, ...result };
+    }
+    const piBuiltin = piSlashCommandOf(value);
+    if (piBuiltin) {
+      const result = await runPiBuiltinCommand(piBuiltin, thread, { projectId });
+      if (!result.cleared) {
+        store.addMessage(thread.id, null, "user", "text", value, context ? { context } : {});
+        if (result.message) store.addMessage(thread.id, null, "system", "system", result.message);
+      }
+      broadcast();
+      return { mode: "command", threadId: thread.id, ...result };
+    }
+    // 接管来的终端：这轮对话就是同一条 pty，别新建 run、别换 Agent
+    const adopted = [...store.state.runs].reverse().find((r) => r.threadId === thread.id && r.terminalId
+      && ["running", "waiting_input", "queued"].includes(r.status));
+    if (adopted) {
+      const userMsg = store.addMessage(thread.id, adopted.id, "user", "text", value);
+      const delivery = deliverSteer({ thread, todo: null, run: adopted, messageId: userMsg.id, text: value });
+      broadcast();
+      return { mode: "chat-steer", threadId: thread.id, runId: adopted.id, delivery };
+    }
+    /**
+     * 纯聊天默认走 pi 的常驻 RPC（和终端里的 CLI 同一套体验：边跑边出字、写工具行、能纠偏）。
+     * ACP 只留给「派活 / 任务 run」——它的结构化协议对聊天来说太重，起一轮的延迟也明显。
+     * 接管来的 pi 会话（agentSession 已存在）走的是同一条路，只是 --session 指向磁盘上那段会话。
+     */
+    if (!thread.todoId && cliAvailable("pi")) {
+      if (!thread.agentSession) {
+        const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+        thread.agentSession = {
+          agent: "pi",
+          id: crypto.randomUUID(),
+          cwd: project?.path || thread.project || workspaceRoot,
+          started: false,
+        };
+        thread.chatOnly = true;
+        thread.agentId = null;
+      }
+      let client = piEnsureClient(thread);
+      let state = await client.getState().catch(() => ({ isStreaming: false }));
+      if (client.closed) {
+        // 进程一起来就退了（会话找不到 / PATH 变了 / 参数不认）：丢掉重建成新会话，再试一次
+        piRpcClients.delete(thread.id);
+        thread.agentSession.started = false;
+        client = piEnsureClient(thread);
+        state = await client.getState().catch(() => ({ isStreaming: false }));
+        if (client.closed) throw new Error(`pi 起不来：${client.exitReason || "pi rpc 已经退出"}`);
+      }
+      if (state.isStreaming) {
+        // 运行中再说话 = 纠偏：写进同一轮，不新开 run（CLI 里打字就是这种感觉）
+        const active = piTurns.get(thread.id);
+        const userMsg = store.addMessage(thread.id, active?.runId || null, "user", "text", value);
+        try {
+          await client.steer(value);
+          store.updateMessage(userMsg.id, { delivery: "injected", injected: true });
+          broadcast();
+          return { mode: "chat-steer", threadId: thread.id, runId: active?.runId ?? null, delivery: "injected" };
+        } catch (err) {
+          store.updateMessage(userMsg.id, { delivery: "failed" });
+          throw err;
+        }
+      }
+      // 标题：第一条用户消息就是会话名（ZCode / ORCA 都是这个习惯），同时写进 pi 的 session name
+      if (!thread.title || thread.title === "新任务" || thread.title === "对话") {
+        const nextTitle = value.replace(/\s+/g, " ").trim().slice(0, 40);
+        if (nextTitle) {
+          thread.title = nextTitle;
+          thread.updatedAt = now();
+          void client.setSessionName(nextTitle).catch(() => { /* 老版本没有这个命令就算了 */ });
+        }
+      }
+      // 预览里拾取的元素：拼成一行上下文，pi 的 prompt 里能看到 selector / 文件:行
+      const contextLine = context?.selector
+        ? `\n\n[界面上下文] ${context.selector}${context.source?.file ? ` (${context.source.file}${context.source.line ? `:${context.source.line}` : ""})` : ""}`
+        : "";
+      const promptText = `${value}${contextLine}`;
+      const run = {
+        id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: null,
+        status: "running", trigger: "chat", kind: "worker", delegationId: null,
+        startedAt: Date.now(), endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
+        cwd: thread.agentSession.cwd || workspaceRoot, branch: null, hostId: null, createdAt: now(),
+        tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null, exitCode: null,
+        queueWaitMs: null, durationMs: null, queueReason: null, terminalId: null, runtime: "pi-rpc",
+      };
+      store.state.runs.push(run);
+      store.addMessage(thread.id, run.id, "user", "text", value);
+      piTurns.set(thread.id, { runId: run.id, streamId: null, tools: new Map(), cancelled: false, lastText: "" });
+      store.addEvent("run.started", `run.started pi-rpc thread=${thread.id}`);
+      broadcast();
+      void client.prompt(promptText).catch((err) => {
+        piTurns.delete(thread.id);
+        const current = store.state.runs.find((r) => r.id === run.id);
+        if (!current) return;
+        current.status = "failed";
+        current.endedAt = Date.now();
+        current.error = String(err?.message || err);
+        store.addMessage(thread.id, run.id, "system", "error", `pi 没接住这句话：${current.error}`);
+        store.addEvent("run.failed", `run.failed pi-rpc ${current.error}`.slice(0, 200));
+        broadcast();
+      });
+      return { mode: "pi-run", threadId: thread.id, runId: run.id };
+    }
     const agent = store.state.agents.find((a) => a.id === (agentId || thread.agentId)) || sceneAgentFor(projectId) || defaultChatAgent(projectId);
     if (!agent) throw new Error("没有可用的 Agent");
-    if (chatRuntimeOf(agent) === "terminal") throw new Error("Chat 是对话面，只支持 ACP Agent（dsh）；终端 Agent（pi / opencode…）请在任务里跑");
+    if (chatRuntimeOf(agent) === "terminal") throw new Error("纯聊天目前只支持 ACP Agent；终端 Agent 请直接用 Chat 派活");
     const err = chatAgentError(agent);
     if (err) throw new Error(err);
-    return startChatTurn({ thread, agent, text: value });
+    thread.chatOnly = true;
+    // 已有活跃的纯聊天 run：这句话作为纠偏投给同一个 run，不并行再开一个
+    const activeChatRun = [...store.state.runs].reverse().find((r) => r.threadId === thread.id && !r.todoId && ["running", "waiting_input"].includes(r.status));
+    const userMsg = store.addMessage(thread.id, activeChatRun?.id || null, "user", "text", value);
+    if (activeChatRun) {
+      const delivery = deliverSteer({ thread, todo: null, run: activeChatRun, messageId: userMsg.id, text: value });
+      broadcast();
+      return { mode: "chat-steer", threadId: thread.id, runId: activeChatRun.id, delivery };
+    }
+    const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+    const run = {
+      id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: agent.id, status: "queued",
+      trigger: "chat", kind: "worker", delegationId: null,
+      startedAt: null, endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
+      cwd: project?.path || thread.project || workspaceRoot, branch: null, hostId: agent.hostId || null, createdAt: now(),
+      tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null, exitCode: null,
+      queueWaitMs: null, durationMs: null, queueReason: null, terminalId: null, runtime: null,
+    };
+    store.state.runs.push(run);
+    thread.agentId = agent.id;
+    thread.updatedAt = now();
+    store.updateMessage(userMsg.id, { runId: run.id });
+    store.addEvent("chat.started", `chat.started run=${run.id} agent=${agent.name}`);
+    tick();
+    return { mode: "chat-run", threadId: thread.id, runId: run.id };
   },
   promoteChat: ({ id } = {}) => {
     const todo = store.state.todos.find((t) => t.id === id && t.kind === "chat");
@@ -9507,13 +10202,7 @@ const actions = {
     store.addEvent("todo.comment", `todo.comment ${todo.key}`);
   },
   // 兼容旧调用：等价于向该 todo 的会话发送
-  /** 显式派活（老入口）：建任务 + 指派 + 排队。Chat 的普通发送不再走这条。 */
-  dispatch: ({ text, agentId }) => {
-    const created = actions.createTodo({ title: String(text || "").slice(0, 120), agentId: agentId || null });
-    if (agentId) actions.assign({ id: created.id, agentId });
-    try { actions.run({ id: created.id }); } catch { /* 交给队列，失败会在任务上显示 */ }
-    return { mode: "dispatch", todoId: created.id, threadId: threadForTodo(created).id };
-  },
+  dispatch: ({ text, agentId }) => actions.send({ threadId: null, text, agentId }),
   confirm: ({ id }) => {
     const todo = store.state.todos.find((t) => t.id === id);
     if (!todo) throw new Error("todo not found");
@@ -9672,6 +10361,23 @@ const actions = {
       if (info) { info.closedByUser = true; settleTerminalRun(info, "cancelled"); }
       const term = terminals.get(run.terminalId);
       if (term) { try { term.kill(); } catch { /* ignore */ } terminals.delete(run.terminalId); }
+    }
+    // pi RPC：先标取消再 abort，agent_settled 回来时不会再改成 completed
+    const piClient = piRpcClients.get(run.threadId);
+    if (run.runtime === "pi-rpc" && piClient) {
+      const st = piTurns.get(run.threadId);
+      if (st) st.cancelled = true;
+      run.status = "cancelled"; run.endedAt = now();
+      if (run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
+      void piClient.abort().catch(() => { /* 已经停了 */ });
+    }
+    // pi 续写：杀子进程；状态由收尾逻辑写（标 cancelled 后不再覆盖）
+    const piChild = piChildren.get(runId);
+    if (piChild) {
+      piChildren.delete(runId);
+      run.status = "cancelled"; run.endedAt = now();
+      if (run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
+      try { piChild.kill("SIGINT"); } catch { /* ignore */ }
     }
     forgetApprovals((a) => a.runId === runId);
     const handle = active.get(runId);
@@ -10475,6 +11181,11 @@ function settleTerminalRun(info, status) {
       : status === "failed" ? `终端 agent 失败 · exit ${info.exitCode ?? "signal"}` : "终端 agent 已停止";
     store.addMessage(threadForTodo(todo).id, run.id, "system", "system", label);
   }
+  if (!todo && run.threadId) {
+    const label = status === "completed" ? `终端结束 · exit ${info.exitCode}`
+      : status === "failed" ? `终端失败 · exit ${info.exitCode ?? "signal"}` : "终端已停止";
+    store.addMessage(run.threadId, run.id, "system", "system", label);
+  }
   store.addEvent(status === "completed" ? "run.finished" : status === "failed" ? "run.failed" : "run.cancelled",
     `run.${status} terminal${todo ? ` todo=${todo.key}` : ""}`);
   broadcast();
@@ -10967,8 +11678,7 @@ ipcMain.handle("harness:action", async (_e, { type, payload }) => {
   const fn = actions[type];
   if (!fn) throw new Error(`unknown action ${type}`);
   const result = await fn(payload || {});
-  // 动作是用户操作：立刻推，别等 140ms 的合并窗口（`broadcast()` 只给 burst 收包用）
-  broadcastNow();
+  broadcast();
   return { ok: true, result };
 });
 
@@ -11213,24 +11923,9 @@ app.whenReady().then(async () => {
   startDeckMcpServer();
   // 预览会话必须在使用前配好（持久分区 / 站点权限 / 证书策略）
   configurePreviewSession();
-  await createWindow();
-  // 全局快速记录（app.quickCapture，见 src/shortcuts.ts）：不切主窗口，直接把剪贴板内容变成 Wiki draft。
-  // 原来是 ⇧⌘K：既和终端「清屏」同名，又因为是系统级注册会把别的应用里的 ⇧⌘K 一起吞掉，所以挪到 ⌃⌥⌘K。
-  // 这里是主进程，拿不到渲染层的绑定表，改键时两处都要改（verify:shortcuts 会核对这条注释）。
-  try {
-    globalShortcut.register(process.platform === "darwin" ? "Control+Alt+Command+K" : "Control+Alt+Shift+K", () => openQuickCapture());
-  } catch { /* 快捷键被占用时不影响启动 */ }
-  try {
-    const { PluginHost } = await import("./plugins/host.mjs");
-    pluginHost = new PluginHost({
-      app, getWin: () => win, store, actions, dialog,
-      onChange: () => broadcast(),
-      seal: encSecret, open: decSecret,
-    });
-    await pluginHost.start();
-  } catch (err) {
-    console.warn(`[plugins] host start failed: ${String(err?.message || err)}`);
-  }
+  // 插件静态资源协议必须在窗口加载前挂上：渲染层早一步请求 plugin://（图标 / 面板 UI）
+  // 会拿到 ERR_UNKNOWN_URL_SCHEME，而且 <img> 不会自动重试（图标一直破图、要刷新才好）。
+  // handler 里 await pluginHostReady，等宿主起来再取包内文件。
   // 插件 UI 静态资源：plugin://<pluginId>/<entry>，只服务插件目录内的文件。
   try {
     protocol.handle("plugin", async (request) => {
@@ -11238,6 +11933,8 @@ app.whenReady().then(async () => {
         const url = new URL(request.url);
         const pluginId = decodeURIComponent(url.hostname);
         const rel = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+        // 窗口先加载、插件宿主后起：这里等它就绪再取包内文件
+        await pluginHostReady;
         const file = pluginHost?.uiAsset(pluginId, rel);
         if (!file) return new Response("not found", { status: 404 });
         const ext = path.extname(file).toLowerCase();
@@ -11271,6 +11968,26 @@ app.whenReady().then(async () => {
     });
   } catch (err) {
     console.warn(`[plugins] plugin:// protocol failed: ${String(err?.message || err)}`);
+  }
+  await createWindow();
+  // 全局快速记录（app.quickCapture，见 src/shortcuts.ts）：不切主窗口，直接把剪贴板内容变成 Wiki draft。
+  // 原来是 ⇧⌘K：既和终端「清屏」同名，又因为是系统级注册会把别的应用里的 ⇧⌘K 一起吞掉，所以挪到 ⌃⌥⌘K。
+  // 这里是主进程，拿不到渲染层的绑定表，改键时两处都要改（verify:shortcuts 会核对这条注释）。
+  try {
+    globalShortcut.register(process.platform === "darwin" ? "Control+Alt+Command+K" : "Control+Alt+Shift+K", () => openQuickCapture());
+  } catch { /* 快捷键被占用时不影响启动 */ }
+  try {
+    const { PluginHost } = await import("./plugins/host.mjs");
+    pluginHost = new PluginHost({
+      app, getWin: () => win, store, actions, dialog,
+      onChange: () => broadcast(),
+      seal: encSecret, open: decSecret,
+    });
+    await pluginHost.start();
+  } catch (err) {
+    console.warn(`[plugins] host start failed: ${String(err?.message || err)}`);
+  } finally {
+    pluginHostReadyResolve?.();
   }
   try { startImGateway(); } catch (err) { console.warn(`[im] start failed: ${String(err?.message || err)}`); }
   // 机器人现在是工作区左栏的一段（没有独立页面），启动时就要落种子，不能等打开 Bot 页才创建
@@ -11329,6 +12046,10 @@ app.on("before-quit", (event) => {
   try { wikiMcpServer?.close(); } catch { /* ignore */ }
   try { agentBridgeServer?.close(); } catch { /* ignore */ }
   try { imGateway?.stop(); } catch { /* ignore */ }
+  // pi 会话是长驻子进程：不主动关，退出应用后会残留
+  for (const [, client] of piRpcClients) { try { client.close(); } catch { /* ignore */ } }
+  piRpcClients.clear();
+  piTurns.clear();
   void pluginHost?.stopAll();
   // 正常退出也要结算：否则下次启动前卡片一直是「进行中」
   try {

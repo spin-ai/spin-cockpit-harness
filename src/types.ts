@@ -116,6 +116,8 @@ export interface Thread {
   botId?: string | null;
   /** 纯聊天：无 Todo 的受管对话 Run 承载；可随时 promoteThreadToTodo 转为任务 */
   chatOnly?: boolean;
+  /** 接管过来的 agent 会话：这段对话续的是磁盘上的哪个会话（目前只有 pi） */
+  agentSession?: { agent: string; id: string; file?: string } | null;
   createdAt: number; updatedAt: number;
 }
 export interface Todo {
@@ -268,11 +270,11 @@ export interface BotTurn {
 }
 
 /** 多 bot 协作场景：与执行配置 Scene 分离；config 里是阵容 / 呈现偏好。 */
-export type CoordinationTemplate = "office" | "warroom" | "carrier" | "ate";
+export type CoordinationTemplate = "office" | "warroom" | "carrier" | "ate" | "hogwarts";
 export type CoordinationLight = "auto" | "dawn" | "day" | "dusk" | "night";
 /** 3D 舞台机位：总览 / 舰首 / 舰岛 / 着舰道 / 俯视（航母舞台用） */
 /* 舞台机位：航母（舰首 / 舰岛 / 着舰道 / 俯视）与发射指挥（大屏 / 长桌 / 工位）共用一份存储 */
-export type CoordinationStageView = "overview" | "bow" | "island" | "landing" | "top" | "screen" | "desk" | "gate" | "probe" | "handler";
+export type CoordinationStageView = "overview" | "bow" | "island" | "landing" | "top" | "screen" | "desk" | "gate" | "probe" | "handler" | "dais" | "board" | "benches";
 export interface CoordinationMotion {
   tier: "calm" | "full" | "off";
   walk: number;
@@ -312,6 +314,8 @@ export interface CoordinationScene {
 }
 export interface TerminalRecord {
   id: string; projectId: string | null; todoId: string | null; runId: string | null; agentId: string | null;
+  /** 接管终端后挂在它上面的对话会话（对话面 = 同一条 pty） */
+  threadId?: string | null;
   /** 远端主机；空 = 本机。重启后恢复远端 shell / agent 终端靠它 */
   hostId?: string | null;
   cwd: string; kind: "agent" | "shell"; title: string;
@@ -391,6 +395,10 @@ export interface PluginManifest {
     }[];
     views?: { id: string; title: string; location?: string; icon?: string; entry?: string }[];
     executors?: unknown[];
+    /** 插件包内的 pi skill 目录（宿主转成 `pi --skill <path>`） */
+    skills?: (string | { path: string })[];
+    /** 插件包内的 pi extension 文件/目录（宿主转成 `pi --extension <path>`） */
+    extensions?: (string | { path: string })[];
   };
 }
 export interface PluginRecord {
@@ -400,7 +408,7 @@ export interface PluginRecord {
 }
 export interface PluginCommand { pluginId: string; id: string; title: string; description?: string; }
 /** 插件 manifest 声明的 UI view；first-party 走已注册组件，workbench.panel/page 走 plugin:// iframe */
-export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; entry?: string; }
+export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; entry?: string; /** 原生面板：渲染层直接挂 React 组件，没有 entry */ native?: boolean; }
 export interface PluginCatalogEntry {
   id: string; slug?: string; name: string; version: string; publisher?: string; description?: string;
   /** 图标名（还没安装时用；装上之后优先用包里的 manifest.icon） */
@@ -455,23 +463,9 @@ export interface MessageMeta {
   allow?: boolean;
   optionId?: string | null;
 }
-export interface Message { id: string; threadId: string; todoId: string | null; runId: string | null; role: string; kind: string; content: string; injected: boolean; delivery?: Delivery; context?: ElementContext | null; /** ACP 工具调用原始参数 / 完整输出（轨迹用） */ meta?: MessageMeta | null; createdAt: number; /** 被编辑后的新版本取代时指向新 run，UI 不再展示 */ supersededBy?: string | null; }
+export interface Message { id: string; threadId: string; todoId: string | null; runId: string | null; role: string; kind: string; content: string; injected: boolean; delivery?: Delivery; context?: ElementContext | null; /** ACP 工具调用原始参数 / 完整输出（轨迹用） */ meta?: MessageMeta | null; createdAt: number; /** 每次 updateMessage 自增：渲染层按它判断这一行有没有变（避免深比 content） */ rev?: number; /** 被编辑后的新版本取代时指向新 run，UI 不再展示 */ supersededBy?: string | null; }
 export interface Artifact { id: string; todoId: string; runId: string; kind: string; title: string; origin: string; ref: string; deepLink: string; createdAt: number; }
 export interface Event { id: string; ts: number; type: string; text: string; }
-/**
- * 流式增量（主进程 `electron/state-patch.mjs`）：只带这次改了的行，按 id 就地替换。
- * 只做 upsert——删行仍然走全量 `harness:state`。
- */
-export interface StatePatch {
-  at?: number;
-  messages?: Message[];
-  runs?: Run[];
-  todos?: Todo[];
-  artifacts?: Artifact[];
-  threads?: Thread[];
-  /** 本次**新增**的事件（`addEvent` 是 unshift）：渲染层按 id 去重后前插，主进程侧封顶 300 条 */
-  events?: Event[];
-}
 export interface ContextState { dataset?: string; selection?: string[]; figure?: string; canvasElement?: string; activeFile?: string; updatedAt?: number; stale?: boolean; source?: string; }
 export type ThemeMode = "system" | "light" | "paper" | "ink" | "xuan" | "stone" | "dawn" | "clay" | "dark" | "midnight" | "forest" | "graphite" | "inkdark" | "pine" | "violet";
 export interface Settings {
@@ -510,8 +504,6 @@ export interface Settings {
   previewPermissionSites: string;
   /** Agent 是否可以用 browser_* 工具操作预览页 */
   previewAgentControl: boolean;
-  /** 桌面操作（agent-desktop MCP）：默认关，开启后 Agent 可以读/点桌面窗口 */
-  agentDesktopEnabled?: boolean;
   contextDetail: "compact" | "standard";
   /** 云端向量索引（Ark embedding）：默认 false = 只做本地关键词索引，正文不出网 */
   knowledgeCloudIndex?: boolean;
@@ -519,8 +511,10 @@ export interface Settings {
   knowledgeEngine?: "node" | "rust";
   /** Rust 检索策略：hybrid = 单轮；sag2-local = 多跳 + 决策 */
   knowledgeRetrieval?: "hybrid" | "sag2-local";
-  /** 决策 provider：未校准 heuristic / 校准 logistic / host（Node 回调远程模型） */
-  knowledgeDecisionProvider?: "heuristic-uncalibrated" | "heuristic" | "host";
+  /** 决策 provider：heuristic / host（Node 回调远程模型）/ divina（本地 Jev 兼容决策模型） */
+  knowledgeDecisionProvider?: "heuristic-uncalibrated" | "heuristic" | "host" | "divina" | "divina-uncalibrated";
+  /** 本地 Divina 服务地址（Jev-compatible /v1/systemone） */
+  knowledgeDivinaUrl?: string;
   /** 远程决策总开关：开启后问题与候选片段会发给外部模型 */
   knowledgeRemoteDecision?: boolean;
   /** 影子运行：Node 结果照常返回，Rust 结果只记对比指标 */
@@ -552,7 +546,7 @@ export interface Settings {
   personaDatasetDir?: string;
   /** 组会包含的项目（记住上次的选择；空 = 自动挑有活动的项目） */
   groupProjects?: string[];
-  /** 界面外壳风格：rail = 只有窄栏（本项目默认）；orca / zcode = 参考那两套产品的栏宽与密度 */
+  /** 界面外壳风格：rail = 左侧图标栏（默认）；compact = 宽栏紧行；topbar = 顶部导航 · 会话优先 */
   shellStyle?: ShellStyle;
 }
 /** 群聊的一句话发给谁：指定某个成员 / 全体 / 被 @ 的人（ORCA 的 BotGroupReplyMode） */
@@ -701,4 +695,4 @@ export interface Meeting {
 }
 
 /** 界面外壳风格（只换壳：栏宽 / 行高 / 圆角 / 描边，不换页面内容） */
-export type ShellStyle = "rail" | "orca" | "zcode";
+export type ShellStyle = "rail" | "compact" | "topbar";

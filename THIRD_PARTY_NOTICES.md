@@ -19,14 +19,25 @@ This file summarizes the third-party software distributed with, or used to build
 | marked | MIT | https://github.com/markedjs/marked |
 | DOMPurify | MPL-2.0 OR Apache-2.0 | https://github.com/cure53/DOMPurify |
 | three.js | MIT | https://github.com/mrdoob/three.js |
+| @earendil-works/pi-coding-agent | MIT | https://github.com/earendil-works/pi |
+| jiti | MIT | https://github.com/unjs/jiti |
+| @silvia-odwyer/photon-node | Apache-2.0 | https://github.com/silvia-odwyer/photon |
+
+## Bundled plugins
+
+| Component | License | Project |
+|---|---|---|
+| DeskDive skill / protocol notice (plugin `ai.cockpit.deskdive`) | MIT OR Apache-2.0 | https://github.com/lymvista/DeskDive |
+| Agent Desktop skill / license (plugin `ai.cockpit.agentdesktop`) | Apache-2.0 | https://github.com/vercel-labs/agent-desktop |
 
 ## Bundled Agent runtime
 
-Release builds may include the `dsh` single-file runtime downloaded from the PyPI package **`deepseek-harness-runtime-bin`** (project: [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)), which is licensed under **MIT**.
+Release builds include the **pi** RPC runtime copied from the locally installed `@earendil-works/pi-coding-agent` package (**MIT**), together with its dynamically loaded dependencies `jiti` (MIT) and `@silvia-odwyer/photon-node` (Apache-2.0):
 
-- The runtime is downloaded at build time (`npm run bundle:dsh`); it is not committed to this repository.
-- Version/build metadata is recorded in `resources/dsh/manifest.json` in release builds.
-- `dsh-rg` / `dsh-spawn-helper` are part of the same runtime distribution.
+- Copied at build time by `npm run bundle:pi` into `resources/pi` (`dist/bundle`, `package.json`, `node_modules/jiti`, `node_modules/@silvia-odwyer/photon-node`); not committed to this repository.
+- Runs under Electron-as-Node (`ELECTRON_RUN_AS_NODE=1`) from `Contents/Resources/pi`; no separate Node.js or `pi` install is required on the target machine.
+
+The **dsh** single-file runtime (PyPI package **`deepseek-harness-runtime-bin`**, project [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness), **MIT**) is **no longer bundled by default**; it can still be placed under `resources/dsh` manually with `npm run bundle:dsh`. `dsh-rg` / `dsh-spawn-helper` are part of the same runtime distribution.
 
 ## Build-time dependencies
 

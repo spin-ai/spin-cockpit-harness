@@ -1,0 +1,89 @@
+/**
+ * 图表分析插件的主进程侧（utilityProcess 内运行）。
+ *
+ * 这里刻意很薄：解析 / 聚合 / 绘图全在 UI bundle（chartkit）里做，数据不离开本机，
+ * 插件只负责「上次看到哪儿」——把数据集 + 配方存进插件私有 storage，重开面板接着看。
+ *
+ * UI 侧通过 iframe postMessage → host 的 pluginInvoke 调这里的 api.handle。
+ */
+
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const KEY_STATE = "analytics.state";
+/** 一份数据集能存多大：超过就当一次性会话，只记配方字段，不落盘（避免把 storage 撑爆） */
+const MAX_STATE_BYTES = 4 * 1024 * 1024;
+
+let ctxRef = null;
+
+const bytes = (value) => Buffer.byteLength(JSON.stringify(value ?? null), "utf8");
+
+/** 只留列名 + 行数据 + 配方；appliedFilters 之类的 UI 细节留在 iframe 内存里 */
+function sanitizeState(input) {
+  if (!input || typeof input !== "object") return null;
+  const dataset = input.dataset && typeof input.dataset === "object" ? input.dataset : null;
+  const next = {
+    dataset: dataset ? {
+      name: String(dataset.name || "").slice(0, 200),
+      head: Array.isArray(dataset.head) ? dataset.head.slice(0, 200).map((h) => String(h).slice(0, 120)) : [],
+      keys: Array.isArray(dataset.keys) && dataset.keys.length ? dataset.keys.slice(0, 200).map((k) => String(k).slice(0, 120)) : undefined,
+      rows: Array.isArray(dataset.rows) ? dataset.rows : [],
+      source: ["file", "paste", "sample"].includes(dataset.source) ? dataset.source : "file",
+    } : null,
+    recipe: input.recipe && typeof input.recipe === "object" ? input.recipe : null,
+    updatedAt: Date.now(),
+  };
+  if (bytes(next) > MAX_STATE_BYTES) {
+    next.dataset = next.dataset ? { ...next.dataset, rows: [], truncated: true } : null;
+    next.truncated = true;
+  }
+  return next;
+}
+
+export function activate(ctx) {
+  ctxRef = ctx;
+
+  ctx.api.handle("analytics.state.load", async () => {
+    try {
+      return (await ctx.storage.get(KEY_STATE)) ?? null;
+    } catch (err) {
+      ctx.log.warn(`state load failed: ${String(err?.message || err)}`);
+      return null;
+    }
+  });
+
+  ctx.api.handle("analytics.state.save", async (params = {}) => {
+    const state = sanitizeState(params);
+    // 空状态不落盘：清空之后 UI 的防抖保存不该把记录写回来
+    if (!state || (!state.dataset && !state.recipe)) return { ok: false, reason: "empty" };
+    await ctx.storage.set(KEY_STATE, state);
+    return { ok: true, truncated: Boolean(state.truncated), bytes: bytes(state) };
+  });
+
+  /** 概览缩略图 → PNG 落到插件 dataDir/charts，返回绝对路径给 Chat 的上下文（截图可直接被读） */
+  ctx.api.handle("analytics.chartImage.save", async ({ dataUrl, name } = {}) => {
+    const raw = String(dataUrl || "");
+    const match = /^data:image\/png;base64,(.+)$/.exec(raw);
+    if (!match) throw new Error("需要 PNG dataURL");
+    const dir = path.join(ctx.dataDir || ".", "charts");
+    await fs.mkdir(dir, { recursive: true });
+    const safe = String(name || "chart").replace(/[^\w.-]+/g, "-").slice(0, 40) || "chart";
+    const file = path.join(dir, `${Date.now()}-${safe}.png`);
+    await fs.writeFile(file, Buffer.from(match[1], "base64"));
+    // 只留最近 30 张，避免插件数据目录无限长
+    try {
+      const names = (await fs.readdir(dir)).filter((n) => n.endsWith(".png")).sort();
+      for (const old of names.slice(0, Math.max(0, names.length - 30))) await fs.rm(path.join(dir, old), { force: true });
+    } catch { /* 清理失败不影响这次保存 */ }
+    return { path: file };
+  });
+
+  ctx.api.handle("analytics.state.clear", async () => {
+    await ctx.storage.delete(KEY_STATE);
+    return { ok: true };
+  });
+}
+
+export function deactivate() {
+  ctxRef = null;
+}

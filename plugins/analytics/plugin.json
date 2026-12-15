@@ -1,0 +1,32 @@
+{
+  "id": "ai.cockpit.analytics",
+  "name": "图表分析",
+  "slug": "cockpit-analytics",
+  "version": "0.3.0",
+  "apiVersion": 1,
+  "engines": {
+    "cockpit": ">=0.4.0"
+  },
+  "main": "main.mjs",
+  "defaultEnabled": true,
+  "icon": "icon.svg",
+  "activation": [
+    "onStartup",
+    "onView:analytics"
+  ],
+  "permissions": [
+    "ui:view"
+  ],
+  "contributes": {
+    "views": [
+      {
+        "id": "analytics",
+        "title": "图表分析",
+        "location": "workbench.panel",
+        "icon": "table",
+        "native": true
+      }
+    ]
+  },
+  "description": "CSV / 粘贴表格 → 18 种图：字段绑定、聚合、导出 PNG / CSV / Excel。挂在对话右侧的插件面板里，点图上的类目即把该点作为上下文发给对话。"
+}

@@ -123,12 +123,17 @@ else if (signed.requirement) console.log(`[install] ${signed.requirement}`);
 
 const version = plist(DEST, "CFBundleShortVersionString") || "unknown";
 const dsh = path.join(DEST, "Contents", "Resources", "dsh", "dsh");
-let dshVersion = "未内置";
-if (fs.existsSync(dsh)) {
+const piManifestPath = path.join(DEST, "Contents", "Resources", "pi", "manifest.json");
+let engineVersion = "未内置";
+try {
+  const pi = JSON.parse(fs.readFileSync(piManifestPath, "utf8"));
+  if (pi?.version) engineVersion = `pi ${pi.version}`;
+} catch { /* 没有内置 pi */ }
+if (engineVersion === "未内置" && fs.existsSync(dsh)) {
   const res = spawnSync(dsh, ["--version"], { encoding: "utf8", timeout: 15000 });
-  dshVersion = String(res.stdout || res.stderr || "").trim().split("\n")[0] || "unknown";
+  engineVersion = `dsh ${String(res.stdout || res.stderr || "").trim().split("\n")[0] || "unknown"}`;
 }
-console.log(`[install] 已安装 v${version} · dsh ${dshVersion}`);
+console.log(`[install] 已安装 v${version} · ${engineVersion}`);
 
 // 构建产物（release/mac-arm64/*.app）会同时出现在 Spotlight / Launchpad：
 // 装完后删掉 staging app，只留 DMG（可分发）和 /Applications（已安装），避免看起来装了两份。

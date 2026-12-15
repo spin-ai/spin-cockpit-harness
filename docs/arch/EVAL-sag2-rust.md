@@ -312,5 +312,5 @@ npm run verify:docs
 cd rust && cargo test --workspace   # 42 个用例（含校准拟合 / 产物闸门 / 校准 CLI）
 ```
 
-`npm run verify:privacy` 仍报的失败全部在本次改动之前就存在于主分支（`docs/prototype/*.html`、`docs/assets/pptx/*`），
+`npm run verify:privacy` 仍报的失败全部在本次改动之前就存在于主分支（旧原型与生成资产），
 本次新增 JSON/JSONL 已做路径脱敏（`<repo>` / `<tmp>` / `~`），不含真实账号、手机号、密钥或本机路径。

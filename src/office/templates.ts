@@ -34,6 +34,12 @@ export const SCENE_TEMPLATES: {
     parts: "测试头 · 探针 · 机械手 · 分选槽",
     desc: "器件测试台：芯片是当前任务，探针接触点是工具调用，PASS / FAIL / 复判就是分选槽。",
   },
+  {
+    id: "hogwarts",
+    label: "霍格沃茨 · 魔法课",
+    parts: "城堡石厅 · 浮空蜡烛 · 咒语 · 符文圈",
+    desc: "城堡上的夜间魔法课：教授在主执行，学生在长桌上各放一道咒语；咒语颜色就是这台机器人的状态。",
+  },
 ];
 
 const FALLBACK = SCENE_TEMPLATES[0];

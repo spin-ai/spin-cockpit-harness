@@ -15,7 +15,7 @@
 | 快照日期 | 2026-11-29 |
 | ORCA | `third-part/orca @ 14c614651`（MIT，本地只读副本）；快捷键权威是 `src/shared/keybindings/definitions-core-1..4.ts`（105 条），用户可用 `keybindings.json` 覆盖（`src/main/keybindings/keybinding-file.ts`），键帽由 `useShortcutLabel` 统一定义，冲突检测走 `conflictGroup` / `implicitDefaultYields` |
 | 本项目（改前） | 键位散在 6 处 `keydown` 链：`src/App.tsx`、`src/components/TerminalPanel.tsx`、`PreviewSurface.tsx`、`MarkdownEditor.tsx`、`TaskChat.tsx`、`Bot.tsx`；可见清单是 `Settings.tsx` 里手抄的 22 行 |
-| 本项目（改后） | 唯一来源 [`src/shortcuts.ts`](../../src/shortcuts.ts)（46 条定义；macOS 上 45 条有绑定——`⌃⇧V` 粘贴只在 Windows / Linux）；设置页由 `shortcutRows()` 生成；`npm run verify:shortcuts` 双向核对；匹配器用例 `tests/shortcuts.test.mjs`；渲染层回归挂在 `scripts/preview-bot.mjs` 的 mock 上（⌘B / ⌘⇧E / ⌘⇧↵ / ⌘K / ⌘⇧K / 设置页分组） |
+| 本项目（改后） | 唯一来源 [`src/shortcuts.ts`](../../src/shortcuts.ts)（46 条定义；macOS 上 45 条有绑定——`⌃⇧V` 粘贴只在 Windows / Linux）；设置页由 `shortcutRows()` 生成；`npm run verify:shortcuts` 双向核对；匹配器用例 `tests/shortcuts.test.mjs` |
 | 只统计 | 非测试代码；锚点写作 `文件:行`（改后行号，2026-11-29 复核） |
 
 **图例**：✅ 有等价能力　◐ 有但只在某处 / 需绕行　✗ 没有　↔ 形态不同，不算差距　⊘ 我们没有这个功能，不抄
@@ -112,7 +112,6 @@ npm run verify:ipc         # files:index 这类新频道不重名
 npm test -- shortcuts      # 匹配器：平台 / 修饰键严格 / 符号键 / 括号 / 序号键 / 键帽 / 输入中不抢键
 npm run typecheck
 npm run verify:design      # 设置页仍然是 set-card + shortcut-row，没有新增外观
-npm run preview:bot        # headless 渲染层按一遍：⌘B / ⌘⇧E / ⌘⇧↵ / ⌘K / ⌘⇧K / 设置页分组（截图落 .preview/）
 ```
 
 手工检查（亮色 + 暗色各一遍）：

@@ -360,8 +360,6 @@ RR ── IR ── SR ── US ──┬── deliver ── Todo ── Run 
 
 ## 7. 界面
 
-> 可点的静态原型：[`../prototype/requirements.html`](../prototype/requirements.html)（单文件、双击打开、亮暗可切；看板 / 甘特为 M2/M3 静态帧）。
-
 ### 7.1 入口与外壳
 
 - **外壳**：全宽工作台（与知识库 / 记忆 / 人物 / 设置同一套，左栏 232），**不新增第四种外壳**；主面只用一个 surface，内部用分节。

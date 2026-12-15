@@ -29,7 +29,6 @@ export const DESTRUCTIVE_KEYS = new Set([
   "previewIgnoreCertErrors", // 信任自签名证书
   "previewPermissionSites", // 清空 = 收回所有站点授权
   "knowledgeCloudIndex",   // 正文分块出网
-  "agentDesktopEnabled",   // 桌面操作
 ]);
 
 /**
@@ -60,11 +59,12 @@ export const SETTINGS_CATALOG = [
   { key: "confirmStop", section: "通用", label: "停止前确认", hint: "停止运行前弹确认", effect: "立即生效" },
   { key: "theme", section: "外观", label: "主题", hint: "亮 / 暗 / 跟随系统或预设主题", effect: "立即换肤，不用重启" },
   { key: "groupProjects", section: "观察", label: "会议默认项目", hint: "会议页默认带上哪些项目（空 = 自动挑有活动的）", effect: "下次打开会议生效" },
-  { key: "shellStyle", section: "外观", label: "界面风格", hint: "rail = 窄栏 + 宽内容；orca / zcode = 参考两套产品的栏宽与密度", effect: "立即生效（只换外壳）" },
+  { key: "shellStyle", section: "外观", label: "界面风格", hint: "rail = 左侧图标栏 + 宽内容；compact = 更宽的栏、更紧的行；topbar = 顶部导航、会话优先", effect: "立即生效（只换外壳）" },
   // 知识检索（SAG2）：这几个键影响检索走向与外部调用边界
   { key: "knowledgeEngine", section: "数据", label: "检索内核", hint: "node = 单轮；rust = sagd（SAG2 多跳 + 拒答）", effect: "下一轮检索生效" },
   { key: "knowledgeRetrieval", section: "数据", label: "检索策略", hint: "hybrid = 单轮；sag2-local = 多跳 + 决策", effect: "下一轮检索生效" },
-  { key: "knowledgeDecisionProvider", section: "数据", label: "决策 provider", hint: "未校准 heuristic / 校准 logistic / host 回调远程", effect: "下一轮检索生效" },
+  { key: "knowledgeDecisionProvider", section: "数据", label: "决策 provider", hint: "heuristic / host 回调远程 / divina 本地决策模型", effect: "下一轮检索生效" },
+  { key: "knowledgeDivinaUrl", section: "数据", label: "Divina 地址", hint: "本地 Divina Jev 兼容服务（默认 http://127.0.0.1:8080/v1/systemone）", effect: "下一轮检索生效" },
   { key: "knowledgeRemoteDecision", section: "数据", label: "远程决策", hint: "开启后问题与候选片段会发给外部模型", effect: "下一轮检索生效（会让正文出网）" },
   { key: "knowledgeSagShadow", section: "数据", label: "影子运行", hint: "Node 结果照常返回，Rust 结果只记对比", effect: "下一轮检索生效" },
   { key: "knowledgeCascadeLow", section: "数据", label: "级联下界", hint: "低于此分直接拒答（0 = 关闭级联）", effect: "下一轮检索生效" },
@@ -96,7 +96,6 @@ export const SETTINGS_CATALOG = [
   { key: "previewIgnoreCertErrors", section: "预览", label: "忽略证书校验", hint: "自签名 https 的 dev server", effect: "下一次加载预览页生效", danger: true },
   { key: "previewPermissionSites", section: "预览", label: "站点权限", hint: "按站点授权的摄像头 / 麦克风 / 剪贴板（JSON）", effect: "下一次页面申请权限生效；清空 = 收回全部授权", danger: true },
   { key: "previewAgentControl", section: "预览", label: "Agent 可操作预览", hint: "给 run 挂 browser_* 工具：导航 / 点击 / 输入 / 截图", effect: "下一次 run 生效" },
-  { key: "agentDesktopEnabled", section: "预览", label: "桌面操作", hint: "给 run 挂 desktop_* 工具，可读/点桌面窗口", effect: "下一次 run 生效", danger: true },
   { key: "contextDetail", section: "预览", label: "上下文详细度", hint: "compact 去掉组件 / 盒模型 / 样式 / HTML", effect: "下一次注入 UI 上下文生效" },
   { key: "knowledgeCloudIndex", section: "数据", label: "云端向量索引", hint: "开启后资料正文分块发往 Ark embedding", effect: "下一次检索生效", danger: true },
   { key: "imEnabled", section: "即时通信", label: "启用即时通信", hint: "手机继续处理：消息进同一套会话", effect: "立即重启网关" },

@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-11-14 · 覆盖：设置项、持久化、生效链路
+> 层：架构 · 状态：已落地 · 核对：2026-12-14 · 覆盖：设置项、持久化、生效链路
 
 # 设置（Settings）
 
@@ -96,14 +96,18 @@
 | 通用 | `defaultAgentId` | 自动按项目 | `newThreadRecord` / `ensureThreads` / `send` 的 agent 兜底 |
 | 通用 | `enterToSend` | `true` | `TaskChat` 输入框（关闭后 ⌘/Ctrl+Enter 发送） |
 | 通用 | `confirmStop` | `false` | `TaskPane` 停止按钮 |
-| 外观 | `theme` | `system` | `document.documentElement[data-theme]`；system 监听 `prefers-color-scheme` |
+| 外观 | `uiLanguage` | `zh` | `I18nProvider`（标题 / 导航 / 页签 / 页头按钮切英文，正文与用户内容不动） |
+| 外观 | `theme` | `system` | `document.documentElement[data-theme]` + `data-mode`（浅 / 深结构覆盖）；15 套（`src/themes.ts`），system 监听 `prefers-color-scheme` |
+| 外观 | `shellStyle` | `rail` | `document.documentElement[data-shell]`：`rail` / `compact` / `topbar` 三套外壳（Rail / Compact / Topbar；只换栏宽、导航位置、行密度与图标形状，页面内容不变；见 `src/shell/shellMeta.tsx`）。旧值 `orca` / `zcode` 读库时迁移为 `compact` / `topbar`（`electron/db.mjs`） |
 | 外观 | `uiScale` | `0`（自动） | 主进程 `setZoomFactor`；`0` = 按窗口所在屏幕的**最长逻辑边**取 90 / 100 / 110 / 120 / 130%，拖到别的屏、改分辨率会重算；80–150 = 手动固定；⌘+ / ⌘- 手动步进，⌘0 回自动 |
 | 外观 | `chatFontSize` | `13` | CSS 变量 `--chat-font-size`（消息体 + 输入框） |
 | 执行 | `maxConcurrentRuns` | `0`（不限） | `tick()` 全局并发闸门，排队原因「等待全局并发」 |
 | 执行 | `approvalPolicy` | `ask` | ACP `session/request_permission`：ask 弹窗 / allow / deny（allow 不再逐条写 system 行，run 结束汇总一次） |
 | 执行 | `agent.approval`（Agent 角色卡） | 空 = 跟随全局 | 这个执行体收到权限请求时怎么办；优先于 `approvalPolicy`。注意上游：任务设了「本任务放行」时 dsh 根本不发请求 |
 | 执行 | `dshEnv` | 空 | `parseEnvText()` 解析 `KEY=VALUE` 行，启动本地 dsh 时注入（远端不生效）；用于 `DEEPSEEK_API_KEY` 等 |
-| 执行 | `dshBinary` / `dshHome` / `model` / `effort` | 空 = 环境默认 | 新建 `AcpClient` 与 `session/set_config_option`；Chat 的会话级模型覆盖此默认值 |
+| 执行 | `dshBinary` / `dshHome` / `model` / `effort` | 空 = 环境默认 | 新建 `AcpClient` 与 `session/set_config_option`；纯聊天不读这些（走 pi RPC，模型 / 思考档按会话选） |
+| 执行 | `assistantModel` | `doubao-seed-2.1-turbo` | 小龙（全局助手）的 Ark 模型：`deepseek-v4-flash` / `doubao-seed-2.1-turbo` |
+| 执行 | `superAgentEnabled` / `maxSupervisorRuns` / `maxMissionChildren` / `missionBudgetMinutes` | — | Mission 开关与预算（见 `ARCH-super-agent.md`） |
 | 终端 | `shellPath` | 空 = `$SHELL` | `terminal:create`（失败回落默认 shell 并写事件） |
 | 终端 | `terminalFontSize` / `terminalScrollback` | `12` / `5000` | xterm `options` 实时更新 + fit |
 | 终端 | `autoDetectDevServerUrl` | `true` | pty 输出 URL 探测（`terminal:url`） |
@@ -142,12 +146,12 @@ CREATE TABLE settings (k TEXT PRIMARY KEY, v TEXT);   -- 单行：('app', JSON)
 
 校验表（`SETTINGS_SPEC`）覆盖：枚举、布尔、数字范围、字符串长度、可空 ID。未知键被忽略。
 
-## 5. 主题
+## 5. 主题与外壳
 
-- `App` 根据 `settings.theme` 写 `data-theme="light|dark"`；`system` 走 `matchMedia` 并监听变化。
-- `styles.css` 末尾提供 `:root[data-theme="dark"]` 变量块 + 对历史硬编码浅色的定点覆盖（tag / tool 气泡 / preview / toast / 状态色等）。
-- 终端保持深色；预览 webview 内容保持页面自身配色。
-- **限制**：这是初版深色主题，覆盖了主要面板与常见组件；个别旧样式（大量硬编码浅色）可能仍有残留，后续应把硬编码统一收敛到变量。
+- `App` 根据 `settings.theme` 写 `data-theme` 与 `data-mode`（`light|dark`）；`system` 走 `matchMedia` 并监听变化。主题表在 `src/themes.ts`，共 **15 套**（跟随系统 + 浅色系 7 套 + 深色系 7 套），配色变量集中在 `src/design-system.css` / `src/styles.css`。
+- 终端配色随主题切换（`--term-*`），已打开的 xterm 通过 `MutationObserver` 刷新；预览 webview 内容保持页面自身配色。
+- **外壳** `settings.shellStyle` 写 `document.documentElement[data-shell]`（`rail` / `compact` / `topbar`），只作用于外壳层：栏宽、导航位置（Topbar 顶部横栏）、行密度、图标形状与字号阶梯；外壳级例外见 `docs/DESIGN-SYSTEM.md` §外壳级例外。
+- 相关：`uiLanguage` 切中英（导航 / 标题 / 页签），`uiScale` 缩放整窗。
 
 ## 6. 新增一个设置
 

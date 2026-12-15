@@ -1,0 +1,47 @@
+{
+  "provider": "divina",
+  "method": "logistic-2p",
+  "promptVersion": "divina/jev-noul/v1",
+  "featureVersion": "evidence-necessity/v3",
+  "params": {
+    "a": 0.1870368571905634,
+    "b": -1.716880335524598
+  },
+  "tau": 0.13051600181612438,
+  "n": 444,
+  "corpusChunks": 949,
+  "idfFormula": "logit(p) Platt scaling",
+  "split": {
+    "trainPairs": 273,
+    "validPairs": 171,
+    "trainQueries": 30,
+    "validQueries": 19,
+    "trainPositives": 43,
+    "validPositives": 25
+  },
+  "ece": 0.0087887505226158,
+  "brier": 0.12352123158888834,
+  "auc": 0.6063013698630138,
+  "accuracy": 0.8538011695906432,
+  "passed": true,
+  "validation": {
+    "tau": 0.13051600181612438,
+    "positivePairs": 25,
+    "positivePairsAccepted": 25,
+    "negativePairs": 146,
+    "negativePairsAccepted": 130,
+    "negativeQueries": 3,
+    "negativeQueriesRejected": 0
+  },
+  "thresholds": {
+    "ece": 0.1,
+    "brier": 0.2
+  },
+  "dataHash": "sha256:9d8a694f062df158f11c85c8c942169eff70d779fa2fd6e63f5906340d529d5f",
+  "fittedAt": "2026-12-15T23:32:34.144Z",
+  "corpus": {
+    "source": "docs/eval/knowledge-sag2-calibration.jsonl",
+    "model": "divina",
+    "url": "http://127.0.0.1:8080/v1/systemone"
+  }
+}

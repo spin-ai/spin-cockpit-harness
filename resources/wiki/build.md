@@ -10,36 +10,40 @@ npm run docs:dev     # 文档站（GitHub Pages 同款，:5198）
 npm run build && npm start
 ```
 
-前置：本机已安装 dsh 并配置好模型；启动时会自动探测 `dsh / pi / claude / codex / opencode`。
+前置：本机至少有一个可用的 Agent CLI（启动时会自动探测 `dsh / pi / claude / codex / opencode`）并配好模型。纯聊天走内置 pi，不需要 dsh；`dsh` 只在任务 / Mission 的 ACP 执行时需要。
 
 ## 打包
 
 ```sh
-npm run dist         # 当前平台的原生产物
+npm run dist         # 当前平台的原生产物（先跑 bundle:pi 带上内置 pi 运行时）
 npm run pack         # 只打目录，便于调试
-npm run dist:system  # 不内置 dsh，依赖目标机器安装
+npm run dist:system  # 不内置 pi，依赖目标机器安装
 ```
 
 产物在 `release/`。macOS 默认 dmg，Windows 默认 NSIS，Linux 默认 AppImage。
 
-## 内置 dsh
+## 内置 pi 运行时
 
 ![打包结构](./wiki/packaging.png)
 
-*图：renderer / main / dsh runtime / plugins 在发行包里的位置。*
+*图：renderer / main / 运行时 / plugins 在发行包里的位置（图中旧标注的 dsh runtime 现在对应 pi 运行时）。*
 
-默认构建从 PyPI 的 `deepseek-harness-runtime-bin` 平台 wheel 取 dsh 单文件运行时（pkg SEA，自带 Node 与依赖），复制到 `resources/dsh`，再打进 `Contents/Resources/dsh`。
+`npm run bundle:pi` 把 `@earendil-works/pi-coding-agent` 的 RPC 运行时（`dist/bundle` 纯 JS + `package.json` + 动态依赖 `jiti` / `@silvia-odwyer/photon-node`，合计约 14MB）复制到 `resources/pi`，打包后进 `Contents/Resources/pi`。跨平台同一份，不需要目标机器装 pi 或 Node。主进程用 `ELECTRON_RUN_AS_NODE=1` 直接跑 `Resources/pi/dist/bundle/cli.js`。
+
+纯聊天运行时优先级：
+
+```text
+设置里的 pi 路径 > 内置 pi（Contents/Resources/pi） > 系统 PATH 的 pi
+```
+
+**dsh 不再内置**：任务 / Mission 的 ACP 执行在 设置 → 执行 → 「dsh 可执行文件」指路径，或使用系统 PATH 里的 `dsh`。需要把 dsh 塞回包里时仍可手动：
 
 ```sh
-npm run bundle:dsh
+npm run bundle:dsh   # PyPI wheel → resources/dsh
 npm run smoke:dsh    # --version + ACP initialize + session/new
 ```
 
-运行时优先级：
-
-```text
-设置里的可执行文件 > 内置 dsh > 系统 PATH
-```
+运行时优先级（dsh）：`设置里的可执行文件 > resources/dsh（手动 bundle 才有） > 系统 PATH`。
 
 模型配置与凭据不打包；SSH 远端 run 使用远端自己的 dsh。
 
@@ -90,7 +94,7 @@ macos-14 / ubuntu-24.04 / windows-2022
   npx tsc --noEmit
   npm run bundle:dsh
   npm run smoke:dsh
-  npm run dist
+  npm run dist        # 内部会跑 bundle:pi
   upload artifacts
 ```
 
@@ -99,7 +103,8 @@ macos-14 / ubuntu-24.04 / windows-2022
 ## 常用命令
 
 ```sh
-npm run smoke:dsh     # 内置 dsh 冒烟
+npm run bundle:pi     # 内置 pi RPC 运行时 → resources/pi
+npm run smoke:dsh     # dsh 冒烟（CI 仍会跑，手动 bundle:dsh 后可用）
 npm run typecheck     # tsc --noEmit
 npm run docs:build    # GitHub Pages → dist-pages/
 npm run wiki:publish  # resources/wiki/*.md → GitHub Wiki

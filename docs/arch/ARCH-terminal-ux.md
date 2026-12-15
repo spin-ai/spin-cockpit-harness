@@ -191,7 +191,7 @@ npm run test:e2e -- --suite=two-face   # 两面互相迁移（对话 ↔ 终端�
 
 | 面 | 挂载点 | 数据 |
 |---|---|---|
-| 对话 | 终端窗格的第一个标签（`CHAT_TAB_ID`，不落盘） | `run.result`（`resultSource = acp_text`）+ `messages` |
+| 对话 | 终端窗格的一「面」（`face`，不落盘、不进 tabs） | `run.result`（`resultSource = acp_text`）+ `messages` |
 | 终端 | 普通标签（pty） | `run.terminalId` 对应的 pty 缓冲区 |
 
 **产出落库**：`queueRun` 建 run 时带 `result / resultSource / resultAt / resultTruncated`；`setRunResult()` 在三种收尾处写入——ACP 完成（`lastAgentText`）、pty 结算（`info.recent`，`pty_tail`）、失败（`error`）。上限 8KB，超了标 `resultTruncated`，UI 上写「只保留尾部」。**终端尾巴不得冒充报告正文**：来源不同，UI 必须标出来。
@@ -201,16 +201,44 @@ npm run test:e2e -- --suite=two-face   # 两面互相迁移（对话 ↔ 终端�
 - 运行记录点一行 → 对话面聚焦这次 run（`focusRunId` → `RunFocusCard`）；
 - 对话面的产出卡片「在终端里继续」→ 打开这次 run 绑定的 pty。
 
-**一面还是两面的切换（2026-11-24）**：终端标签栏右侧只留**一组** `对话 | 终端`（`.term-face`，20px，只显示当前 run 的两面），
-不再有「在对话里继续」这条文字链——那是同一次运行的第二个入口，违反「一个动作只有一个常驻入口」。
+**窗格两面，不是两个页面（2026-12-01 起，参照 ORCA 的 cover 做法）**：对话不再是标签栏里的第一个伪标签，
+而是**终端槽位的一面**（`TerminalPanel` 的 `face: "chat" | "terminal"`）。标签栏只剩真正的终端 / 预览 / 任务标签；
+右侧常驻一组 `对话 | 终端`（`.term-face`，20px）。⌘J 在两面之间来回切（在对话里切回终端，反之亦然）。
 
-- 判定：`pairTaskId` = 对话面取当前任务、终端面取标签 / 终端记录的 `todoId`；`pairThreadId` 由它反查 thread；
-  `pairTerminalTab` 是这个任务已打开的 pty 标签。两者都没有时不渲染这一组。
+- 继续方式由人选：**对话里继续**（ACP 会话，追问 / 纠偏，不新建任务）或 **终端里继续**（同一条 pty 自己接着敲）。
+- 对话面在**没有绑定任务**时按纯聊天处理（`chatFace` → `act("chat")`）：发一句话不会建任务，也不出现「预览分派 / 只聊」这类派活开关。
+  这是「对话不用派活」的落点；绑定任务的会话仍走原来的纠偏路径（同一条 run）。
 - 切「对话」：先钉住同一条 run（`onContinueInChat(taskId)` → `focusRunId`），再切面 → 打开就落在这次运行的产出卡上。
-- 切「终端」：激活**已存在**的标签；不会新建、不会重排标签或列表。
-- 点终端标签时反方向同步：按标签 `taskId`（或终端记录的 `todoId`）反查 thread，若和当前对话不同则 `onFocusThread(threadId)`。
-  效果是不再出现「对话在看 #12、终端是 #13 的 shell」。
-- ACP 执行没有终端面：`终端` 按钮置灰并写清原因，不伪造标签。
+- 切「终端」：激活**已存在**的标签；没有绑定标签时留在当前终端面，不新建、不重排。
+- 点终端标签 = 切到终端面，并按标签 `taskId`（或终端记录的 `todoId`）反查 thread 同步对话，避免「对话在看 #12、终端是 #13 的 shell」。
+- 对话面常驻挂载、只切显隐：切走再切回来，滚动位置、草稿、流式状态都不丢；pty 也不受影响。
+
+**接管终端（adopt，2026-12-01）**：手动开的终端也能「在对话里继续」。终端右键 → 「在对话里继续（同一条终端）」→
+前端调 `adoptTerminal({ terminalId })`，主进程建一个 `chatOnly` 会话 + 一条 `run`（`trigger: "adopt"`、`terminalId` 指向这条 pty、`todoId: null`），
+**不重启进程、不改 pty**；`terminals` 记录补 `runId` / `threadId`，`terminalUrls` 的 `info.runId` 一起补上，pty 退出时 `settleTerminalRun` 才能结算这条 run。
+
+- 之后这个会话的每条消息都走 `chat`：发现 `thread` 上有在跑的终端 run → `deliverSteer` 直接写进同一个 pty（回执 `injected`），不新建 run、不换 Agent。
+- 对话面写清「已接管这条终端」，pty 退出时在对话里留一行「终端结束 · exit N」，run 进入对应状态。
+- **不做 CLI session resume**：不解析 claude / codex 的 session 文件，也不把 CLI 会话转成 ACP；这里接的是「同一条终端」而不是「同一条模型会话」。
+- 接管时终端没有 agent 元数据（手动 shell），对话面就不显示 Agent 身份；Agent 终端本来就有 `agentId`，接管后沿用。
+
+**接管 agent 会话（目前只做 pi，2026-12-01）**：终端右键 → 「接管为对话（续 pi 会话）」。
+这是 ORCA「Resume in chat」在我们这里的落点：不只接管 pty，而是接管**磁盘上的 agent 会话**。
+
+- 发现：`electron/agent-session/pi-sessions.mjs` 按 pi 的约定读 `~/.pi/agent/sessions/--<cwd>--/<timestamp>_<session-id>.jsonl`，
+  目录编码 = 去掉开头分隔符、`/ \ :` 换成 `-`、两边补 `--`；标题取第一条用户消息。只读，不改 pi 的文件。
+- 接管：`adoptAgentSession({ agent: "pi", cwd, id? })` 建一个 `chatOnly` 会话，`thread.agentSession = { agent, id, file, cwd }`，
+  把历史（user / assistant 正文）落成消息；同一段会话重复接管会复用现有 thread。
+- 续写：这个会话里的每条消息走 `chat` → `runPiTurn()`（`electron/agent-session/pi-turn.mjs`）：
+  每轮一个 `pi --mode json --session <id> "<text>"` 进程，解析 JSONL 的 `message_end` 落 assistant 消息，`agent_settled` / 进程退出即结算 run。
+  **关掉终端也能继续**：会话在磁盘上，进程不再依赖 pty。
+- 实测（本机 pi + deepseek-flash）：第 1 轮让 pi「记住 42」→ 回复「收到」；第 2 轮 `--session` 续同一段 → 回复「42」，会话连续性成立。
+- 选哪一段：右键「接管为对话（续 pi 会话）…」先列出这个目录最近的 8 段会话（标题 + 日期，`agentSessions` 读同一个目录），点哪段接管哪段；没有会话时给 toast，不打开空菜单。
+- 流式：`pi --mode json` 的 `message_update.text_delta` 直接追加到同一条 assistant 消息（`agent` / `text`），`message_end` / 进程退出时用全文对齐；「停止」杀的是这一轮的子进程（`piChildren`），run 标 `cancelled`，不会被收尾逻辑覆盖。
+- 删除：会话信息菜单里的「删除会话」只删**本地** thread / messages / 已结束的 run（`deleteThread`，任务会话不允许）；磁盘上的 pi 会话文件不动，随时可以再接管回来。
+- 工具行：pi 的 `assistant.content[].toolCall` 先落一条 running 的 tool 消息，`toolResult` 回填输出与状态，meta 形状与 ACP 的 `toolRecord` 一致（transcript 直接渲染，没有第二套工具 UI）。
+- 边界：只支持 pi（claude / codex 的 session 文件与结构化输出各不一样，要各自接）；每轮起进程，**没有 RPC 那种 steer / 中途审批**；
+  历史导入只导正文（工具行不回放历史，只回放本次续写产生的）；删除没有撤销。
 
 **自动化**：`npm run test:e2e -- --suite=two-face` 在真实窗口里点出四条迁移（进度条接管 pty / 切「对话」不新增标签 / 切「终端」回到同一条 / 产出卡「在终端里继续」），外加「两条 run 不绑同一条 pty」。
 

@@ -4,6 +4,7 @@ import { EmptyState } from "./EmptyState";
 import { ArrowUpRightIcon, XIcon } from "./Icons";
 import { Splitter } from "./Splitter";
 import { ChatComposer } from "./chat/ChatComposer";
+import { useComposerHistory } from "./chat/useComposerHistory";
 import { ChatMessage, RichText, copyText } from "./chat/transcript";
 import { useChatScroll } from "./chat/useChatScroll";
 import { useChatStream } from "./chat/useChatStream";
@@ -110,6 +111,11 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<{ code?: string; message: string; hint?: string } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const userHistory = useMemo(
+    () => messages.filter((m) => m.role === "user").map((m) => String(m.content || "")).filter(Boolean),
+    [messages],
+  );
+  const history = useComposerHistory(userHistory, draft, setDraft, inputRef);
 
   const lastContent = messages.length ? messages[messages.length - 1].content : "";
   const scroll = useChatScroll({
@@ -150,6 +156,7 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
     if ((!value && !retry) || sending) return;
     setError(null);
     stream.reset();
+    history.reset();
     if (!retry) { setPending(value); setDraft(""); }
     setSending(true);
     scroll.stickToBottom();
@@ -298,7 +305,7 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
         <div className="assistant-composer-wrap">
           <ChatComposer
             value={draft}
-            onChange={setDraft}
+            onChange={(value) => { history.reset(); setDraft(value); }}
             onSend={() => void send()}
             inputRef={inputRef}
             placeholder={t("assistant.placeholder", "问设置项，或直接说改什么…")}
@@ -314,8 +321,11 @@ export function AssistantDock({ open, width, onClose, onResize, screen, context,
               </div>
             )}
             onKeyDown={(event) => {
+              if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                if (history.recall(event.key === "ArrowUp" ? -1 : 1, event)) return true;
+              }
               if (event.key !== "Escape") return false;
-              if (draft) { setDraft(""); return true; }
+              if (draft) { history.reset(); setDraft(""); return true; }
               onClose();
               return true;
             }}

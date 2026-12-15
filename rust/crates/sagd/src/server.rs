@@ -127,6 +127,7 @@ fn parse_scope(params: &Value) -> Scope {
 struct HostDecider<'a> {
     io: RefCell<HostIo<'a>>,
     timeout: Duration,
+    provider: &'static str,
 }
 
 struct HostIo<'a> {
@@ -136,7 +137,11 @@ struct HostIo<'a> {
 }
 
 impl<'a> HostDecider<'a> {
-    fn new(reader: &'a mut StdinReader, writer: &'a mut StdoutLock<'static>) -> Self {
+    fn new(
+        reader: &'a mut StdinReader,
+        writer: &'a mut StdoutLock<'static>,
+        provider: &'static str,
+    ) -> Self {
         Self {
             io: RefCell::new(HostIo {
                 reader,
@@ -144,13 +149,14 @@ impl<'a> HostDecider<'a> {
                 seq: 0,
             }),
             timeout: Duration::from_millis(HOST_CALL_TIMEOUT_MS),
+            provider,
         }
     }
 }
 
 impl DecisionModel for HostDecider<'_> {
     fn id(&self) -> &str {
-        "host"
+        self.provider
     }
 
     fn score(&self, req: &DecisionRequest) -> Result<Vec<Decision>, DecisionError> {
@@ -217,7 +223,7 @@ impl DecisionModel for HostDecider<'_> {
                             provider: item
                                 .get("provider")
                                 .and_then(|v| v.as_str())
-                                .unwrap_or("host")
+                                .unwrap_or(self.provider)
                                 .to_string(),
                         })
                     })
@@ -232,6 +238,53 @@ impl DecisionModel for HostDecider<'_> {
             });
             write_line(io.writer, &busy).map_err(DecisionError::Provider)?;
         }
+    }
+}
+
+/// 概率型 provider 的后校准：artifact.params 作用在 logit(p) 上（Platt scaling）。
+/// 只用于 provider=divina：heuristic 的校准在 LogisticModel 里走特征；
+/// host 留给厂商自身校准。原始概率保留在 `raw`。
+struct CalibratedDecider<'a> {
+    inner: &'a dyn DecisionModel,
+    a: f64,
+    b: f64,
+}
+
+impl<'a> CalibratedDecider<'a> {
+    fn new(inner: &'a dyn DecisionModel, artifact: &Artifact) -> Self {
+        Self {
+            inner,
+            a: artifact.params.a,
+            b: artifact.params.b,
+        }
+    }
+}
+
+impl DecisionModel for CalibratedDecider<'_> {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn score(&self, req: &DecisionRequest) -> Result<Vec<Decision>, DecisionError> {
+        let raw = self.inner.score(req)?;
+        Ok(raw
+            .into_iter()
+            .map(|d| {
+                let raw_p = d.raw.unwrap_or(d.p);
+                let p0 = (raw_p as f64).clamp(1e-6, 1.0 - 1e-6);
+                let logit = (p0 / (1.0 - p0)).ln();
+                let calibrated = (1.0 / (1.0 + (-(self.a * logit + self.b)).exp()))
+                    .clamp(0.001, 0.999) as f32;
+                let label = Some(calibrated >= 0.5);
+                Decision {
+                    candidate_id: d.candidate_id,
+                    p: calibrated,
+                    label,
+                    raw: Some(raw_p),
+                    provider: d.provider,
+                }
+            })
+            .collect())
     }
 }
 
@@ -914,9 +967,18 @@ fn search(
             run(store, &base, &query, &config, &scope, query_vec.as_deref())
                 .map_err(|e| RpcError::new("search-failed", e))?
         }
-        ProviderKind::Host => {
-            let host = HostDecider::new(reader, writer);
-            let resilient = ResilientDecider::new(&host, &state.breaker);
+        ProviderKind::Host | ProviderKind::Divina | ProviderKind::DivinaUncalibrated => {
+            let host = HostDecider::new(reader, writer, provider.as_str());
+            let calibrated = state
+                .calibration
+                .as_ref()
+                .filter(|_| provider == ProviderKind::Divina)
+                .map(|artifact| CalibratedDecider::new(&host, artifact));
+            let primary: &dyn sag_core::DecisionModel = match calibrated.as_ref() {
+                Some(model) => model,
+                None => &host,
+            };
+            let resilient = ResilientDecider::new(primary, &state.breaker);
             let decider: Box<dyn sag_core::DecisionModel> =
                 if state.cascade_high > state.cascade_low {
                     Box::new(CascadeDecider::new(
@@ -925,12 +987,12 @@ fn search(
                         state.cascade_high,
                     ))
                 } else {
-                    Box::new(ResilientDecider::new(&host, &state.breaker))
+                    Box::new(ResilientDecider::new(primary, &state.breaker))
                 };
             let host_cache = CacheDecider {
                 inner: decider.as_ref(),
                 cache: base.cache,
-                provider: "host".to_string(),
+                provider: provider.as_str().to_string(),
                 model: state.model.clone(),
                 prompt_version: state.prompt_version.clone(),
                 query_hash: qhash.clone(),

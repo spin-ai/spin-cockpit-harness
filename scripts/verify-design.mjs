@@ -164,7 +164,7 @@ check(fontSizes.size <= 7 && [...fontSizes].every((v) => allowedFont.has(v)),
   `styles.css · 字号只用 7 档（${[...fontSizes].sort().join(" / ")}）`);
 const spaceValues = new Set([...cssText.matchAll(/(?:padding|margin|gap|row-gap|column-gap):([^;}]+)/g)]
   .flatMap((m) => [...m[1].matchAll(/([0-9]+)px/g)].map((x) => x[1])));
-// 10 是外壳级例外：ORCA 的 rail 间距是 gap-2.5（见 styles.css 的 [data-shell="orca"]）
+// 10 是外壳级例外：compact 外壳的 rail 间距取参考实现 ORCA 的 gap-2.5（见 styles.css 的 [data-shell="compact"]）
 const allowedSpace = new Set(["0", "2", "4", "6", "8", "10", "12", "16", "24", "32", "48"]);
 check([...spaceValues].every((v) => allowedSpace.has(v)),
   `styles.css · 间距只用 2/4/6/8/10/12/16/24/32（越界：${[...spaceValues].filter((v) => !allowedSpace.has(v)).join(",") || "无"}）`);

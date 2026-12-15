@@ -14,13 +14,6 @@ contextBridge.exposeInMainWorld("harness", {
     ipcRenderer.on("harness:bot-patch", handler);
     return () => ipcRenderer.removeListener("harness:bot-patch", handler);
   },
-  /** 流式增量（P0-1）：只带这次改了的行（messages / runs / todos / artifacts / threads / events）。
-   *  只做 upsert——删行仍然走全量 harness:state。 */
-  onPatch: (cb) => {
-    const handler = (_event, patch) => cb(patch);
-    ipcRenderer.on("harness:patch", handler);
-    return () => ipcRenderer.removeListener("harness:patch", handler);
-  },
   chooseProject: () => ipcRenderer.invoke("harness:chooseProject"),
   pickProjectFolder: () => ipcRenderer.invoke("harness:pickProjectFolder"),
   createTerminal: (cwd, opts = {}) => ipcRenderer.invoke("terminal:create", { cwd, ...opts }),
@@ -135,6 +128,12 @@ contextBridge.exposeInMainWorld("harness", {
     const handler = (_event, payload) => cb(payload);
     ipcRenderer.on("harness:bot-delta", handler);
     return () => ipcRenderer.removeListener("harness:bot-delta", handler);
+  },
+  /** 聊天正文的流式增量（按帧合并）：{ items: [{ threadId, messageId, kind, from, delta }] } */
+  onChatDelta: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("harness:chat-delta", handler);
+    return () => ipcRenderer.removeListener("harness:chat-delta", handler);
   },
   onBotThought: (cb) => {
     const handler = (_event, payload) => cb(payload);

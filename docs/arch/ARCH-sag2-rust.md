@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：SAG2 Rust sidecar 的边界、索引、决策接口与分阶段迁移
+> 层：架构 · 状态：部分落地 · 核对：2026-12-15 · 覆盖：SAG2 Rust sidecar 的边界、索引、决策接口与分阶段迁移
 
 # Arch · SAG2 Rust 化与知识检索迁移
 
@@ -343,6 +343,8 @@ pub struct Decision {
 | `heuristic-uncalibrated` | Rust | **开** | IDF 覆盖率 + 短语/标题命中 + 稀有实词 + 新颖度 + 长度先验；<1ms；不联网；v3 闸门通过 |
 | `heuristic` | Rust | 实验 | 加载校准产物，用 2 参数 logistic 的概率；概率校准过 ECE/Brier，但检索质量不升，默认不用 |
 | `host-callback` | Rust → Node | 生产远程 | Rust 发 `decision.evaluate`，Node 调 Ark / Foundry / OpenRouter / 自建，密钥不出 Node |
+| `divina` | Rust → Node → 本地 HTTP | 本地模型（需校准） | 调本地 Divina（开源 Jev-compatible System One 决策模型）`/v1/systemone`；`noul` 概率经 `calibration/divina.json` 的 Platt 校准与 τ；只允许 localhost/127.0.0.1 或 https |
+| `divina-uncalibrated` | Rust → Node → 本地 HTTP | 测试/联调 | 同上但不加载校准产物，不伪装校准；可用于在模型微调/校准前验证链路 |
 | `http-direct` | Rust | 仅评测 CLI | 可选 feature；用于 `sag-eval` 独立跑基准，不进生产包 |
 | `local-reranker` | Rust/ONNX | 不做 | 只有在 Phase 3 证明“召回够、排序差”且打包可接受时才评估 |
 
@@ -382,6 +384,7 @@ Microsoft-Decision-1.1 的公开信息（Foundry/OpenRouter/Vercel、概率输�
 - 特征型 heuristic → 2 参数 logistic（覆盖率、标题命中、上下文新颖度）。
 - 产物：`userData/knowledge/calibration/<provider>.json`，含 `method / params / n / ECE / Brier / fitted_at / data_hash`。
 - 没有校准产物时：远程 provider **不可启用**；heuristic 用保守默认 `tau=0.5`。
+- Divina 的概率型校准：`node scripts/knowledge-divina-calibration.mjs --url <divina>` 在 444 对本地校准集上按 query 60/40 切分，拟合 `logit(p)` 的 Platt 参数并选 τ，产物 `resources/calibration/divina.json`；未过 ECE/Brier 闸门时 `passed=false`，sagd 拒绝加载。`divina-uncalibrated` 仅用于联调。
 - 线上监控：接受率、`p` 分布、按桶 ECE（有标签时）；漂移超过阈值自动降回 heuristic。
 
 **实现（P3）**：`sag-decision/src/calibration.rs` 只拟合 `p = sigmoid(a·combined + b)`；特征版本
@@ -445,8 +448,9 @@ Rust → Node 的回调：
 | `knowledgeEngine` | `node` | `node`（现状）/ `rust`（sagd，缺失或失败自动回退 node） |
 | `knowledgeRetrieval` | `hybrid` | `hybrid`（单轮）/ `sag2-local`（多跳）；仅 rust 内核生效 |
 | `knowledgeSagShadow` | `false` | 双跑对比，不返回 Rust 结果 |
-| `knowledgeDecisionProvider` | `heuristic-uncalibrated` | `heuristic-uncalibrated` / `heuristic`（校准实验） / `host`（Node 回调远程模型） |
-| `knowledgeRemoteDecision` | `false` | 远程决策总开关；开启时设置页显示发送内容与费用提示 |
+| `knowledgeDecisionProvider` | `heuristic-uncalibrated` | `heuristic-uncalibrated` / `heuristic`（校准实验） / `host`（Node 回调远程模型） / `divina`（本地 Divina，需校准产物） / `divina-uncalibrated`（本地 Divina 未校准测试） |
+| `knowledgeDivinaUrl` | `http://127.0.0.1:8080/v1/systemone` | 本地 Divina Jev-compatible 服务地址；非本机地址必须 https |
+| `knowledgeRemoteDecision` | `false` | 远程决策总开关；`host` 需要开启，`divina` 只访问本机所以不需要；开启时设置页显示发送内容与费用提示 |
 | `knowledgeCascadeLow` / `High` | `0` / `0` | 级联区间；0/0 = 关闭 |
 | `knowledgeDecisionBudget` | 32/2/2000ms | 决策数/跳数/超时 |
 
@@ -665,6 +669,7 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
 | 构建与评测 | `scripts/build-sagd.mjs`、`scripts/knowledge-sag2-eval.mjs`、`scripts/knowledge-sag2-fixtures.mjs` |
 | **P4 · 拒答闸门 + 稀有词召回 + 单意图快路径** | `rust/crates/sag-core/src/sag2.rs`（`answerability_of` / `rare_terms_for_query` / `pin_original_top`）、`rust/crates/sag-core/src/tokenize.rs`（`is_content_term`） |
 | **P4 · 远程决策适配器（Node 侧）** | `electron/knowledge/decision.mjs`（`decision.evaluate` → Ark listwise，只发候选 id + 截断正文） |
+| **Divina 决策模型适配** | `electron/knowledge/divina.mjs`（`decision.evaluate` → Jev `noul` 请求）、`electron/knowledge/index.mjs`（按 provider 分发回调）、`rust/crates/sag-decision/src/lib.rs`（`divina` / `divina-uncalibrated`）、`rust/crates/sagd/src/server.rs`（host 回调 + Platt 校准）、`scripts/knowledge-divina-calibration.mjs`、`resources/calibration/divina.json`、`tests/knowledge-divina.test.mjs` |
 | **P4 · 熔断 + 级联** | `rust/crates/sag-decision/src/resilience.rs`；`sagd configure` 的 `cascadeLow/High`、`breaker` 快照 |
 | **P4 · 设置页「知识检索」** | `electron/main.mjs` 设置项（`knowledgeEngine` / `Retrieval` / `DecisionProvider` / `RemoteDecision` / `SagShadow`）、`src/components/Settings.tsx` |
 | **P4 · Wiki 统一索引（v5）** | `rust/crates/sag-index/src/schema.rs`（`source_type` / `source_id` + `migrate_source_columns`）、`store.rs`（`upsert_wiki_source` / `source_stats` / 迁移锁）、`sagd` 的 `index.wiki.{upsert,remove,stats}`、`electron/knowledge/{index,sag2}.mjs`、`plugins/notes/main.mjs`（保存即入队同步 + `wiki.searchUnified`） |
@@ -686,7 +691,8 @@ P3 报告里最重要的是结论：**校准产物合格，但质量闸门未过
 - ~~向量回填~~：v5 起 Rust 搬资料向量、页面向量由 Node 补写，缺向量时明确报 `vector-partial`；真实 Ark embedding 的质量仍需带 key 实测。
 - ~~`chunk_vocab` 词表~~：v5 起 `doc_freq` 优先走 `fts5vocab('row')` 的单行查询，不可用时自动回落 `COUNT(*) MATCH`；不再整表加载（整表加载反而慢一个量级）。
 - ~~20k chunk 性能~~：合成 20k chunks 已实测（FTS 48.8ms / SAG2 50.8ms，RSS 29.4MB，索引 55.9MB；见 `docs/eval/sag2-scale-20k.json`）。
-- 远程 provider 的真实厂商客户端（`host` 回调已接，但 `remote` 直连仍是空实现）。
+- 远程 provider 的真实厂商客户端（`host` 回调已接，但 `remote` 直连仍是空实现）；Divina 走本地 HTTP 服务（需另行启动 `python -m divina serve`，不随应用打包模型权重）。
+- Divina v3 校准（2026-12-15 本地实测 444 对）：验证集 ECE 0.0087 / Brier 0.1235 / AUC 0.6099，Platt `a=0.1789 b=-1.7155`、τ=0.1316，过 ECE/Brier 闸门但排序能力弱（接近常量概率），默认 provider 仍是 heuristic-uncalibrated。
 
 默认仍是 `engine=node` / `strategy=hybrid` / `shadow=false` / `provider=heuristic-uncalibrated`；
 设置页切到 `rust` + `sag2-local` 即启用 P4 的检索内核。

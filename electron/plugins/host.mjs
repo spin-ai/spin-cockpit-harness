@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import AdmZip from "adm-zip";
 import { shell, utilityProcess } from "electron";
+import { buildPiResourceArgs, validatePluginResourcePaths } from "./pi-resources.mjs";
 
 const API_VERSION = 1;
 const PLUGIN_MANIFEST = "plugin.json";
@@ -34,6 +35,7 @@ function validateManifest(raw, dir) {
   if (!raw.name || !raw.version) throw new Error("plugin name/version is required");
   if (!raw.main) throw new Error("plugin.main is required");
   pluginMainPath(dir, raw);
+  validatePluginResourcePaths(raw.contributes, dir);
   const permissions = Array.isArray(raw.permissions) ? raw.permissions.map(String) : [];
   return {
     ...raw,
@@ -570,6 +572,11 @@ export class PluginHost {
       for (const v of p.manifest?.contributes?.views || []) out.push({ pluginId: p.id, ...v });
     }
     return out;
+  }
+
+  /** 已启用插件贡献给 pi 的 skill / extension 资源，转成 CLI 参数 */
+  piResourceArgs() {
+    return buildPiResourceArgs(this.statePlugins());
   }
 
   /** Community catalog shipped with the app; built-in plugins come from statePlugins(). */

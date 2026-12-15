@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-11-24 · 覆盖：Chat 窗口视觉结构（transcript + composer）、对话内预览 / 轨迹细节 / 长会话窗口化与查找，BOT / CHAT 共用
+> 层：架构 · 状态：已落地 · 核对：2026-12-15 · 覆盖：Chat 窗口视觉结构（transcript + composer）、对话内预览 / 轨迹细节 / 长会话窗口化与查找，BOT / CHAT 共用
 
 # Chat UI（会话界面）
 
@@ -26,6 +26,19 @@
 颜色只落在两处：运行 / 发送用 DeepSeek 蓝（`#416ee6`，暗色 `#7aaaff`），用户气泡用 `#edf3fe` / `#2c2c2e`。
 其余全部走现有 token（`--fg` / `--muted` / `--faint` / `--border` / `--surface` / `--page-canvas`）。
 
+## 1.1 对话面（2026-12-01 起）：默认纯聊天，不派活
+
+工作台里的 Chat 是终端窗格的一「面」，不是标签（见 [`ARCH-terminal-ux.md`](ARCH-terminal-ux.md) §7）。在这一面上：
+
+- **没有绑定任务时**，发一句话就是继续对话（`act("chat")`，纯聊天 run，默认引擎是内置 **pi RPC**，见 [`ARCH-chat-thread.md`](ARCH-chat-thread.md)，可随时转为任务）；**不会**新建任务，也不出现「预览分派 / 只聊」这类派活开关。composer 只留 **模型 / 思考档**（来自 pi RPC `get_available_models` / `get_available_thinking_levels`）+ 附件；纯聊天的会话身份就是 pi 会话，不再选角色 / Agent / 作用域。模型 / 思考档按会话生效。
+- **绑定了任务时**（从任务打开、或终端标签带 `taskId`），仍按原来的纠偏 / 继续运行路径走——那是同一条 run 的另一面，不是新派活。
+- 空态写「接着聊 · 在对话里继续：只聊这件事，不会新建任务；要自己敲命令就切到终端」，不再给「实现功能 / 审查改动」这类派活引导。
+- 终端型 Agent（`chatRuntime = "terminal"`）在这一面会提示「只在终端里跑」，并给一个「切到终端继续」的动作。
+- **接管终端后**（`adoptTerminal`）这条会话就是那条 pty：发消息走 `chat` → `deliverSteer` 写进终端（回执 `injected`），不再新建 run；pty 退出时对话里留一行结算。终端右键的「在对话里继续（同一条终端）」是入口。
+- **接管 agent 会话后**（`adoptAgentSession`，目前 pi）：`thread.agentSession` 记住磁盘会话 id，历史先落库；之后每条消息 `chat` → `runPiTurn()` 续写同一段会话（`pi --mode json --session <id>`），**关掉终端也能继续**。入口在终端右键「接管为对话（续 pi 会话）」。
+  - 回答按 `text_delta` 流式落库（同一条 assistant 消息追加），结束用全文对齐；「停止」杀这一轮的子进程。
+  - 会话标题用 pi 会话的标题（第一条用户消息），不再显示成「对话」。会话信息菜单里可「删除会话」（只删本地记录，不动磁盘会话）。
+
 ## 2. 结构
 
 ```
@@ -44,7 +57,7 @@
 └─ .ds-composer                        28px 卡片
    ├─ textarea.ds-composer-input       14/24，最多 200px 高
    └─ .ds-composer-bar
-      ├─ .ds-composer-tools            ＋ 附件 / Agent / 作用域 / 工具开关
+      ├─ .ds-composer-tools            ＋ 附件 /（任务会话才有 Agent）/ 思考档
       └─ .ds-composer-trailing         模型 / 34px 圆形发送
 ```
 
@@ -74,8 +87,9 @@
 
 - 运行中只有一行蓝色 shimmer；项目 / Agent / 步数细节收进右侧 chevron。
 - Composer 是 DeepSeek 的 28px 卡片：上方输入、下方两栏；发送是 34px 圆形箭头（disabled = 0.4）。
-- 作用域 / Agent / 模型保留为无边框 chip select；不再显示 Enter 提示文案。
+- 模型 / 思考档保留为无边框 chip select；任务会话多一个 Agent 下拉（派活执行体），纯聊天没有作用域 / 工具开关 / 角色选择；不再显示 Enter 提示文案。
 - 发送按钮的颜色语义（派活 / 纠偏 / 只聊）只通过 `title` / `aria-label` 体现，圆形仍是蓝色。
+- `/` 补全（2026-12-15）：行首输入 `/` 时在 composer 上方列出 Cockpit 命令（`/help` `/project` `/task` `/view`）、当前 pi 会话的 `get_commands`（skill / 模板 / 扩展，含 `/skill:deskdive`）和 pi 内置命令（`/clear` `/new` `/compact` `/model` `/thinking` `/name` `/session` `/copy` `/export` `/reload` `/clone` 等；`get_commands` 不返回内置命令，由主进程 `runPiBuiltinCommand` 接住并映射到 pi RPC / Cockpit 动作）；`↑↓` 选、`Enter`/`Tab` 插入不发送、`Esc` 收起。非 Cockpit / 非内置的 `/...` 直接透传给 pi。
 
 ### 3.5 窄面板
 
@@ -88,7 +102,7 @@
 | 项 | 规格 |
 |---|---|
 | 窗口化 | 转录先渲染**最近 40 块**；顶部一行「加载更早 · 还有 N 块」，加载时用 `scrollHeight - scrollTop` 保持当前阅读位置（BOT 与 CHAT 同一口径） |
-| 跟随阈值 | 距底 **≤24px** 视为贴底；上翻即停止跟随，出现「N 条新消息 ↓」 |
+| 跟随阈值 | 距底 **≤48px** 视为贴底；跟随是**用户意图**（只有真实用户滚动能改），上翻即停止跟随，出现「N 条新消息 ↓」；滚到顶部附近自动补一页（见 §3.11） |
 | 会话内查找 | `⌘F` 打开一条浮动查找条（1:1 / 群聊 / CHAT 同一套）：1:1 按回合、群聊按群消息（含系统行）匹配，最多 12 条按时间倒序，Enter 跳第一条、点击跳到对应位置；命中块闪一下 8% fg（0.9s 淡出），不做整段高亮 |
 | 回合轨 | 1:1 一条回复一个刻度；**群聊一轮 = 你发的那一句**（不按每条消息画，否则几十条就成了一把尺子）。两种面都靠行上的 `data-turn-id` 定位，阅读位置 / 查找跳转 / 当前轮高亮共用同一套 |
 | 复制 | `⌘⇧C` 复制最近一条回答；`⋯` 里「复制整段对话（Markdown）」按消息拼成可直接贴出去的文本 |
@@ -97,6 +111,25 @@
 | 判据 | 200 轮会话 DOM 不爆；加载更早不跳位；查找命中能定位；附件只在发送时进上下文 |
 
 **不做**：虚拟化（先窗口化）、跨会话搜索结果（用 ⌘K / Chats 搜索）。
+
+## 3.11 流式顺滑：对齐 ZCode（2026-12-11）
+
+对照 `third-part/ZCode/docs/ui/chat-scroll-bottom-pinning.md` 与 `chat-virtual-scroll.md`：
+ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图不抖动 + 历史行零重渲染**。
+
+| 层 | 之前 | 现在 |
+|---|---|---|
+| 正文流式（主进程） | 每个 `text_delta` → `store.updateMessage` + `broadcast()`：整份 snapshot 序列化过 IPC、整库 `persist()`、FTS 整段重分词 | 增量走 `harness:chat-delta`（`electron/chat-stream.mjs` 合帧 16ms，带 `from` 偏移）；state 广播降到 400ms 一次且不写盘，persist 800ms；收尾 `flushStream()` 立刻广播 + 落盘；FTS 索引 300ms 尾随写（退出前 flushIndexes） |
+| 正文流式（渲染层） | 每次广播换一整套 message 对象 → 全量重渲染 + 整段 Markdown 重量解析 | `useChatDelta` 按 messageId 叠增量，rAF 一帧一次；`RichText` 对已闭合围栏前缀只解析一次；`ChatMessage` / `ThoughtBlock` / `ApprovalRow` / `ToolGroup` / `RichText` 全部 `memo` |
+| 行是否变了 | 深比 content / 每行 inline 闭包抵消 memo | `Message.rev`（`updateMessage` 自增）O(1) 比较；回调稳定（`onCopy(m)` 之类的签名 + `useCallback`）；时间传 `coarseNow(now)`（10s 粒度，不随秒 tick 重渲染） |
+| 每帧派生成本 | 整个转录重新分组 | 冻结历史 + 尾段：只重建最后一条 agent 正文之后的块（历史 items 按 key 缓存复用） |
+| 跟随（scroll） | `scrollTop = scrollHeight` 在 effect、24px、scroll 事件直接改跟随 | 状态机在 `scrollAnchor.ts`：48px 贴底；`source=user/programmatic` 裁决（自己贴底、补历史锚定、测高不改意图）；layout effect 里 instant 写入（绘制前贴底，不先闪一帧再弹回） |
+| 切会话 | 一律回到底部 | 阅读位置记忆（renderer 内存，LRU 200）：原来贴底的回来还贴底，离底的恢复像素位置；`scrollbar-gutter: stable` |
+| 输入响应 | 全量 state 同步 setState 会卡住输入 | `onState` / `onBotPatch` 走 `startTransition` |
+
+判据：`tests/chat-smooth.test.mjs`（增量合并 / 跟随裁决 / 合帧器）。
+
+**不做**：虚拟列表（ZCode 用 `@tanstack/react-virtual`；我们用「窗口 40 块 + 冻结历史」先达到同样的 DOM 上界）。
 
 ## 3.6 对话内预览（2026-11-24）
 
@@ -132,7 +165,7 @@
 | 会话里的工具行 | 展开后分两段：**参数**（原始入参）与**输出**（完整结果），等宽、可滚动；空段不渲染 |
 | 轨迹视图 | 每条记录的详情按字段列出（原始参数 / 输出 / 用量），每个字段带**整段复制**（贴出去的就是原文，不是截断）；工具 / 终端记录另有「复制整步」 |
 | 用量 | 任务会话的助手记录带上这次 run 的 `tokens · 时长`；bot 回合同样带 `tokens · TTFT`（来自 `bot_turns.trace`） |
-| 判据 | 字段数与内容可复制；空字段不占位；`preview-bot` 断言 `.ds-tr-field` 至少一个且每个都带复制按钮 |
+| 判据 | 字段数与内容可复制；空字段不占位；渲染层断言 `.ds-tr-field` 至少一个且每个都带复制按钮 |
 
 ## 3.8 输入的顺滑（2026-11-24）
 
@@ -145,6 +178,7 @@
 | 聚焦可见 | composer `:focus-within` 给 **1px hairline**（`outline:1px solid var(--border-strong)`，`outline-offset:-1px`）；不发蓝、不做整块 ring（以前 `:focus-within` 和默认是同一条 `box-shadow`，等于没有反馈） |
 | 失败卡 | 发送失败落在**对话里**（`.ds-fail`：原因两行 + 复制 + 收起 + 重试），不再只有页头 banner；重试有回合就按 `turnId` 重跑，没有回合就把原文再发一次（不复制消息、不动草稿） |
 | 上下文账 | composer 上方一行：`上下文 12.3k 字符 · 记忆 62% · 8.0k/12.9k · 历史 10 条`；`memoryUsedPct ≥80%` 用琥珀**文字**（不做进度条，不编模型上限） |
+| 历史翻阅 | CHAT / 小龙 / BOT composer 都支持 `↑` / `↓` 翻阅已发送消息：草稿为空或光标在开头时 `↑` 取上一条（非空草稿会先存起来），`↓` 返回较新的一条，到底部恢复草稿；输入框有 `@` 或 `/` 弹层时方向键优先给弹层。实现见 `src/components/chat/useComposerHistory.ts` |
 | 阅读位置 | 采样 `offset = 那一轮的视口内 y`；还原用 `contentTop - offset`（2026-11-24 修正：原先写 `contentTop + offset`，落点整体偏出两倍）；切走再回来每次都还原，不是只还原第一次 |
 | 草稿 | `bot_ui` 按字段合并（只写 scroll 不清草稿）；**切换会话的那一帧不落盘**——那一帧 `draft` 还是上一条的值，写进新 key 会冲掉那条会话的草稿 |
 
@@ -160,7 +194,7 @@
 | 焦点 | 点选不抢焦点：`mousedown preventDefault`，插入后把光标放到插入内容之后（继续打字不掉） |
 | 歧义 | 短名撞车时插入**全名**，否则发送端会按「写法有歧义」把整句拒掉（见 [`REQ-bot-group`](../product/REQ-bot-group.md) SR-G02） |
 | 可访问性 | 弹层 `role=listbox` + 每行 `role=option` / `aria-selected`；输入框带 `aria-expanded` / `aria-controls` / `aria-activedescendant` |
-| 判据 | `preview-bot` 断言：弹层在 composer 上方、列出全体、`↑↓` 换高亮、`Enter` 插入不发送、焦点回输入框且光标在末尾、空格收层、发送不残留 |
+| 判据 | 渲染层断言：弹层在 composer 上方、列出全体、`↑↓` 换高亮、`Enter` 插入不发送、焦点回输入框且光标在末尾、空格收层、发送不残留 |
 
 ## 3.10 审批：不挡界面，粒度跟任务走（2026-11-24）
 
@@ -184,7 +218,7 @@
 | 状态文案 | `waiting_input` 有两种：挂着审批时 run 带 `waitingFor: "approval"` → 进展行写「等你审批」；其余（agent 问了问题）写「等你回答」。两者在任务列表里仍是同一个状态，不改调度 |
 | 自动策略 | `approvalPolicy = allow` 时**不逐条写 system 行**（长任务会被「自动批准：…」刷满）：逐条只记 `run.approval` 事件 + 计数，run 结束时写一条「自动批准 N 次（明细在轨迹里）」；`deny` 会改变这次 run 能做什么，仍然立刻留痕 |
 | 无人值守的前提 | `run_start` 要求任务已是 `full-access`，否则直接回「无人值守要先把这个任务设成「本任务放行」」（`electron/bot/approval.mjs` 的 `UNATTENDED_NEEDS_RELEASE`） |
-| 判据 | `preview-bot`：队列出现时 `modal-mask` 数为 0、点选项按 `optionId` 回传、批完消失；任务审批档选择器可改、放宽要先确认、确认后写 `setTodoPermission`。`tests/bot/approval.test.mjs`：时限默认值 / 覆盖 / 无人值守判定 / 超时说明 |
+| 判据 | 渲染层断言：队列出现时 `modal-mask` 数为 0、点选项按 `optionId` 回传、批完消失；任务审批档选择器可改、放宽要先确认、确认后写 `setTodoPermission`。`tests/bot/approval.test.mjs`：时限默认值 / 覆盖 / 无人值守判定 / 超时说明 |
 
 ## 4. 代码位置
 
@@ -193,19 +227,17 @@
 | Chat 窗口（项目 / 任务会话） | `src/components/TaskChat.tsx`（转录编排 / `LiveStatus` / 运行分隔 / Mission 面板） |
 | 转录公共件（CHAT / BOT / 配置助手共用） | `src/components/chat/transcript.tsx`（`ChatMessage` / `RichText` / `ThoughtBlock` / `ToolGroup` / `ToolRow` / `ApprovalRow`） |
 | composer 外壳（CHAT / 配置助手共用） | `src/components/chat/ChatComposer.tsx`（输入 / IME / Enter 发送 / 34px 圆形发送） |
-| 滚动与流式（CHAT / 配置助手共用） | `src/components/chat/useChatScroll.ts`、`src/components/chat/useChatStream.ts` |
-| Chat 的挂载位置 | 工作台里它是**终端窗格的第一个标签**（`TerminalPanel` 的 `CHAT_TAB_ID`，内容由 `src/App.tsx` 传 `chat` 节点）：跟当前选中的任务走，⌘J 直达；左栏只剩任务 / 项目两段 |
+| 滚动与流式（CHAT / 配置助手共用） | `src/components/chat/useChatScroll.ts`、`src/components/chat/useChatStream.ts`、`src/components/chat/useChatDelta.ts`、`src/components/chat/scrollAnchor.ts`；主进程合帧 `electron/chat-stream.mjs` |
+| Chat 的挂载位置 | 工作台里它是**终端窗格的一「面」**（`TerminalPanel` 的 `face`，内容由 `src/App.tsx` 传 `chat` 节点）：跟当前选中的任务走，⌘J 在 对话 / 终端 之间切；左栏只剩任务 / 项目两段 |
 | 机器人的会话面（BOT 页） | `src/components/Bot.tsx`（`bot-stream` / `bot-composer`） |
 | 共用视觉 | `src/styles.css` 末尾「Chat 窗口：照搬 deepseek-harness」一节（`.ds-*`） |
 | 对话内预览 | `src/components/InlinePreview.tsx`（`useInlinePreview` / `InlinePreviewCard`）；挂点：`TaskChat`（工具行）与 `Bot.tsx`（`ToolCard` 的 read 家族） |
 | 轨迹细节 | `src/components/TrajectoryView.tsx`（`TrField` 字段复制）；`TaskChat` 的 `ToolRow` 参数/输出两段 |
 | 圆角 token | `src/design-system.css` 的 `--radius-chat-bubble` / `--radius-chat-composer` |
-| 渲染层截图 | `npm run preview:bot` → `.preview/bot-chat.png` / `bot-chat-dark.png` |
 
 ## 5. 验证
 
 - `npm run typecheck` / `npm run build` / `npm run verify:design`
-- `npm run preview:bot`：亮暗各一张截图（含 `bot-mention*.png` 的 @ 弹层）；断言消息正文（代码块 / 列表）、动作（引用 / 分支）、附件、分支 IPC、@ 选择器的键盘 / 焦点 / 收起都在。
 - 重点看：内容列是否居中、用户气泡是否右对齐、工具行是否 24px 一步一行、composer 是否 28px 且发送为圆形、暗色是否同构。
 
 ## 6. 明确未做

@@ -1,4 +1,4 @@
-import type { BotChatSummary, BotGroupMessage, BotItemCount, BotTurn, ElementContext, State, StatePatch } from "./types";
+import type { BotChatSummary, BotGroupMessage, BotItemCount, BotTurn, ElementContext, State } from "./types";
 
 declare global {
   interface GitFile { path: string; index: string; worktree: string; staged: boolean; untracked: boolean; conflict: boolean; }
@@ -34,6 +34,8 @@ declare global {
       onTerminalExit(cb: (p: { id: string; exitCode: number | null; signal: string | null }) => void): () => void;
       onImPaired(cb: (p: { appId: string; allowIds?: string }) => void): () => void;
       onBotDelta(cb: (p: { botId: string; delta: string; groupId?: string; threadId?: string; name?: string }) => void): () => void;
+      /** 聊天流式正文增量（主进程按 16ms 合帧；带 from 偏移，渲染层按偏移拼到 state 之上） */
+      onChatDelta?(cb: (p: { items: { threadId: string; messageId: string; kind: "text" | "thought"; from: number; delta: string }[] }) => void): () => void;
       onBotTool(cb: (p: { botId: string; name: string; phase: "start" | "done"; groupId?: string; threadId?: string; botName?: string }) => void): () => void;
       onBotPhase(cb: (p: { botId: string; phase: "thinking" | "tool" | "done"; groupId?: string; threadId?: string; name?: string; tool?: string }) => void): () => void;
       /** 推理模型的思考流（reasoning_content）：单独一块显示，不和正文混 */
@@ -42,8 +44,6 @@ declare global {
       onBotMessage(cb: (p: { botId: string; text: string; turnId: string }) => void): () => void;
       /** 作用域增量：只带这个 bot 变了的切片（botTurns / botGroupMessages / botChats / itemCounts） */
       onBotPatch(cb: (p: { botId: string; kinds: string[]; at: number; botTurns?: BotTurn[]; botGroupMessages?: BotGroupMessage[]; botChats?: BotChatSummary[]; itemCounts?: { open?: number; needsYou?: number } }) => void): () => void;
-      /** 流式增量（P0-1）：只带这次改了的行（messages / runs / todos / artifacts / threads / events），按 id 合并 */
-      onPatch(cb: (p: StatePatch) => void): () => void;
       onPluginChatDraft(cb: (p: { text: string; context?: unknown }) => void): () => void;
       onPluginNotify(cb: (p: { message: string; level?: string }) => void): () => void;
       onPluginOpenView(cb: (p: { id: string }) => void): () => void;

@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { ElementContext, PluginView, State, StatePatch } from "./types";
+import { startTransition, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import type { ElementContext, PluginView, State } from "./types";
 import { Rail } from "./components/Rail";
-import { WorkbenchSidebar } from "./components/WorkbenchSidebar";
 import { ShellTopNav } from "./components/ShellTopNav";
+import { WorkbenchSidebar } from "./components/WorkbenchSidebar";
 import { TaskChat } from "./components/TaskChat";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { PluginWorkbench } from "./components/PluginWorkbench";
+import { isOpenablePluginView } from "./components/pluginViews";
 import { PluginPage } from "./components/PluginPanel";
 import { FilePanel } from "./components/FilePanel";
 import { GitView } from "./components/GitView";
@@ -14,10 +15,12 @@ import { ApprovalDock } from "./components/ApprovalDock";
 import { Requirements } from "./components/Requirements";
 import { ConfirmHost } from "./components/ConfirmHost";
 import { CommandPalette, type Command } from "./components/CommandPalette";
-import { Splitter, useStoredSize } from "./components/Splitter";
+
+import { computePaneLayout, type PaneId } from "./shell/paneLayout";
+import { usePaneShell } from "./shell/usePaneShell";
+import { WorkspaceGrid } from "./shell/WorkspaceGrid";
 import { LangProvider } from "./i18n";
-import { CollapsedPane } from "./components/CollapsedPane";
-import { FilesIcon, TerminalIcon, XIcon } from "./components/Icons";
+import { XIcon } from "./components/Icons";
 import { Settings, type SettingsSection } from "./components/Settings";
 import { AssistantDock } from "./components/AssistantDock";
 import { Guide } from "./components/Guide";
@@ -26,7 +29,6 @@ import { Zhulong } from "./components/Zhulong";
 import { PluginMarket } from "./components/PluginMarket";
 import { BotConsole } from "./components/Bot";
 import { applyBotPatch } from "../electron/bot/patch.mjs";
-import { applyStatePatch } from "../electron/state-patch.mjs";
 import { Bots } from "./components/Bots";
 import { Memory } from "./components/Memory";
 import { Persona } from "./components/Persona";
@@ -36,13 +38,9 @@ import { THEMES, isDarkTheme, resolveTheme } from "./themes";
 import { isEditingTarget, keyHint, matchShortcut, matchShortcutDigit } from "./shortcuts";
 
 type View = "workspace" | "terminal" | "scene" | "projects" | "requirements" | "bots" | "git" | "settings" | "guide" | "notes" | "knowledge" | "memory" | "persona" | "zhulong" | "plugins" | "bot";
-type PaneId = "todo" | "terminal" | "files";
-const COLLAPSED_PANE_W = 34;
-
 export default function App() {
   const [state, setState] = useState<State | null>(null);
-  // Pilot 默认落在工作台（三栏），机器人 / 插件市场仍在 rail
-  const [view, setView] = useState<View>("terminal");
+  const [view, setView] = useState<View>("workspace");
   const [threadId, setThreadId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   // 错误不跟 toast 共用槽位：toast 3 秒就消失，报错一闪而过根本来不及看。
@@ -54,12 +52,17 @@ export default function App() {
   /** 跳场景时指定要打开哪个场景（Chat → 航母一键入口）；空 = 回到该项目上次看的场景 */
   const [sceneFocusId, setSceneFocusId] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [botUnread, setBotUnread] = useState(0);
   /** 打开设置时落到哪个分区（主机 / 统计已经从 rail 收进设置） */
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
-  /** 小A同学侧栏：任何页面都能拉开，不切页面、不打断终端 */
-  const [assistantOpen, setAssistantOpen] = useState(false);
-  const [assistantW, setAssistantW] = useStoredSize("cmh.layout.assistantW", 380, 320, 560);
+  // 外壳状态（栏宽 / 收起 / 最大化 / 窗口宽度）集中在 usePaneShell，布局算法在 shell/paneLayout
+  const {
+    assistantOpen, setAssistantOpen, assistantW, setAssistantW,
+    todoW, filesW,
+    collapsed, setCollapsed, togglePane,
+    maximized, setMaximized, toggleMaximize,
+    viewportW,
+    resizeTodo, resizeFiles,
+  } = usePaneShell();
   /** 从机器人页点「打开会话」进来时要落到哪个 bot */
   const [activeBotId, setActiveBotId] = useState<string | null>(null);
   /** 工作区右侧的机器人配置抽屉：当前在看哪个 bot */
@@ -73,36 +76,7 @@ export default function App() {
   const pluginPanelOpen = pluginPanels.length > 0;
   /** 对话面聚焦哪一次运行（点运行记录 / 从终端「在对话里继续」进来时设它） */
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
-  const [sideW, setSideW] = useStoredSize("cmh.layout.wbSideW", 264, 220, 360);
-  const [filesW, setFilesW] = useStoredSize("cmh.layout.filesW", 280, 180, 640);
   const [focusedPane, setFocusedPane] = useState<PaneId | null>(null);
-  // 窗口变窄（或整窗放大）时，固定宽度的侧栏要跟着收，否则工作区会横向溢出
-  const [viewportW, setViewportW] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const onResize = () => setViewportW(window.innerWidth);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  const [collapsed, setCollapsed] = useState<Record<PaneId, boolean>>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem("cmh.layout.collapsed.v2") || "{}");
-      // Pilot：左侧项目树和右侧文件栏常驻；只保留中间终端的收起能力
-      return { todo: false, terminal: !!raw.terminal, files: false };
-    } catch {
-      return { todo: false, terminal: false, files: false };
-    }
-  });
-  useEffect(() => {
-    try { localStorage.setItem("cmh.layout.collapsed.v2", JSON.stringify(collapsed)); } catch { /* ignore */ }
-  }, [collapsed]);
-  useEffect(() => {
-    const reset = () => {
-      setCollapsed({ todo: false, terminal: false, files: false });
-      setMaximized(null);
-    };
-    window.addEventListener("harness:reset-layout", reset);
-    return () => window.removeEventListener("harness:reset-layout", reset);
-  }, []);
 
   // 资源管理器里的「预览 / 在终端中打开」：如果终端面板收起了，先展开再交给 TerminalPanel
   useEffect(() => {
@@ -111,27 +85,8 @@ export default function App() {
     for (const name of events) window.addEventListener(name, expandTerminal);
     return () => { for (const name of events) window.removeEventListener(name, expandTerminal); };
   }, []);
-  // 面板最大化：把面板铺满工作区（绝对定位），其余面板只隐藏不卸载，pty / 标签都保住
-  const [maximized, setMaximized] = useState<PaneId | null>(() => {
-    try {
-      const raw = localStorage.getItem("cmh.layout.maximized");
-      // Pilot 左栏不再提供 TODO pane；旧值 "todo" 不能把三栏布局撑坏
-      return raw && ["terminal", "files"].includes(raw) ? (raw as PaneId) : null;
-    } catch { return null; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem("cmh.layout.maximized", maximized ?? ""); } catch { /* ignore */ }
-  }, [maximized]);
-  const toggleMaximize = useCallback((id: PaneId) => {
-    setMaximized((current) => (current === id ? null : id));
-  }, []);
-  const togglePane = useCallback((id: PaneId) => {
-    // 收起被最大化的面板时先还原，否则会把整屏收成一条窄带
-    setMaximized((current) => (current === id ? null : current));
-    setCollapsed((current) => ({ ...current, [id]: !current[id] }));
-  }, []);
   const openPluginView = useCallback((view: PluginView) => {
-    if (!view.entry) return;
+    if (!isOpenablePluginView(view)) return;
     if (view.location === "workbench.page") {
       setPluginPage(view);
       return;
@@ -210,48 +165,23 @@ export default function App() {
     return () => window.removeEventListener("harness:focus-chat", onFocusChat);
   }, []);
 
-  // 拖拽时按窗口宽度限制，避免把中间/右侧面板挤出可视区。
-  const resizeSide = useCallback((d: number) => {
-    setSideW((w) => Math.min(w + d, Math.max(180, window.innerWidth - 378 - filesW)));
-  }, [setSideW, filesW]);
-  const resizeFiles = useCallback((d: number) => {
-    setFilesW((w) => Math.min(w - d, Math.max(180, window.innerWidth - 378 - sideW)));
-  }, [setFilesW, sideW]);
-
   useEffect(() => {
-    // 流式增量：只带这次改了的行（messages / runs / todos / artifacts / threads）。
-    // 首帧前到的包先攒着——否则 getState 那个窗口里到的 chunk 会被丢掉，等下一次全量才补上。
-    const pending: StatePatch[] = [];
-    // 订阅的返回值一律先判函数，preload 缺失时也别把整棵树带下去：
-    // preview / 老 preload 只有 onState，没有 onPatch。
-    const offStream = typeof window.harness.onPatch === "function"
-      ? window.harness.onPatch((patch) => {
-        setState((prev) => {
-          if (!prev) { pending.push(patch); return prev; }
-          let next = prev;
-          for (const queued of pending.splice(0)) next = applyStatePatch(next, queued);
-          return applyStatePatch(next, patch);
-        });
-      })
-      : null;
     window.harness.getState().then((s) => {
-      let next = s;
-      for (const queued of pending.splice(0)) next = applyStatePatch(next, queued);
-      setState(next);
-      setThreadId((prev) => prev ?? next.threads.find((t) => !t.todoId && t.kind !== "bot")?.id ?? next.threads[0]?.id ?? null);
-      // Pilot 固定从工作台进入；defaultView 只保留在设置里，不把新界面踢回旧页
-      setView("terminal");
+      setState(s);
+      setThreadId((prev) => prev ?? s.threads.find((t) => !t.todoId && t.kind !== "bot")?.id ?? s.threads[0]?.id ?? null);
+      const dv = String(s.settings?.defaultView || "");
+      if (dv === "workspace" || dv === "terminal" || dv === "projects" || dv === "settings") setView(dv);
+      // 老库的 defaultView 可能还是 stats / hosts：落到设置里对应的分区
+      else if (dv === "stats" || dv === "hosts") { setView("settings"); setSettingsSection(dv); }
     });
-    const off = window.harness.onState(setState);
+    // 新 state 走 transition：流式广播 / 全量快照不该卡住输入和滚动
+    const off = window.harness.onState((next) => startTransition(() => setState(next)));
     // 作用域增量：只替换这个 bot 变了的切片，不再为一行字重渲染整个世界
     const offPatch = window.harness.onBotPatch((patch) => {
-      setState((prev) => (prev ? applyBotPatch(prev, patch) : prev));
+      startTransition(() => setState((prev) => (prev ? applyBotPatch(prev, patch) : prev)));
     });
     const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      for (const stop of [off, offPatch, offStream]) if (typeof stop === "function") stop();
-      clearInterval(t);
-    };
+    return () => { off(); offPatch(); clearInterval(t); };
   }, []);
 
   // 主题：data-theme 决定调色板，data-mode 决定深浅色下的结构覆盖
@@ -270,9 +200,9 @@ export default function App() {
     return () => media.removeEventListener("change", apply);
   }, [state?.settings?.theme, state?.settings?.shellStyle]);
 
-  // ZCode 外壳：右栏默认收成窄条（抽屉），其余保持原样
+  // topbar 外壳：右栏默认收成窄条（抽屉），其余保持原样
   useEffect(() => {
-    if ((state?.settings?.shellStyle ?? "rail") !== "zcode") return;
+    if ((state?.settings?.shellStyle ?? "rail") !== "topbar") return;
     // 切到该外壳时：右栏收起（抽屉）、左栏展开（它是主面的入口，收起会得到空屏）
     setCollapsed((current) => ({ ...current, files: true, todo: false }));
   }, [state?.settings?.shellStyle]);
@@ -329,7 +259,6 @@ export default function App() {
     const offBot = window.harness.onBotMessage((payload) => {
       if (!payload?.text) return;
       notify(payload.text.length > 60 ? `${payload.text.slice(0, 60)}…` : payload.text);
-      setBotUnread((n) => n + 1);
     });
     const offDraft = window.harness.onPluginChatDraft(onDraft);
     const offNotify = window.harness.onPluginNotify(onNotify);
@@ -451,10 +380,6 @@ export default function App() {
   }, [notesEnabled, notify]);
 
   useEffect(() => {
-    if (view === "bot" || view === "workspace") setBotUnread(0);
-  }, [view]);
-
-  useEffect(() => {
     const onToast = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       const message = String(typeof detail === "string" ? detail : detail?.message || "");
@@ -507,17 +432,17 @@ export default function App() {
   }, [act, state?.activeProjectId]);
 
 
+  /** 左栏「新工作区」：在当前项目作用域下开一条新对话（不建任务） */
+  const newWorkspace = useCallback(async () => {
+    const t = await act("newThread", { projectId: state?.activeProjectId || undefined }) as { id?: string } | null;
+    if (t?.id) openSession(t.id);
+  }, [act, openSession, state?.activeProjectId]);
+
   const newThread = useCallback(async () => {
     // 新对话默认全局；需要项目作用域时在 Chat 的「作用域」里选
     const t = await act("newThread", {}) as { id?: string } | null;
     if (t?.id) openSession(t.id);
   }, [act, openSession]);
-
-  /** 左栏「新工作区」：在项目作用域下开一条新对话，落到中间 Chat 标签 */
-  const newWorkspace = useCallback(async () => {
-    const t = await act("newThread", { projectId: state?.activeProjectId || undefined }) as { id?: string } | null;
-    if (t?.id) openSession(t.id);
-  }, [act, openSession, state?.activeProjectId]);
 
   const dispatchInWorkspace = useCallback((makeEvent: () => Event) => {
     setView("terminal");
@@ -535,6 +460,8 @@ export default function App() {
     if (thread) setThreadId(thread.id);
     setView((v) => (v === "terminal" || v === "workspace" ? v : "terminal"));
   }, [state, act]);
+
+  /** 点机器人 = 打开它那条会话（同一个 Chat）；管理仍进机器人控制台 */
 
   // 离开机器人会话时，右侧配置一起收起（换回普通任务 / 别的页面不占着位置）
   useEffect(() => {
@@ -573,7 +500,7 @@ export default function App() {
       { id: "view-plugins", label: "插件市场（本机插件 / 已注册视图）", group: "导航", run: () => setView("plugins") },
       { id: "quick-capture", label: "快速记录到知识库", hint: keyHint("global.quickCapture"), group: "任务", run: () => void act("openQuickCapture") },
       { id: "new-thread", label: "新建会话", hint: keyHint("app.newThread"), group: "任务", run: () => void newThread() },
-      { id: "new-workspace", label: "新建工作区", hint: keyHint("app.newTask"), group: "任务", run: () => void newWorkspace() },
+      { id: "new-task", label: "新建任务", hint: keyHint("app.newTask"), group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:new-task")) },
       { id: "new-terminal", label: "新建终端标签", hint: keyHint("app.newTerminal"), group: "终端", run: () => dispatchInWorkspace(() => new Event("harness:new-terminal")) },
       { id: "split-right", label: "向右拆分终端", hint: keyHint("terminal.splitRight"), group: "终端", run: () => dispatchInWorkspace(() => new CustomEvent("harness:split-terminal", { detail: "row" })) },
       { id: "split-down", label: "向下拆分终端", hint: keyHint("terminal.splitDown"), group: "终端", run: () => dispatchInWorkspace(() => new CustomEvent("harness:split-terminal", { detail: "col" })) },
@@ -582,15 +509,15 @@ export default function App() {
       { id: "edit-todo", label: "编辑任务", hint: keyHint("app.editTask"), group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:edit-todo")) },
       { id: "open-project", label: "打开 / 添加项目…", hint: keyHint("app.addProject"), group: "项目", run: () => void addProject() },
       { id: "open-settings", label: "打开设置", hint: keyHint("app.settings"), group: "导航", run: () => setView("settings") },
-      { id: "open-assistant", label: "小A同学：全局助手（问页面 / 改设置）", hint: keyHint("app.assistant"), group: "导航", run: () => setAssistantOpen(true) },
+      { id: "open-assistant", label: "小龙：全局助手（问页面 / 改设置）", hint: keyHint("app.assistant"), group: "导航", run: () => setAssistantOpen(true) },
       { id: "open-model-key", label: "配置模型密钥（DEEPSEEK_API_KEY 等）", group: "导航", hint: "设置 → 执行", run: () => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "execution", focus: "dshEnv" } })) },
       { id: "open-guide", label: "使用说明 / Super Agent 怎么用", group: "导航", run: () => setView("guide") },
       ...(notesEnabled ? [{ id: "open-notes", label: "打开知识库", group: "插件", run: () => setView("notes") }] : []),
       ...(zhulongAvailable ? [{ id: "open-zhulong", label: "打开视觉解析", group: "插件", run: () => setView("zhulong") }] : []),
-      ...((state.pluginViews || []).filter((v) => /deckcraft/.test(v.id) || /deckcraft/.test(v.pluginId)).map((v) => ({
+      ...((state.pluginViews || []).filter(isOpenablePluginView).map((v) => ({
         id: `plugin-open-${v.pluginId}-${v.id}`,
         label: `打开 ${v.title}`,
-        hint: v.location === "workbench.page" ? "整页" : "工作台右侧",
+        hint: v.location === "workbench.page" ? "整页" : "工作台右侧 · 和对话并排",
         group: "插件",
         run: () => openPluginView(v),
       }))),
@@ -630,7 +557,7 @@ export default function App() {
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state?.projects, state?.todos, state?.threads, state?.pluginViews, state?.activeProjectId, newThread, newWorkspace, dispatchInWorkspace, openTodoFromPalette, openThreadFromPalette, addProject, switchProject, openRequirements, act, openPluginView]);
+  }, [state?.projects, state?.todos, state?.threads, state?.pluginViews, state?.activeProjectId, newThread, dispatchInWorkspace, openTodoFromPalette, openThreadFromPalette, addProject, switchProject, openRequirements, act, openPluginView]);
 
   /**
    * ⌘K 面板里的「跳到文件」：打开面板时才拉一次索引（主进程按 root 缓存 15s）。
@@ -694,12 +621,12 @@ export default function App() {
       // 终端内的 ⌘T / ⌘W 由 TerminalPanel 自己处理；也避免 Windows/Linux 的 ⌃T / ⌃W 抢 shell 按键
       const inTerminal = !!(e.target as HTMLElement)?.closest?.(".term-instance");
       if (matchShortcut(e, "app.palette")) { e.preventDefault(); setPaletteOpen((v) => !v); return; }
-      // 小A同学：任何页面都能拉开（⌘⇧A）；在输入框里也不拦，它是全局面板
+      // 小龙：任何页面都能拉开（⌘⇧A）；在输入框里也不拦，它是全局面板
       if (matchShortcut(e, "app.assistant")) { e.preventDefault(); setAssistantOpen((v) => !v); return; }
       if (matchShortcut(e, "app.newTerminal") && !inTerminal) { e.preventDefault(); runInWorkspace(() => new Event("harness:new-terminal")); return; }
       if (matchShortcut(e, "app.closePane") && !inTerminal) { e.preventDefault(); window.dispatchEvent(new Event("harness:close-terminal")); return; }
       if (matchShortcut(e, "app.addProject")) { e.preventDefault(); void addProject(); return; }
-      if (matchShortcut(e, "app.newTask")) { e.preventDefault(); void newWorkspace(); return; }
+      if (matchShortcut(e, "app.newTask")) { e.preventDefault(); runInWorkspace(() => new Event("harness:new-task")); return; }
       if (matchShortcut(e, "app.newThread")) { e.preventDefault(); void newThread(); return; }
       if (matchShortcut(e, "app.editTask") && !inTerminal) { e.preventDefault(); runInWorkspace(() => new Event("harness:edit-todo")); return; }
       if (matchShortcut(e, "app.settings")) { e.preventDefault(); setView("settings"); return; }
@@ -762,41 +689,24 @@ export default function App() {
   if (!state) return <div className="boot">启动中…</div>;
 
   const railBadges = {
-    bots: botUnread,
+    workspace: state.runs.filter((r) => ["queued", "running", "waiting_input"].includes(r.status)).length,
+    // 主机离线提示挂在「设置」上：主机/统计已经是设置里的分区，rail 不再单独占位
+    settings: state.hosts.filter((h) => h.status === "offline").length,
   };
 
-  // 终端默认吃掉剩余宽度；终端收起时，由仍展开的最右侧面板吃掉剩余宽度。
+  // 网格只有：TODO · 终端（主面）· 文件；插件面板打开时收起文件栏，Chat 常驻在面板左侧
+  // 终端默认吃掉剩余宽度；终端收起时，由仍展开的最右侧面板吃掉剩余宽度
   // BOT 模式主面 = 会话；终端模式主面 = 终端网格（原型 owner-workspaces.html）
-  const flexOrder: PaneId[] = ["terminal", "files"];
-  const flexPane: PaneId | null = flexOrder.find((id) => !collapsed[id]) ?? null;
-  // 可用宽度 = 窗口 - 左栏 - 终端最小宽 - 分隔条；固定列按比例收缩，保底 140px
-  // 固定列只算「不是主面」的那几列：主面吃 1fr，算进 fixedSum 会把别的列挤小
-  const fixedW = (id: PaneId, w: number) => (collapsed[id] || flexPane === id ? 0 : w);
-  const fixedSum = sideW + fixedW("files", filesW);
-  // 助手抽屉开着时窗口可用宽度变窄：固定列要更早开始收缩，否则终端会被挤到最小宽之外
-  const usable = Math.max(420, viewportW - 64 - 300 - 18 - (assistantOpen ? assistantW : 0));
-  const shrink = fixedSum > usable ? usable / fixedSum : 1;
-  const shrunk = (w: number) => Math.max(140, Math.round(w * shrink));
-
-  const paneCol = (id: PaneId, width: number, min: number) =>
-    collapsed[id] ? `${COLLAPSED_PANE_W}px` : flexPane === id ? `minmax(${min}px, 1fr)` : `${width}px`;
-  const sideCol = `${Math.max(180, shrunk(sideW))}px`;
-  const terminalCol = collapsed.terminal ? `${COLLAPSED_PANE_W}px` : "minmax(240px, 1fr)";
-  const filesCol = paneCol("files", shrunk(filesW), 140);
-  // Pilot 工作台三栏：项目树 · 对话/终端（主面）· 文件
-  const sep1 = collapsed.terminal ? "0px" : "6px";
-  const sep3 = !collapsed.terminal && !collapsed.files ? "6px" : "0px";
-  /**
-   * 外壳只影响外壳：zcode 的右栏是**浮层抽屉**（不占网格列），其它外壳仍是常驻第四列；
-   * zcode 没有左侧 rail，第一列就归 0（否则所有子项会左移一格）。
-   */
-  const drawerFiles = (state.settings?.shellStyle ?? "rail") === "zcode";
-  const railCol = drawerFiles ? "" : "var(--shell-rail) ";
-  const gridCols = pluginPanelOpen
-    ? `${railCol}${sideCol} ${sep1} ${terminalCol}`
-    : drawerFiles
-      ? `${railCol}${sideCol} ${sep1} ${terminalCol}`
-      : `${railCol}${sideCol} ${sep1} ${terminalCol} ${sep3} ${filesCol}`;
+  const { sep1, sep3, gridCols } = computePaneLayout({
+    viewportW,
+    todoW,
+    filesW,
+    assistantW,
+    assistantOpen,
+    collapsed,
+    pluginPanelOpen,
+    withRail: state.settings?.shellStyle !== "topbar",
+  });
 
   const chatPane = (
     <TaskChat
@@ -815,13 +725,82 @@ export default function App() {
       enterToSend={state.settings?.enterToSend ?? true}
       confirmStop={state.settings?.confirmStop ?? false}
       embedded
+      chatFace
       focusRun={focusRun}
       onClearFocusRun={() => setFocusRunId(null)}
     />
   );
 
-  /** 当前外壳：ZCode 没有左侧图标 rail，导航搬到顶部横条（见 ShellTopNav） */
+  /** 当前外壳：topbar 没有左侧图标 rail，导航搬到顶部横条（见 ShellTopNav） */
   const shellStyle = state?.settings?.shellStyle ?? "rail";
+
+  /**
+   * 工作台网格：摆位在 shell/WorkspaceGrid，内容（左栏 / 主面 / 浮层 / 右侧栏）留在 App。
+   * 写成函数是为了让 scoped 在闭包里拿到非空类型，同时不把三个 slot 的 props 提成顶层变量。
+   */
+  const renderWorkspace = () => {
+    if (!scoped) return null;
+    return (
+      <WorkspaceGrid
+        visible={view === "terminal"}
+        collapsed={collapsed}
+        togglePane={togglePane}
+        maximized={maximized}
+        resizeTodo={resizeTodo}
+        resizeFiles={resizeFiles}
+        sep1={sep1}
+        sep3={sep3}
+        pluginPanelOpen={pluginPanelOpen}
+        left={
+          /* 工作台三栏（pilot）：左栏是「项目 → 工作区」树，活动 / 工作区是同栏另外两个视图 */
+          <WorkbenchSidebar
+            state={state}
+            now={now}
+            activeProjectId={state.activeProjectId ?? null}
+            selectedId={selected?.id ?? null}
+            projectCounts={projectCounts}
+            onSelect={selectTodo}
+            onOpenThread={openSession}
+            onSwitchProject={(id) => void switchProject(id)}
+            onAddProject={() => void addProject()}
+            onNewWorkspace={() => void newWorkspace()}
+          />
+        }
+        main={
+          <TerminalPanel state={state} todo={selected} act={act} onOpenThread={openSession} threadId={threadId} onFocusThread={(id) => setThreadId(id)} onPickedContext={setPendingContext} previewRoot={workdir} previewHost={previewHost} onCollapse={() => togglePane("terminal")} terminalFontSize={state.settings?.terminalFontSize} terminalScrollback={state.settings?.terminalScrollback} previewHomeUrl={state.settings?.previewHomeUrl} maximized={maximized === "terminal"} onToggleMaximize={() => toggleMaximize("terminal")} chat={pluginPanelOpen ? undefined : chatPane} onOpenRunFocus={(runId) => { setFocusRunId(runId); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} onContinueInChat={(taskId) => { const runs = state.runs.filter((r) => r.todoId === taskId); const last = runs.length ? runs[runs.length - 1] : null; setFocusRunId(last?.id ?? null); const th = state.threads.find((t) => t.todoId === taskId); if (th) setThreadId(th.id); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} />
+        }
+        overlay={pluginPanelOpen ? (
+          <div className="plugin-workbench-overlay">
+            <PluginWorkbench
+              chat={chatPane}
+              panels={pluginPanels}
+              activeKey={activePluginPanel}
+              onActivate={setActivePluginPanel}
+              onClose={closePluginPanel}
+              onOpenMarket={() => setView("plugins")}
+              onContext={setPendingContext}
+              onClear={() => setPendingContext(null)}
+              onOpenView={openPluginViewById}
+              act={act}
+              context={pendingContext}
+            />
+          </div>
+        ) : undefined}
+        files={
+          <FilePanel
+            state={scoped}
+            root={workdir}
+            now={now}
+            notify={notify}
+            onSelectThread={openSession}
+            onCollapse={() => togglePane("files")}
+            maximized={maximized === "files"}
+            onToggleMaximize={() => toggleMaximize("files")}
+          />
+        }
+      />
+    );
+  };
 
   return (
     <LangProvider lang={state.settings?.uiLanguage === "en" ? "en" : "zh"}>
@@ -829,98 +808,16 @@ export default function App() {
       className={`app${assistantOpen ? " assistant-open" : ""} shell-${shellStyle}`}
       style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
     >
-      {shellStyle === "zcode" && (
+      {shellStyle === "topbar" && (
         <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
       )}
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
-        {shellStyle !== "zcode" && (
-          <Rail view={view} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        {shellStyle !== "topbar" && (
+          <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
         )}
         {/* 工作区始终挂载、只切显隐：切到项目 / 设置再回来时，终端 pty、标签、滚动位置都不能丢 */}
         {/* 网格（TODO / 终端 / 文件）只在终端模式显示；BOT 模式是下面那张独立页面 */}
-        {scoped && (
-          <div className="workspace-view" style={{ display: view === "terminal" ? "contents" : "none" }}>
-          <>
-            <div className="left-stack wb-left-stack">
-              <WorkbenchSidebar
-                state={state}
-                now={now}
-                activeProjectId={state.activeProjectId}
-                selectedId={selected?.id ?? null}
-                projectCounts={projectCounts}
-                onSelect={(id) => void selectTodo(id)}
-                onOpenThread={(id) => openSession(id)}
-                onSwitchProject={(id) => void switchProject(id)}
-                onAddProject={() => void addProject()}
-                onNewWorkspace={() => void newWorkspace()}
-              />
-            </div>
-            {sep1 === "6px" ? <Splitter onDelta={resizeSide} /> : <div className="splitter-off" />}
-            <div className={`terminal-slot is-stacked${maximized === "terminal" ? " pane-max-target" : ""}`}>
-              <div className="terminal-slot-main" style={{ display: collapsed.terminal ? "none" : "flex" }}>
-                <TerminalPanel state={state} todo={selected} act={act} onOpenThread={openSession} threadId={threadId} onFocusThread={(id) => setThreadId(id)} onPickedContext={setPendingContext} previewRoot={workdir} previewHost={previewHost} onCollapse={() => togglePane("terminal")} terminalFontSize={state.settings?.terminalFontSize} terminalScrollback={state.settings?.terminalScrollback} previewHomeUrl={state.settings?.previewHomeUrl} maximized={maximized === "terminal"} onToggleMaximize={() => toggleMaximize("terminal")} chat={pluginPanelOpen ? undefined : chatPane} onOpenRunFocus={(runId) => { setFocusRunId(runId); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} onContinueInChat={(taskId) => { const runs = state.runs.filter((r) => r.todoId === taskId); const last = runs.length ? runs[runs.length - 1] : null; setFocusRunId(last?.id ?? null); const th = state.threads.find((t) => t.todoId === taskId); if (th) setThreadId(th.id); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} />
-              </div>
-              {pluginPanelOpen && (
-                <div className="plugin-workbench-overlay">
-                  <PluginWorkbench
-                    chat={chatPane}
-                    panels={pluginPanels}
-                    activeKey={activePluginPanel}
-                    onActivate={setActivePluginPanel}
-                    onClose={closePluginPanel}
-                    onOpenMarket={() => setView("plugins")}
-                    onContext={setPendingContext}
-                    onClear={() => setPendingContext(null)}
-                    onOpenView={openPluginViewById}
-                  />
-                </div>
-              )}
-              {collapsed.terminal && (
-                <CollapsedPane label="工作" title="工作台" icon={<TerminalIcon size={16} />} onExpand={() => togglePane("terminal")} />
-              )}
-            </div>
-            {!pluginPanelOpen && (
-              <>
-                {sep3 === "6px" && !drawerFiles ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
-                {collapsed.files ? (
-                  drawerFiles ? (
-                    // ZCode 抽屉模式：收起时是贴在右缘的窄条，不占网格列
-                    <div className="files-drawer-tab">
-                      <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
-                    </div>
-                  ) : (
-                    <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
-                  )
-                ) : drawerFiles ? (
-                  <div className="files-drawer" style={{ width: filesW }}>
-                    <FilePanel
-                      state={scoped}
-                      root={workdir}
-                      now={now}
-                      notify={notify}
-                      onSelectThread={openSession}
-                      onCollapse={() => togglePane("files")}
-                      maximized={maximized === "files"}
-                      onToggleMaximize={() => toggleMaximize("files")}
-                    />
-                  </div>
-                ) : (
-                  <FilePanel
-                    state={scoped}
-                    root={workdir}
-                    now={now}
-                    notify={notify}
-                    onSelectThread={openSession}
-                    onCollapse={() => togglePane("files")}
-                    maximized={maximized === "files"}
-                    onToggleMaximize={() => toggleMaximize("files")}
-                  />
-                )}
-              </>
-            )}
-          </>
-          </div>
-        )}
+        {renderWorkspace()}
         {view === "workspace" && (
           <div className="wide bot-workspace">
             <BotConsole

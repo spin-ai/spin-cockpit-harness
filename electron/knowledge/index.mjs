@@ -24,6 +24,7 @@ import { createEngineConfigStore } from "./engines/config.mjs";
 import { createEngineRegistry } from "./engines/registry.mjs";
 import { compareResults, createRustRetriever, createShadowLog, resolveSagConfig } from "./sag2.mjs";
 import { createHostDecisionHandler } from "./decision.mjs";
+import { createDivinaDecisionHandler } from "./divina.mjs";
 
 const ANSWER_SYSTEM = `你是资料检索助手。只能根据给出的候选片段回答，不允许使用片段之外的知识。
 规则：
@@ -38,9 +39,9 @@ export function createKnowledge({
   engineSeal, engineOpen, engineFetchImpl, engineConfig,
   // 检索引擎：默认 node（零回归）；rust 需要 resources/bin 下的 sagd，失败自动回退
   engine, sag, sagdBin, sagSpawn, sagShadowFile,
-  // 远程决策回调：provider=host 时 sagd 会发 decision.evaluate 过来；
-  // 默认接 Ark listwise（密钥与出网开关都在 Node），测试可注入 chat
-  decisionChat, decisionModel,
+  // 远程决策回调：provider=host/divina* 时 sagd 会发 decision.evaluate 过来；
+  // host 接 Ark listwise（密钥与出网开关都在 Node），divina 接本地 Jev 兼容服务
+  decisionChat, decisionModel, decisionDivinaFetch, decisionDivinaTimeoutMs,
   // 向量补齐：测试注入假 embedding；生产留空走 Ark
   embedImpl,
 } = {}) {
@@ -56,16 +57,25 @@ export function createKnowledge({
     : null;
   const getRust = () => {
     if (!rustRetriever) {
-      // provider=host 时才需要回调；其它 provider 不注册，避免误把候选发出去。
-      const current = sagConfigOf();
-      const onDecisionCall = current.provider === "host" && current.remote
-        ? createHostDecisionHandler({
-            chat: decisionChat || arkChat,
-            key: keyOf,
-            model: decisionModel || MODELS.fast,
-            logger,
-          })
-        : undefined;
+      // 回调按当前 provider 动态分发：设置页切 host / divina 后不用重建 sidecar。
+      // sagd 只在 provider 是 host/divina* 时才会发回调，因此注册它不会误发候选。
+      const arkHandler = createHostDecisionHandler({
+        chat: decisionChat || arkChat,
+        key: keyOf,
+        model: decisionModel || MODELS.fast,
+        logger,
+      });
+      const divinaHandler = createDivinaDecisionHandler({
+        url: () => sagConfigOf().divinaUrl,
+        model: () => sagConfigOf().divinaModel || "divina",
+        fetchImpl: decisionDivinaFetch || globalThis.fetch,
+        timeoutMs: decisionDivinaTimeoutMs,
+        logger,
+      });
+      const onDecisionCall = (method, params) =>
+        sagConfigOf().provider === "divina" || sagConfigOf().provider === "divina-uncalibrated"
+          ? divinaHandler(method, params)
+          : arkHandler(method, params);
       rustRetriever = createRustRetriever({
         root,
         sourceDbFile: path.join(root, "kb.db"),
@@ -86,6 +96,8 @@ export function createKnowledge({
             strategy: live.strategy === "hybrid" ? "hybrid" : live.strategy,
             provider: live.provider,
             remote: live.remote,
+            divinaUrl: live.divinaUrl,
+            divinaModel: live.divinaModel,
             budget: live.budget,
             tau: live.tau,
             calibration: live.calibration,

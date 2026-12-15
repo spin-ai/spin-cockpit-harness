@@ -17,6 +17,8 @@ export function formatContext(ctx, detail = "standard") {
     if (ctx.label) lines.push(`标签：${oneLine(ctx.label, 120)}`);
     if (!compact && ctx.box) lines.push(`位置尺寸：x=${Math.round(ctx.box.x)} y=${Math.round(ctx.box.y)} w=${Math.round(ctx.box.width)} h=${Math.round(ctx.box.height)}`);
     if (!compact && ctx.payload) lines.push(`数据：${oneLine(JSON.stringify(ctx.payload), 1200)}`);
+    // 截图（插件选中的图表 / 元素导出的 PNG 绝对路径）：模型可用读图工具看
+    if (ctx.screenshot) lines.push(`截图（绝对路径）：${oneLine(ctx.screenshot, 400)}`);
     lines.push("</plugin-context>");
     return lines.join("\n");
   }

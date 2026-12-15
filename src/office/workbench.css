@@ -1,4 +1,4 @@
-/* 完整移植 docs/prototype/motion-workbench.html 的样式，全部作用域在 .offp 下 */
+/* 完整移植历史动效工作台原型的样式，全部作用域在 .offp 下 */
 .offp{
   --font-sans:"Geist Variable","Geist",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
   --mono:"Geist Mono Variable","Geist Mono","SF Mono",SFMono-Regular,ui-monospace,Menlo,Consolas,monospace;
@@ -706,3 +706,11 @@ html[data-mode="dark"] .offp .room-meeting{box-shadow:inset 0 0 0 1px color-mix(
 .offp .ate3d-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .offp .ate3d-labels{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:visible}
 .offp .ate3d-hint{position:absolute;left:12px;bottom:10px;z-index:4;font-size:10.5px;color:var(--faint);background:color-mix(in srgb,var(--page-canvas) 78%,transparent);border-radius:var(--radius-sm);padding:2px 6px;pointer-events:none}
+/* 霍格沃茨舞台：夜景，所以边框与提示条按暗底处理 */
+.offp .hog3d-frame{position:relative;width:100%;height:100%;min-height:0;border:1px solid var(--border);border-radius:16px;overflow:hidden;background:#05080f;isolation:isolate;box-shadow:var(--shadow-1)}
+.offp .hog3d{position:absolute;inset:0;overflow:hidden;cursor:grab}
+.offp .hog3d:active{cursor:grabbing}
+.offp .hog3d-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.offp .hog3d-labels{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:visible}
+.offp .hog3d-vignette{position:absolute;inset:0;z-index:2;pointer-events:none;background:radial-gradient(120% 90% at 50% 42%,rgba(0,0,0,0) 42%,rgba(2,4,10,.55) 100%)}
+.offp .hog3d-hint{position:absolute;left:12px;bottom:10px;z-index:4;font-size:10.5px;line-height:1.5;max-width:74%;color:rgba(206,226,255,.62);background:rgba(6,10,18,.62);backdrop-filter:blur(6px);border-radius:var(--radius-sm);padding:3px 8px;pointer-events:none}

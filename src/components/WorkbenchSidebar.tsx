@@ -212,6 +212,27 @@ export function WorkbenchSidebar({
           </>
         )}
 
+        {tab === "projects" && (() => {
+          // 全局对话（没有项目作用域）也要能点到：单独一段，不混进项目树
+          const globals = state.threads.filter((t) => !t.todoId && (t.kind || "chat") === "chat" && !t.projectId);
+          if (!globals.length) return null;
+          return (
+            <section className="wb-project">
+              <div className="wb-project-row-wrap">
+                <div className="wb-project-row"><span className="project-mark">全</span><span className="wb-project-main"><b>全局对话</b><small>{globals.length} 条</small></span></div>
+              </div>
+              <div className="wb-workspaces">
+                {globals.map((thread) => (
+                  <button key={thread.id} className="wb-workspace" onClick={() => onOpenThread(thread.id)} title={thread.title}>
+                    <span className="pill status todo">对话</span>
+                    <span className="wb-workspace-main"><b>{thread.title}</b><small>全局 · {timeAgo(thread.updatedAt, now)} 前</small></span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
+
         {tab === "activity" && (
           <>
             {recentRuns.length === 0 && <div className="inline-empty">还没有活动记录。</div>}

@@ -1,4 +1,4 @@
-> 层：指南 · 状态：已落地 · 核对：2026-11-29 · 覆盖：文档地图、阅读路径、单一事实源、写作与校验规则
+> 层：指南 · 状态：已落地 · 核对：2026-12-14 · 覆盖：文档地图、阅读路径、单一事实源、写作与校验规则
 
 # 文档地图
 
@@ -36,12 +36,12 @@
 | 指南 | [`guides/`](guides/)、[`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md)、[`WADE.md`](WADE.md) | 怎么用、UI 硬规则、怎么提 PR | 动手前必须先读的约束 | 维护者 |
 | 叙事 | [`articles/`](articles/) | 对外讲这个故事 | 写文章、做分享 | 作者 |
 
-辅助目录（不属于四层，但有引用关系）：[`migrations/`](migrations/) SQL 迁移、[`prototype/`](prototype/) 静态交互原型、[`assets/`](assets/) 文章配图。
+辅助目录（不属于四层，但有引用关系）：[`migrations/`](migrations/) SQL 迁移、[`assets/`](assets/) 文章配图。
 
 ## 3. 三条阅读路径
 
 **A. 第一天就上手（30 分钟）**
-[`../README.md`](../README.md) 界面五列 → [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 改 UI 前必读 → [`WADE.md`](WADE.md) 开发流程 → [`arch/ARCH-multi-agent-workspace.md`](arch/ARCH-multi-agent-workspace.md) 4+1 视图（**先看这张总图，其余 ARCH 都是它的一个格子的放大**）→ [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) 五件关键技术（判断「这件事难在哪、做到什么算做到」）→ [`arch/ARCH-concepts.md`](arch/ARCH-concepts.md) 八个核心概念的定义与关系。
+[`../README.md`](../README.md) 三套外壳与工作台（Rail / Compact / Topbar）→ [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 改 UI 前必读 → [`WADE.md`](WADE.md) 开发流程 → [`arch/ARCH-multi-agent-workspace.md`](arch/ARCH-multi-agent-workspace.md) 4+1 视图（**先看这张总图，其余 ARCH 都是它的一个格子的放大**）→ [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) 五件关键技术（判断「这件事难在哪、做到什么算做到」）→ [`arch/ARCH-concepts.md`](arch/ARCH-concepts.md) 八个核心概念的定义与关系。
 
 **B. 改一个模块（按依赖顺序读，不要跳）**
 
@@ -50,7 +50,7 @@
 3. 文档末尾的**代码位置**与**明确未做**两节 —— 确认「改哪里、别越界」；
 4. `product/GAP-*.md` —— 确认「这是已知差距还是新需求」。
 
-对应关系：Chat → `ARCH-chat-thread` + `ARCH-chat-ui` · 终端/预览 → `ARCH-terminal-ux` + `ARCH-ui-context` · 任务/Mission → `ARCH-super-agent` · 文件/Git/设置/主机 → 同名 ARCH。
+对应关系：Chat → `ARCH-chat-thread` + `ARCH-chat-ui`（纯聊天走 pi RPC）· 终端/预览 → `ARCH-terminal-ux` + `ARCH-ui-context` · 任务/Mission → `ARCH-super-agent` · 场景舞台 → `ARCH-office` · 插件 → `ARCH-plugins` + `PLUGIN-*` · 文件/Git/设置/主机 → 同名 ARCH。
 
 **C. 对外写东西**
 [`articles/`](articles/) 拿叙事骨架 → 数字和结论回 `arch/` 核对（**文章里的实现细节可能已经过期，永远以 `arch/` 为准**）。
@@ -120,6 +120,7 @@
 | [`arch/ARCH-plugins.md`](arch/ARCH-plugins.md) | 架构 | 部分落地 | 插件宿主 / manifest / Host API |
 | [`arch/ARCH-plugin-panels.md`](arch/ARCH-plugin-panels.md) | 架构 | 部分落地 | **插件面板**：可安装插件在工作台开 panel / page；Chat 常驻、通用元素上下文、App 托管 DeckCraft 引擎、适配矩阵、下载/签名/回滚 |
 | [`arch/PLUGIN-notes.md`](arch/PLUGIN-notes.md) | 架构 | 部分落地 | first-party Notes：Source / Page / Citation / Review |
+| [`arch/PLUGIN-analytics.md`](arch/PLUGIN-analytics.md) | 架构 | 已落地 | first-party 图表分析：dock 面板 + 对话联动，CSV / 表格 → 18 种图（chartkit 来自 YieldMind） |
 | [`arch/ARCH-notes-ux.md`](arch/ARCH-notes-ux.md) | 架构 | 已落地 | Wiki / 笔记界面层 |
 | [`arch/ARCH-knowledge.md`](arch/ARCH-knowledge.md) | 架构 | 部分落地 | 知识库：解析 / 索引 / 检索 / 引用 |
 | [`arch/ARCH-wiki-retrieval.md`](arch/ARCH-wiki-retrieval.md) | 架构 | 提案 | 检索质量与 SAG2 评估 |
@@ -148,7 +149,6 @@
 | [`articles/ARTICLE-zhihu-scenarios.md`](articles/ARTICLE-zhihu-scenarios.md) | 叙事 | 记录 | 对外文章：多智能体工作台的场景 |
 | [`articles/ARTICLE-zhihu-bot.md`](articles/ARTICLE-zhihu-bot.md) | 叙事 | 记录 | 对外文章：人格 Bot（Grok Bot / Orca / Rakazo 对照） |
 | [`articles/ARTICLE-zhihu-learn-agent.md`](articles/ARTICLE-zhihu-learn-agent.md) | 叙事 | 记录 | 对外文章：从 0 到 1 学 AI Agent 的课程与资源清单 |
-| [`prototype/README.md`](prototype/README.md) | 架构 | 记录 | 交互原型说明（静态 HTML，不是实现） |
 
 ## 5.1 单一事实源（同一事实只写一处）
 

@@ -665,6 +665,21 @@
 .off-cv-island{fill:var(--surface);stroke:var(--border-strong);stroke-width:.9}
 .off-cv-deck-line{fill:none;stroke:var(--border-strong);stroke-width:1}
 .off-cv-deck-dash{fill:none;stroke:var(--border);stroke-width:.9;stroke-dasharray:4 4}
+/* 霍格沃茨封面：夜空 / 石厅 / 烛光 / 咒语（都是「夜景」，亮暗主题同一套） */
+.off-cv-night{fill:#0a0f1c}
+.off-cv-moon{fill:#eef4ff}
+.off-cv-moon-halo{fill:rgba(206,226,255,.16)}
+.off-cv-tower{fill:#05080f}
+.off-cv-hall{fill:#1b2233}
+.off-cv-hall-glass{fill:#101a30}
+.off-cv-hall-mullion{fill:none;stroke:#2a3450;stroke-width:1.6}
+.off-cv-desk2{fill:#3a2a1c;stroke:rgba(255,226,180,.18);stroke-width:.6}
+.off-cv-pupil{fill:#0d1220;stroke:rgba(190,214,255,.35);stroke-width:.8}
+.off-cv-candle{fill:#e8dcc0}
+.off-cv-spark{fill:rgba(255,196,120,.95)}
+.off-cv-spell{fill:none;stroke:rgba(150,235,255,.8);stroke-width:1.4;stroke-dasharray:3 2.4;stroke-linecap:round}
+.off-cv-orb{fill:#bff2ff}
+.off-cv-rune{fill:none;stroke:rgba(140,220,255,.5);stroke-width:1.2;stroke-dasharray:5 4}
 .off-gal-label{position:absolute;left:11px;top:9px;font:600 8.5px var(--mono);letter-spacing:.14em;color:var(--muted);text-transform:uppercase;z-index:2}
 .off-gal-live{position:absolute;right:10px;top:9px;display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 7px;border-radius:99px;background:var(--surface);border:1px solid var(--border);font-size:9.5px;color:var(--muted);z-index:2}
 .off-gal-live i{width:4px;height:4px;border-radius:50%;background:var(--green)}

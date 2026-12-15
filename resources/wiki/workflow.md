@@ -21,7 +21,7 @@ send(threadId, text)
   → startRun()
 ```
 
-纯聊天是另一条路：不建 Todo，直接创建一个**无 Todo 的受管对话 run**（`runs.thread_id` 记宿主）。觉得这段对话值得跟踪时，点「转为任务」—— 生成一条真实 Todo，把会话里已有的 run 原样挂上去（不重跑、不改 runId）。
+纯聊天是另一条路：不建 Todo，直接创建一个**无 Todo 的受管对话 run**（`runs.thread_id` 记宿主），默认引擎是内置 **pi RPC**（常驻进程、流式出字、运行中再说话就是 `steer`，composer 只留模型 + 思考档）。觉得这段对话值得跟踪时，点「转为任务」—— 生成一条真实 Todo，把会话里已有的 run 原样挂上去（不重跑、不改 runId）。
 
 发出去的箭头旁边会常显这次动作实际是什么（派活 / 继续并运行 / 纠偏 / 发送 / 只聊），不用靠猜。
 
@@ -45,10 +45,10 @@ send(threadId, text)
 
 IM 这条是有意为之：手机上发一句话就直接花 token 跑起来，风险太高。
 
-## 两种执行方式
+## 执行方式
 
-- `dsh` 走 ACP：结构化流、审批、纠偏回执。
-- `pi / claude / codex / opencode` 走真实 pty：Chat 派活后自动打开终端标签，在 worktree 里启动 CLI；后续消息直接写进同一个 pty，输出在终端里。
+- 纯聊天走 `pi --mode rpc` 常驻进程（内置 pi 运行时）：流式、steer、按会话选模型 / 思考档。
+- 任务派活：`dsh` 走 ACP（结构化流、审批、纠偏回执）；`pi / claude / codex / opencode` 走真实 pty（派活后自动打开终端标签，在 worktree 里启动 CLI；后续消息直接写进同一个 pty，输出在终端里）。
 
 Mission / supervisor 强制 ACP。终端模式以 pty 退出作为本轮 run 的结束信号。
 

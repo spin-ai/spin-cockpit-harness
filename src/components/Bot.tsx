@@ -14,6 +14,7 @@ import { CAP_LABEL, DECISION_LABEL } from "../labels";
 import { hm } from "../ui";
 import { ACTIVE_RUN_STATUSES, handChainForTurn } from "../../electron/bot/hands.mjs";
 import { RUN_STATUS } from "../ui";
+import { useComposerHistory } from "./chat/useComposerHistory";
 
 /** Bot 页的时间：不是今天就带「月/日」前缀（其它页面只要 hh:mm） */
 const botTime = (ts: number) => hm(ts, { date: true });
@@ -1455,6 +1456,8 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     if (!openThreadId) return mine;
     return mine.filter((t) => (t.threadId ?? defaultThreadId) === openThreadId);
   }, [snapshot, bot?.id, isGroup, openThreadId, defaultThreadId]);
+  const userHistory = useMemo(() => turns.map((t) => String(t.input || "")).filter(Boolean), [turns]);
+  const history = useComposerHistory(userHistory, draft, setDraft, composerRef);
   /** 1:1 同理：回合落库后让位给真正的用户消息 */
   const awaitingUserEcho = Boolean(pendingUser) && !turns.some((t) => t.input === pendingUser!.text && t.createdAt >= pendingUser!.at - 1500);
   /** 把回合切成「IM 行」：日期分隔 / 连续的沉默合并成一行 / 同一人连说合并头像 */
@@ -1787,6 +1790,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   // 切会话 / 切 bot：先把这一格的草稿取回来（只在 key 变时跑，不覆盖正在输入的内容）
   useEffect(() => {
     if (!draftKey) return;
+    history.reset();
     setDraft(snapshot?.botUi?.[draftKey]?.draft || "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
@@ -1808,6 +1812,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const send = async (override?: string) => {
     const text = (override ?? draft).trim();
     if (!text) return;
+    history.reset();
     if (isGroup && group && /@everyone\b/iu.test(text)) {
       const ok = await confirmDialog({
         title: "同时叫醒全体成员？",
@@ -4061,6 +4066,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   ? t("bot.ph.say", "跟 {bot} 说点什么 · ＋ 带文本文件").replace("{bot}", bot?.name || "bot")
                   : t("bot.ph.first", "告诉 {bot}：你负责…（第一句话会成为职责）").replace("{bot}", bot?.name || "bot")}
               onChange={(event) => {
+                history.reset();
                 setDraft(event.target.value);
                 syncMention(event.target.value, event.target.selectionStart ?? event.target.value.length);
                 const el = event.currentTarget;
@@ -4093,6 +4099,9 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     setMentionAt(null);
                     return;
                   }
+                }
+                if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                  if (history.recall(event.key === "ArrowUp" ? -1 : 1, event)) return;
                 }
                 if (event.key !== "Enter" || event.shiftKey) return;
                 const mod = event.metaKey || event.ctrlKey;

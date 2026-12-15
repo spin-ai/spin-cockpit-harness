@@ -66,9 +66,9 @@ CREATE TABLE IF NOT EXISTS bot_peer_mail (id TEXT PRIMARY KEY, from_bot_id TEXT,
 /** 应用设置默认值。缺失的键一律从这里补齐。 */
 export const DEFAULT_SETTINGS = {
   defaultView: "workspace",        // workspace | projects | settings（老的 stats|hosts 由渲染层落到 settings）
+  shellStyle: "rail",             // rail | compact | topbar（旧值 orca / zcode 读库时迁移）
   uiLanguage: "zh",               // zh | en（en = 界面语言预览：标题 / 导航 / 页签 / 页头按钮）
-  theme: "system",                // system | light | paper | ink | xuan | stone | dawn | clay | dark | midnight | forest | graphite | inkdark | pine | violet
-  appearanceStyle: "harness",     // harness（RAIL）| zcode | orca
+  theme: "system",                // system | light | paper | vslight | dark | vsdark | midnight | forest | graphite | monokai | onedark | solarized | dracula
   chatFontSize: 13,               // 11–16
   uiScale: 0,                     // 0 = 自动（跟随屏幕分辨率）；80–150 = 手动固定百分比
   enterToSend: true,
@@ -81,7 +81,7 @@ export const DEFAULT_SETTINGS = {
   dshHome: "",
   model: "",
   effort: "",
-  assistantModel: "doubao-seed-2.1-turbo", // 小A同学走 Ark；只影响小A同学
+  assistantModel: "doubao-seed-2.1-turbo", // 小龙走 Ark；只影响小龙
   terminalFontSize: 12,           // 10–18
   terminalScrollback: 5000,       // 1000–50000
   shellPath: "",                  // 空 = $SHELL / powershell
@@ -91,9 +91,6 @@ export const DEFAULT_SETTINGS = {
   previewIgnoreCertErrors: false,  // 自签名 https dev server：开了才信任
   previewPermissionSites: "",      // 预览页站点权限 JSON：{ origin: ["media", ...] }
   previewAgentControl: true,
-  // 桌面操作（agent-desktop MCP）：默认关；开了会给 Agent 读/点桌面窗口的能力
-  // 桌面操作 MCP（agent-desktop）：默认关
-  agentDesktopEnabled: false,
   contextDetail: "standard",      // compact | standard
   knowledgeCloudIndex: false,     // 云端向量索引（Ark embedding）：默认关，关 = 资料一个字节不出网
   imEnabled: false,
@@ -194,6 +191,8 @@ export async function openDb(dir, { onTranscript } = {}) {
     "ALTER TABLE bot_turns ADD COLUMN thread_id TEXT",
     // 长对话摘要（纯函数压缩，24 条以上才生成；只作背景，不是事实来源）
     "ALTER TABLE threads ADD COLUMN digest TEXT",
+    // 接管过来的 agent 会话（pi）：thread 记住「这段对话续的是哪个磁盘会话」
+    "ALTER TABLE threads ADD COLUMN agent_session TEXT",
     // bot 绑定执行体：work 档位起 run 时用它当 agent
     "ALTER TABLE bots ADD COLUMN executor_agent_id TEXT",
     // bot 的角色：主管（拆解/分派）/ 员工（接任务）
@@ -379,6 +378,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     project: r.project || "", agentId: r.agent_id || null,
     model: r.model || "", modelName: r.model_name || "", effort: r.effort || "",
     kind: r.kind || "chat", botId: r.bot_id || null, digest: r.digest || "",
+    agentSession: J(r.agent_session, null),
     createdAt: r.created_at || Date.now(), updatedAt: r.updated_at || r.created_at || Date.now(),
   }));
   state.messages = rows("SELECT * FROM messages").map((r) => ({
@@ -501,6 +501,9 @@ export async function openDb(dir, { onTranscript } = {}) {
   }));
   state.context = rows("SELECT * FROM context").map((r) => ({ k: r.k, v: J(r.v, null) })).find((x) => x.k === "current")?.v || {};
   state.settings = { ...DEFAULT_SETTINGS, ...J(rows("SELECT v FROM settings WHERE k='app'")[0]?.v, {}) };
+  // 外壳改名迁移：orca → compact、zcode → topbar
+  if (state.settings.shellStyle === "orca") state.settings.shellStyle = "compact";
+  else if (state.settings.shellStyle === "zcode") state.settings.shellStyle = "topbar";
   state.seq = Number(rows("SELECT v FROM meta WHERE k='seq'")[0]?.v || 100);
   state.projectPath = rows("SELECT v FROM meta WHERE k='projectPath'")[0]?.v || "";
   state.projectId = rows("SELECT v FROM meta WHERE k='projectId'")[0]?.v || "";
@@ -538,8 +541,6 @@ export async function openDb(dir, { onTranscript } = {}) {
   state.messages = state.messages.filter((m) => m.threadId);
 
   let timer = null;
-  /** 上次真正写盘的时刻：persist() 的节流窗口靠它判断「窗口到期没有」 */
-  let lastWriteAt = 0;
   let closed = false;
   const writeNow = () => {
     if (closed) return;
@@ -592,10 +593,10 @@ export async function openDb(dir, { onTranscript } = {}) {
     );
     // 显式列名：老库经 ALTER 追加过 kind / bot_id，物理列序与新建库不同，位置插入会把两列写反
     for (const t of state.threads) run(
-      "INSERT INTO threads (id,todo_id,title,project_id,project,agent_id,created_at,updated_at,model,model_name,effort,kind,bot_id,digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO threads (id,todo_id,title,project_id,project,agent_id,created_at,updated_at,model,model_name,effort,kind,bot_id,digest,agent_session) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [t.id, t.todoId || null, t.title || "", t.projectId || null, t.project || "", t.agentId || null,
         t.createdAt || Date.now(), t.updatedAt || Date.now(), t.model || null, t.modelName || null, t.effort || null,
-        t.kind || "chat", t.botId || null, t.digest || ""],
+        t.kind || "chat", t.botId || null, t.digest || "", t.agentSession ? JSON.stringify(t.agentSession) : null],
     );
     for (const m of state.messages) run("INSERT INTO messages (id,todo_id,run_id,role,kind,content,injected,created_at,thread_id,delivery,context,superseded_by,meta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [m.id, m.todoId || null, m.runId || null, m.role, m.kind || "text", m.content, m.injected ? 1 : 0, m.createdAt, m.threadId || null, m.delivery || null, m.context ? JSON.stringify(m.context) : null, m.supersededBy || null, m.meta ? JSON.stringify(m.meta) : null]);
     for (const a of state.artifacts) run("INSERT INTO artifacts VALUES (?,?,?,?,?,?,?,?,?)", [a.id, a.todoId, a.runId, a.kind, a.title, a.origin, a.ref, a.deepLink, a.createdAt || Date.now()]);
@@ -679,30 +680,15 @@ export async function openDb(dir, { onTranscript } = {}) {
       throw err;
     }
   };
-  /**
-   * 落盘失败不能杀主进程：writeNow 内部已 rollback + 打日志，下一次 persist 会再试。
-   *
-   * `ms` 是「至少隔这么久才写一次」的节流窗口（缺省 120ms），不是去抖的延迟：
-   * 早先是纯去抖（每来一次改动就重置定时器），流式输出一秒钟改十几次，重写就永远排在
-   * 「最后一次改动之后」——要么一次都不写，要么连着写。改成节流后，持续流量下最坏
-   * 每 `ms` 落一次盘，流式窗口用 1000ms（整库重写是 O(全库行数)，见 scripts/db-bench.mjs）。
-   */
-  const persist = (ms = 120) => {
-    const gap = ms === undefined ? 120 : Math.max(0, Number(ms) || 0);
-    if (timer) {
-      // 已经排着一次写：窗口还没到期就交给它，别为了同一批改动再排一次
-      if (gap > 0 && Date.now() - lastWriteAt < gap) return;
-      clearTimeout(timer);
-    }
-    timer = setTimeout(() => {
-      timer = null;
-      lastWriteAt = Date.now();
-      try { writeNow(); } catch { /* 已记录 */ }
-    }, gap);
+  // 落盘失败不能杀主进程：writeNow 内部已 rollback + 打日志，下一次 persist 会再试
+  const persist = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { try { writeNow(); } catch { /* 已记录 */ } }, 120);
   };
   /** 退出前把内存状态写完，并把 WAL 合回主文件，避免留下 -wal 给下次启动 */
   const flush = () => {
     clearTimeout(timer);
+    flushIndexes();
     writeNow();
     try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* 只读或被占用时忽略 */ }
   };
@@ -727,7 +713,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     const thread = state.threads.find((t) => t.id === threadId);
     const msg = {
       id: nextId("m"), threadId, todoId: thread?.todoId ?? null, runId,
-      role, kind, content, createdAt: Date.now(), injected: false, ...extra,
+      role, kind, content, createdAt: Date.now(), injected: false, rev: 0, ...extra,
     };
     state.messages.push(msg);
     if (thread) thread.updatedAt = Date.now();
@@ -737,26 +723,45 @@ export async function openDb(dir, { onTranscript } = {}) {
     return msg;
   };
   /**
-   * 延后建索引的回合并到一次：搜的是最终正文，中间态没人查。
-   * 返 true 表示真的写进了索引（FTS 不可用时是 false，调用方不用管）。
+   * 消息的版本号：渲染层按 rev 判断「这一行有没有变」。
+   * 流式正文每来一段都会换一个新的 message 对象（快照过 IPC 必然重新解析），
+   * 没有 rev 就只能先深比 content 才能确认历史行没变 —— 长会话里那是 O(整段历史)。
    */
-  const reindexMessage = (m) => {
-    if (!m) return false;
-    indexTranscript({ kind: "message", refId: m.id, at: m.createdAt, text: m.content, threadId: m.threadId, runId: m.runId });
-    return true;
+  const bumpRev = (m) => { m.rev = (Number(m.rev) || 0) + 1; };
+  /** 流式正文的检索索引：整段正文重新分 bigram + FTS 删除重插，每段都做会把主进程拖住。
+   *  合并成 300ms 尾随写一次，正文不变就不再写。 */
+  const indexTimers = new Map();
+  /** 退出 / 关库前把还欠的索引写完（流式最后 300ms 的正文不能丢） */
+  const flushIndexes = () => {
+    for (const [key, timer] of [...indexTimers]) {
+      clearTimeout(timer);
+      indexTimers.delete(key);
+      const m = state.messages.find((x) => x.id === key);
+      if (m) indexTranscript({ kind: "message", refId: m.id, at: m.createdAt, text: m.content, threadId: m.threadId, runId: m.runId });
+    }
   };
-  /**
-   * `opts.deferIndex`：流式期间别每次 delta 都重建一次 FTS —— `transcriptPut` 拿的是**累积后的全文**，
-   * 每个 chunk 都对最多 20k 字符做一遍 bigram 切分 + DELETE/INSERT，代价是回答长度的平方；
-   * 延到回合结束时由 `reindexMessage` 补一次。
-   * `opts.persistMs`：流式窗口放宽落盘节流窗口（缺省 120ms → 见 persist 的注释）。
-   */
+  const scheduleIndex = (m) => {
+    const key = m.id;
+    const prev = indexTimers.get(key);
+    if (prev) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      indexTimers.delete(key);
+      indexTranscript({ kind: "message", refId: m.id, at: m.createdAt, text: m.content, threadId: m.threadId, runId: m.runId });
+    }, 300);
+    indexTimers.set(key, timer);
+  };
   const updateMessage = (id, patch, opts = {}) => {
     const m = state.messages.find((x) => x.id === id);
     if (m) {
       Object.assign(m, patch);
-      persist(opts.persistMs);
-      if (patch && patch.content != null && !opts.deferIndex) reindexMessage(m);
+      bumpRev(m);
+      // 流式写回可延后 persist（调用方收尾时统一写）；否则每条消息都整库重写
+      if (!opts.deferPersist) persist();
+      // 正文被改写（比如流式拼接）时重写索引，否则搜出来的是旧文本
+      if (patch && patch.content != null) {
+        if (opts.index === "now") indexTranscript({ kind: "message", refId: m.id, at: m.createdAt, text: m.content, threadId: m.threadId, runId: m.runId });
+        else scheduleIndex(m);
+      }
     }
     return m;
   };
@@ -810,5 +815,5 @@ export async function openDb(dir, { onTranscript } = {}) {
   };
 
   if (migrated) persist();
-  return { db, state, persist, flush, close, nextId, addEvent, addMessage, updateMessage, reindexMessage, saveBotTurn, saveGroupMessage, saveBotUi, saveBotFeedback, file };
+  return { db, state, persist, flush, close, nextId, addEvent, addMessage, updateMessage, saveBotTurn, saveGroupMessage, saveBotUi, saveBotFeedback, file };
 }
