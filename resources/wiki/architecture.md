@@ -121,7 +121,7 @@ send(threadId, text)
 | `electron/plugins/` + `plugins/*` | 内置插件（notes / pptx / zhulong / analytics）与社区插件宿主 |
 | `src/components/Notes.tsx` | 内置 LLM Wiki（Notes 插件） |
 | `src/analytics/` + `plugins/analytics/` | 图表分析 dock 面板（chartkit 26 个组件，点选带入 Chat） |
-| `src/shell/` | 三套外壳（Rail / ORCA / ZCode）的布局与元数据 |
+| `src/shell/` | 三套外壳（Rail / Compact / Topbar）的布局与元数据 |
 
 ## 安全边界
 

@@ -55,8 +55,8 @@ const ZH: Dict = {
   "settings.shell": "界面风格",
   "settings.shellHint": "只换外壳：栏宽、导航位置与行密度，页面内容不变",
   "settings.shell.rail": "左侧图标栏 · 默认",
-  "settings.shell.orca": "更宽的栏 · 更紧的行",
-  "settings.shell.zcode": "顶部导航 · 会话优先",
+  "settings.shell.compact": "更宽的栏 · 更紧的行",
+  "settings.shell.topbar": "顶部导航 · 会话优先",
   "settings.languageHint": "English 预览：标题 / 导航 / 页签 / 页头按钮切英文；正文和用户内容保持原样",
 
   "group.basics": "基础",
@@ -602,8 +602,8 @@ const EN: Dict = {
   "settings.shell": "Shell style",
   "settings.shellHint": "Swaps the shell only: rail widths, nav position, row density. Page content stays the same",
   "settings.shell.rail": "Left icon rail · default",
-  "settings.shell.orca": "Wider panes · tighter rows",
-  "settings.shell.zcode": "Top nav · session first",
+  "settings.shell.compact": "Wider panes · tighter rows",
+  "settings.shell.topbar": "Top nav · session first",
   "settings.languageHint": "English preview: titles, navigation, tabs and page-header buttons; body copy stays as-is",
 
   "group.basics": "Basics",

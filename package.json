@@ -188,6 +188,10 @@
         "to": "plugins/analytics"
       },
       {
+        "from": "plugins/deepdive",
+        "to": "plugins/deepdive"
+      },
+      {
         "from": "resources/bin",
         "to": "bin",
         "filter": [

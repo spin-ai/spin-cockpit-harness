@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS bot_peer_mail (id TEXT PRIMARY KEY, from_bot_id TEXT,
 /** 应用设置默认值。缺失的键一律从这里补齐。 */
 export const DEFAULT_SETTINGS = {
   defaultView: "workspace",        // workspace | projects | settings（老的 stats|hosts 由渲染层落到 settings）
+  shellStyle: "rail",             // rail | compact | topbar（旧值 orca / zcode 读库时迁移）
   uiLanguage: "zh",               // zh | en（en = 界面语言预览：标题 / 导航 / 页签 / 页头按钮）
   theme: "system",                // system | light | paper | vslight | dark | vsdark | midnight | forest | graphite | monokai | onedark | solarized | dracula
   chatFontSize: 13,               // 11–16
@@ -503,6 +504,9 @@ export async function openDb(dir, { onTranscript } = {}) {
   }));
   state.context = rows("SELECT * FROM context").map((r) => ({ k: r.k, v: J(r.v, null) })).find((x) => x.k === "current")?.v || {};
   state.settings = { ...DEFAULT_SETTINGS, ...J(rows("SELECT v FROM settings WHERE k='app'")[0]?.v, {}) };
+  // 外壳改名迁移：orca → compact、zcode → topbar
+  if (state.settings.shellStyle === "orca") state.settings.shellStyle = "compact";
+  else if (state.settings.shellStyle === "zcode") state.settings.shellStyle = "topbar";
   state.seq = Number(rows("SELECT v FROM meta WHERE k='seq'")[0]?.v || 100);
   state.projectPath = rows("SELECT v FROM meta WHERE k='projectPath'")[0]?.v || "";
   state.projectId = rows("SELECT v FROM meta WHERE k='projectId'")[0]?.v || "";

@@ -41,7 +41,7 @@
 ## 3. 三条阅读路径
 
 **A. 第一天就上手（30 分钟）**
-[`../README.md`](../README.md) 三套外壳与工作台（Rail / ORCA / ZCode）→ [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 改 UI 前必读 → [`WADE.md`](WADE.md) 开发流程 → [`arch/ARCH-multi-agent-workspace.md`](arch/ARCH-multi-agent-workspace.md) 4+1 视图（**先看这张总图，其余 ARCH 都是它的一个格子的放大**）→ [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) 五件关键技术（判断「这件事难在哪、做到什么算做到」）→ [`arch/ARCH-concepts.md`](arch/ARCH-concepts.md) 八个核心概念的定义与关系。
+[`../README.md`](../README.md) 三套外壳与工作台（Rail / Compact / Topbar）→ [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 改 UI 前必读 → [`WADE.md`](WADE.md) 开发流程 → [`arch/ARCH-multi-agent-workspace.md`](arch/ARCH-multi-agent-workspace.md) 4+1 视图（**先看这张总图，其余 ARCH 都是它的一个格子的放大**）→ [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) 五件关键技术（判断「这件事难在哪、做到什么算做到」）→ [`arch/ARCH-concepts.md`](arch/ARCH-concepts.md) 八个核心概念的定义与关系。
 
 **B. 改一个模块（按依赖顺序读，不要跳）**
 

@@ -28,8 +28,8 @@ button{cursor:pointer}
 ::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.2);background-clip:content-box}
 .boot{height:100%;display:grid;place-items:center;color:var(--muted)}
 .app{height:100%;display:grid;grid-template-rows:minmax(0,1fr);background:var(--app-shell)}
-/* ZCode：顶部横栏是壳的第一行，主面在第二行 */
-.app.shell-zcode{grid-template-rows:auto minmax(0,1fr)}
+/* topbar：顶部横栏是壳的第一行，主面在第二行 */
+.app.shell-topbar{grid-template-rows:auto minmax(0,1fr)}
 
 /* top bar */
 .topbar{display:flex;align-items:center;gap:16px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--border)}
@@ -5677,13 +5677,13 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 /* ── 界面外壳风格（设置 → 外观 → 界面风格）─────────────────────────────
    只换外壳：栏宽、导航按钮高度、圆角、描边与行距；页面内部结构不变。
    rail   = 本项目默认（窄栏 + 宽内容）
-   orca   = 参考 ORCA：栏更宽、行更紧、圆角更小、描边更实
-   zcode  = 参考 ZCode：中性偏冷、栏适中、圆角最小、密度最高 */
+   compact = 紧凑：栏更宽、行更紧、圆角更小、描边更实（布局实测值参考 ORCA）
+   topbar  = 顶栏：中性偏冷、栏适中、圆角最小、密度最高（顶部导航 + 会话优先，导航布局参考 ZCode） */
 :root[data-shell="rail"]{
   --shell-rail:64px; --shell-side:232px; --shell-right:360px;
   --shell-rail-btn-h:48px; --shell-rail-btn-w:52px;
 }
-:root[data-shell="orca"]{
+:root[data-shell="compact"]{
   --fs-title:20px; --fs-body:13px; --fs-sub:12px; --fs-meta:11px; --fs-tiny:10px;
   /* 取自 third-part/orca：APP_RAIL_WIDTH=40，rail 按钮 size-7=28，gap-2.5=10，侧栏默认 280 */
   --shell-rail:40px; --shell-side:280px; --shell-right:392px;
@@ -5692,18 +5692,18 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   --radius:8px; --radius-sm:6px;
 }
 /* ORCA 的 rail 只有图标（名称走 tooltip），上下间距 10 */
-:root[data-shell="orca"] .rail{gap:10px;padding:8px 0 6px} /* gap 10 = ORCA 的 gap-2.5，外壳级例外 */
-:root[data-shell="orca"] .rail-btn span{display:none}
-:root[data-shell="orca"] .rail-sep{width:18px;margin:4px 0}
+:root[data-shell="compact"] .rail{gap:10px;padding:8px 0 6px} /* gap 10 = ORCA 的 gap-2.5，外壳级例外 */
+:root[data-shell="compact"] .rail-btn span{display:none}
+:root[data-shell="compact"] .rail-sep{width:18px;margin:4px 0}
 /* ORCA：导航小一圈、选中用底色不用阴影；行更紧、行圆角收到 0（列表像表格） */
-:root[data-shell="orca"] .rail-btn{border-radius:var(--radius-sm)}
-:root[data-shell="orca"] .rail-btn.on{box-shadow:none;background:var(--surface-selected)}
-:root[data-shell="orca"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
-:root[data-shell="orca"] .rail-btn svg *{stroke-width:1.75}
-:root[data-shell="orca"] .req-row{border-radius:0;padding:0 6px}
-:root[data-shell="orca"] .ph-proj{height:38px}
+:root[data-shell="compact"] .rail-btn{border-radius:var(--radius-sm)}
+:root[data-shell="compact"] .rail-btn.on{box-shadow:none;background:var(--surface-selected)}
+:root[data-shell="compact"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
+:root[data-shell="compact"] .rail-btn svg *{stroke-width:1.75}
+:root[data-shell="compact"] .req-row{border-radius:0;padding:0 6px}
+:root[data-shell="compact"] .ph-proj{height:38px}
 
-:root[data-shell="zcode"]{
+:root[data-shell="topbar"]{
   /* ZCode 没有左侧 icon rail：列宽归 0，导航在顶部横栏 */
   --shell-rail:0px;
   --fs-title:18px; --fs-body:14px; --fs-sub:13px; --fs-meta:12px; --fs-tiny:10px;
@@ -5714,47 +5714,47 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   --hairline:inset 0 0 0 1px var(--border-strong);
 }
 /* ZCode：描边更实、图标更粗、行 hover 给浅底 + 微阴影，标题字距收紧 */
-:root[data-shell="zcode"] .rail-btn{border-radius:var(--radius-sm)}
-:root[data-shell="zcode"] .rail-btn span{letter-spacing:.02em}
-:root[data-shell="zcode"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
-:root[data-shell="zcode"] .rail-btn svg *{stroke-width:1.9}
-:root[data-shell="zcode"] .req-row:hover{background:var(--surface);box-shadow:var(--shadow-1)}
-:root[data-shell="zcode"] .page-head h1,
-:root[data-shell="zcode"] .page-header h2{letter-spacing:-.01em}
+:root[data-shell="topbar"] .rail-btn{border-radius:var(--radius-sm)}
+:root[data-shell="topbar"] .rail-btn span{letter-spacing:.02em}
+:root[data-shell="topbar"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
+:root[data-shell="topbar"] .rail-btn svg *{stroke-width:1.9}
+:root[data-shell="topbar"] .req-row:hover{background:var(--surface);box-shadow:var(--shadow-1)}
+:root[data-shell="topbar"] .page-head h1,
+:root[data-shell="topbar"] .page-header h2{letter-spacing:-.01em}
 
 /* ── ORCA 外壳：页头压一行、标签改下划线、列表行像表格 ───────────────────
    只在这一套壳里生效；不动其它两套。 */
-:root[data-shell="orca"] .page-header{align-items:center}
+:root[data-shell="compact"] .page-header{align-items:center}
 /* 说明行收进标题右侧（一行读完），不要第二行 */
-:root[data-shell="orca"] .page-header{gap:4px 12px}
-:root[data-shell="orca"] .page-header-copy{flex-direction:row;align-items:baseline;gap:8px;min-width:0}
-:root[data-shell="orca"] .page-header h1{flex:none}
-:root[data-shell="orca"] .page-header-sub{max-width:520px;font-size:12px;color:var(--faint)}
+:root[data-shell="compact"] .page-header{gap:4px 12px}
+:root[data-shell="compact"] .page-header-copy{flex-direction:row;align-items:baseline;gap:8px;min-width:0}
+:root[data-shell="compact"] .page-header h1{flex:none}
+:root[data-shell="compact"] .page-header-sub{max-width:520px;font-size:12px;color:var(--faint)}
 
 /* 标签：下划线，不要胶囊选中块 */
-:root[data-shell="orca"] .ph-tabs{height:28px;padding:0;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;gap:0;align-self:stretch;margin:6px 0 12px}
-:root[data-shell="orca"] .ph-tabs button{height:28px;padding:0 12px;border-radius:0;font-size:12px;color:var(--muted);box-shadow:none}
-:root[data-shell="orca"] .ph-tabs button:hover{color:var(--fg);background:transparent}
-:root[data-shell="orca"] .ph-tabs button.on{background:transparent;color:var(--fg);font-weight:600;box-shadow:inset 0 -1px 0 var(--fg)}
+:root[data-shell="compact"] .ph-tabs{height:28px;padding:0;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;gap:0;align-self:stretch;margin:6px 0 12px}
+:root[data-shell="compact"] .ph-tabs button{height:28px;padding:0 12px;border-radius:0;font-size:12px;color:var(--muted);box-shadow:none}
+:root[data-shell="compact"] .ph-tabs button:hover{color:var(--fg);background:transparent}
+:root[data-shell="compact"] .ph-tabs button.on{background:transparent;color:var(--fg);font-weight:600;box-shadow:inset 0 -1px 0 var(--fg)}
 
 /* 侧栏项目行：卡片式（38 高、底色块） */
-:root[data-shell="orca"] .ph-proj{height:38px;border-radius:var(--radius-sm);padding:0 8px}
-:root[data-shell="orca"] .ph-proj.on{background:var(--surface-selected)}
-:root[data-shell="orca"] .ph-proj:hover{background:var(--surface-hover)}
+:root[data-shell="compact"] .ph-proj{height:38px;border-radius:var(--radius-sm);padding:0 8px}
+:root[data-shell="compact"] .ph-proj.on{background:var(--surface-selected)}
+:root[data-shell="compact"] .ph-proj:hover{background:var(--surface-hover)}
 
 /* 列表行：动作默认隐藏，hover / 键盘焦点才出现（和 ORCA 一致） */
-:root[data-shell="orca"] .req-row .req-row-end,
-:root[data-shell="orca"] .task-row .task-quick{opacity:0;transition:opacity .12s}
-:root[data-shell="orca"] .req-row:hover .req-row-end,
-:root[data-shell="orca"] .req-row:focus-within .req-row-end,
-:root[data-shell="orca"] .task-row:hover .task-quick,
-:root[data-shell="orca"] .task-row:focus-within .task-quick{opacity:1}
+:root[data-shell="compact"] .req-row .req-row-end,
+:root[data-shell="compact"] .task-row .task-quick{opacity:0;transition:opacity .12s}
+:root[data-shell="compact"] .req-row:hover .req-row-end,
+:root[data-shell="compact"] .req-row:focus-within .req-row-end,
+:root[data-shell="compact"] .task-row:hover .task-quick,
+:root[data-shell="compact"] .task-row:focus-within .task-quick{opacity:1}
 
 /* ORCA：项目页自己的页头（.ph-head）也压一行——标题与元信息同一基线 */
-:root[data-shell="orca"] .ph-head{align-items:center;padding-bottom:2px}
-:root[data-shell="orca"] .ph-head-main{gap:2px}
-:root[data-shell="orca"] .ph-meta{font-size:11px}
-:root[data-shell="orca"] .ph-title-row{min-height:22px}
+:root[data-shell="compact"] .ph-head{align-items:center;padding-bottom:2px}
+:root[data-shell="compact"] .ph-head-main{gap:2px}
+:root[data-shell="compact"] .ph-meta{font-size:11px}
+:root[data-shell="compact"] .ph-title-row{min-height:22px}
 
 /* ── 外壳级字号阶梯：三套外壳用各自基线（ZCode 14 / ORCA 13 / Rail 13）────────
    只覆盖「读起来占面积」的那些：标题、页头、导航、行内容、标签、辅助字。
@@ -5766,9 +5766,9 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .req-row,.req-row-title,.req-child-row,.task-row-title,.bot-chat-row,.bot-name,.stage-head .section-title{font-size:var(--fs-body)}
 .meta,.sub,.faint,.tiny,.tiny.faint,.req-plan-hint,.req-section-hint,.gb-sub,.gb-foot{font-size:var(--fs-meta)}
 
-/* ── ZCode 外壳：没有左侧图标 rail，导航是顶部一条横栏 ─────────────────────
+/* ── topbar 外壳：没有左侧图标 rail，导航是顶部一条横栏 ─────────────────────
    依据：third-part/ZCode 的 app shell 只有 sidebar + main + side pane，没有 icon rail。
-   竖 rail 在这里收掉（.shell-zcode .rail 不渲染，见 App），顶部横栏承接同一组入口。 */
+   竖 rail 在这里收掉（.shell-topbar .rail 不渲染，见 App），顶部横栏承接同一组入口。 */
 .shell-topnav{
   display: flex;
   align-items: center;
@@ -5800,10 +5800,10 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .shell-topnav-btn.on{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
 .shell-topnav-btn em{font-style:normal;font-size:var(--fs-tiny);color:var(--faint)}
 
-/* ── ZCode 外壳右栏的 tab 排：图标 + 文字，选中用底色 + 微阴影 ─────────────
+/* ── topbar 外壳右栏的 tab 排：图标 + 文字，选中用底色 + 微阴影 ─────────────
    参考它的 SidePaneTabTrigger（data-active 时 bg-selected + shadow）；文字取自 aria-label，
    不新增 DOM，也不复制一份标签文字。抽屉模式下线后（右栏是常驻列）选择器挂到 files-pane。 */
-.shell-zcode .files-pane .right-tabs{
+.shell-topbar .files-pane .right-tabs{
   height: 36px;
   padding: 4px 6px;
   gap: 2px;
@@ -5811,7 +5811,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   border-bottom: 1px solid var(--border);
   background: var(--page-canvas);
 }
-.shell-zcode .files-pane .right-tabs button.icon-tab{
+.shell-topbar .files-pane .right-tabs button.icon-tab{
   width: auto;
   height: 26px;
   margin: 0;
@@ -5821,21 +5821,21 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   gap: 6px;
   border-radius: var(--radius-sm);
 }
-.shell-zcode .files-pane .right-tabs button.icon-tab::after{
+.shell-topbar .files-pane .right-tabs button.icon-tab::after{
   content: attr(aria-label);
   font-size: var(--fs-meta);
   line-height: 1;
   white-space: nowrap;
 }
-.shell-zcode .files-pane .right-tabs button.icon-tab.on{
+.shell-topbar .files-pane .right-tabs button.icon-tab.on{
   background: var(--surface);
   color: var(--fg);
   box-shadow: var(--shadow-1);
 }
-.shell-zcode .files-pane .right-tabs .tab-trail{margin-left:auto}
-.shell-zcode .files-pane .right-tabs .tab-trail button.icon-tab::after{content:none}
+.shell-topbar .files-pane .right-tabs .tab-trail{margin-left:auto}
+.shell-topbar .files-pane .right-tabs .tab-trail button.icon-tab::after{content:none}
 
-/* ── ZCode 外壳的工作台左栏：会话列表 ───────────────────────────────────
+/* ── topbar 外壳的工作台左栏：会话列表 ───────────────────────────────────
    它替掉任务列表（主面是会话，不是任务）。宽度沿用 --shell-side。 */
 .zchat-side{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--surface);border-right:1px solid var(--border)}
 .zchat-head{display:flex;align-items:center;gap:6px;height:44px;flex:none;padding:0 8px 0 12px;border-bottom:1px solid var(--border)}
@@ -5855,33 +5855,33 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .zchat-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .zchat-meta{flex:none;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-tiny);color:var(--faint)}
 
-/* ── ZCode 外壳：工作台贴边，不做卡片 ───────────────────────────────────
+/* ── topbar 外壳：工作台贴边，不做卡片 ───────────────────────────────────
    对照 third-part/ZCode：app shell 就是 sidebar | conversation | side pane 三栏贴边，
    面板之间只有 hairline。画布内边距 + 圆角 + 描边会变成「一堆浮起来的卡片」，
    和参考产品的信息层级完全不同（这也是上一版被说"做得很烂"的直接原因）。 */
-.shell-zcode .main{padding:0}
-.shell-zcode .left-stack > *,
-.shell-zcode .terminal-slot,
-.shell-zcode .terminal-pane,
-.shell-zcode .chat-pane,
-.shell-zcode .files-pane,
-.shell-zcode .collapsed-pane{border-radius:0}
+.shell-topbar .main{padding:0}
+.shell-topbar .left-stack > *,
+.shell-topbar .terminal-slot,
+.shell-topbar .terminal-pane,
+.shell-topbar .chat-pane,
+.shell-topbar .files-pane,
+.shell-topbar .collapsed-pane{border-radius:0}
 /* 对话面已经贴着主面左缘：里面再画一条右边线就是双重描边 */
-.shell-zcode .chat-pane{border-right:0}
-.shell-zcode .terminal-slot{border:0;border-left:1px solid var(--border)}
-.shell-zcode .files-pane{border:0;border-left:1px solid var(--border)}
-.shell-zcode .left-stack > .zchat-side{border:0;border-right:1px solid var(--border)}
-.shell-zcode .left-stack > .collapsed-pane{border:0;border-right:1px solid var(--border)}
+.shell-topbar .chat-pane{border-right:0}
+.shell-topbar .terminal-slot{border:0;border-left:1px solid var(--border)}
+.shell-topbar .files-pane{border:0;border-left:1px solid var(--border)}
+.shell-topbar .left-stack > .zchat-side{border:0;border-right:1px solid var(--border)}
+.shell-topbar .left-stack > .collapsed-pane{border:0;border-right:1px solid var(--border)}
 
 /* ZCode 工作台：主面与侧栏都要吃满高度（workspace-view 是 display:contents，
    子项直接参与 .main 的网格，行高必须显式给 1fr，否则内容多高就多高） */
-.shell-zcode .main{grid-template-rows:minmax(0,1fr)}
+.shell-topbar .main{grid-template-rows:minmax(0,1fr)}
 
 /* 顶部横栏：把「说明 / 设置」推到右侧，和导航分组分开 */
 .shell-topnav-gap{flex:1;min-width:8px}
 
-/* ZCode 外壳没有 rail 列：标准页要从第 1 列开始铺（否则左边空出任务列那么宽） */
-.shell-zcode .wide{grid-column:1/-1}
+/* topbar 外壳没有 rail 列：标准页要从第 1 列开始铺（否则左边空出任务列那么宽） */
+.shell-topbar .wide{grid-column:1/-1}
 
 /* Pilot workbench: left project tree (projects → workspaces), activity/workspaces views */
 .wb-side{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border-right:1px solid var(--border)}

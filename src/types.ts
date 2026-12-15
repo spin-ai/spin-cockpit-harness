@@ -395,6 +395,10 @@ export interface PluginManifest {
     }[];
     views?: { id: string; title: string; location?: string; icon?: string; entry?: string }[];
     executors?: unknown[];
+    /** 插件包内的 pi skill 目录（宿主转成 `pi --skill <path>`） */
+    skills?: (string | { path: string })[];
+    /** 插件包内的 pi extension 文件/目录（宿主转成 `pi --extension <path>`） */
+    extensions?: (string | { path: string })[];
   };
 }
 export interface PluginRecord {
@@ -542,7 +546,7 @@ export interface Settings {
   personaDatasetDir?: string;
   /** 组会包含的项目（记住上次的选择；空 = 自动挑有活动的项目） */
   groupProjects?: string[];
-  /** 界面外壳风格：rail = 只有窄栏（本项目默认）；orca / zcode = 参考那两套产品的栏宽与密度 */
+  /** 界面外壳风格：rail = 左侧图标栏（默认）；compact = 宽栏紧行；topbar = 顶部导航 · 会话优先 */
   shellStyle?: ShellStyle;
 }
 /** 群聊的一句话发给谁：指定某个成员 / 全体 / 被 @ 的人（ORCA 的 BotGroupReplyMode） */
@@ -691,4 +695,4 @@ export interface Meeting {
 }
 
 /** 界面外壳风格（只换壳：栏宽 / 行高 / 圆角 / 描边，不换页面内容） */
-export type ShellStyle = "rail" | "orca" | "zcode";
+export type ShellStyle = "rail" | "compact" | "topbar";

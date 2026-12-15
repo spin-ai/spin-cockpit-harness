@@ -98,7 +98,7 @@
 | 通用 | `confirmStop` | `false` | `TaskPane` 停止按钮 |
 | 外观 | `uiLanguage` | `zh` | `I18nProvider`（标题 / 导航 / 页签 / 页头按钮切英文，正文与用户内容不动） |
 | 外观 | `theme` | `system` | `document.documentElement[data-theme]` + `data-mode`（浅 / 深结构覆盖）；15 套（`src/themes.ts`），system 监听 `prefers-color-scheme` |
-| 外观 | `shellStyle` | `rail` | `document.documentElement[data-shell]`：`rail` / `orca` / `zcode` 三套外壳（只换栏宽、导航位置、行密度与图标形状，页面内容不变；见 `src/shell/shellMeta.tsx`） |
+| 外观 | `shellStyle` | `rail` | `document.documentElement[data-shell]`：`rail` / `compact` / `topbar` 三套外壳（Rail / Compact / Topbar；只换栏宽、导航位置、行密度与图标形状，页面内容不变；见 `src/shell/shellMeta.tsx`）。旧值 `orca` / `zcode` 读库时迁移为 `compact` / `topbar`（`electron/db.mjs`） |
 | 外观 | `uiScale` | `0`（自动） | 主进程 `setZoomFactor`；`0` = 按窗口所在屏幕的**最长逻辑边**取 90 / 100 / 110 / 120 / 130%，拖到别的屏、改分辨率会重算；80–150 = 手动固定；⌘+ / ⌘- 手动步进，⌘0 回自动 |
 | 外观 | `chatFontSize` | `13` | CSS 变量 `--chat-font-size`（消息体 + 输入框） |
 | 执行 | `maxConcurrentRuns` | `0`（不限） | `tick()` 全局并发闸门，排队原因「等待全局并发」 |
@@ -150,7 +150,7 @@ CREATE TABLE settings (k TEXT PRIMARY KEY, v TEXT);   -- 单行：('app', JSON)
 
 - `App` 根据 `settings.theme` 写 `data-theme` 与 `data-mode`（`light|dark`）；`system` 走 `matchMedia` 并监听变化。主题表在 `src/themes.ts`，共 **15 套**（跟随系统 + 浅色系 7 套 + 深色系 7 套），配色变量集中在 `src/design-system.css` / `src/styles.css`。
 - 终端配色随主题切换（`--term-*`），已打开的 xterm 通过 `MutationObserver` 刷新；预览 webview 内容保持页面自身配色。
-- **外壳** `settings.shellStyle` 写 `document.documentElement[data-shell]`（`rail` / `orca` / `zcode`），只作用于外壳层：栏宽、导航位置（ZCode 顶部横栏）、行密度、图标形状与字号阶梯；外壳级例外见 `docs/DESIGN-SYSTEM.md` §外壳级例外。
+- **外壳** `settings.shellStyle` 写 `document.documentElement[data-shell]`（`rail` / `compact` / `topbar`），只作用于外壳层：栏宽、导航位置（Topbar 顶部横栏）、行密度、图标形状与字号阶梯；外壳级例外见 `docs/DESIGN-SYSTEM.md` §外壳级例外。
 - 相关：`uiLanguage` 切中英（导航 / 标题 / 页签），`uiScale` 缩放整窗。
 
 ## 6. 新增一个设置

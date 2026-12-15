@@ -1,7 +1,7 @@
 /**
  * 三种外壳的元数据 + 结构简图（设置 → 外观 → 界面风格）。
  *
- * 为什么要有简图：Rail / ORCA / ZCode 的区别是**结构**（导航在左还是在上、右栏是常驻列还是浮层、
+ * 为什么要有简图：Rail / Compact / Topbar 的区别是**结构**（导航在左还是在上、右栏是常驻列还是浮层、
  * 行密度），光看名字看不出来。这里用一张 64×40 的线框表达栏位，不画颜色、不写像素值。
  *
  * 约定（改之前先读）：
@@ -10,12 +10,12 @@
  * - 这是简图，不是页面截图：不做交互、不跟随真实窗口尺寸。
  */
 
-export type ShellId = "rail" | "orca" | "zcode";
+export type ShellId = "rail" | "compact" | "topbar";
 
 export const SHELLS: { id: ShellId; label: string; descKey: string; desc: string }[] = [
   { id: "rail", label: "Rail", descKey: "settings.shell.rail", desc: "左侧图标栏 · 默认" },
-  { id: "orca", label: "ORCA", descKey: "settings.shell.orca", desc: "更宽的栏 · 更紧的行" },
-  { id: "zcode", label: "ZCode", descKey: "settings.shell.zcode", desc: "顶部导航 · 会话优先" },
+  { id: "compact", label: "Compact", descKey: "settings.shell.compact", desc: "更宽的栏 · 更紧的行" },
+  { id: "topbar", label: "Topbar", descKey: "settings.shell.topbar", desc: "顶部导航 · 会话优先" },
 ];
 
 /** 栏位底面：透明度分三档（主面 0 / 普通栏 / 图标栏），保证亮暗都分得开 */
@@ -64,7 +64,7 @@ export function ShellThumb({ id }: { id: ShellId }) {
           {rows(52, 9, [7, 12, 17])}
         </>
       )}
-      {id === "orca" && (
+      {id === "compact" && (
         <>
           {/* 图标栏更窄、侧栏更宽、行更密 */}
           <Panel x={1} y={1} w={6} h={38} opacity={RAIL} />
@@ -78,7 +78,7 @@ export function ShellThumb({ id }: { id: ShellId }) {
           {rows(52, 9, [6, 9.5, 13, 16.5])}
         </>
       )}
-      {id === "zcode" && (
+      {id === "topbar" && (
         <>
           {/* 没有图标栏：顶部一条导航，下面 侧栏 + 主面 + 右栏 */}
           <Panel x={1} y={1} w={62} h={5} opacity={RAIL} />

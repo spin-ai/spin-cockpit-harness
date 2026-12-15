@@ -1,15 +1,17 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-12-14 · 覆盖：插件宿主 / manifest / Host API
+> 层：架构 · 状态：部分落地 · 核对：2026-12-15 · 覆盖：插件宿主 / manifest / Host API
 
 # Arch · Plugins / 插件宿主（提案）
 
 > **状态：P0 已实现，P1/P2 持续中。**
-> 已落地：manifest 发现、utilityProcess 加载、命令、事件、插件私有 storage、**contributes.settings → 设置页渲染（secret 不回读且用 safeStorage 加密落盘，启动时把历史明文迁成 `enc:`）**、**contributes.views → state.pluginViews**、**插件市场一级页面（rail「插件」）——本机插件目录 + 可打开的视图，插件视图不再各自占 rail（视觉解析从 rail 移入）**、**长任务取消通道（主进程 cancel → 插件 abort）**、Settings → 插件、内置 Notes（first-party）、zip/folder 安装/启用/禁用/卸载。
-> 尚未落地：Executor 注册、Agent tools/MCP、sandbox UI view（第三方视图仍需在 renderer 里注册组件，登记点 `src/components/PluginMarket.tsx` 的 `VIEW_TARGETS`）、签名/远程市场。
-> first-party 插件（`plugins/`）：[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes）、[`ARCH-pptx-generation.md`](ARCH-pptx-generation.md)（演示文稿）、[`ARCH-zhulong-integration.md`](ARCH-zhulong-integration.md)（视觉解析）、[`PLUGIN-analytics.md`](PLUGIN-analytics.md)（图表分析）。社区插件目录在 `plugins/catalog.json`（DeckCraft / GridCraft），插件市场按它展示；manifest 顶层 `icon` 优先（`plugin://` 取包内文件），`plugin://` 协议在窗口加载前注册。
+> 已落地：manifest 发现、utilityProcess 加载、命令、事件、插件私有 storage、**contributes.settings → 设置页渲染（secret 不回读且用 safeStorage 加密落盘，启动时把历史明文迁成 `enc:`）**、**contributes.views → state.pluginViews**、**插件市场一级页面（rail「插件」）——本机插件目录 + 可打开的视图，插件视图不再各自占 rail（视觉解析从 rail 移入）**、**contributes.skills / contributes.extensions → pi `--skill` / `--extension`（`electron/plugins/pi-resources.mjs` + `PluginHost.piResourceArgs()` + `piEnsureClient`）**、**长任务取消通道（主进程 cancel → 插件 abort）**、Settings → 插件、内置 Notes（first-party）、zip/folder 安装/启用/禁用/卸载。
+> 尚未落地：Executor 注册、Agent tools/MCP 直接注册（pi skill/extension 已可通过插件包提供）、sandbox UI view（第三方视图仍需在 renderer 里注册组件，登记点 `src/components/PluginMarket.tsx` 的 `VIEW_TARGETS`）、签名/远程市场。
+> first-party 插件（`plugins/`）：[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes）、[`ARCH-pptx-generation.md`](ARCH-pptx-generation.md)（演示文稿）、[`ARCH-zhulong-integration.md`](ARCH-zhulong-integration.md)（视觉解析）、[`PLUGIN-analytics.md`](PLUGIN-analytics.md)（图表分析）、`plugins/deepdive`（DeepDive 调研 skill + web 工具扩展）。社区插件目录在 `plugins/catalog.json`（DeckCraft / GridCraft），插件市场按它展示；manifest 顶层 `icon` 优先（`plugin://` 取包内文件），`plugin://` 协议在窗口加载前注册。
 
 ---
 
 > **2026-11-29 复核**：`electron/plugins/host.mjs` 的 utilityProcess 加载、`cancel()` 通道、zip / folder 安装（`PluginHost.installFromUrl` 已有签名与大小上限）；`src/components/PluginMarket.tsx` 的 `VIEW_TARGETS` 仍是第三方视图的唯一登记点；Executor 注册 / Agent tools / sandbox UI / 远程市场未做。插件面板（panel / page）与工作台分栏另见 [`ARCH-plugin-panels.md`](ARCH-plugin-panels.md)。
+>
+> **2026-12-15 补充**：`contributes.skills` / `contributes.extensions` 已可由已启用插件贡献给 pi（`--skill` / `--extension`）；插件启停后空闲会话在下一条消息换新参数，正在跑的一轮保留旧进程。首个消费者是 `plugins/deepdive`（样包，`web_search` / `web_fetch` 由扩展提供；命名子 agent 尚未移植）。
 
 ## 1. 边界：Harness 插件 ≠ dsh 插件
 
@@ -152,7 +154,9 @@ resources/plugins/           # 内置插件，只读
       { "key": "webhook", "type": "string", "title": "Webhook URL" }
     ],
     "executors": [],
-    "views": []
+    "views": [],
+    "skills": [{ "path": "skills/deepdive" }],
+    "extensions": [{ "path": "extensions/deepdive-tools.ts" }]
   }
 }
 ```
@@ -171,6 +175,8 @@ resources/plugins/           # 内置插件，只读
 | `contributes.events` | 允许订阅的事件 |
 | `contributes.executors` | 执行器声明（P1） |
 | `contributes.views` | UI view（P2） |
+| `contributes.skills` | 包内 pi skill 路径（`[{ path: "skills/..." }]` 或字符串），宿主转成 `pi --skill <abs>` |
+| `contributes.extensions` | 包内 pi extension 文件/目录路径，宿主转成 `pi --extension <abs>` |
 
 ### 校验
 

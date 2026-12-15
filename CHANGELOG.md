@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed（外观风格改名：Rail / Compact / Topbar）
+- 三套界面外壳 `orca` / `zcode` 改名 `compact` / `topbar`（`rail` 不变）；设置 → 外观 → 界面风格的显示名改为 **Compact**（更宽的栏 · 更紧的行）/ **Topbar**（顶部导航 · 会话优先），参考产品名只留在代码注释与对照文档里
+- 旧库里 `shellStyle=orca / zcode` 读库时迁移为 `compact / topbar`（`electron/db.mjs`）；`SETTINGS_SPEC` 枚举、`data-shell`、`src/styles.css` 选择器、i18n 键、`src/types.ts` 的 `ShellStyle` 一起改；小龙设置目录的提示同步
+
 ### Added（Python / .ymfig 互通）
 - 新 `scripts/ymfig.py`：纯标准库的 `.ymfig` 写入器（可选识别 pandas DataFrame / numpy 标量；CLI 支持 CSV/JSON/Parquet）；`figure(data, type, x, y, **recipe字段)` → `save("x.ymfig")`，dataRef 用 inline（head / keys / rows）
 - 面板「导入」接受 `.ymfig`：解析 recipe + inline dataRef（支持 head/keys 分离与对象行），recipe 按字段 key 对齐并套用 makeRecipe 缺省值；「⋯」新增「导出 .ymfig（图表规格）」，写 inline 数据 + 当前 recipe + meta.title

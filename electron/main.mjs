@@ -501,8 +501,16 @@ const piChatAttention = new Set();
 const piMetaCache = new Map();
 
 function piEnsureClient(thread) {
+  const extraArgs = pluginHost?.piResourceArgs?.() || [];
+  const resourceKey = JSON.stringify(extraArgs);
   const existing = piRpcClients.get(thread.id);
-  if (existing && !existing.closed) return existing;
+  if (existing && !existing.closed) {
+    // 插件启停改了 --skill / --extension：空闲会话下次再起进程时换新参数；
+    // 正在跑的一轮保留旧进程，别把用户正在进行的会话从中截断。
+    if (existing.resourceKey === resourceKey || piTurns.has(thread.id)) return existing;
+    existing.close();
+    piRpcClients.delete(thread.id);
+  }
   const session = thread.agentSession;
   const cwd = session.cwd || thread.project || workspaceRoot;
   // 会话文件没了（清过 ~/.pi / 换机器 / 旧记录）：用 --session-id 重建，
@@ -511,7 +519,7 @@ function piEnsureClient(thread) {
   const pathEnv = dshPathEnv();
   const bundled = bundledPiRuntime();
   const client = new PiRpc({
-    cwd, sessionId: session.id, create: !session.started || !exists,
+    cwd, sessionId: session.id, create: !session.started || !exists, extraArgs,
     ...(bundled
       // 内置 pi：Electron 自己当 Node 跑 Resources/pi/dist/bundle/cli.js（不依赖 PATH 里的 pi / Node）
       ? { bin: process.execPath, binArgs: [bundled.entry], env: { ...pathEnv, ELECTRON_RUN_AS_NODE: "1" } }
@@ -520,6 +528,7 @@ function piEnsureClient(thread) {
     onEvent: (ev) => piHandleEvent(thread, ev),
     onExit: () => { piRpcClients.delete(thread.id); },
   });
+  client.resourceKey = resourceKey;
   client.start();
   session.started = true;
   piRpcClients.set(thread.id, client);
@@ -2410,7 +2419,7 @@ const SETTINGS_SPEC = {
   defaultView: { kind: "enum", values: ["workspace", "projects", "stats", "hosts"], fallback: "workspace" },
   /** 会议/组会默认包含的项目 id（空 = 自动挑有活动的） */
   groupProjects: { kind: "stringList", max: 40, fallback: [] },
-  shellStyle: { kind: "enum", values: ["rail", "orca", "zcode"], fallback: "rail" },
+  shellStyle: { kind: "enum", values: ["rail", "compact", "topbar"], fallback: "rail" },
   theme: { kind: "enum", values: ["system", "light", "paper", "ink", "xuan", "stone", "dawn", "clay", "dark", "midnight", "forest", "graphite", "inkdark", "pine", "violet"], fallback: "system" },
   uiLanguage: { kind: "enum", values: ["zh", "en"], fallback: "zh" },
   chatFontSize: { kind: "number", min: 11, max: 16, fallback: 13 },

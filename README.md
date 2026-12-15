@@ -80,14 +80,14 @@
 
 ### 插件
 
-内置 Wiki、图表分析、演示文稿、视觉解析四个插件；插件市场可装 DeckCraft、GridCraft 或你自己的 `.cockpit-plugin`。
+内置 Wiki、图表分析、演示文稿、视觉解析、DeepDive 五个插件；插件市场可装 DeckCraft、GridCraft 或你自己的 `.cockpit-plugin`。
 
 </td>
 <td width="50%" valign="top">
 
 ### 三套外壳 · 15 套主题
 
-Rail / ORCA / ZCode 只换外壳：栏宽、导航位置与行密度；深浅主题跟随终端和编辑器，支持中 / 英界面。
+Rail / Compact / Topbar 只换外壳：栏宽、导航位置与行密度；深浅主题跟随终端和编辑器，支持中 / 英界面。
 
 </td>
 </tr>

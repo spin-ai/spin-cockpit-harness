@@ -1,4 +1,4 @@
-> 层：指南 · 状态：已落地 · 核对：2026-11-22 · 覆盖：UI 视觉、页面外壳与组件硬规则
+> 层：指南 · 状态：已落地 · 核对：2026-12-14 · 覆盖：UI 视觉、页面外壳与组件硬规则
 
 # Design System
 
@@ -588,18 +588,18 @@ npm run verify:plugins
 来源：Radix Themes（MIT，`unpkg.com/@radix-ui/themes`）与 Vercel Geist（MIT）；只抄数值与状态语义，不搬它们的组件结构。
 
 
-### 外壳级例外（2026-12-01）
+### 外壳级例外（2026-12-01 · 2026-12-14 改名）
 
-三种界面外壳（设置 → 外观 → 界面风格：Rail / ORCA / ZCode）要贴近参考产品的**实测值**，
+三种界面外壳（设置 → 外观 → 界面风格：**Rail** / **Compact** / **Topbar**；后两套原名 ORCA / ZCode）要贴近参考产品的**实测值**，
 允许在 `[data-shell]` 的作用域里出现少量非栅格值，但必须写明出处：
 
 | 值 | 用在哪 | 出处 |
 |---|---|---|
-| 间距 `10px` | ORCA 外壳的 rail 纵向间距 | `third-part/orca` 的 `gap-2.5`（AppRail） |
-| rail 宽 `40px` | ORCA 外壳 | `app-rail-layout.ts` 的 `APP_RAIL_WIDTH = 40` |
-| rail 按钮 `28px` | ORCA 外壳 | `AppRailButton.tsx` 的 `size-7` |
-| 侧栏 `280px` | ORCA 外壳 | `ui-slice-agent-actions.ts` 的 `sidebarWidth: 280` |
-| 字号 14 基线 | ZCode 外壳 | `styles.css` 的 `--ui-font-size: 14px` 与 `text-ui-*` 六档 |
+| 间距 `10px` | Compact 外壳的 rail 纵向间距 | `third-part/orca @ 14c614651` 的 `gap-2.5`（AppRail） |
+| rail 宽 `40px` | Compact 外壳 | `app-rail-layout.ts` 的 `APP_RAIL_WIDTH = 40` |
+| rail 按钮 `28px` | Compact 外壳 | `AppRailButton.tsx` 的 `size-7` |
+| 侧栏 `280px` | Compact 外壳 | `ui-slice-agent-actions.ts` 的 `sidebarWidth: 280` |
+| 字号 14 基线 | Topbar 外壳 | `third-part/ZCode @ fec97590` 的 `styles.css`：`--ui-font-size: 14px` 与 `text-ui-*` 六档 |
 
 `verify:design` 的间距闸门因此放行 **10**；其余数值仍按栅格（2/4/6/8/12/16/24/32）执行。
 新增例外必须同时满足：① 只在外壳作用域生效 ② 能指到参考源码的具体常量。

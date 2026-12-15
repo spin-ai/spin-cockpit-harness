@@ -10,7 +10,7 @@
 ## 工作台
 
 <div class="wiki-gallery">
-<figure><img src="./wiki/layout.png" alt="工作台" loading="lazy" /><figcaption><b>工作台</b><span>对话 / 终端同一窗格两面 + 任务 / 文件 / 导航同屏联动；外壳可切 Rail / ORCA / ZCode</span></figcaption></figure>
+<figure><img src="./wiki/layout.png" alt="工作台" loading="lazy" /><figcaption><b>工作台</b><span>对话 / 终端同一窗格两面 + 任务 / 文件 / 导航同屏联动；外壳可切 Rail / Compact / Topbar</span></figcaption></figure>
 <figure><img src="./wiki/themes.png" alt="主题系统" loading="lazy" /><figcaption><b>主题系统</b><span>15 套主题，终端配色与编辑器一起跟随</span></figcaption></figure>
 </div>
 

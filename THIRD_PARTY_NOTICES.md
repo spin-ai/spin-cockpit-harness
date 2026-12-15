@@ -23,6 +23,12 @@ This file summarizes the third-party software distributed with, or used to build
 | jiti | MIT | https://github.com/unjs/jiti |
 | @silvia-odwyer/photon-node | Apache-2.0 | https://github.com/silvia-odwyer/photon |
 
+## Bundled plugins
+
+| Component | License | Project |
+|---|---|---|
+| DeepDive skill (plugin `ai.cockpit.deepdive`) | MIT | https://github.com/Socialpranker/deepdive |
+
 ## Bundled Agent runtime
 
 Release builds include the **pi** RPC runtime copied from the locally installed `@earendil-works/pi-coding-agent` package (**MIT**), together with its dynamically loaded dependencies `jiti` (MIT) and `@silvia-odwyer/photon-node` (Apache-2.0):

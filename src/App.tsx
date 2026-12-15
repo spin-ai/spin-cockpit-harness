@@ -200,9 +200,9 @@ export default function App() {
     return () => media.removeEventListener("change", apply);
   }, [state?.settings?.theme, state?.settings?.shellStyle]);
 
-  // ZCode 外壳：右栏默认收成窄条（抽屉），其余保持原样
+  // topbar 外壳：右栏默认收成窄条（抽屉），其余保持原样
   useEffect(() => {
-    if ((state?.settings?.shellStyle ?? "rail") !== "zcode") return;
+    if ((state?.settings?.shellStyle ?? "rail") !== "topbar") return;
     // 切到该外壳时：右栏收起（抽屉）、左栏展开（它是主面的入口，收起会得到空屏）
     setCollapsed((current) => ({ ...current, files: true, todo: false }));
   }, [state?.settings?.shellStyle]);
@@ -705,7 +705,7 @@ export default function App() {
     assistantOpen,
     collapsed,
     pluginPanelOpen,
-    withRail: state.settings?.shellStyle !== "zcode",
+    withRail: state.settings?.shellStyle !== "topbar",
   });
 
   const chatPane = (
@@ -731,7 +731,7 @@ export default function App() {
     />
   );
 
-  /** 当前外壳：ZCode 没有左侧图标 rail，导航搬到顶部横条（见 ShellTopNav） */
+  /** 当前外壳：topbar 没有左侧图标 rail，导航搬到顶部横条（见 ShellTopNav） */
   const shellStyle = state?.settings?.shellStyle ?? "rail";
 
   /**
@@ -808,11 +808,11 @@ export default function App() {
       className={`app${assistantOpen ? " assistant-open" : ""} shell-${shellStyle}`}
       style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
     >
-      {shellStyle === "zcode" && (
+      {shellStyle === "topbar" && (
         <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
       )}
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
-        {shellStyle !== "zcode" && (
+        {shellStyle !== "topbar" && (
           <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
         )}
         {/* 工作区始终挂载、只切显隐：切到项目 / 设置再回来时，终端 pty、标签、滚动位置都不能丢 */}
