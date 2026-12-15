@@ -6,11 +6,11 @@
 
 ![全景架构](./wiki/architecture.png)
 
-*图：Renderer / Main / Executor / Storage 四层；每个 run 一个 dsh 子进程。*
+*图：Renderer / Main / Executor / Storage 四层；任务 run 走 dsh ACP 子进程或终端 pty，纯聊天是内置 pi RPC 常驻进程。*
 
-- **Main** 持有 SQLite、ACP client、pty、worktree、插件宿主、MCP bridge、预览/CDP。
+- **Main** 持有 SQLite、pi RPC client、ACP client、pty、worktree、插件宿主、MCP bridge、预览/CDP。
 - **Renderer** 只通过 IPC 读状态、发 action，不直接持有子进程或访问文件系统。
-- **Executor** 是 dsh ACP / node-pty / git worktree / webview CDP 的边界。
+- **Executor** 是 pi RPC / dsh ACP / node-pty / git worktree / webview CDP 的边界。
 
 ## 为什么不是“一个大的 main.js”
 
@@ -86,10 +86,15 @@ send(threadId, text)
   → tick()（并发 + 主机 + cwd 约束）
   → startRun()
       → prepareWorktree()
-      → new AcpClient({ cwd, bin })
-      → initialize → session/new → configure → prompt
-      → session/update → handleUpdate → messages
+      → ACP（dsh）：initialize → session/new → configure → prompt
+                   session/update → handleUpdate → messages
+      → 或终端 pty：打开终端标签，启动 CLI，消息写进同一个 pty
   → run completed → todo in_review → 待处理
+
+纯聊天（todoId 为空）：
+  piEnsureClient()（内置 Resources/pi 或系统 pi）
+  → prompt（pi --mode rpc 常驻进程）→ text_delta / tool_execution_* → 同一条消息追加
+  → 运行中再说话 = steer → abort 停止
 ```
 
 ![调度器](./wiki/scheduler.png)
@@ -101,6 +106,7 @@ send(threadId, text)
 | 文件 | 职责 |
 |---|---|
 | `electron/main.mjs` | 状态机、actions、run 生命周期、IPC |
+| `electron/agent-session/pi-rpc.mjs` | 纯聊天的 pi RPC 常驻客户端（prompt / steer / abort / set_model / set_thinking_level） |
 | `electron/acp.mjs` | dsh ACP JSON-RPC 客户端；stdio / SSH |
 | `electron/db.mjs` | SQLite schema、迁移、持久化 |
 | `electron/worktree.mjs` | git worktree 创建与清理 |
@@ -112,14 +118,17 @@ send(threadId, text)
 | `src/components/TaskChat.tsx` | Chat / 投递回执 / 元素上下文 |
 | `src/components/TaskPane.tsx` | TODO 看板与行内操作 |
 | `src/components/TerminalPanel.tsx` | pty、标签、拆分、预览标签 |
+| `electron/plugins/` + `plugins/*` | 内置插件（notes / pptx / zhulong / analytics）与社区插件宿主 |
 | `src/components/Notes.tsx` | 内置 LLM Wiki（Notes 插件） |
+| `src/analytics/` + `plugins/analytics/` | 图表分析 dock 面板（chartkit 26 个组件，点选带入 Chat） |
+| `src/shell/` | 三套外壳（Rail / ORCA / ZCode）的布局与元数据 |
 
 ## 安全边界
 
 - 任务只能读当前项目 / worktree；远端 runner 走 SSH。
-- ACP 权限请求进入审批队列；可配置自动批准 / 拒绝。
+- ACP 权限请求进入审批队列；可配置自动批准 / 拒绝。pi 会话不逐条审批（工具以本机用户权限执行，和 CLI 一致）。
 - 预览元素上下文只注入结构化 DOM 信息与截图路径，不执行页面脚本。
-- 模型凭据不打包，使用 `DSH_HOME` 或用户默认配置。
+- 模型凭据不打包，使用 `DSH_HOME` / `~/.pi` 或用户默认配置。
 
 ## 继续阅读
 

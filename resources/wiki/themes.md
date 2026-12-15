@@ -25,7 +25,7 @@
 
 - 每个主题都有自己的 `--term-*` 配色；
 - 浅色主题使用浅色终端底 + 深色字，深色主题保持深色终端；
-- Monokai / One Dark / Solarized / Dracula / Dark+ / Light+ 还带各自的 ANSI 16 色；
+- 每套主题有自己的 `--term-*` 配色（旧编辑器配色主题已删，见下）；
 - 切换主题时，已打开的 xterm 会通过 MutationObserver 立即刷新，不需要重开标签。
 
 ## 编辑器跟随

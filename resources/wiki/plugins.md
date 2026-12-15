@@ -11,8 +11,9 @@ plugins/<id>/
 ```
 
 - 宿主在 `electron/plugins/host.mjs`；插件通过 `pluginInvoke` 暴露方法。
-- 权限在 `plugin.json` 声明：`state:read` / `tasks:write` / `ui:view` / `agent:tools`。
-- 内置插件随 App 分发；第三方插件可以从设置页安装。
+- 权限在 `plugin.json` 声明：`state:read` / `tasks:write` / `ui:view` / `agent:tools` / `fs:vault` / `fs:project` / `process:spawn` / `knowledge:search`，宿主按权限放行。
+- 内置 first-party 插件随 App 分发且默认启用：**Notes**（`ai.cockpit.notes`，LLM Wiki）、**演示文稿**（`ai.cockpit.pptx`）、**视觉解析**（`ai.cockpit.zhulong`）、**图表分析**（`ai.cockpit.analytics`：`workbench.panel` 原生面板，和 Chat 并排，点选类目 / 行组组 `plugin-element` chip 带入对话，`.ymfig` 导入导出；见 [`PLUGIN-analytics.md`](../arch/PLUGIN-analytics.md)）。
+- 社区插件：`plugins/catalog.json` 登记（DeckCraft / GridCraft），插件市场安装或从文件选 `.cockpit-plugin`；manifest 顶层 `icon` 优先（`plugin://` 取包内文件），缺省才回落图标名。
 
 > LLM Wiki 的产品视角见 [LLM Wiki](#/wiki/llm-wiki)。
 
@@ -84,6 +85,6 @@ Wiki 页面编辑器基于 CodeMirror：
 - `[[页面]]` 与 `#tag` 补全；
 - 标题可直接编辑，保存时回写 title / summary。
 
-## 第三方插件
+## 插件市场与第三方插件
 
-在 **设置 → 插件** 里启用 / 停用 / 安装。插件视图会出现在左侧导航；命令会进入 `⌘K` 命令面板。
+在 **插件市场**（导航里的「插件」）/ **设置 → 插件** 里启用 / 停用 / 安装。社区插件按 `plugins/catalog.json` 展示（DeckCraft / GridCraft，`source: "file"` 是「选择包…」）；插件定义的面板 / 视图在插件市场里打开，命令进入 `⌘K` 命令面板。插件协议在窗口加载前注册（`plugin://` 协议），包内图标首次打开也不会破图。

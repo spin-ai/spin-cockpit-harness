@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-11-24 · 覆盖：Chat 窗口视觉结构（transcript + composer）、对话内预览 / 轨迹细节 / 长会话窗口化与查找，BOT / CHAT 共用
+> 层：架构 · 状态：已落地 · 核对：2026-12-14 · 覆盖：Chat 窗口视觉结构（transcript + composer）、对话内预览 / 轨迹细节 / 长会话窗口化与查找，BOT / CHAT 共用
 
 # Chat UI（会话界面）
 
@@ -30,7 +30,7 @@
 
 工作台里的 Chat 是终端窗格的一「面」，不是标签（见 [`ARCH-terminal-ux.md`](ARCH-terminal-ux.md) §7）。在这一面上：
 
-- **没有绑定任务时**，发一句话就是继续对话（`act("chat")`，纯聊天 run，可随时转为任务）；**不会**新建任务，也不出现「预览分派 / 只聊」这类派活开关，composer 只留 Agent / 模型 / 附件。
+- **没有绑定任务时**，发一句话就是继续对话（`act("chat")`，纯聊天 run，默认引擎是内置 **pi RPC**，见 [`ARCH-chat-thread.md`](ARCH-chat-thread.md)，可随时转为任务）；**不会**新建任务，也不出现「预览分派 / 只聊」这类派活开关。composer 只留 **模型 / 思考档**（来自 pi RPC `get_available_models` / `get_available_thinking_levels`）+ 附件；纯聊天的会话身份就是 pi 会话，不再选角色 / Agent / 作用域。模型 / 思考档按会话生效。
 - **绑定了任务时**（从任务打开、或终端标签带 `taskId`），仍按原来的纠偏 / 继续运行路径走——那是同一条 run 的另一面，不是新派活。
 - 空态写「接着聊 · 在对话里继续：只聊这件事，不会新建任务；要自己敲命令就切到终端」，不再给「实现功能 / 审查改动」这类派活引导。
 - 终端型 Agent（`chatRuntime = "terminal"`）在这一面会提示「只在终端里跑」，并给一个「切到终端继续」的动作。
@@ -57,7 +57,7 @@
 └─ .ds-composer                        28px 卡片
    ├─ textarea.ds-composer-input       14/24，最多 200px 高
    └─ .ds-composer-bar
-      ├─ .ds-composer-tools            ＋ 附件 / Agent / 作用域 / 工具开关
+      ├─ .ds-composer-tools            ＋ 附件 /（任务会话才有 Agent）/ 思考档
       └─ .ds-composer-trailing         模型 / 34px 圆形发送
 ```
 
@@ -87,7 +87,7 @@
 
 - 运行中只有一行蓝色 shimmer；项目 / Agent / 步数细节收进右侧 chevron。
 - Composer 是 DeepSeek 的 28px 卡片：上方输入、下方两栏；发送是 34px 圆形箭头（disabled = 0.4）。
-- 作用域 / Agent / 模型保留为无边框 chip select；不再显示 Enter 提示文案。
+- 模型 / 思考档保留为无边框 chip select；任务会话多一个 Agent 下拉（派活执行体），纯聊天没有作用域 / 工具开关 / 角色选择；不再显示 Enter 提示文案。
 - 发送按钮的颜色语义（派活 / 纠偏 / 只聊）只通过 `title` / `aria-label` 体现，圆形仍是蓝色。
 
 ### 3.5 窄面板

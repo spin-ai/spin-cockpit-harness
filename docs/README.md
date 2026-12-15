@@ -1,4 +1,4 @@
-> 层：指南 · 状态：已落地 · 核对：2026-11-29 · 覆盖：文档地图、阅读路径、单一事实源、写作与校验规则
+> 层：指南 · 状态：已落地 · 核对：2026-12-14 · 覆盖：文档地图、阅读路径、单一事实源、写作与校验规则
 
 # 文档地图
 
@@ -41,7 +41,7 @@
 ## 3. 三条阅读路径
 
 **A. 第一天就上手（30 分钟）**
-[`../README.md`](../README.md) 界面五列 → [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 改 UI 前必读 → [`WADE.md`](WADE.md) 开发流程 → [`arch/ARCH-multi-agent-workspace.md`](arch/ARCH-multi-agent-workspace.md) 4+1 视图（**先看这张总图，其余 ARCH 都是它的一个格子的放大**）→ [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) 五件关键技术（判断「这件事难在哪、做到什么算做到」）→ [`arch/ARCH-concepts.md`](arch/ARCH-concepts.md) 八个核心概念的定义与关系。
+[`../README.md`](../README.md) 三套外壳与工作台（Rail / ORCA / ZCode）→ [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 改 UI 前必读 → [`WADE.md`](WADE.md) 开发流程 → [`arch/ARCH-multi-agent-workspace.md`](arch/ARCH-multi-agent-workspace.md) 4+1 视图（**先看这张总图，其余 ARCH 都是它的一个格子的放大**）→ [`arch/ARCH-key-tech.md`](arch/ARCH-key-tech.md) 五件关键技术（判断「这件事难在哪、做到什么算做到」）→ [`arch/ARCH-concepts.md`](arch/ARCH-concepts.md) 八个核心概念的定义与关系。
 
 **B. 改一个模块（按依赖顺序读，不要跳）**
 
@@ -50,7 +50,7 @@
 3. 文档末尾的**代码位置**与**明确未做**两节 —— 确认「改哪里、别越界」；
 4. `product/GAP-*.md` —— 确认「这是已知差距还是新需求」。
 
-对应关系：Chat → `ARCH-chat-thread` + `ARCH-chat-ui` · 终端/预览 → `ARCH-terminal-ux` + `ARCH-ui-context` · 任务/Mission → `ARCH-super-agent` · 文件/Git/设置/主机 → 同名 ARCH。
+对应关系：Chat → `ARCH-chat-thread` + `ARCH-chat-ui`（纯聊天走 pi RPC）· 终端/预览 → `ARCH-terminal-ux` + `ARCH-ui-context` · 任务/Mission → `ARCH-super-agent` · 场景舞台 → `ARCH-office` · 插件 → `ARCH-plugins` + `PLUGIN-*` · 文件/Git/设置/主机 → 同名 ARCH。
 
 **C. 对外写东西**
 [`articles/`](articles/) 拿叙事骨架 → 数字和结论回 `arch/` 核对（**文章里的实现细节可能已经过期，永远以 `arch/` 为准**）。

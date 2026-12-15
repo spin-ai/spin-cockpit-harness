@@ -1,8 +1,8 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-29 · 覆盖：办公室舞台的状态映射 / 交互 / 协作场景边界
+> 层：架构 · 状态：部分落地 · 核对：2026-12-14 · 覆盖：办公室舞台的状态映射 / 交互 / 协作场景边界
 
 # 办公室（Agent Office）
 
-> **2026-11-29 复核**：舞台实现确实已在 `src/office/`（`OfficeStage.tsx` / `OfficeLive.tsx` / `WarRoom3D.tsx` / `Carrier3D.tsx` / `carrier-scene.ts`），three.js 只在作战室与航母；评审门 / 失败升级 / 角色提示注入仍未被派活链路消费（与文首「未做」一致）。
+> **2026-11-29 复核**：舞台实现确实已在 `src/office/`（`OfficeStage.tsx` / `OfficeLive.tsx` / `WarRoom3D.tsx` / `Carrier3D.tsx` / `carrier-scene.ts`）；当时 three.js 只在作战室与航母（12 月又加了 ATE 测试机与霍格沃茨 3D，见下）。评审门 / 失败升级 / 角色提示注入仍未被派活链路消费（与文首「未做」一致）。
 
 入口：Rail → 场景 → 实况。  
 相关：[`../DESIGN-SYSTEM.md`](../DESIGN-SYSTEM.md)、[`ARCH-multi-agent-workspace.md`](ARCH-multi-agent-workspace.md)、[`ARCH-super-agent.md`](ARCH-super-agent.md)
@@ -75,6 +75,10 @@ src/office/
   WarRoom3D.tsx          发射指挥 3D 的 React 外壳（只把 OfficeModel 推进命令式场景）
   carrier-scene.ts       航母 three.js 场景（舰体 / 甲板 / 舰载机 / 海面 / 夕阳 / 姓名牌投影）
   Carrier3D.tsx          航母 3D 的 React 外壳
+  ate-scene.ts           ATE 测试机 three.js 场景（测试头 / 探针 / 机械手 / 分选槽）
+  Ate3D.tsx              ATE 测试机 3D 的 React 外壳
+  hogwarts-scene.ts      霍格沃茨 · 魔法课 three.js 场景（大礼堂 / 蜡烛 / 教授与学生 / 咒语 / 呼神护卫）
+  Hogwarts3D.tsx         霍格沃茨 3D 的 React 外壳
   OfficeInspector.tsx    动效检查器抽屉（状态→舞台 / 走位 / a11y / 参数 / 真实操作）
   SceneConfigPanel.tsx   场景配置抽屉（阵容 / 编排 / 呈现）
   workbench.css          舞台样式（作用域 .offp）
@@ -111,7 +115,7 @@ src/office/
 - 场景库卡片就地管理：双击标题或 `⋯ → 重命名`（Enter 提交 / Esc 取消）、`复制一份`（同模板同阵容的新场景）、`复制为 JSON`（剪贴板导出）、`删除`（先在本卡底部二次确认）；场景可以删到零，删除最后一台后回到空态。全部复用 `coordinationSceneSave` / `coordinationSceneRemove`，不新增 IPC。
 - 卡片上方可搜索（场景名 / 舞台模板 / 阵容成员）、按模板筛选、按最近更新 / 最近创建 / 名称排序；卡片只显示自己的「更新于」和非默认配置标记，全局运行统计留在页头摘要里，避免每张卡重复同一组数字。
 - 配置里的评审门 / 失败升级 / 角色提示注入目前是「默认值」，不改变现有调度；接入 Mission 派活时再消费。
-- 舞台模板：办公室（2.5D）、作战室（three.js 3D）、航母（three.js 3D）均可用。流水线（factory）已下线，旧值按 carrier 呈现并写回。
+- 舞台模板：办公室（2.5D）、作战室（three.js 3D）、航母（three.js 3D）、ATE 测试机（three.js 3D）、霍格沃茨 · 魔法课（three.js 3D）均可用；舞台头「舞台工具」按模板给出演示（演一遍弹射 / 着舰 / 发射 / 呼神护卫）。流水线（factory）已下线，旧值按 carrier 呈现并写回。
 
 ## 6. 边界 / 后续
 
@@ -120,5 +124,5 @@ src/office/
 - 阵容里的执行体按机器人全局解析：机器人只借「身体」，当前在哪个项目不影响上台；未绑执行体的座位显示「待绑定」。
 - 舞台取运行态的项目 = 场景的「建议项目」；老场景没标注时跟随当前项目。所以在任何项目下打开同一台场景，看到的是同一批运行态。
 - 会议角在 Mission `plan_review` 时由主控走过去；成员座位仍来自 Mission 子任务的真实 Owner。
-- 作战室 3D 来自 `docs/prototype/warroom-3d.html`，航母 3D 来自 `docs/prototype/carrier-3d.js`，分别在 `src/office/warroom-scene.ts` / `carrier-scene.ts` 里接上真实 OfficeModel。
+- 作战室 3D 来自 `docs/prototype/warroom-3d.html`，航母 3D 来自 `docs/prototype/carrier-3d.js`，分别在 `src/office/warroom-scene.ts` / `carrier-scene.ts` 里接上真实 OfficeModel；ATE 与霍格沃茨是同套铺法的后续舞台（`ate-scene.ts` / `hogwarts-scene.ts`）。
 - 不复制 marvis-office 的美术资产；只沿用「空间化状态 + 角色动作」的表达方式。

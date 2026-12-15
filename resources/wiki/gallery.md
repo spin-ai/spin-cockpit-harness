@@ -10,8 +10,8 @@
 ## 工作台
 
 <div class="wiki-gallery">
-<figure><img src="./wiki/layout.png" alt="五列工作台" loading="lazy" /><figcaption><b>五列工作台</b><span>TODO / Chat / Terminal / 文件 / 导航同屏联动</span></figcaption></figure>
-<figure><img src="./wiki/themes.png" alt="主题系统" loading="lazy" /><figcaption><b>主题系统</b><span>13 套主题，终端 ANSI 与编辑器一起跟随</span></figcaption></figure>
+<figure><img src="./wiki/layout.png" alt="工作台" loading="lazy" /><figcaption><b>工作台</b><span>对话 / 终端同一窗格两面 + 任务 / 文件 / 导航同屏联动；外壳可切 Rail / ORCA / ZCode</span></figcaption></figure>
+<figure><img src="./wiki/themes.png" alt="主题系统" loading="lazy" /><figcaption><b>主题系统</b><span>15 套主题，终端配色与编辑器一起跟随</span></figcaption></figure>
 </div>
 
 ## 架构与执行
@@ -57,5 +57,5 @@
 ## 打包
 
 <div class="wiki-gallery">
-<figure><img src="./wiki/packaging.png" alt="打包结构" loading="lazy" /><figcaption><b>发行包</b><span>renderer / main / dsh runtime / plugins</span></figcaption></figure>
+<figure><img src="./wiki/packaging.png" alt="打包结构" loading="lazy" /><figcaption><b>发行包</b><span>renderer / main / pi 运行时 / plugins</span></figcaption></figure>
 </div>

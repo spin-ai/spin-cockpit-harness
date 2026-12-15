@@ -13,10 +13,11 @@
 
 所以矩阵是：
 
-| CLI | Chat 执行 | 说明 |
+| 入口 | Chat 执行 | 说明 |
 |---|---|---|
-| `dsh` | ✅ ACP | `dsh --profile acp`；结构化流、审批、纠偏回执 |
-| `pi` / `claude` / `codex` / `opencode` | ✅ 终端 pty | Chat 派活后打开终端标签，在 worktree 里启动 CLI；steer 直接写 pty |
+| 纯聊天（不绑任务） | ✅ **pi RPC** | 内置 pi 运行时（`Resources/pi`）或系统 `pi`；常驻进程、流式、steer、按会话选模型 / 思考档 |
+| `dsh`（任务 / Mission） | ✅ ACP | `dsh --profile acp`；结构化流、审批、纠偏回执 |
+| `pi` / `claude` / `codex` / `opencode`（任务派活） | ✅ 终端 pty | Chat 派活后打开终端标签，在 worktree 里启动 CLI；steer 直接写 pty |
 
 > 不静默回退：选了 `pi` 就走 pi 的终端，不会偷偷换成 dsh。
 
@@ -29,9 +30,10 @@
 - `@别名` 在项目内唯一，用来从 Chat 路由。
 - supervisor 只读、只派给 worker；worker 才写代码。详见 [Super Agent / Mission](#/wiki/super-agent)。
 
-## 两种 Chat 执行方式
+## Chat 执行方式
 
-- **ACP（dsh）**：每个 run 一个独立 `dsh --profile acp` 子进程；`session/update` 流式写回 Chat，支持审批和运行中纠偏回执。
+- **纯聊天（pi RPC）**：没有绑定任务时默认走 `pi --mode rpc` 的常驻进程（`electron/agent-session/pi-rpc.mjs`）——`prompt` 秒回、`message_update.text_delta` 追加到同一条消息、`tool_execution_*` 落工具行、运行中再说话是 `steer` 写进同一轮、`abort` 停止；composer 只留「模型 + 思考档」（来自 `get_available_models` / `get_available_thinking_levels`，按会话生效）。打包后优先用 `Contents/Resources/pi`，没有内置包时回退系统 `pi`。pi 会话不逐条审批（工具以本机用户权限执行）。
+- **ACP（dsh）**：任务 / Mission 每个 run 一个独立 `dsh --profile acp` 子进程；`session/update` 流式写回 Chat，支持审批和运行中纠偏回执。dsh 不再打进发行包：装 dsh 或在设置里指路径。
 - **终端 pty（pi / claude / codex / opencode）**：Chat 派活时准备 worktree，打开终端标签并启动 CLI；任务文本写入 pty，运行中消息也直接写回同一个 pty。输出在终端里，pty 退出即结束本轮 run。
 
 Mission / supervisor 强制使用 ACP，不能混用两种调度。

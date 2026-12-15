@@ -10,7 +10,7 @@
   - macOS：Xcode Command Line Tools
   - Linux：`build-essential`、`python3`、`libarchive-tools`、`fakeroot`
   - Windows：Visual Studio Build Tools（含 C++ 组件）
-- 可选：本机安装 `dsh`（`dsh --version` 可用），或使用 `npm run bundle:dsh` 下载单文件运行时
+- 可选：本机安装 `pi`（纯聊天默认走 pi RPC；`npm run bundle:pi` 可把本机 pi 运行时打进包）或 `dsh`（任务 / Mission 的 ACP 执行；`npm run bundle:dsh` 可下载单文件运行时）
 
 ```sh
 npm ci
@@ -34,12 +34,15 @@ npm test -- mission
 npm run verify:plugins
 ```
 
-涉及 dsh 执行/PTY 的改动，请额外运行：
+涉及执行引擎 / PTY 的改动，请额外运行：
 
 ```sh
-npm run bundle:dsh
+npm run bundle:pi      # 内置 pi 运行时 → resources/pi
+npm run bundle:dsh     # 可选：dsh 运行时
 npm run smoke:dsh
 ```
+
+文档改动跑 `npm run verify:docs`；改了 Wiki（`resources/wiki/`）可跑 `npm run docs:build` 看文档站。
 
 ## 代码约定
 
@@ -50,7 +53,7 @@ npm run smoke:dsh
 - UI / 视觉改动先读 [`docs/DESIGN-SYSTEM.md`](docs/DESIGN-SYSTEM.md)；颜色、圆角、字体从 `src/design-system.css` 取，不在组件里新增一次性值。
 - 一级页面使用 `PageHeader`，空态使用 `EmptyState`；一个区域最多一个 primary，低频操作收进 `⋯`。
 - 深浅色主题都要验证；窄宽度（1180px）下不能横向溢出；中文正文不小于 11.5px。
-- 不要提交 `release/`、`dist/`、`node_modules/`、`resources/dsh/` 二进制或任何密钥。
+- 不要提交 `release/`、`dist/`、`node_modules/`、`resources/pi/`、`resources/dsh/` 二进制或任何密钥。
 
 ## PR 流程
 
