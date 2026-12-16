@@ -516,6 +516,8 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     };
     setTabs((list) => [...list, tab]);
     setActive(tab.id);
+    // 标签只有终端面才可见：新开/接管的终端要顺带把面切过去
+    setFace("terminal");
     setFocusToken((n) => n + 1);
     return tab;
   }, [makePane, state.activeProjectId]);
@@ -535,6 +537,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
         return { ...t, kind: "preview", rel: req.rel, rootDir: root, url: undefined, title: t.renamed ? t.title : title };
       }));
       setActive(target.tab.id);
+      setFace("terminal");
       setFocusToken((n) => n + 1);
       return;
     }
@@ -716,6 +719,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
   const focusPane = useCallback((tabId: string, paneId: string) => {
     setTabs((list) => list.map((t) => (t.id === tabId ? { ...t, focusedPaneId: paneId } : t)));
     setActive(tabId);
+    setFace("terminal");
     setFocusToken((n) => n + 1);
   }, []);
 
@@ -1021,7 +1025,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     if (lastProject.current === state.projectPath) return;
     lastProject.current = state.projectPath;
     const reuse = tabs.find((t) => !t.taskId && t.kind === "terminal" && t.cwd === state.projectPath);
-    if (reuse) { setActive(reuse.id); return; } // 该项目还没有终端时才走下面新建
+    if (reuse) { setActive(reuse.id); setFace("terminal"); return; } // 该项目还没有终端时才走下面新建
     addTab({ cwd: state.projectPath, title: basename(state.projectPath) });
     // 首次进这个项目：先落在对话上（以前工作台左侧就是 Chat，行为不变）
     if (chat) setFace("chat");
