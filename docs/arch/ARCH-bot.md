@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-24 · 覆盖：多个人格 bot 的身份、记忆、主动开口、起任务边界与双向通信
+> 层：架构 · 状态：部分落地 · 核对：2026-12-17 · 覆盖：多个人格 bot 的身份、记忆、主动开口、起任务边界与双向通信
 
 # Arch · Bot（人格 bot）
 
@@ -41,13 +41,13 @@
 | **主动消息可见**：tick 出 `harness:bot-message` → toast + Rail 「Bot」未读徽标（进页面清零） | `src/App.tsx` |
 | **被动对话 + 流式回复**：Bot 页输入框 → `botChat` → SSE 增量推 `harness:bot-delta` → 落一条 `decision=replied` 的回合（user 原文在 `input`） | `electron/knowledge/ark.mjs` 的 `chatStream` / `harness:bot-delta` / `src/components/Bot.tsx` |
 | **记忆注入带正文**：不再只给「- [L4] 标题」目录，直接把 `inject().markdown` 当上下文（2400 字符；2026-11-22 起 8000）；`runId = bot:<id>:<turnId>` 落 `inject_log`，回滚 / 归因可查 | `recall()` / `INJECT_CHARS` |
-| **记忆按 bot 隔离（owner 维度）**：`entries.owner` / `notes.owner` 为空 = 共享，`bot:<id>` = 私有；bot 只看「共享 + 自己」。当前所有写入方 owner 仍为空，接 bot 记忆写入（P1）后自动生效 | `electron/memory/index.mjs` 的 `inject({ owner })` |
+| **记忆按 bot 隔离（owner 维度）**：`entries.owner` / `notes.owner` 为空 = 共享，`bot:<id>` = 私有；bot 只看「共享 + 自己」；bot 写入走 `owner=bot:<id>`，晋升观察也保留 owner（2026-11-29 修）；记忆页每条标出「共享 / 仅 <bot 名>」 | `electron/memory/index.mjs` 的 `inject({ owner })` / `promoteNote` / `src/components/Memory.tsx` |
 | **token 配额真闸**：`budget.tokensPerHour` 接进 `gatesFor`（此前只定义不校验）；`sensitiveBlocklist` 命中 → `blocked`，正文只留本地审计 | `gatesFor()` / `hitBlocklist()` |
 | **候选去重按 bot 各算各的**：A 对某条任务开过口不再挡 B（此前 seen 不过滤 botId） | `collectCandidates({ botId })` |
 | **主动说过的话进上下文**：最近 3 条 `answered` 进 system prompt（不拼 history，避免破坏 user/assistant 交替），history 从 6 条提到 10 条 | `recentSaid()` / `buildSystemPrompt({ recentProactive })` |
 | **`force` 只放行静音时段与最小间隔**：暂停 / 手动静音 / 条数 / token 配额照旧生效 | `gatesFor({ force })` |
 | **self-test 修真**：`test()` 改成 `await`，此前 async 用例的断言在 Promise 里抛，等于「全绿但没测」；并按不变量拆成 11 个文件（失败时文件名就说明是哪条坏了） | `tests/bot/`（`_harness.mjs` + 按不变量拆分的 `*.test.mjs`；早期入口文件 `scripts/bot-selftest.mjs` 已迁移到 `tests/`） |
-| **日程（routine）**：`daily` / `every` / `once` / `watch` 四类触发，每条带 `prompt`（到点做什么），纯函数判定 + probe 注入（文件 mtime+size / 命令输出 sha1 在主进程）；到点由 bot 自己开口，开口成功才推进 `lastFiredAt`；对话里可让 bot 提一条日程草稿，人点「建日程」才写库 | `electron/bot/routine.mjs` / `routines` 表 / Bot 页「日程」 |
+| **日程（routine）**：`daily` / `every` / `once` / `watch` 四类触发，每条带 `prompt`（到点做什么），纯函数判定 + probe 注入（文件 mtime+size / 命令输出 sha1 在主进程）；到点由 bot 自己开口，真的开口 / 提问 / 静默才推进 `lastFiredAt`；**运行历史**落 `routine_runs`（fired / quiet / asked / blocked / failed / skipped / waiting / silent + 原因 + turnId，每日程留 50 条），Bot 页显示最近结果与「运行历史」，bot 侧用 `routine_list` 自己回答「今天怎么没来」，删日程 / 删 bot 一起清；对话里可让 bot 提一条日程草稿，人点「建日程」才写库 | `electron/bot/routine.mjs` / `routine_runs` 表 / `electron/bot/index.mjs` 的 `recordRoutineRun` / Bot 页「自动化」 |
 | **创建后先问用途**：新建的空白 bot（还没写 `persona.mission`）第一轮不客套，直接问「你想让我干什么」，用户第一句话落成 `persona.mission` 并进 system prompt；从模板建的已经有职责，不再问一遍 | `save()` 的 `intro` 默认值 / `tickBot()` 的 intro 分支 / `reply()` |
 | **不再预置演示 bot（2026-11-22）**：内置的 小Z / 小A / 小B / 小C 下线，新装从空态开始；老库里这四个固定 id 在 `ensureSeed()` 里一次性清掉（回合 / 日程 / 改动历史 / 会话 / 群成员一起），人自己建的 bot 不动 | `LEGACY_SEED_BOT_IDS` / `purgeLegacySeedBots()` / `ensureSeed()` |
 | **事件级防重复**：同一 `trigger.ref` 说满 2 次即压住；与上一条近重复（相似度 ≥0.8）压住，生成后再查一次防「换说法重说」 | `electron/bot/guard.mjs` |
@@ -67,7 +67,7 @@
 | **执行树（worker）**：会话行前面有 `N 条执行`，展开是这条会话起过的任务（`bot_turns.todoId` 反查），点进任务的会话 | `workersOf()` / `Bot.tsx` |
 | **接下来 / 未读点**：Chats 顶部收「提问 / 待定建议 / 到点日程」；机器人列表的小圆点由同一份数据算（`attentionOf`） | `upNext` / `attentionOf` |
 | **自动化面板**：一行一条（名称 / 下次·上次 / 启用 / 到点就跑·等这一轮 / 删除），新建仍是每天 / 每隔 / 变化才跑 | `Bot.tsx` §routines |
-| **工具与通道面板**：按档位列出实际下发的工具（只读 13 / 自己的记忆 6 / 写任务 3）、通道（local / group / feishu 未接入 / mobile 不适用）、已装插件 —— 只陈述「它能碰到什么」，写操作仍走审批 | `Bot.tsx` §connectors |
+| **工具与通道面板**：按档位列出实际下发的工具、通道（local / group / **feishu 可启用并绑定会话** / mobile 不适用）、已装插件 —— 只陈述「它能碰到什么」，写操作仍走审批 | `Bot.tsx` §connectors |
 | **出场规则 · 谁能找它**：`policy.whoCanAsk = owner / group / anyone`；`owner` 的 bot 不进群聊（`botGroupSend` 过滤），只在 1:1 回应 | `DEFAULT_POLICY` / `botGroupSend` |
 | **群聊实时感**：`botGroupSend` 先落并广播 owner 那句，再逐个成员 `reply`，每个成员都带 `onDelta` / `onTool`（payload 带 `groupId` + `name`）并按 botId 分块流式渲染；成员之间各自一个 `AbortController`，`停止` 只掉正在说的那个；回声到达后乐观气泡让位给真消息 | `botGroupSend` / `sendDelta` / `groupStream` |
 | **群聊路由（2026-11-23）**：@ 解析忽略代码 / 引用 / 引号 / 路径并按最长名字匹配；`mentions` 没 @ = 0 人回（不再「主管+第一个」双答）；成员回复里的 @ 唤醒对方（一跳、去重、最多 2 个）；每轮注入上一轮与前面的共享上下文；左栏群未读点按 `last_read_at` | `electron/bot/group.mjs` / `botGroupSend` / `bot_groups.last_read_at` / `Bot.tsx` |
@@ -75,13 +75,13 @@
 | **会话正文**：agent 回复走 `RichText`（与 Chat 窗口同一套 Markdown / 代码卡 / 列表），用户消息保留纯文本气泡；视觉规范见 `ARCH-chat-ui` | `RichText` / `src/components/TaskChat.tsx` |
 | **回合可恢复（bot 侧）**：被动回复先落一条 `decision: "streaming"`，增量每 800ms 节流刷新；成功后同一条改成 `replied`，取消 / 报错则删掉；**应用被杀**留下的 `streaming` 在下次 `ensureSeed()` 收成 `interrupted` 并保留半截正文 | `reply()` / `ensureSeed()` / Bot 页「被打断」行 |
 | **只读工具（function calling）**：`read` 档也下发只读工具（记忆 / 资料 / 任务 / 运行 / 同僚 / 工作区 / git / run_log）**+ 只写自己的记忆**；`dispatch` / `work` 再加 `task_create` / `todo_update` / `task_say`（在对话里署名说一句）；`work` 再加 `terminal_write`（往交到手上的终端敲一行），打开无人值守时再加 `run_start`。工具最多 8 轮、单轮默认 2048 token、工具轮温度 0.3；同一工具同参数 3 次或总调用 24 次强制停，停因落 `bot_turns.stop_reason`。模型自己编一个没注册的工具会被回一条 tool 错误让它改口，不会执行；网关不支持 tools 时自动退回纯对话。用过的工具留痕在 `bot_turns.tools` | `electron/bot/tools.mjs` / `chatStreamWithTools()` / `botReadTool()` |
-| **观察面（2026-11-22）**：`workspace_list` / `workspace_read` / `workspace_grep` / `git_status` / `git_log` / `git_diff` / `run_log` 七个只读工具；路径锁在项目根内（含 realpath 防符号链接逃逸），拒绝 `.env` / 密钥 / 二进制 / 超大文件，搜索跳过 `.git`、`node_modules`、`dist` 等 | `electron/bot/workspace.mjs` / `botReadTool()` |
+| **观察面（2026-11-22；2026-11-29 跟 worktree）**：`workspace_list` / `workspace_read` / `workspace_grep` / `git_status` / `git_log` / `git_diff` / `run_log` 七个只读工具；路径锁在根内（含 realpath 防符号链接逃逸），拒绝 `.env` / 密钥 / 二进制 / 超大文件，搜索跳过 `.git`、`node_modules`、`dist` 等；**传 `run=<id>` 或 `todo=<编号>` 时观察根切到那次运行的 worktree / cwd**（跨项目任务 / 别人的 run 被拒；显式交接 `workspace` 优先），`run_status` / `todo_get` / `run_log` 回传 `cwd` 让模型能找到 | `electron/bot/workspace.mjs` / `electron/bot/worktree.mjs` / `botReadTool()` |
 | **上下文编译器（2026-11-22）**：`compileContext()` 分区拼人格 / 记忆 / 同僚目录 / 规则，回报每区占用；记忆预算 2400 → 8000 字符；本轮回合按 query 相关度上浮；超过 24 条消息把最近 10 条之外压成摘要（`threads.digest`，纯函数、不额外调模型）；当前时间与当前项目也写进 system（算“20 分钟后”不用猜） | `compileContext()` / `historyDigest()` / `memory.inject({ query })` |
 | **自己的记忆能写（2026-11-22）**：`memory_write` / `memory_forget` 只写 `owner=bot:<id>`，走 `noteAdd`（待确认观察）而不是直接 L4；密钥/令牌命中直接拒写；删除只能删自己的 | `botReadTool()` 的 `memory_write` / `memory_forget` |
 | **可解释停止（2026-11-22）**：`bot_turns.stop_reason` / `context` 落库，UI 在「为什么说」里显示上下文占用、轮数、停止原因；旧 bot 的 700 token/预算在 `ensureSeed()` 一次性迁到 2048/12000 | `electron/db.mjs` / `src/components/Bot.tsx` / `ensureSeed()` |
 | **对话内排日程（2026-11-22）**：`routine_propose` 只返回草稿，`bot_turns.routine_proposal` 落库；人点「建日程」才写 `routines`。日程新增 `once`（绝对时间一次）与 `prompt`（到点做什么），到点把 prompt 交给模型，不再只念名字 | `electron/bot/tools.mjs` / `routine.mjs` / `botAcceptRoutineProposal` / `Bot.tsx` |
 | **人格历史（2026-11-22）**：`bot_revisions` 存人格 / 职责 / 配额上一版（每 bot 20 条）；Bot 页「历史」可一键恢复，恢复本身也记一版，不删旧记录 | `electron/bot/index.mjs` / `electron/db.mjs` / `Bot.tsx` |
-| **记忆整理（2026-11-22）**：到 80% 时 `planTidy()` 按分数最低 / 最久未更新给候选（置顶与 note 不动），一键归档到 60%；`entryArchive` / `entryRestore` 可恢复，不删除 | `electron/bot/tidy.mjs` / `botMemoryTidyPlan` / `Bot.tsx` |
+| **记忆整理（2026-11-22；2026-12-17 自动 + 审阅）**：到 80% 时 `planTidy()` 按分数最低 / 最久未更新给候选（置顶与 note 不动），归档到 60%；**默认自动整理**（`policy.tidyAuto === false` 可关；tick / 记忆写入都会触发），手动按钮保留；每次归档写 `bot_tidy_runs`（trigger / 归档条目 / 释放字符 / 整理前占用），Bot 页「整理记录」可审阅并逐条恢复；`entryArchive` / `entryRestore` 可恢复，不删除 | `electron/bot/tidy.mjs` / `electron/bot/index.mjs` 的 `autoTidy` / `bot_tidy_runs` 表 / `Bot.tsx` |
 | **删除 / 撤销 / 清空（2026-11-22）**：删机器人一次清干净（回合 / 会话 / 消息 / 日程 / 改动历史 / 事件 / 草稿 / 群成员，只剩它的群一起删），6 秒内可撤销（会话内有效、不落库）；会话可单独「清空消息」（**默认会话也能清**，消息与回合一起清、会话留着）；删任务同理（会话与运行保留，可撤销） | `collectBotData()` / `dropBotData()` / `remove()` / `undoRemove()` / `clearChat()` / `removeTodo()` |
 | **任务能取消 / 能派给机器人（2026-11-22）**：任务行 `⋯` 有「派给机器人 / 取消任务 / 删除任务」；取消保留历史并停掉在跑的 run，删除可撤销；任务详情显示归属机器人 | `actions.cancelTodo` / `removeTodo` / `undoRemoveTodo` / `botAssignTask` / `TaskPane` / `TaskDetail` |
 | **群聊可管理（2026-11-22）**：新建群自己起名、自己选成员；群侧栏可改名 / 拉人 / 踢人 / 删群；`@` 列表显示职责与暂停 / 静音状态；`@everyone` 先确认（会叫醒全体、按各自配额扣 token） | `Bot.tsx` 群侧栏 / `botGroupSave` / `botGroupRemove` |
@@ -107,7 +107,9 @@
 | **职责卡（persona.duty）**：目标 / 范围 / 交付物 / 不做什么 / 汇报口径，与 `mission`、`role` 一起进 system prompt —— 只写人设不写职责，PM 和 DE-A 在模型眼里是同一个人 | `buildSystemPrompt()` / Bot 页「职责卡」 |
 | **记忆写入按 bot 落 owner**：bot 起的 run（`todo.botId`）经 MCP 写记忆时默认 `owner=bot:<id>`，读侧 `inject({ owner })` 只看「共享 + 自己」；人手开的 run 仍写共享层 | `startWikiMcpServer()` 的 `ownerOf()` |
 
-| **双向通信（2026-11-24）**：执行体（pty / ACP）中途 `harness note` 的话同时落成 `bot_turns(decision=noted, from)`，`recentNotes()` 取 1 小时内 ≤4 条进 system 背景段（标注不是指令）；反方向 `task_say`（对话里署名发言，不打断 run）与 `terminal_write`（work 档，只写已交接 / 自己 run 的终端，接管中拒绝）| `deliverWorkerNote()` / `noted()` / `recentNotes()` / `botReadToolNow()` / `src/components/Bot.tsx`（`noted` 单独一档）|
+| **双向通信（2026-11-24）**：执行体（pty / ACP）中途 `harness note` 的话同时落成 `bot_turns(decision=noted, from)`，`recentNotes()` 取 1 小时内 ≤4 条进 system 背景段（标注不是指令）；反方向 `task_say`（对话里署名发言，不打断 run）、`inbox`（读执行体最近回话）与 `terminal_write`（work 档，只写已交接 / 自己 run 的终端，接管中拒绝）| `deliverWorkerNote()` / `noted()` / `recentNotes()` / `botReadToolNow()` / `src/components/Bot.tsx`（`noted` 单独一档）|
+| **飞书 Bot 通道（2026-12-17）**：bot 能力页可启用 `feishu` 并绑定会话（`oc_` 群 / `ou_` 单聊）；入站消息经 `routeFeishuMessage()` 路由（群里只回 @ 到且已绑定该群的成员；代码块 / 引用里的 @ 不算；单聊只有一个未绑定 bot 时自动绑当前会话）；命中后走同一个 `bots().reply()`（同一套人格 / 记忆 / 回合审计）并把回复发回原会话；主动开口 / 提问 / run 汇报也同步推送。飞书事件把 `@_user_N` 占位符还原成 `@名字` 交给 @ 解析 | `electron/bot/channel.mjs` / `electron/im/feishu.mjs` / `electron/im/gateway.mjs` / `electron/main.mjs` 的 `handleFeishuBotMessage` / `Bot.tsx` §connectors |
+| **跨群 / 离线同事信箱（2026-12-17）**：`ask_bot` / `handoff_to_bot` 不再拒绝非本群成员：跨群 / 非成员走 peer mail（`botPeerMail` 保留来源群 / 话题），立即叫目标一跳，答完把答案回投到源群消息（或 1:1 的 noted 回合）；叫不动留 pending，目标下次在任何上下文（群 / 1:1 / 飞书）开口都带上（独立收件箱 `anyContext`），答完销账；1:1 回复也会吸收并回投 pending mail | `electron/bot/mail.mjs` / `electron/main.mjs` 的 `deliverCrossGroupHandoff` / `peerMailContextFor` / `settlePeerMailsAfterReply` / `botGroupSend` / `botChat` |
 | **工作区交接（2026-11-23）**：项目右键 / 终端右键「交给机器人」写一条 `bot_workspaces`（path / branch / terminalId / goal），项目根交接同时绑 `bots.project_id`；`work_list` 看工作区、git 分支 / 脏文件、终端尾部与 run；`workspace_*` / `git_*` 接受 `workspace=<id>`，`task_create` 在那里原地起活（`worktree skipped: handed-workspace`），`worker_send` 可给活着的 worker 发话；带新目标交接会自动开一轮；交回只标 `released` 并解绑项目，历史可展开 / 再交 | `electron/bot/index.mjs` 的 `handOff` / `releaseWorkspace` / `soulMarkdown`、`electron/main.mjs`、`src/components/Bot.tsx` 工作区栏、`docs/arch/ARCH-bot-workspace.md` |
 | **SOUL.md 镜像（2026-11-23）**：`userData/bots/<id>/SOUL.md` 由档案生成（职责卡 / 语气 / Never / 能力），与 MEMORY.md 同一口径（只读、手改不回写）；bot 保存 / 模板 / 恢复 / 交接后刷新 | `soulMarkdown()` / `syncBotFiles()` / `botHomeOpen` / Bot 页「主目录」 |
 
@@ -163,7 +165,7 @@ type Bot = {
 
 ### 2.2 Trigger（主动为主）
 
-> **已落地**（2026-11-20，2026-11-22 补 once / prompt / run.failed）：`todo.changed`（待输入 / 上次失败）、`run.failed`（2 小时内、同任务不重复）、`schedule`（daily / every / once / watch 四类 routine，每条带 prompt）、`created`（创建后先问用途）与 `mention`（被动回复）。`run.finished`（任意 run）与 `memory.due` 仍未接。
+> **已落地**（2026-11-20，2026-11-22 补 once / prompt / run.failed；2026-12-17 补 run.finished / memory.due）：`todo.changed`（待输入 / 上次失败）、`run.failed`（2 小时内、同任务不重复）、`run.finished`（完成的 run 结论里有待确认 / 需要你等信号时）、`memory.due`（24 小时内到期的观察）、`schedule`（daily / every / once / watch 四类 routine，每条带 prompt）、`created`（创建后先问用途）与 `mention`（被动回复 / 飞书）。
 
 | 触发源 | 例子 | 首版 |
 |---|---|---|
@@ -172,8 +174,8 @@ type Bot = {
 | `run.failed` | 一次运行失败（2 小时内、同任务不重复） | ✅ |
 | `github.*` | 等你 review 的 PR / 失败 CI（本机 `gh` 轮询，去重 + TTL） | ✅（默认关，需 `policy.github` + 绑定项目） |
 | `webhook` | 外部服务 POST 一条 `{title,text,url}` | ✅（默认关，本机 127.0.0.1 + bot token） |
-| `run.finished` | 一次 run 结束且结论里有待确认项 | ◐（bot 自己起的 run 会 `report()`；任意 run 不进候选） |
-| `memory.due` | L2 条目到期、Dream 生成候选 | ❌（Dream 是独立复核流程，不进 bot tick） |
+| `run.finished` | 一次 run 结束且结论里有待确认项 | ✅（`runNeedsConfirmation()`：completed + 2 小时内 + 结论命中待确认 / 需要你等信号；同 run 30 分钟去重） |
+| `memory.due` | 观察 / L2 快到期（24 小时内） | ✅（`memoryDueFor()` 按 owner 过滤，`memory.due` 候选 0.55 分；Dream 仍独立复核不进 tick） |
 | `schedule` | 每天 9:00 说一句「今天有三条待确认」 | ✅（60s tick + daily / every / once / watch 四类判定；每条带 prompt） |
 | `external` | 日历/邮件（后续） | ❌ |
 
@@ -249,7 +251,7 @@ type BotTurn = {
 | 任务 / 运行 | `todo_list` / `todo_get` / `bot_list` / `run_status` / `run_log` / `plan_set` / `plan_update` | `state.todos` / `state.bots` / `state.runs` / run 的 result + messages / `bots.plan` |
 | 工作区 | `workspace_list` / `workspace_read` / `workspace_grep` | `electron/bot/workspace.mjs`（路径 jail、拒绝凭据/二进制） |
 | git | `git_status` / `git_log` / `git_diff` | `gitRun`（只读） |
-| 日程 | `routine_propose`（只出草稿） | 人点「建日程」才写 `routines` |
+| 日程 | `routine_propose`（只出草稿）；`routine_list`（看日程与最近运行结果 / 原因） | 人点「建日程」才写 `routines`；运行历史读 `routine_runs` |
 | 写世界 | `task_create`（dispatch / work，可派给执行体或另一个机器人）；`todo_update`（改状态 / 负责人 / 验收 / 备注）；`run_start`（仅 work + 无人值守） | `createTodo` / `actions.setStatus` / `actions.assign`；`run_start` 只启动已建好、属于绑定项目的任务 |
 
 边界：工具表里**没有**任意命令 / 改文件 / 改设置。写世界只有 `task_create`（建 todo）、`todo_update`（改未确认任务）和受 `standing` 约束的 `run_start`；**完成 / 取消 / 确认只能是人的动作**，工具里没有 `done` / `cancelled`，`confirmed` 不可写；记忆只写自己的；模型硬编一个未注册工具时回 tool 错误而不执行。
@@ -364,7 +366,7 @@ CREATE TABLE bot_turns(id TEXT PRIMARY KEY, bot_id TEXT, channel TEXT,
 |---|---|---|---|
 | **P0 本地人格 bot** | bot 表 + 人格卡（subject=self）+ 本地 tick + `BotTurn` + Bot 页；`read` 档位 | 1–2 天 | 20 轮一致性；「为什么说」可展开；沉默有原因 |
 | **P1 起任务** ✅ | `dispatch` 档位：只能建 todo（proposal），run 仍由人确认 | 已完成 | 未经确认不起任务；审批 100% 走人 |
-| **P2 飞书** | 长连接 + @ 触发 + 幂等 + 卡片 | 3–5 天 | 重推不重复；断线不假装处理 |
+| **P2 飞书** | ✅ 长连接 + @ 触发 + 幂等 + Bot 通道文本收发（卡片消息 / 按钮回调 / 离线补拉见未做） | 已完成主干 | 重推不重复；断线不假装处理 |
 | **P3 多 bot 与人格库** | 多个 bot 并行 tick、配额互不干扰、切换器 | 1–2 天 | 两 bot 同一事件不同反应；互不串记忆 |
 
 ---
@@ -375,15 +377,15 @@ CREATE TABLE bot_turns(id TEXT PRIMARY KEY, bot_id TEXT, channel TEXT,
 - **执行回流是摘要不是改稿**：run 结束后只回一条 200 字内的汇报，不重写 agent 的产出。
 - **bot 对话不直接改世界**：改文件 / 跑任意命令 / 改设置全部不在工具表里；它只能写**自己的**记忆、建 todo，或在「无人值守」开启时启动已建好的 run。
 - **工具调用留痕**：`bot_turns.tools` 记 `{ name, args, argsRaw, result, ms, ok }`，`trace` 记每次模型请求与工具调用；为控制表大小，单条结果按工具元数据截断（默认 6–12KB）。
-- **飞书（P2）**：bot 只出本地回合流；群里 @ 触发依赖 `ARCH-im-gateway.md` §3 的长连接。
+- **飞书 Bot 通道的卡片与离线补拉**：文本收发 / @ 路由 / 会话绑定已落地；`interactive` 卡片、`card.action.trigger` 按钮回传、离线补拉仍没做（审批仍用文本数字回复）。
 - **多 bot 并发抢占**：tick 按 bot 顺序串行跑，没有「同一事件两个 bot 都想说」的去重与协商。
 - **人格模块打通**：`persona` 还没有 `subject=self`，人格卡暂时只存在 bot 档案里。
-- **主动消息不进 Chat**：只有 toast + Rail 未读徽标，回合本身仍只在 Bot 页。
-- **取消是硬中断**：没有"保留已生成部分写入回合"的选项。
+- ~~**主动消息不进 Chat**~~：已改——bot 回合镜像进 `threads.kind="bot"` 的会话消息，工作区 Chat 可查看 / 继续聊。
+- ~~**取消是硬中断**~~：已改——取消保留已生成半截，落 `decision=interrupted` 回合（界面标「被打断」并显示半截正文）。
 - ~~**对话不进 thread 模型**~~：2026-11-22 已改——bot 有 `threads.kind="bot"`，回合镜像进 `messages`，工作区 Chat 直接可聊（流式 + 打字中 + 停止）。
 
 - **公开社交平台**（X/微博/Mastodon）：无 API 配额与审核能力，且对外发言不可撤回。
 - **语音/形象**（TTS、3D avatar）：先把「说什么、该不该说」做对。
 - **bot 自己写人格**（自我修改）：人格只由人改，避免越跑越偏。
 - **跨设备同步 bot 状态**：bot 状态在本机 `harness.db`。
-- **群聊多话题 / 跨机成员 / peer mail**：单群的路由、成员接力与共享上下文已落地（见 [`ARCH-bot-group.md`](ARCH-bot-group.md)）；多房间、跨机 mail、群 home 仍是下一期。
+- **跨机成员 / 群 home**：本机群的多话题、跨群 / 离线同事信箱、成员接力与共享上下文已落地（见 [`ARCH-bot-group.md`](ARCH-bot-group.md)）；跨机成员（远端 bot 会话与传输）、群 home 文件夹与自动共识沉淀仍是下一期。

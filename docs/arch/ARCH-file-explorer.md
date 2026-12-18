@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-11-14 · 覆盖：资源管理器与文件操作 IPC
+> 层：架构 · 状态：已落地 · 核对：2026-12-17 · 覆盖：资源管理器与文件操作 IPC
 
 # 资源管理器（File Explorer）
 
@@ -15,7 +15,11 @@
 | 打开预览 | 点击文件 / 右键「预览」；在**终端区**作为标签打开（不再挤在 280px 右侧栏），新建文件后自动打开 |
 | Markdown / HTML | 默认「渲染」，可切「源码」；Markdown 用 `marked` + DOMPurify（支持标题锚点跳转），HTML 在 sandboxed `<webview>` 里用 `file://` 渲染（相对资源可解析）；HTML 渲染支持**拾取元素**注入 Chat（与网页预览同一套 `previewPick`） |
 | 名称筛选 | 顶部搜索框，匹配当前已加载的树 |
-| 显示点文件 | 工具栏眼睛按钮 |
+| 多选 / 批量操作 | `⌘/Ctrl+点击` 切换、`Shift+点击` 连选；选中后出现批量条（已选 N 项 · 复制路径 · 删除）与右键批量菜单，`Esc` 取消选择 |
+| 拖拽移动 | 把文件 / 文件夹（含多选的一批）拖到目录行或空白处（移到项目根）；目标目录同名会报错、不能移进自己的子孙目录；`files:move` |
+| 键盘导航 | `↑` / `↓` 在同级可见行间移动焦点，`→` / `←` 展开 / 折叠，`F2` 重命名，`Delete/Backspace` 删除（多选时删整批），`Esc` 清除选择 |
+| 显示点文件 | 工具栏 `⋯` 菜单开关 |
+| 显示被忽略的文件 | 工具栏 `⋯` 菜单开关（默认显示；关闭后隐藏 `.gitignore` 命中的文件 / 目录） |
 | 刷新 | 工具栏刷新；窗口重新聚焦时自动刷新（有行内编辑/菜单时不打断） |
 | 新建文件 / 文件夹 | 工具栏 `+文件` / `+文件夹`、空白处右键；行内输入，Enter 提交 / Esc 取消 |
 | 重命名 | 行右键「重命名」或 `F2`；行内输入，Enter 提交 / Esc 取消 |
@@ -74,22 +78,23 @@
 | `files:previewDoc` | `{ rel, root }` → `{ html, kind, truncated }` 或 `{ error }`；docx / xlsx / pptx…（≤30MB） |
 | `files:create` | `{ rel, kind, name }`；kind=`file`/`folder`；同名报错 |
 | `files:rename` | `{ rel, name }`；禁止重命名项目根目录 / 覆盖同名 |
+| `files:move` | `{ rel, targetDir }`；拖拽移动，禁止移进自己 / 子孙目录、目标同名报错；跨卷回落「复制后删源」 |
 | `files:duplicate` | `{ rel }`；目录递归复制，文件 `copyFileSync` |
 | `files:trash` | `{ rel }`；`shell.trashItem`（可恢复） |
 | `files:reveal` | `{ rel }`；`shell.showItemInFolder` |
 
-`preload.cjs` 对应暴露 `filesCreate / filesRename / filesDuplicate / filesTrash / filesReveal`；`src/global.d.ts` 有类型。
+`preload.cjs` 对应暴露 `filesCreate / filesRename / filesMove / filesDuplicate / filesTrash / filesReveal`；`src/global.d.ts` 有类型。文件增删改 / 移动后清 `fileIndexCache`，⌘K 文件索引不会返回旧路径。
 
-**安全边界**：所有 rel 都经 `filesInside(base, rel)` 校验，必须落在当前项目/worktree 根目录内；根目录本身不允许 rename/duplicate/trash。名称拒绝 `.`、`..` 和路径分隔符。
+**安全边界**：所有 rel 都经 `filesInside(base, rel)` 校验，必须落在当前项目/worktree 根目录内；根目录本身不允许 rename/move/duplicate/trash。名称拒绝 `.`、`..` 和路径分隔符；移动时目标目录同样走 `filesInside`。
 
 ## 5. 与参考实现的差距
 
 | 参考能力 | 现状 |
 |---|---|
-| 多选 / 框选 / 批量操作 | 未做（单行操作） |
-| 拖拽移动、拖入上传 | 未做 |
+| 多选 / 框选 / 批量操作 | 已做点选多选 + 批量复制路径 / 删除；框选（marquee）未做 |
+| 拖拽移动、拖入上传 | 拖拽移动已做；从系统拖文件上传未做 |
 | 虚拟滚动（超大目录） | 未做；当前按已加载目录渲染 |
-| Git ignored 文件开关 / git 状态色 | 未做（仅隐藏点文件） |
+| Git ignored 文件开关 / git 状态色 | 已做（修改 / 新增 / 暂存 / 删除着色与字母，目录聚合状态点，被忽略文件淡色斜体可开关） |
 | 在浏览器中打开 HTML / 下载远端文件 | 未做（远端执行整块未落地） |
 | 行内“新建/重命名”输入框 | 已做 |
 | 右键菜单 / 背景菜单 | 已做 |

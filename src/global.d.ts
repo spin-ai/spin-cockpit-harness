@@ -6,6 +6,8 @@ declare global {
   interface Window {
     harness: {
       getState(): Promise<State>;
+      /** Electron webUtils：取本地 File 的真实路径（大文件自动切 DuckDB 用） */
+      getPathForFile?(file: File): string;
       action(type: string, payload?: unknown): Promise<{ ok: boolean; result?: unknown }>;
       attachRunToTodo(opts: { runId: string; todoId: string }): Promise<{ ok: boolean; result?: unknown }>;
       linkTerminalToTodo(opts: { terminalId: string; todoId: string }): Promise<{ ok: boolean; result?: unknown }>;
@@ -32,7 +34,7 @@ declare global {
       onTerminalData(cb: (p: { id: string; data: string }) => void): () => void;
       onTerminalUrl(cb: (p: { id: string; url: string }) => void): () => void;
       onTerminalExit(cb: (p: { id: string; exitCode: number | null; signal: string | null }) => void): () => void;
-      onImPaired(cb: (p: { appId: string; allowIds?: string }) => void): () => void;
+      onImPaired(cb: (p: { appId: string; allowIds?: string; botId?: string; botName?: string; created?: boolean; warning?: string }) => void): () => void;
       onBotDelta(cb: (p: { botId: string; delta: string; groupId?: string; threadId?: string; name?: string }) => void): () => void;
       /** 聊天流式正文增量（主进程按 16ms 合帧；带 from 偏移，渲染层按偏移拼到 state 之上） */
       onChatDelta?(cb: (p: { items: { threadId: string; messageId: string; kind: "text" | "thought"; from: number; delta: string }[] }) => void): () => void;
@@ -47,6 +49,8 @@ declare global {
       onPluginChatDraft(cb: (p: { text: string; context?: unknown }) => void): () => void;
       onPluginNotify(cb: (p: { message: string; level?: string }) => void): () => void;
       onPluginOpenView(cb: (p: { id: string }) => void): () => void;
+      /** 原生菜单项触发的动作（new-thread / settings / view / palette …） */
+      onMenuCommand(cb: (p: { command: string; payload?: unknown }) => void): () => void;
       onQuickCapture(cb: () => void): () => void;
       onTerminalAdopt(cb: (p: { terminalId: string; cwd: string; title?: string; taskId?: string; branch?: string | null }) => void): () => void;
       filesList(rel?: string, root?: string): Promise<{ root: string; rel: string; entries: { name: string; dir: boolean; path: string }[] }>;
@@ -62,6 +66,7 @@ declare global {
       onPreviewPermission(cb: (p: { webContentsId: number; origin: string; permission: string; label: string; grantable: boolean }) => void): () => void;
       filesCreate(rel: string, kind: "file" | "folder", name: string, root?: string): Promise<{ path: string; name: string }>;
       filesRename(rel: string, name: string, root?: string): Promise<{ path: string; name: string }>;
+      filesMove(rel: string, targetDir: string, root?: string): Promise<{ path: string; name: string }>;
       filesDuplicate(rel: string, root?: string): Promise<{ path: string; name: string }>;
       filesTrash(rel: string, root?: string): Promise<boolean>;
       filesReveal(rel: string, root?: string): Promise<boolean>;

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * `harness` CLI：终端 Agent 调用主进程窄通道（whoami / note / report）。
+ * `harness` CLI（Node 回退脚本）：终端 Agent 调用主进程窄通道。
+ * 正式入口是 Rust 二进制（rust/crates/harness-cli）；打包后没构建出二进制时才用这份。
  * 只做 HTTP + token；真正的权限、线程归属、脱敏在主进程。
  */
 import fs from "node:fs";
@@ -25,7 +26,13 @@ if (parsed.textFile) {
     process.exit(2);
   }
 }
-const body = JSON.stringify({ command: parsed.command, text: clipAgentText(text, 4000), timeout: parsed.timeout || "" });
+const body = JSON.stringify({
+  command: parsed.command,
+  text: clipAgentText(text, 4000),
+  timeout: parsed.timeout || "",
+  to: parsed.to || "",
+  limit: parsed.limit || "",
+});
 let res;
 try {
   res = await fetch(`${url}/call`, {
@@ -66,6 +73,7 @@ if (parsed.command === "ask") {
   console.error("审批超时，没有等到人决定");
   process.exit(2);
 }
-if (parsed.json || parsed.command === "whoami") console.log(JSON.stringify(data));
+if (parsed.json || parsed.command === "whoami" || parsed.command === "inbox") console.log(JSON.stringify(data));
 else if (parsed.command === "note") console.log("✓ 已记录");
+else if (parsed.command === "say") console.log("✓ 已发送");
 else console.log("✓ 已汇报");

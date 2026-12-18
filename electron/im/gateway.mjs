@@ -154,7 +154,7 @@ export function createImGateway({ dir, settings, onMessage, onLog = () => {}, fe
       log(`ignored stranger chat ${event.chatId}`);
       return { kind: "stranger", body: { ok: true, ignored: "stranger" } };
     }
-    void onMessage({ text: event.text, chatId: event.openId || event.chatId, kind: "feishu", from: event.openId, feishuChatId: event.chatId })
+    void onMessage({ text: event.text, chatId: event.openId || event.chatId, kind: "feishu", from: event.openId, feishuChatId: event.chatId, chatType: event.chatType })
       .catch((err) => onLog(`feishu message failed: ${String(err?.message || err).slice(0, 200)}`));
     return { kind: "message", body: { ok: true } };
   }

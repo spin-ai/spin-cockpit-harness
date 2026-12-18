@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS bot_groups (id TEXT PRIMARY KEY, name TEXT, reply_mod
 CREATE TABLE IF NOT EXISTS bot_group_members (group_id TEXT, bot_id TEXT, PRIMARY KEY (group_id, bot_id));
 CREATE TABLE IF NOT EXISTS bot_group_messages (id TEXT PRIMARY KEY, group_id TEXT, seq INTEGER, author TEXT, bot_id TEXT, bot_name TEXT, text TEXT, decision TEXT, created_at INTEGER, meta TEXT, thread_id TEXT);
 CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, bot_id TEXT, kind TEXT, data TEXT, updated_at INTEGER);
+-- 日程运行历史：每次到点判定后的结果（fired / quiet / asked / blocked / failed / skipped / waiting / silent），回答「今天怎么没来」
+CREATE TABLE IF NOT EXISTS routine_runs (id TEXT PRIMARY KEY, routine_id TEXT, bot_id TEXT, outcome TEXT, reason TEXT, turn_id TEXT, at INTEGER);
+-- 记忆自动整理记录：归档了哪几条、释放多少、触发自自动还是手动（可审阅 / 可去记忆页恢复）
+CREATE TABLE IF NOT EXISTS bot_tidy_runs (id TEXT PRIMARY KEY, bot_id TEXT, at INTEGER, trigger TEXT, archived TEXT, freed INTEGER, used_before INTEGER, budget INTEGER);
 -- 外部事件（v1：GitHub PR / CI）：去重键 + seen，bot 说过一次就不再重复
 CREATE TABLE IF NOT EXISTS bot_events (id TEXT PRIMARY KEY, bot_id TEXT, source TEXT, key TEXT, title TEXT, url TEXT, at INTEGER, seen INTEGER);
 -- 聊天面的小状态：草稿与阅读位置（key = botId:threadId / group:groupId）
@@ -483,6 +487,14 @@ export async function openDb(dir, { onTranscript } = {}) {
     const data = J(r.data, {});
     return { ...data, id: r.id, botId: r.bot_id || "", kind: r.kind || data.kind || "daily", updatedAt: data.updatedAt || r.updated_at || 0 };
   });
+  state.routineRuns = rows("SELECT * FROM routine_runs ORDER BY at DESC, rowid DESC LIMIT 5000").map((r) => ({
+    id: r.id, routineId: r.routine_id || "", botId: r.bot_id || "", outcome: r.outcome || "fired",
+    reason: r.reason || "", turnId: r.turn_id || null, at: r.at || 0,
+  })).reverse();
+  state.botTidyRuns = rows("SELECT * FROM bot_tidy_runs ORDER BY at DESC, rowid DESC LIMIT 1000").map((r) => ({
+    id: r.id, botId: r.bot_id || "", at: r.at || 0, trigger: r.trigger || "auto",
+    archived: J(r.archived, []), freed: r.freed || 0, usedBefore: r.used_before || 0, budget: r.budget || 0,
+  })).reverse();
   state.scenes = rows("SELECT * FROM scenes").map((r) => ({
     projectId: r.project_id, text: r.text || "", config: J(r.config, {}), updatedAt: r.updated_at || 0,
   }));
@@ -546,7 +558,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     if (closed) return;
     db.exec("BEGIN IMMEDIATE");
     try {
-    for (const t of ["hosts", "projects", "requirements", "meetings", "project_issues", "requirement_links", "agents", "todos", "runs", "threads", "messages", "artifacts", "events", "mission_plans", "delegations", "plugins", "plugin_kv", "todo_links", "scenes", "coordination_scenes", "terminals", "context", "settings", "meta", "bots", "bot_turns", "routines", "bot_events", "bot_groups", "bot_group_members", "bot_group_messages", "bot_revisions", "bot_items", "bot_item_links", "bot_item_events", "bot_workspaces", "bot_peer_mail"]) run(`DELETE FROM ${t}`);
+    for (const t of ["hosts", "projects", "requirements", "meetings", "project_issues", "requirement_links", "agents", "todos", "runs", "threads", "messages", "artifacts", "events", "mission_plans", "delegations", "plugins", "plugin_kv", "todo_links", "scenes", "coordination_scenes", "terminals", "context", "settings", "meta", "bots", "bot_turns", "routines", "bot_events", "bot_groups", "bot_group_members", "bot_group_messages", "bot_revisions", "bot_items", "bot_item_links", "bot_item_events", "bot_workspaces", "bot_peer_mail", "routine_runs", "bot_tidy_runs"]) run(`DELETE FROM ${t}`);
     for (const h of state.hosts) run(
       "INSERT INTO hosts (id,name,kind,addr,status,heartbeat,version,port,user,caps,last_probe,latency_ms,max_concurrency,default_cwd,probe_error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [h.id, h.name, h.kind, h.addr, h.status, h.heartbeat || 0, h.version || "—", h.port || 22, h.user || "",
@@ -640,6 +652,14 @@ export async function openDb(dir, { onTranscript } = {}) {
     );
     for (const ev of state.botEvents || []) run("INSERT INTO bot_events VALUES (?,?,?,?,?,?,?,?)", [ev.id, ev.botId, ev.source || "github", ev.key || "", ev.title || "", ev.url || "", ev.at || Date.now(), ev.seen ? 1 : 0]);
     for (const rt of state.routines || []) run("INSERT INTO routines VALUES (?,?,?,?,?)", [rt.id, rt.botId || "", rt.kind || "daily", JSON.stringify((({ botId, id, kind, ...rest }) => rest)(rt)), rt.updatedAt || Date.now()]);
+    for (const rr of state.routineRuns || []) run(
+      "INSERT INTO routine_runs (id,routine_id,bot_id,outcome,reason,turn_id,at) VALUES (?,?,?,?,?,?,?)",
+      [rr.id, rr.routineId || "", rr.botId || "", rr.outcome || "fired", rr.reason || "", rr.turnId || null, rr.at || Date.now()],
+    );
+    for (const tr of state.botTidyRuns || []) run(
+      "INSERT INTO bot_tidy_runs (id,bot_id,at,trigger,archived,freed,used_before,budget) VALUES (?,?,?,?,?,?,?,?)",
+      [tr.id, tr.botId || "", tr.at || Date.now(), tr.trigger || "auto", JSON.stringify(tr.archived || []), tr.freed || 0, tr.usedBefore || 0, tr.budget || 0],
+    );
     // 显式列名：todo_id / proposal 是后加的列，物理上在 cost / created_at 之后；
     // 以前按位置写会把 cost/created_at/todo_id/proposal 整个错位（todo_id 变成 cost 的 JSON）
     for (const t of state.botTurns || []) run(

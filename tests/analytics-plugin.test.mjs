@@ -59,6 +59,30 @@ assert.equal(loaded.dataset.rows.length, 2);
 assert.equal(loaded.recipe.type, "bar");
 assert.ok(loaded.updatedAt > 0);
 
+// 1.1) DuckDB 大数据集：只存路径 + 列元数据 + 总行数，不把样本/原始行写进 storage
+const duckSaved = await call("analytics.state.save", {
+  dataset: {
+    name: "big.parquet",
+    source: "file",
+    backend: "duckdb",
+    path: "/data/big.parquet",
+    head: ["lot", "良率"],
+    keys: ["lot", "良率"],
+    columns: [{ key: "lot", label: "lot", type: "category" }, { key: "良率", label: "良率", type: "number" }],
+    rowCount: 200000000,
+    rows: [],
+  },
+  recipe: { type: "bar", x: "lot", y: "良率", agg: "avg" },
+});
+assert.equal(duckSaved.ok, true);
+const duckLoaded = await call("analytics.state.load");
+assert.equal(duckLoaded.dataset.backend, "duckdb");
+assert.equal(duckLoaded.dataset.path, "/data/big.parquet");
+assert.equal(duckLoaded.dataset.rowCount, 200000000);
+assert.equal(duckLoaded.dataset.columns.length, 2);
+assert.equal(duckLoaded.dataset.rows.length, 0, "DuckDB 行数据不落插件 storage");
+assert.equal(duckLoaded.recipe.type, "bar");
+
 // 2) 超大数据集：只保留配方，不把 storage 撑爆
 const bigRows = Array.from({ length: 200000 }, (_, i) => [`L${i}`, "W01", i * 0.001]);
 const trimmed = await call("analytics.state.save", { dataset: { ...dataset, rows: bigRows }, recipe });

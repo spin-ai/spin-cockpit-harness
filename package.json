@@ -36,6 +36,7 @@
     "sign:local": "node scripts/dev-signing.mjs --sign '/Applications/Cockpit Harness.app'",
     "install:renderer": "node scripts/install-renderer.mjs",
     "build:sagd": "node scripts/build-sagd.mjs",
+    "build:harness": "node scripts/build-harness-cli.mjs",
     "eval:knowledge": "node scripts/knowledge-sag2-eval.mjs --corpus arch",
     "dist": "node scripts/bundle-pi.mjs && vite build && electron-builder --publish never && node scripts/install-mac.mjs",
     "pack": "node scripts/bundle-pi.mjs && vite build && electron-builder --dir",
@@ -63,6 +64,7 @@
     "plugin:deckcraft-cli": "node scripts/build-deckcraft-cli-plugin.mjs"
   },
   "dependencies": {
+    "@duckdb/node-api": "^2.0.1-r.1",
     "@larksuiteoapi/node-sdk": "^1.77.0",
     "@napi-rs/canvas": "^1.2.0",
     "adm-zip": "^0.6.1",
@@ -112,7 +114,7 @@
     "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5"
+    "vite": "^8.4.4"
   },
   "build": {
     "appId": "ai.cockpit.harness",
@@ -195,7 +197,9 @@
         "to": "bin",
         "filter": [
           "**/sagd",
-          "**/sagd.exe"
+          "**/sagd.exe",
+          "**/harness",
+          "**/harness.exe"
         ]
       },
       {
@@ -214,8 +218,11 @@
       "electron/plugins/runtime.mjs",
       "electron/wiki-mcp-bridge.mjs",
       "electron/agent-cli.mjs",
+      "electron/agent-commands.mjs",
       "electron/harness-mcp-bridge.mjs",
-      "electron/deck-mcp-bridge.mjs"
+      "electron/deck-mcp-bridge.mjs",
+      "node_modules/@duckdb/**",
+      "node_modules/@duckdb/node-bindings-*/**"
     ],
     "mac": {
       "target": [
@@ -223,7 +230,13 @@
       ],
       "category": "public.app-category.developer-tools",
       "identity": null,
-      "icon": "resources/icon.icns"
+      "icon": "resources/icon.icns",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "用于手机扫码把飞书应用凭据传给桌面端，以及本地局域网配对服务",
+        "NSBonjourServices": [
+          "_http._tcp"
+        ]
+      }
     },
     "win": {
       "target": [

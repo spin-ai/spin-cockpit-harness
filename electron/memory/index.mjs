@@ -812,6 +812,8 @@ export function createMemory({ dir }) {
         title: clip(body, 60),
         body: body.slice(0, 800),
         sources: [note.sourceRef || note.id],
+        // 归属跟着观察走：bot 的私有观察晋升后仍是这个 bot 的，不能变成共享条目
+        owner: note.owner || "",
       });
       const invalidated = [];
       for (const oldId of [].concat(supersedes || []).filter(Boolean)) {

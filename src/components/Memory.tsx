@@ -13,8 +13,8 @@ import { relTime } from "../ui";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
-type Note = { id: string; body: string; kind: string; confidence: number; sourceKind: string; sourceRef: string; status: string; expiresAt: number; expired: boolean; createdAt: number };
-type Entry = { id: string; layer: string; title: string; body: string; sourceRefs: string[]; status: string; pinned: boolean; invalidAt: number; supersededBy: string; supersedes: string[]; updatedAt: number };
+type Note = { id: string; body: string; kind: string; confidence: number; sourceKind: string; sourceRef: string; status: string; owner?: string; expiresAt: number; expired: boolean; createdAt: number };
+type Entry = { id: string; layer: string; title: string; body: string; sourceRefs: string[]; status: string; owner?: string; pinned: boolean; invalidAt: number; supersededBy: string; supersedes: string[]; updatedAt: number };
 type Sug = {
   id: string; action: string; title: string; detail: string; targetKind: string; targetId: string; status: string;
   payload?: { body?: string; kind?: string; evidence?: string[] } | null;
@@ -85,6 +85,13 @@ export function Memory({ act }: { act: Act }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  /** 记忆归属显示：owner=bot:<id> 时翻成 bot 的名字（空 = 共享） */
+  const [ownerNames, setOwnerNames] = useState<Record<string, string>>({});
+  const ownerLabel = (owner?: string) => {
+    if (!owner) return "共享";
+    const id = owner.startsWith("bot:") ? owner.slice(4) : owner;
+    return `仅 ${ownerNames[id] || owner}`;
+  };
 
   const fail = (err: unknown) => setError(String((err as Error)?.message || err));
   const layerMeta = LAYERS.find((l) => l.id === layer) || LAYERS[0];
@@ -108,6 +115,11 @@ export function Memory({ act }: { act: Act }) {
   }, [act, layer]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let alive = true;
+    void act("memoryOwnerNames").then((names) => { if (alive && names) setOwnerNames(names); }).catch(() => {});
+    return () => { alive = false; };
+  }, [act]);
 
   const addEntry = async () => {
     if (!draft.trim()) return;
@@ -500,6 +512,7 @@ export function Memory({ act }: { act: Act }) {
                   e.body && <p>{e.body}</p>
                 )}
                 <div className="pr-entry-meta">
+                  <span className="chip" title={e.owner || "所有 bot 都能看到这条"}>{ownerLabel(e.owner)}</span>
                   <span className="chip">来源 {e.sourceRefs?.length || 0}</span>
                   {e.pinned ? <span className="chip">置顶</span> : null}
                   <span className="time">更新 {relTime(e.updatedAt)}</span>
@@ -582,6 +595,7 @@ export function Memory({ act }: { act: Act }) {
                     <div className="pr-qh">
                       观察
                       <span className="kv-type">{SOURCE_LABEL[n.sourceKind] || n.sourceKind}</span>
+                      <span className={`kv-type${n.owner ? " page" : ""}`} title={n.owner || "所有 bot 都能看到这条"}>{ownerLabel(n.owner)}</span>
                       {n.kind && n.kind !== "guess" ? <span className="kv-type page">{KIND_LABEL[n.kind] || n.kind}</span> : null}
                       {n.expired ? <span className="kv-type" title="到期后不再注入，行仍保留">已过期</span> : null}
                     </div>

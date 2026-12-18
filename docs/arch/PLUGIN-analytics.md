@@ -81,7 +81,8 @@ React/SVG 组件没法在 Python 进程里直接跑，但 spec 是语言无关 J
 
 ```text
 src/analytics/
-  chartkit/                 ← 来自 spin-yieldmind-app @ 382da0c（裁剪到在用的 30 个模块）
+  skia/                     ← Skia 2D canvas 渲染器（屏显 / 导出共用 draw）
+  chartkit/                 ← 配方模型 / schema / 数据表 / 旧 chartkit 适配（来自 spin-yieldmind-app @ 382da0c）
   utils/{csv,format,clipboard,xlsx}.ts
   ContextMenu.tsx           ← 重写：去掉 zustand，保持 openContextMenu 同一 API
   csv.ts  sample.ts
@@ -104,7 +105,7 @@ plugins/analytics/
 - **21 种配方图可选**（按 schema 分组）：基础图（柱 / 折线 / 散点 / 箱线 / 热图 / 直方图）、统计图（帕累托 / 排名 / 指标卡 / 雷达 / 组合 / 相关矩阵）、领域图（控制图 / 分布视图 / 过程能力 / XBar-R / I-MR / 箱线统计）、专用图（**晶圆图** / **多片小图** / 谱系图）；只有 `yield_test_combo` 仍隐藏（依赖 YieldMind 后端接口）
 - **坐标类图的默认字段**：`makeRecipe` 按名字猜 `die_x / die_y / bin(良率)`（没有就按数值列兜底）；晶圆图 / 多片小图在**同一坐标多行**时合并：参数取均值、Bin 取四舍五入均值（多片 / 多 step 未过滤也能画成一张晶圆图）
 - **更多组件（5 个，不走 RecipeChart）**：`src/components/AnalyticsSpecial.tsx` 用当前表自动推导 —— 散点矩阵（SplomChart）、平行坐标（ParallelCoordinatesChart）、透视表（PivotTable）、仪表（GaugeChart，第一个数值字段均值）、构成条（StackedBar，第一个分类字段占比）；点缩略图看大图，带入对话同样发 PNG + 口径
-- 完整 chartkit 源码已恢复（此前裁剪掉的 Splom / Parallel / Pivot / StackedBar / Gauge / Sixpack / Shmoo / Trace / Tradeoff / DetectionScatter / ArrayMap / WaferDiffMap / WaferLegend / Sparkline / GraphicalTable / CorrPair / PipelineFlow / VizGlyph 等都在 `src/analytics/chartkit/`，其中 5 个已接到「更多组件」）
+- 旧 SVG 图表组件已随 Skia 重构移除；`chartkit/` 只保留配方模型、DataTable、PivotTable、共享色板/晶圆模型与 HTML 图例（`WaferLegend`），图表本体在 `src/analytics/skia/`
 - 示例数据扩成 756 行 × 10 列（`lot/wafer/step/温度/压力/厚度nm/良率%/bin/die_x/die_y`，5×5 去四角 21 颗 die），WaferMap 默认就能出图
 - **落盘**：`main.mjs` 存一份「上次看到哪儿」（数据集 + 配方，>4MB 丢行只留配方），权限只要 `ui:view`。
 
@@ -113,6 +114,39 @@ plugins/analytics/
 面板外壳由 `PluginWorkbench` 提供（tab / 拖宽 / 关闭）；面板内部只有一行工具栏 + 图表主面 + 一行 footer。
 字段与选项收进 `.analytics-panel`（两列网格，窄到 460px 改一列，最高 44%），不再常驻左栏。
 容器查询在 460px 以下把 footer 的联动提示收起；图表高度 = `.analytics-main` 实测高度 − footer。
+
+## 4.2 DuckDB 大数据（2 亿级行）下推
+
+小表仍走渲染层解析（CSV / 粘贴 / 示例）；本地大型 **CSV / TSV / Parquet / JSON / NDJSON** 走主进程 DuckDB（`@duckdb/node-api`，N-API 预编译，不进渲染层，也不把 2 亿行传给 IPC）：
+
+- 入口：工具栏 `⋯ → 打开大文件（DuckDB）…` 或空态按钮 → 主进程原生文件对话框选择路径；
+- 主进程 `electron/analytics-duckdb.mjs`：
+  - `CREATE VIEW src AS SELECT * FROM read_csv_auto/read_parquet/read_json_auto(...)`，原始文件只读、不复制；Parquet 的 `COUNT(*)` 走元数据，大 CSV/JSON 的计数延后到独立 connection 后台统计（打开不阻塞）；菜单支持「转为 Parquet」（ZSTD）引导大文件走列式；
+  - 额外建 `sample` 表（`LIMIT 20000`）用于概览缩略图、筛选取值枚举、表格 / 特殊图预览，避免 26 张概览卡扫全量；
+  - 正式图表把 recipe 下推成 SQL：分组聚合 `GROUP BY` / `AVG|SUM|COUNT|MIN|MAX` / `QUANTILE_CONT`（箱线）/ `CORR`（相关矩阵）/ `histogram` 桶 / 晶圆按 `(die_x, die_y)` Fail-first `MODE()` 聚合 / 帕累托排序等；只返回 `RecipeChartData`（类目 / 桶 / 矩阵 / TopN），IPC 负载与总行数无关；
+  - 筛选条件变成 SQL `WHERE CAST(col AS VARCHAR) IN (...)` 下推到 `src` / `sample`；
+  - 最多同时保留 3 个数据集实例，切换 / 清空 / 关面板时释放；主进程在打包时把 `@duckdb/**` 放进 `asarUnpack`（原生 `.node` + `libduckdb` 不能在 asar 内加载）。
+- 渲染层：`Analytics` 只存 `{ backend:"duckdb", path, columns, rowCount }` 元数据（插件 storage 不写行）；图表视图请求 `analyticsDuckChart` 返回聚合结果并交给 Skia 渲染；概览请求 `analyticsDuckOverview` 只查 `sample`；表格视图显示前 1000 行样本（`analyticsDuckRows`），底部显示总行数 `DuckDB` 标记；
+- 抽样边界（明确记录）：`scatter` / `distribution_alt` / `genealogy` 和 `更多组件` 读 `sample`（最多 5000 / 1000 行）做形状预览；`bar / line / pareto / rank / heatmap / scorecard / box / histogram / capability / control / combination / corrmatrix / radar / wafermap / trellis / xbar_r / imr` 的分组聚合在完整 `src` 上计算；CSV 导出用 DuckDB `COPY` 全量落盘；`.ymfig` 在 DuckDB 数据集上导出抽样 1000 行的 inline 规格（标题/文件名标注 sample）。
+- 渲染层：大于 8MB 的本地文件 / Parquet / NDJSON 经由文件路径自动切 DuckDB（`webUtils.getPathForFile`）；普通表格视图启用 DataTable 虚拟滚动（>120 行只渲染视口附近行）；Skia 悬停命中用空间网格 + rAF 合并，滚出视口不重绘、滚回数据没变直接复用 canvas。
+- 验证：`node tests/analytics-duckdb.test.mjs`（列识别 / 行数 / 过滤下推 / 柱/热图/直方图/晶圆/散点 / facet / sample 概览）；`ELECTRON_RUN_AS_NODE=1` 实测打包后的 Electron 主进程能加载 asar.unpacked 的原生 `duckdb.node` 并查询；本机 4 线程对 `range(200_000_000)` 做 `GROUP BY` 聚合约 4.2s、直方图分桶约 1.7s（内存中合成基准，不含磁盘 IO）。
+
+## 5.2 Skia 渲染与导出约束
+
+图表组件改为 Skia 2D canvas 渲染（`src/analytics/skia/`：`SkiaChart.tsx` + `drawRecipe.ts` + `SpecialSkia.tsx`），
+不再由每张图拼一套 SVG DOM。对照 [TIBCO Spotfire Constraints](https://docs.tibco.com/pub/sfire-analyst/14.6.2/doc/html/en-US/TIB_sfire_client/client/topics/en-US/constraints.html#concept_342C8AEAD7C9424E84B07B7744EC1097#1) 的几类差异：
+
+| 约束 | 本仓库做法 |
+|---|---|
+| Image rendering（Skia vs System.Drawing） | 屏显 canvas 与导出离屏 canvas 走同一份 draw 指令，均由 Chromium Skia 后端光栅化；不把屏幕 DOM 截图当导出 |
+| Image size（导出固定尺寸） | 导出固定逻辑尺寸 `1600 × 900`（`SKIA_EXPORT_WIDTH/HEIGHT`），不随窗口大小 / 屏幕分辨率 / DPR 变化；屏显按面板实测宽度自适应 |
+| Text rendering | 统一字体栈（Geist + 系统中文字体回退），不使用 ClearType 平台差异路径；字体加载完成后重绘 |
+| Rounding / Locale | 数字统一走 `fmtNum`（固定有效位数、显式指数阈值），禁用 `Intl` / `toLocaleString`；日期字段按原字符串显示，不调用 `DateTimeNow` |
+| 3D scatter | 分析插件当前没有 3D 图；Skia 导出只面向 2D |
+| 亮暗 / OS 差异 | 导出强制 light 主题 + 白底；跨 OS 的中文字体回退仍可能存在字形差异（与 Spotfire 文档中的 OS 约束同类，需在目标系统比对） |
+
+交互（悬停提示 / 点击取点）通过 canvas 命中热区实现，继续把选中的类目 / 点作为 `plugin-element` 上下文送进 Chat。
+`chartImage.ts` 的 `chartImageToDataUrl(container)` 读取画布注册的 draw 函数，在 1600×900 离屏画布上重放后编码 PNG。
 
 ## 6. 验证
 

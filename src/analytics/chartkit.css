@@ -1165,6 +1165,18 @@
   font-size: 9.5px;
   color: var(--ink-4);
 }
+.analytics .wl-row{
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.analytics .wl-row.off{ opacity: .38; }
+.analytics .wl-row .sw{ flex: none; }
+.analytics .wl-row > span:not(.wl-n):not(.wl-p){ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .analytics .wl-row .wl-n{
   margin-left: auto;
   font-variant-numeric: tabular-nums;

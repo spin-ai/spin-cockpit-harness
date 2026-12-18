@@ -18,8 +18,8 @@ import {
 } from "../../electron/bot/tools.mjs";
 
 const EXPECTED_READ = [
-  "bot_list", "git_diff", "git_log", "git_status", "knowledge_search", "memory_search",
-  "run_log", "run_status", "todo_get", "todo_list", "work_list", "workspace_grep", "workspace_list", "workspace_read",
+  "bot_list", "git_diff", "git_log", "git_status", "inbox", "knowledge_search", "memory_search",
+  "routine_list", "run_log", "run_status", "todo_get", "todo_list", "work_list", "workspace_grep", "workspace_list", "workspace_read",
 ];
 
 await test("工具表：只读含工作区；写世界的一个都没有", () => {

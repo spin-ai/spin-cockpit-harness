@@ -15,6 +15,7 @@ export type View = "workspace" | "terminal" | "scene" | "projects" | "requiremen
 
 const icon = (name: string) => {
   const common = { width: 19, height: 19, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  if (name === "feishu") return <svg {...common}><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3v-3H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5Z" /><path d="M8 10h8M8 13h5" /></svg>;
   if (name === "assistant") return <svg {...common}><path d="M12 3.5l1.7 4.4 4.4 1.7-4.4 1.7L12 15.7l-1.7-4.4L5.9 9.6l4.4-1.7L12 3.5Z" /><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" /></svg>;
   if (name === "terminal") return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>;
   if (name === "projects") return <svg {...common}><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h3.4l1.7 2h7.9A1.5 1.5 0 0 1 20 9.5v7A1.5 1.5 0 0 1 18.5 18h-13A1.5 1.5 0 0 1 4 16.5z" /></svg>;
@@ -28,7 +29,7 @@ const icon = (name: string) => {
   return <svg {...common}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>;
 };
 
-export function Rail({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant }: { view: View; onChange: (v: View) => void; notesEnabled?: boolean; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void }) {
+export function Rail({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant, onOpenFeishu }: { view: View; onChange: (v: View) => void; notesEnabled?: boolean; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void; onOpenFeishu?: () => void }) {
   /** 当前外壳：决定导航用哪套图标（ORCA / ZCode 用 lucide，其它用自绘） */
   const shell = (typeof document !== "undefined" ? document.documentElement.dataset.shell : "rail") || "rail";
   const GlyphIcon = (name: string, fallback: React.ReactNode) => {
@@ -79,6 +80,11 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
           >{GlyphIcon("assistant", icon("assistant"))}<span>{t("nav.assistant")}</span></button>
         )}
         <button className={`rail-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")}>{GlyphIcon("guide", icon("guide"))}<span>{t("nav.guide")}</span></button>
+        {onOpenFeishu && (
+          <button className="rail-btn" onClick={onOpenFeishu} title={t("nav.feishu")} aria-label={t("nav.feishu")}>
+            {GlyphIcon("feishu", icon("feishu"))}<span>{t("nav.feishu")}</span>
+          </button>
+        )}
         <button className={`rail-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")}>{GlyphIcon("settings", icon("settings"))}<span>{t("nav.settings")}</span></button>
       </div>
     </nav>

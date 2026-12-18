@@ -30,14 +30,31 @@ export function createDedup({ limit = 500, ttlMs = 30 * 60 * 1000 } = {}) {
   };
 }
 
-/** 从飞书消息 content（JSON 字符串）里取纯文本，并去掉 @ 占位符 */
-export function textOfContent(content) {
+/**
+ * 从飞书消息 content（JSON 字符串）里取纯文本。
+ * 带 mentions 时把 `@_user_N` 占位符换回名字（Bot 通道靠它判断群里 @ 到谁）；
+ * 没给 mentions 时仍清掉占位符（旧口径）。
+ */
+export function textOfContent(content, mentions = null) {
   let text = "";
   try {
     const parsed = typeof content === "string" ? JSON.parse(content) : content;
     text = String(parsed?.text ?? "");
   } catch {
     text = String(content ?? "");
+  }
+  const names = new Map();
+  for (const m of Array.isArray(mentions) ? mentions : []) {
+    const key = String(m?.key || "");
+    const name = String(m?.name || "").trim();
+    if (key && name) names.set(key, name);
+  }
+  if (names.size) {
+    text = text.replace(/@_user_\d+/g, (hit) => {
+      const name = names.get(hit);
+      if (!name) return "";
+      return name.startsWith("@") ? name : `@${name}`;
+    });
   }
   return text.replace(/@_user_\d+/g, "").replace(/\s+/g, " ").trim();
 }
@@ -60,7 +77,7 @@ export function normalizeEvent(payload) {
   const eventType = String(header.event_type || payload.event_type || "");
   if (eventType && eventType !== "im.message.receive_v1") return { kind: "ignore", reason: eventType };
   const chatId = String(message.chat_id || payload.open_chat_id || "");
-  const text = textOfContent(message.content ?? payload.content ?? "");
+  const text = textOfContent(message.content ?? payload.content ?? "", message.mentions ?? payload.mentions ?? null);
   if (!chatId || !text) return { kind: "ignore", reason: "no-chat-or-text" };
   return {
     kind: "message",

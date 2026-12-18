@@ -59,3 +59,62 @@ await test("整理可恢复：归档后注入变小，恢复后回来", () => {
   mem.close?.();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+await test("自动整理：到 80% 自动归档、留整理记录，可恢复；关掉后不动", async () => {
+  const { createBots } = await import("../../electron/bot/index.mjs");
+  const { collectBotData, dropBotData } = await import("../../electron/bot/index.mjs");
+  const { makeBot } = await import("./_harness.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-tidy-auto-"));
+  const mem = createMemory({ dir });
+  for (let i = 0; i < 80; i += 1) {
+    mem.entryUpsert({ layer: "L4", title: `条目 ${i}`, body: `这是一段占空间的正文，用来把注入预算撑到八折以上。编号 ${i} ` + "x".repeat(100) });
+  }
+  const st = { state: { bots: [], botTurns: [], todos: [], botTidyRuns: [] }, persist() {} };
+  const b = createBots({
+    store: st,
+    memory: () => mem,
+    now: () => 1700000000000,
+    chat: async () => ({ text: "no" }),
+    key: () => "k",
+  });
+  const bot = makeBot(b);
+  // 先关掉自动：不归档
+  b.save({ id: bot.id, policy: { ...bot.policy, tidyAuto: false } });
+  const skipped = b.autoTidy(bot.id);
+  assert.equal(skipped.ok, false);
+  assert.match(String(skipped.reason || ""), /关闭/);
+  assert.equal(b.tidyRuns(bot.id).length, 0);
+  assert.ok(mem.inject({ maxChars: 8000, owner: `bot:${bot.id}` }).chars > 6400, "数据本身要超过 80% 触发线");
+
+  // 打开：自动归档到目标以内，并留一条 auto 记录
+  b.save({ id: bot.id, policy: { ...bot.policy, tidyAuto: true } });
+  const res = b.autoTidy(bot.id);
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.ok(res.archived > 0 && res.freed > 0);
+  const runs = b.tidyRuns(bot.id);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].trigger, "auto");
+  assert.equal(runs[0].archived.length, res.archived);
+  assert.ok(runs[0].usedBefore > 6400);
+  assert.equal(b.tidyRuns(bot.id, 1).length, 1, "limit 生效");
+
+  // 归档后不再占注入；恢复一条会回来
+  const archivedId = runs[0].archived[0].id;
+  const after = mem.inject({ maxChars: 8000, owner: `bot:${bot.id}` });
+  assert.equal(after.items.some((x) => x.id === archivedId && x.included), false, "归档条目不再入选注入");
+  mem.entryRestore({ id: archivedId });
+  assert.ok(mem.inject({ maxChars: 8000, owner: `bot:${bot.id}` }).items.some((x) => x.id === archivedId && x.included), "恢复后重新入选");
+
+  // 手动 apply 只接受当前 plan 的候选；非法 id 拒绝
+  const bad = b.tidyApply(bot.id, ["not-in-plan"]);
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /没有可归档/);
+
+  // 删除 bot 要连整理记录一起收（可撤销）
+  const data = collectBotData(st.state, new Set([bot.id]));
+  assert.equal(data.tidyRuns.length, 1, "collectBotData 要带上整理记录");
+  dropBotData(st.state, new Set([bot.id]), data);
+  assert.equal((st.state.botTidyRuns || []).length, 0);
+  mem.close?.();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

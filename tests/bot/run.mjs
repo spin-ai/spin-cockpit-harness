@@ -26,6 +26,9 @@ const suites = [
   "./memory.test.mjs",    // 真实记忆库接线
   "./tools.test.mjs",     // 工具表 / 职责卡 / 工具循环上限与循环保护
   "./workspace.test.mjs", // 工作区只读：路径 jail / 二进制 / 搜索跳过依赖
+  "./worktree.test.mjs",  // 观察面跟 run / todo 的 worktree（含权限与缺失目录）
+  "./channel.test.mjs",   // 飞书 Bot 通道：路由 / @ 解析 / 群绑定 / 去 @ 前缀
+  "./onboard.test.mjs",   // 飞书一条龙：自动建 / 复用飞书助手
   "./handoff.test.mjs",   // 工作区交接：长期关系 / 项目绑定 / 上下文 / 交回
   "./bridge.test.mjs",    // 机器人 ↔ 执行体双向：回话落 noted / 进 system / 过期不喂 / 不污染监视
   "./soul.test.mjs",      // SOUL.md 镜像：职责 / Never / 能力 / 空字段

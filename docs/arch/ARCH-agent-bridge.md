@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-24 · 覆盖：Bot ↔ 终端 / 对话的双向通道、为什么不做全量 CLI、窄通道的范围与安全边界
+> 层：架构 · 状态：部分落地 · 核对：2026-11-28 · 覆盖：Bot ↔ 终端 / 对话的双向通道、共享命令协议（Rust CLI + MCP + 内置 bot 进程内 handler）、为什么不照搬全量 CLI、窄通道的范围与安全边界
 
 # Arch · Agent Bridge（Bot ↔ Terminal）
 
@@ -12,15 +12,21 @@
 
 ORCA 的 `orca ...` 本质是**runtime 的 RPC 客户端**：bot 是跑在 bot home 里的 agent CLI，它和 terminal 里的 worker 都通过 CLI 调同一个 runtime（`src/cli/runtime/client.ts` 走 WebSocket）。CLI 不是「bot 和 terminal 之间」的专线，而是「所有 agent 对 runtime 说话」的入口。
 
-我们的 runtime 是 Electron 主进程，内置 bot 已经有**更直接、更安全**的入口：function calling → `botReadTool` → 主进程动作。再加一层 CLI 只会多一条子进程 + token 通道，解决不了内置 bot 的问题。
+我们的 runtime 是 Electron 主进程，内置 bot 已经有**更直接、更安全**的入口：function calling → 工具表 → 主进程动作。再加一层 CLI 只会多一条子进程 + token 通道，解决不了内置 bot 的问题。
 
-**真正缺的是终端里的 pty agent**：它只有 shell，没有 IPC / MCP。所以本轮只加一条**窄通道**：
+**真正缺的是终端里的 pty agent**：它只有 shell，没有 IPC / MCP。所以做一条**窄通道**，并把命令协议收成一份共享清单（`electron/agent-commands.mjs`）：
 
 ```text
-pty agent ── harness whoami / note / report ──> 主进程 token 服务
+pty agent ── Rust `harness` CLI ─┐
+ACP / Chat agent ── MCP bridge ──┼─> 主进程 /call（token 服务）──> 共享 handler（agent-command-runtime.mjs）
+内置 bot（工具循环，进程内）─────┘
 ```
 
-三条命令，token 只覆盖**这次 run / 这条终端**，不暴露 action bus、不能跑任意命令、不能绕过审批。
+- 命令：`whoami` / `note` / `report` / `ask` / `say` / `inbox`（`meeting_import` 只给 MCP / 外部脚本）；
+- Rust 二进制是正式 CLI（`rust/crates/harness-cli`，`scripts/build-harness-cli.mjs` 构建到 `resources/bin/<os>-<arch>/harness`）；没构建出来时回退 `electron/agent-cli.mjs`；
+- 三个入口共用同一份命令描述、同一套主进程鉴权，不再各写一份清单；
+- 内置 bot 的 `task_say` / `inbox` 进程内调用同一个 handler，**不 spawn 子进程、不走 HTTP**；
+- 基础口径没有变：三条命令，token 只覆盖**这次 run / 这条终端**，不暴露 action bus、不能跑任意命令、不能绕过审批；新增的 `say` / `inbox` 仍受同一 token 范围约束。
 
 ---
 
@@ -64,7 +70,7 @@ pty agent ── harness whoami / note / report ──> 主进程 token 服务
 
 ## 4. 窄通道实现
 
-### 4.1 三条命令
+### 4.1 命令清单（共享协议，`electron/agent-commands.mjs`）
 
 | 命令 | 作用 | 写哪里 | 不能做什么 |
 |---|---|---|---|
@@ -72,6 +78,8 @@ pty agent ── harness whoami / note / report ──> 主进程 token 服务
 | `harness note --text "…"` | 中途进度、疑问、需要人看的信息 | 当前任务会话里一条 `〔agent〕…` system 行 | 不能改 run 状态、不能改任务、不能给别的 run 写 |
 | `harness report --text "…"` | 这次运行的结论 | `run.result`（`resultSource = agent_cli`）+ 一条「agent 汇报」；pty 退出时的尾部**不会覆盖**它 | 不能把 run 标完成 / 失败；结算仍由 pty 退出 / ACP 结束做 |
 | `harness ask --text "…" [--timeout 300]` | 需要人确认时发起审批 | 桌面右下角审批卡（`ApprovalDock`，允许 / 拒绝）；CLI 轮询到决定后返回 | 不能自批；超时（30–900 秒）自动收掉并告知；run 回 `running` |
+| `harness say --text "…" [--to bot:<ref>\|thread:<id>\|todo:<key>]` | 在当前任务会话里说一句，或发给这条活相关的 bot（落 `noted` 并写回会话） | 当前任务会话（`〔agent〕…` / `〔agent → bot〕…`）；bot 回合 `decision=noted` | 不能跨任务写别的会话；只能找这条任务 / 工作区相关的 bot；机器人之间走 `ask_bot` / `handoff_to_bot` |
+| `harness inbox [--limit 10]` | 读当前任务会话最近可见消息（人 / bot / 其他 agent） | 只读（默认 10，最多 50 条） | 不能读别的会话；bot 走同一 handler 读最近执行体回话 |
 
 `--text-file <path>` 用于多行文本；超过 4000 字截断，末尾标省略号。没有 token 时 CLI 明确报「这条终端不在受管 run 里」，不假装成功。
 
@@ -80,12 +88,12 @@ pty agent ── harness whoami / note / report ──> 主进程 token 服务
 ```text
 pty spawn
   ├─ 生成一次性 token（绑定 terminalId / runId / todoId / cwd，24h 过期）
-  ├─ PATH 前置 userData/bin，写入 `harness` 垫片
+  ├─ PATH 前置 userData/bin，写入 `harness` 垫片（优先 exec Rust 二进制，否则 Electron-as-Node 回退）
   └─ 注入 COCKPIT_AGENT_URL / COCKPIT_AGENT_TOKEN / COCKPIT_CLI
 
 harness ... → POST 127.0.0.1:<random>/call（Bearer token）
-  → 主进程解析 token → 只允许 whoami / note / report
-  → note: 当前任务 thread；report: 当前 run 的 result
+  → 主进程解析 token → 按 electron/agent-commands.mjs 校验命令
+  → whoami / note / report / ask / say / inbox（全部走 agent-command-runtime.mjs 的同一 handler）
 ```
 
 - **只监听 `127.0.0.1`**；端口随机；token 随机 20 bytes。
@@ -99,9 +107,9 @@ harness ... → POST 127.0.0.1:<random>/call（Bearer token）
 ACP（dsh）不是 shell，给它单独挂一个 MCP：
 
 ```text
-harness_whoami / harness_note / harness_report
-  → electron/harness-mcp-bridge.mjs（stdio MCP）
-  → POST 127.0.0.1/call（同一个 token 服务）
+harness_whoami / harness_note / harness_report / harness_say / harness_inbox
+  → electron/harness-mcp-bridge.mjs（stdio MCP；工具清单由 agentMcpTools() 从共享协议生成）
+  → POST 127.0.0.1/call（同一个 token 服务 + 同一个 handler）
 ```
 
 - 只在**本地** ACP run 挂载；远端 run 连不到本机回环，不挂。
@@ -153,9 +161,9 @@ harness_whoami / harness_note / harness_report
 
 | 缺口 | 说明 |
 |---|---|
-| ~~ACP 侧 harness MCP~~ | 已做：`harness_whoami / note / report`（本地 run；远端不挂） |
+| ~~ACP 侧 harness MCP~~ | 已做：`harness_whoami / note / report / say / inbox`（与 CLI 共用协议；本地 run，远端有 node 时也挂） |
 | ~~远端终端~~ | 已做：远端 pty run + SSH 反向隧道 + 远端 shim；远端 ACP 走 `sshEnv`，有 node 时也挂 harness MCP；手动远端 shell 已进终端「＋」菜单 |
-| **双向 peer mail / inbox** | `note` 现在已经同时落成 bot 回合（`noted`）并进下一轮背景；还缺跨 run / 跨机 / 离线的收件箱（群内有 `bot_peer_mail`，全局没有） |
+| **全局 peer mail / 离线收件箱** | `note` / `say` 已经能落 bot 回合（`noted`）并进下一轮背景，`inbox` 可读当前任务会话最近消息；全局 `inbox` 仍只覆盖当前任务 / 当前 bot 的近话，还缺跨 run / 跨机 / 离线的收件箱（群内有 `bot_peer_mail`，全局没有） |
 | **远端终端** | token 只在本机回环；SSH 终端需要隧道或远端 serve |
 | **多选项 / 带上下文的审批** | 现在只有允许 / 拒绝；还没有多方案选择、附件、审批历史页。ACP 原生 permission 仍更完整 |
 | **CLI 子命令扩展** | 故意只保留 3 条；每加一条都要重新判断是否可用 `actions` 里的安全子集 |
@@ -182,8 +190,12 @@ harness_whoami / harness_note / harness_report
 
 | 面 | 文件 |
 |---|---|
-| CLI 参数 / 截断 / PATH 垫片（纯函数） | `electron/agent-bridge.mjs` |
-| `harness` CLI（HTTP 客户端） | `electron/agent-cli.mjs`（打包进 `asarUnpack`） |
-| token 服务 / 三个命令 / 环境注入 | `electron/main.mjs`（`startAgentBridge` / `agentBridgeEnv` / `issueAgentToken`） |
-| 打包 | `package.json` 的 `asarUnpack` |
-| 用例 | `tests/agent-bridge.test.mjs` |
+| 共享命令协议（CLI / MCP / 工具表唯一清单） | `electron/agent-commands.mjs` |
+| 共享 handler（主进程鉴权 / 写入 / 审计） | `electron/agent-command-runtime.mjs` |
+| CLI 解析 / 截断 / PATH 垫片（纯函数） | `electron/agent-bridge.mjs` |
+| `harness` CLI（Rust 正式入口） | `rust/crates/harness-cli/src/main.rs`；构建 `scripts/build-harness-cli.mjs` → `resources/bin/<os>-<arch>/harness` |
+| `harness` CLI（Node 回退） | `electron/agent-cli.mjs`（打包进 `asarUnpack`；二进制缺失时使用） |
+| token 服务 / 命令分发 / 环境注入 | `electron/main.mjs`（`startAgentBridge` / `agentBridgeEnv` / `issueAgentToken`） |
+| MCP bridge | `electron/harness-mcp-bridge.mjs`（工具表由 `agentMcpTools()` 生成） |
+| 打包 | `package.json` 的 `extraResources`（`**/harness`）+ `asarUnpack`（`agent-commands.mjs` 等） |
+| 用例 | `tests/agent-bridge.test.mjs`、`tests/agent-commands.test.mjs`、`cargo test -p harness-cli` |

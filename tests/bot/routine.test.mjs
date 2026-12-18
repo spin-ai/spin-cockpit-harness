@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HOUR, MIN, NOON, at, bot, makeBot, test } from "./_harness.mjs";
-import { buildSystemPrompt, collectCandidates, createBots, gatesFor, quietActive, scoreCandidate, DEFAULT_POLICY } from "../../electron/bot/index.mjs";
+import { buildSystemPrompt, collectBotData, collectCandidates, createBots, dropBotData, gatesFor, quietActive, scoreCandidate, DEFAULT_POLICY } from "../../electron/bot/index.mjs";
 import { parseSseDelta } from "../../electron/knowledge/ark.mjs";
 import { createMemory } from "../../electron/memory/index.mjs";
 import { hasSecret, redactSecrets } from "../../electron/redact.mjs";
@@ -136,4 +136,95 @@ await test("in-chat：空着就立刻跑，不用等", async () => {
   b.saveRoutine({ botId: bot.id, kind: "daily", atHour: 9, name: "跟进", mode: "in-chat", createdAt: at(8).getTime() });
   const turns = await b.tick({ botId: bot.id });
   assert.equal(turns.at(-1).trigger.kind, "routine");
+});
+
+await test("日程运行历史：开口记 fired（带 turnId），沉默记 quiet，可按日程查并限制条数", async () => {
+  const { st, b, bot } = routineBots();
+  const rt = b.saveRoutine({ botId: bot.id, kind: "daily", atHour: 9, name: "早报", createdAt: at(8).getTime() });
+  const turn = (await b.tick({ botId: bot.id })).at(-1);
+  const runs = b.routineRuns(bot.id, rt.id, 10);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].outcome, "fired");
+  assert.equal(runs[0].turnId, turn.id);
+  assert.ok(runs[0].at > 0);
+  assert.equal(b.routineStatus(bot.id)[0].lastRun?.outcome, "fired", "列表直接带最近一次结果，UI 不用再查一次");
+
+  // 第二次（每 N 分钟 / 重置 lastFiredAt 后再跑）排在新到旧的前面
+  b.saveRoutine({ id: rt.id, botId: bot.id, lastFiredAt: 0 });
+  await b.tick({ botId: bot.id });
+  const two = b.routineRuns(bot.id, rt.id, 10);
+  assert.equal(two.length, 2, "同一日程的两次运行都要留");
+  assert.ok(two[0].at >= two[1].at, "新到旧");
+  assert.equal(b.routineRuns(bot.id, rt.id, 1).length, 1, "limit 生效");
+  assert.ok(st.state.routineRuns.length >= 2, "落在 state 上（会随 persist 落库）");
+
+  // quiet：跑过了但判断不必说，也要留一条，且推进 lastFiredAt
+  const st2 = { state: { bots: [], botTurns: [], routines: [], todos: [] }, persist() {} };
+  const b2 = createBots({
+    store: st2,
+    now: () => at(12).getTime(),
+    memory: () => ({ inject: () => ({ items: [], markdown: "" }), usage: () => ({ ratio: 0, chars: 0, budget: 2400, entries: 0, notes: 0, dropped: 0 }) }),
+    chat: async () => ({ text: "**NO_REPLY**" }),
+    key: () => "k",
+  });
+  const bot2 = makeBot(b2);
+  const rt2 = b2.saveRoutine({ botId: bot2.id, kind: "daily", atHour: 9, name: "早报", createdAt: at(8).getTime() });
+  const q = (await b2.tick({ botId: bot2.id })).at(-1);
+  assert.equal(q.decision, "quiet");
+  const qRun = b2.routineRuns(bot2.id, rt2.id, 5)[0];
+  assert.equal(qRun.outcome, "quiet");
+  assert.match(qRun.reason, /NO_REPLY/);
+  assert.ok(routineStatusOf(b2, bot2.id, rt2.id).lastFiredAt > 0, "quiet 也算跑过，不能每分钟重问模型");
+});
+
+function routineStatusOf(b, botId, routineId) {
+  return b.routineStatus(botId).find((r) => r.id === routineId);
+}
+
+await test("日程运行历史：闸门跳过 / 模型失败都有原因，且同一原因 30 分钟内不刷屏", async () => {
+  const { b, bot } = routineBots();
+  const rt = b.saveRoutine({ botId: bot.id, kind: "daily", atHour: 9, name: "早报", createdAt: at(8).getTime() });
+  b.setStatus(bot.id, { mutedUntil: at(13).getTime() });
+  await b.tick({ botId: bot.id });
+  await b.tick({ botId: bot.id });
+  const blocked = b.routineRuns(bot.id, rt.id, 10);
+  assert.equal(blocked.length, 1, "静音中 tick 两次只记一条");
+  assert.equal(blocked[0].outcome, "skipped");
+  assert.match(blocked[0].reason, /静音/);
+  assert.equal(routineStatusOf(b, bot.id, rt.id).lastFiredAt, 0, "被跳过不能推进窗口");
+
+  // 模型调用失败：failed + 原因，窗口不推进（下一轮还能重试）
+  const st = { state: { bots: [], botTurns: [], routines: [], todos: [] }, persist() {} };
+  const b2 = createBots({
+    store: st,
+    now: () => at(12).getTime(),
+    memory: () => ({ inject: () => ({ items: [], markdown: "" }), usage: () => ({ ratio: 0, chars: 0, budget: 2400, entries: 0, notes: 0, dropped: 0 }) }),
+    chat: async () => { throw new Error("网关 500 boom"); },
+    key: () => "k",
+  });
+  const bot2 = makeBot(b2);
+  const rt2 = b2.saveRoutine({ botId: bot2.id, kind: "daily", atHour: 9, name: "早报", createdAt: at(8).getTime() });
+  await b2.tick({ botId: bot2.id });
+  const failed = b2.routineRuns(bot2.id, rt2.id, 5)[0];
+  assert.equal(failed.outcome, "failed");
+  assert.match(failed.reason, /网关 500 boom/);
+  assert.equal(routineStatusOf(b2, bot2.id, rt2.id).lastFiredAt, 0);
+});
+
+await test("日程运行历史：删日程 / 删 bot 一起清掉，不留孤儿", async () => {
+  const { st, b, bot } = routineBots();
+  const rt = b.saveRoutine({ botId: bot.id, kind: "daily", atHour: 9, name: "早报", createdAt: at(8).getTime() });
+  await b.tick({ botId: bot.id });
+  assert.equal(b.routineRuns(bot.id, rt.id).length, 1);
+  b.removeRoutine(rt.id);
+  assert.equal(b.routineRuns(bot.id).length, 0, "删日程要连历史一起删");
+
+  await b.tick({ botId: bot.id }); // 没有日程了，不产生历史
+  const rt2 = b.saveRoutine({ botId: bot.id, kind: "daily", atHour: 9, name: "日报", createdAt: at(8).getTime() });
+  await b.tick({ botId: bot.id });
+  assert.equal(b.routineRuns(bot.id, rt2.id).length, 1);
+  const data = collectBotData(st.state, new Set([bot.id]));
+  assert.equal(data.routineRuns.length, 1, "collectBotData 要收上日程历史（删除可撤销）");
+  dropBotData(st.state, new Set([bot.id]), data);
+  assert.equal((st.state.routineRuns || []).length, 0, "dropBotData 要摘干净");
 });

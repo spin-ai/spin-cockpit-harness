@@ -14,6 +14,7 @@ import { ProjectHome } from "./components/ProjectHome";
 import { ApprovalDock } from "./components/ApprovalDock";
 import { Requirements } from "./components/Requirements";
 import { ConfirmHost } from "./components/ConfirmHost";
+import { FeishuAssistantDialog } from "./components/FeishuAssistantDialog";
 import { CommandPalette, type Command } from "./components/CommandPalette";
 
 import { computePaneLayout, type PaneId } from "./shell/paneLayout";
@@ -54,6 +55,8 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   /** 打开设置时落到哪个分区（主机 / 统计已经从 rail 收进设置） */
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
+  /** 侧栏「飞书助手」弹窗：扫码 / 粘贴一条龙建助手 */
+  const [feishuOpen, setFeishuOpen] = useState(false);
   // 外壳状态（栏宽 / 收起 / 最大化 / 窗口宽度）集中在 usePaneShell，布局算法在 shell/paneLayout
   const {
     assistantOpen, setAssistantOpen, assistantW, setAssistantW,
@@ -482,6 +485,48 @@ export default function App() {
     setView("settings");
   }, []);
 
+  // 原生菜单：主进程发 harness:menu-command，走和界面按钮 / 快捷键同一套动作
+  useEffect(() => {
+    const off = window.harness.onMenuCommand?.((msg) => {
+      const command = String(msg?.command || "");
+      const payload = (msg?.payload && typeof msg.payload === "object" ? msg.payload : {}) as { view?: string; section?: string; focus?: string; shellStyle?: string };
+      if (command === "new-thread") { void newThread(); return; }
+      if (command === "new-task") { dispatchInWorkspace(() => new Event("harness:new-task")); return; }
+      if (command === "new-terminal") { dispatchInWorkspace(() => new Event("harness:new-terminal")); return; }
+      if (command === "add-project") { void addProject(); return; }
+      if (command === "settings") {
+        window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: payload }));
+        return;
+      }
+      if (command === "set-settings") {
+        void act("setSettings", payload);
+        return;
+      }
+      if (command === "palette") { setPaletteOpen((v) => !v); return; }
+      if (command === "assistant") { setAssistantOpen((v) => !v); return; }
+      if (command === "view") {
+        window.dispatchEvent(new CustomEvent("harness:view", { detail: payload.view || payload }));
+        return;
+      }
+      if (command === "chat-tab") {
+        if (view !== "terminal") setView("terminal");
+        window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 30);
+        return;
+      }
+      if (command === "toggle-todo-pane" || command === "toggle-files-pane") {
+        if (view !== "terminal") setView("terminal");
+        togglePane(command === "toggle-todo-pane" ? "todo" : "files");
+        return;
+      }
+      if (command === "maximize-pane") {
+        if (view === "terminal") toggleMaximize(focusedPane ?? "terminal");
+        return;
+      }
+      if (command === "reset-layout") window.dispatchEvent(new Event("harness:reset-layout"));
+    });
+    return () => { if (typeof off === "function") off(); };
+  }, [view, focusedPane, newThread, dispatchInWorkspace, addProject, togglePane, toggleMaximize, act]);
+
   const commands: Command[] = useMemo(() => {
     if (!state) return [];
     const list: Command[] = [
@@ -509,6 +554,7 @@ export default function App() {
       { id: "edit-todo", label: "编辑任务", hint: keyHint("app.editTask"), group: "任务", run: () => dispatchInWorkspace(() => new Event("harness:edit-todo")) },
       { id: "open-project", label: "打开 / 添加项目…", hint: keyHint("app.addProject"), group: "项目", run: () => void addProject() },
       { id: "open-settings", label: "打开设置", hint: keyHint("app.settings"), group: "导航", run: () => setView("settings") },
+      { id: "open-feishu", label: "飞书：扫码 / 粘贴建助手", group: "导航", run: () => setFeishuOpen(true) },
       { id: "open-assistant", label: "小龙：全局助手（问页面 / 改设置）", hint: keyHint("app.assistant"), group: "导航", run: () => setAssistantOpen(true) },
       { id: "open-model-key", label: "配置模型密钥（DEEPSEEK_API_KEY 等）", group: "导航", hint: "设置 → 执行", run: () => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "execution", focus: "dshEnv" } })) },
       { id: "open-guide", label: "使用说明 / Super Agent 怎么用", group: "导航", run: () => setView("guide") },
@@ -809,11 +855,11 @@ export default function App() {
       style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
     >
       {shellStyle === "topbar" && (
-        <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+        <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onOpenFeishu={() => setFeishuOpen(true)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
       )}
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
         {shellStyle !== "topbar" && (
-          <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
+          <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onOpenFeishu={() => setFeishuOpen(true)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
         )}
         {/* 工作区始终挂载、只切显隐：切到项目 / 设置再回来时，终端 pty、标签、滚动位置都不能丢 */}
         {/* 网格（TODO / 终端 / 文件）只在终端模式显示；BOT 模式是下面那张独立页面 */}
@@ -860,7 +906,7 @@ export default function App() {
         )}
         {view === "requirements" && <div className="wide"><Requirements state={state} act={act} notify={notify} onBack={() => setView("projects")} /></div>}
         {view === "git" && <div className="wide"><GitView state={state} notify={notify} /></div>}
-        {view === "settings" && <div className="wide settings-wide"><Settings state={state} act={act} notify={notify} now={now} onOpenTodo={(id) => void openTodoFromPalette(id)} initialSection={settingsSection} /></div>}
+        {view === "settings" && <div className="wide settings-wide"><Settings state={state} act={act} notify={notify} now={now} onOpenTodo={(id) => void openTodoFromPalette(id)} initialSection={settingsSection} onOpenFeishu={() => setFeishuOpen(true)} /></div>}
         {view === "guide" && <div className="wide guide-wiki-wide"><Guide pageId={guidePage} /></div>}
         {view === "notes" && <div className="wide"><Notes state={state} act={act} onOpenTodo={selectTodo} openRequest={notesOpenReq} /></div>}
         {view === "knowledge" && <div className="wide"><Notes state={state} act={act} onOpenTodo={selectTodo} openRequest={notesOpenReq} initialTab="docs" /></div>}
@@ -891,6 +937,15 @@ export default function App() {
         act={act}
         now={now}
         notify={notify}
+      />
+      <FeishuAssistantDialog
+        open={feishuOpen}
+        act={act}
+        notify={notify}
+        state={state}
+        onClose={() => setFeishuOpen(false)}
+        onOpenBot={(botId) => { setFeishuOpen(false); if (botId) setActiveBotId(botId); setView("bot"); }}
+        onOpenSettings={() => { setFeishuOpen(false); openSettingsSection("im"); }}
       />
       <ConfirmHost />
       {(state.approvals?.length > 0 || errors.length > 0) && (

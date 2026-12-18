@@ -15,7 +15,10 @@ const test = async (name, fn) => {
 
 const saved = [];
 const pairing = createPairing({
-  onSave: async (payload) => { saved.push(payload); },
+  onSave: async (payload) => {
+    saved.push(payload);
+    return { botName: payload.botName || "飞书助手", created: true };
+  },
   ttlMs: 60_000,
   log: { info: (line) => logs.push(String(line)) },
 });
@@ -42,11 +45,13 @@ await test("没有 token / 错 token 一律 403", async () => {
   assert.equal((await fetch(`${local}?t=deadbeef`)).status, 403);
 });
 
-await test("配对页包含两个必填项，且不把 secret 预填进去", async () => {
+await test("配对页包含两个必填项 + 助手名字，且不把 secret 预填进去", async () => {
   const html = await (await fetch(`${local}?t=${token}`)).text();
   assert.match(html, /name="app_id"/);
   assert.match(html, /name="app_secret"/);
+  assert.match(html, /name="bot_name"/);
   assert.match(html, /type="password"/);
+  assert.match(html, /写入并创建飞书助手/);
   assert.doesNotMatch(html, /value="[A-Za-z0-9]{16,}"/, "表单不应回填任何凭据");
 });
 
@@ -56,16 +61,40 @@ await test("App ID 格式不对 → 400，且不写设置", async () => {
   assert.equal(saved.length, 0);
 });
 
-await test("合法提交 → 200，只写一次，字段被 trim", async () => {
-  const res = await post({ app_id: " cli_a1b2c3 ", app_secret: "secret-value-123", allow_ids: "ou_1, oc_2" });
+await test("合法提交 → 200，只写一次，字段被 trim；成功页说明助手已建好", async () => {
+  const res = await post({ app_id: " cli_a1b2c3 ", app_secret: "secret-value-123", allow_ids: "ou_1, oc_2", bot_name: " 小Z " });
   assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /飞书助手已就绪/);
+  assert.match(html, /小Z/);
+  assert.match(html, /已自动创建飞书助手/);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].appId, "cli_a1b2c3");
   assert.equal(saved[0].appSecret, "secret-value-123");
   assert.equal(saved[0].allowIds, "ou_1, oc_2");
+  assert.equal(saved[0].botName, "小Z");
   const again = await post({ app_id: "cli_zzz", app_secret: "another-secret" });
   assert.equal(again.status, 409, "第二次提交应被拒绝");
   assert.equal(saved.length, 1);
+});
+
+await test("onSave 报错（凭据验证失败）→ 500 且显示原因，不假装成功", async () => {
+  const badLogs = [];
+  const bad = createPairing({
+    onSave: async () => { throw new Error("飞书凭据验证失败：invalid app secret"); },
+    ttlMs: 60_000,
+    log: { info: (line) => badLogs.push(String(line)) },
+  });
+  const started2 = await bad.start();
+  const base2 = new URL(started2.url);
+  const res = await fetch(`http://127.0.0.1:${base2.port}/pair?t=${base2.searchParams.get("t")}`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ app_id: "cli_bad", app_secret: "bad-secret-123" }).toString(),
+  });
+  assert.equal(res.status, 500);
+  assert.match(await res.text(), /飞书凭据验证失败/);
+  bad.stop();
 });
 
 await test("成功后自动关闭监听（端口不再接受连接）", async () => {

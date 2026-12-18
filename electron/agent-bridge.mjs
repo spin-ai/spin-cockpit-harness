@@ -6,41 +6,9 @@
  * 写一条进度、写一次结论的最小入口；不暴露任意 action、不绕过审批。
  */
 
-export const AGENT_CLI_COMMANDS = ["whoami", "note", "report", "ask"];
+import { AGENT_CLI_COMMANDS, parseAgentCliArgs } from "./agent-commands.mjs";
 
-const VALUE_FLAGS = new Set(["--text", "--text-file", "--timeout"]);
-
-/** argv → { command, text, textFile, json, error }。不做 I/O，单测直接覆盖。 */
-export function parseAgentCliArgs(argv = []) {
-  const args = Array.isArray(argv) ? argv.map(String) : [];
-  const command = args[0] || "";
-  if (!AGENT_CLI_COMMANDS.includes(command)) {
-    return { error: `用法：harness ${AGENT_CLI_COMMANDS.join(" | ")} [--text "..."] [--text-file path]` };
-  }
-  let text = "";
-  let textFile = "";
-  let timeout = "";
-  let json = false;
-  for (let i = 1; i < args.length; i += 1) {
-    const arg = args[i];
-    if (arg === "--json") { json = true; continue; }
-    if (!VALUE_FLAGS.has(arg)) return { error: `不认识参数：${arg}` };
-    const value = args[i + 1];
-    if (value === undefined || value === "" || VALUE_FLAGS.has(value)) return { error: `${arg} 需要一个值` };
-    if (arg === "--text") text = value;
-    else if (arg === "--text-file") textFile = value;
-    else {
-      const seconds = Number(value);
-      if (!Number.isFinite(seconds) || seconds <= 0) return { error: "--timeout 需要正数秒" };
-      timeout = String(Math.round(seconds));
-    }
-    i += 1;
-  }
-  if (["note", "report", "ask"].includes(command) && !text && !textFile) {
-    return { error: `${command} 需要 --text "..." 或 --text-file <path>` };
-  }
-  return { command, text, textFile, timeout, json };
-}
+export { AGENT_CLI_COMMANDS, parseAgentCliArgs };
 
 /** 主进程 / CLI 共用的截断口径 */
 export function clipAgentText(text, max = 4000) {
@@ -73,6 +41,28 @@ export function agentCliBinName(platform = process.platform) {
 }
 
 /**
+ * PATH 垫片指向打包后的 Rust `harness` 二进制（不是 Electron-as-Node）。
+ * 没构建出二进制时主进程才回退 agentCliShimContent()（Node 脚本）。
+ */
+export function agentCliBinaryShimContent({ platform = process.platform, binaryPath = "" } = {}) {
+  if (!binaryPath) throw new Error("缺少 binaryPath");
+  if (platform === "win32") {
+    return [
+      "@echo off",
+      "setlocal",
+      `"${binaryPath}" %*`,
+      "",
+    ].join("\r\n");
+  }
+  const quote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+  return [
+    "#!/bin/sh",
+    `exec ${quote(binaryPath)} "$@"`,
+    "",
+  ].join("\n");
+}
+
+/**
  * 远端 host 的 PATH 垫片（POSIX shell，只依赖 curl + base64）。
  * 为什么不是 Node：远端只保证有 shell；CLI 正文用 base64 传，避免 shell 里拼 JSON 的引号地狱。
  * 这是 pty / ACP 远端 agent 的最小回调；和本机 `harness` 共用同一个 token 服务。
@@ -89,17 +79,21 @@ if [ -z "$url" ] || [ -z "$token" ]; then
 fi
 cmd="$1"
 if [ -z "$cmd" ]; then
-  echo "用法：harness whoami | note --text ... | report --text ... | ask --text ..." >&2
+  echo "用法：harness whoami | note --text ... | report --text ... | ask --text ... | say --text ... [--to ...] | inbox [--limit N]" >&2
   exit 2
 fi
 shift || true
 text=""
 timeout=""
+to=""
+limit=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --text) text="$2"; shift 2 ;;
     --text-file) text=$(cat "$2"); shift 2 ;;
     --timeout) timeout="$2"; shift 2 ;;
+    --to) to="$2"; shift 2 ;;
+    --limit) limit="$2"; shift 2 ;;
     --json) shift ;;
     *) echo "不认识参数：$1" >&2; exit 2 ;;
   esac
@@ -118,6 +112,19 @@ case "$cmd" in
   note|report)
     if [ -z "$text" ]; then echo "$cmd 需要 --text 或 --text-file" >&2; exit 2; fi
     body=$(printf '{"command":"%s","textB64":"%s"}' "$cmd" "$(b64 "$text")")
+    out=$(call "$body")
+    echo "$out"
+    case "$out" in *'"ok":true'*) exit 0 ;; *) exit 1 ;; esac
+    ;;
+  say)
+    if [ -z "$text" ]; then echo "say 需要 --text 或 --text-file" >&2; exit 2; fi
+    body=$(printf '{"command":"say","textB64":"%s","toB64":"%s"}' "$(b64 "$text")" "$(b64 "$to")")
+    out=$(call "$body")
+    echo "$out"
+    case "$out" in *'"ok":true'*) exit 0 ;; *) exit 1 ;; esac
+    ;;
+  inbox)
+    body=$(printf '{"command":"inbox","limit":"%s"}' "$limit")
     out=$(call "$body")
     echo "$out"
     case "$out" in *'"ok":true'*) exit 0 ;; *) exit 1 ;; esac

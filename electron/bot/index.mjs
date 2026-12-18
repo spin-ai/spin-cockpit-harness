@@ -21,6 +21,7 @@ import { skillsFor } from "./skills.mjs";
 import { isFreshEvent } from "./github.mjs";
 import { normalizeToolStatus, toolFamily } from "../tool-format.mjs";
 import { reasoningParams } from "./reasoning.mjs";
+import { TIDY_MAX_ARCHIVE, planTidy } from "./tidy.mjs";
 import { DEFAULT_BUDGET, MAX_TOOL_CALLS, MAX_TOOL_ROUNDS, MAX_TOOL_ROUNDS_HARD, TOOL_REPEAT_LIMIT, effortPolicy, runToolLoop, temperatureFor, toolSignature } from "../agent-loop.mjs";
 
 // 工具循环与它的常量住在 electron/agent-loop.mjs（配置助手共用一份实现）；
@@ -124,6 +125,8 @@ export function collectBotData(state, ids) {
     events: (state.botEvents || []).filter((e) => ids.has(e.botId)),
     workspaces: (state.botWorkspaces || []).filter((w) => ids.has(w.botId)),
     peerMails: (state.botPeerMails || []).filter((m) => ids.has(m.fromBotId) || ids.has(m.toBotId)),
+    routineRuns: (state.routineRuns || []).filter((r) => ids.has(r.botId)),
+    tidyRuns: (state.botTidyRuns || []).filter((r) => ids.has(r.botId)),
     threads: (state.threads || []).filter((t) => threadIds.has(t.id)),
     messages: (state.messages || []).filter((m) => threadIds.has(m.threadId)),
     groups,
@@ -142,6 +145,8 @@ export function dropBotData(state, ids, data = collectBotData(state, ids)) {
   state.botEvents = (state.botEvents || []).filter((e) => !ids.has(e.botId));
   state.botWorkspaces = (state.botWorkspaces || []).filter((w) => !ids.has(w.botId));
   state.botPeerMails = (state.botPeerMails || []).filter((m) => !ids.has(m.fromBotId) && !ids.has(m.toBotId));
+  state.routineRuns = (state.routineRuns || []).filter((r) => !ids.has(r.botId));
+  state.botTidyRuns = (state.botTidyRuns || []).filter((r) => !ids.has(r.botId));
   // 群会话映射：删掉的 bot 不能再指着一间已经不存在的 session
   for (const g of state.botGroups || []) {
     if (!g.sessions) continue;
@@ -188,6 +193,7 @@ export function quietActive(quiet, date = new Date()) {
 export function scoreCandidate(candidate) {
   const kind = candidate?.kind || "";
   if (kind === "run.failed") return 0.86;
+  if (kind === "run.finished") return 0.76;
   if (kind === "todo.waiting_input") return 0.74;
   if (kind === "todo.failed") return 0.8;
   if (kind === "github.ci") return 0.82;
@@ -231,8 +237,15 @@ export function gatesFor(bot, { now = Date.now(), turns = [], force = false, ign
   return { ok: true };
 }
 
+/** run 结束的结论里有没有「要人拍板」的项：有才值得主动开口，不是每次跑完都吵 */
+const CONFIRM_MARKERS = /待确认|需要你|请确认|待决定|待处理|待审批|需要确认|请你(?:看|确认|决定|选)|下一步(?:要|需要)你|阻塞/;
+export function runNeedsConfirmation(run) {
+  if (!run || run.status !== "completed" || !run.endedAt || !run.result) return false;
+  return CONFIRM_MARKERS.test(String(run.result).slice(-2000));
+}
+
 /** 从任务/运行状态里挑候选；同一事件 30 分钟内不重复提（**按 bot 各算各的**：A 说过不影响 B） */
-export function collectCandidates(state, { now = Date.now(), recentTurns = [], botId = "" } = {}) {
+export function collectCandidates(state, { now = Date.now(), recentTurns = [], botId = "", memoryDue = [] } = {}) {
   const seen = new Set(
     recentTurns
       .filter((t) => now - t.createdAt < 30 * MINUTE)
@@ -292,6 +305,31 @@ export function collectCandidates(state, { now = Date.now(), recentTurns = [], b
       title: `${todo ? `${todo.key || ""} ${todo.title}`.trim() : run.id} 运行失败`,
     });
     if (run.todoId) seenTodo.add(run.todoId);
+  }
+  // 成功的 run 也看结论：只在结论里出现待确认 / 需要你这类信号时才算事件
+  for (const run of state.runs || []) {
+    if (!runNeedsConfirmation(run)) continue;
+    if (now - (run.endedAt || 0) > 2 * HOUR) continue;
+    if (seenRuns.has(run.id)) continue;
+    const ref = `run:${run.id}`;
+    if (seen.has(ref)) continue;
+    const todo = (state.todos || []).find((t) => t.id === run.todoId);
+    out.push({
+      kind: "run.finished", ref, runId: run.id, todoId: run.todoId || null,
+      title: `${todo ? `${todo.key || ""} ${todo.title}`.trim() : run.id} 跑完了，结论里有待确认项`,
+      instruction: "先用 run_log 读这次运行的结论，只提炼需要人决定的那几项；不要重复整段输出。",
+    });
+  }
+  // 记忆到期（L2/观察快过期）：由调用方传入（主进程从记忆库算），去重仍按 trigger.ref
+  for (const item of Array.isArray(memoryDue) ? memoryDue : []) {
+    if (!item || !item.id) continue;
+    const ref = String(item.ref || `memory:${item.id}`);
+    if (seen.has(ref)) continue;
+    if (item.botId && botId && item.botId !== botId) continue;
+    out.push({
+      kind: "memory.due", ref, title: String(item.title || "有条记忆快到期了"),
+      instruction: String(item.instruction || "提醒用户确认或丢弃这条到期观察；不要自己把观察升级成结论。"),
+    });
   }
   return out.map((c) => ({ ...c, score: scoreCandidate(c) })).sort((a, b) => b.score - a.score);
 }
@@ -507,7 +545,7 @@ export function soulMarkdown(bot = {}) {
 
 /* ------------------------------------------------------------------ 运行时 */
 
-export function createBots({ store, memory, chat, chatStream, key, probeWatch, runTool, onChange = () => {}, now = () => Date.now(), log = console } = {}) {
+export function createBots({ store, memory, chat, chatStream, key, probeWatch, runTool, onChange = () => {}, onTidy = () => {}, now = () => Date.now(), log = console } = {}) {
   const stateOf = () => store.state;
   const bots = () => (stateOf().bots || []);
   const turnsOf = () => (stateOf().botTurns || []);
@@ -927,6 +965,92 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     return next;
   }
 
+  /* ------------------------------------------------------------------ 记忆整理（自动 / 手动） */
+
+  const TIDY_RUN_LIMIT = 100;
+  const tidyRunsOf = () => (stateOf().botTidyRuns = Array.isArray(stateOf().botTidyRuns) ? stateOf().botTidyRuns : []);
+
+  /** 按 bot 的 owner 视角算整理计划（只取数，不落库） */
+  function tidyPlanFor(botId = "") {
+    const id = String(botId || "");
+    if (!bots().some((b) => b.id === id)) throw new Error("bot 不存在");
+    if (typeof memory !== "function" || !memory()) return null;
+    const mem = memory();
+    const budget = BOT_INJECT_CHARS;
+    const ctx = mem.inject({ maxChars: budget, owner: `bot:${id}` });
+    const plan = planTidy({ items: ctx.items || [], used: ctx.chars || 0, budget: ctx.budget || budget });
+    const usage = mem.usage({ maxChars: budget });
+    return { ...plan, usage: { entries: usage.entries, notes: usage.notes, dropped: usage.dropped } };
+  }
+
+  function recordTidyRun({ botId, trigger = "auto", archived = [], freed = 0, usedBefore = 0, budget = 0 } = {}) {
+    const list = tidyRunsOf();
+    const row = {
+      id: `tr${now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      botId: String(botId || ""), at: now(), trigger: trigger === "manual" ? "manual" : "auto",
+      archived: archived.map((x) => ({ id: x.id, layer: x.layer || "L4", title: String(x.title || "").slice(0, 120), chars: Number(x.chars) || 0 })),
+      freed: Number(freed) || 0, usedBefore: Number(usedBefore) || 0, budget: Number(budget) || 0,
+    };
+    list.push(row);
+    const mine = list.filter((r) => r.botId === row.botId);
+    if (mine.length > TIDY_RUN_LIMIT) {
+      const drop = new Set(mine.slice(0, mine.length - TIDY_RUN_LIMIT).map((r) => r.id));
+      stateOf().botTidyRuns = list.filter((r) => !drop.has(r.id));
+    }
+    store.persist();
+    return row;
+  }
+
+  function tidyRuns(botId = "", limit = 20) {
+    const cap = Math.max(1, Math.min(100, Number(limit) || 20));
+    return tidyRunsOf()
+      .filter((r) => !botId || r.botId === String(botId))
+      .sort((a, b) => (b.at || 0) - (a.at || 0))
+      .slice(0, cap)
+      .map((r) => ({ ...r, archived: (r.archived || []).map((x) => ({ ...x })) }));
+  }
+
+  /** 归档一批（校验必须在当前 plan 的候选里；只归档不删除，可在记忆页恢复） */
+  function tidyApply(botId, ids = [], { trigger = "manual" } = {}) {
+    const plan = tidyPlanFor(botId);
+    if (!plan) return { ok: false, error: "当前环境没有记忆库" };
+    const allowed = new Set((plan.picks || []).map((p) => p.id));
+    const chosen = (Array.isArray(ids) ? ids : [])
+      .map(String)
+      .filter((id) => allowed.has(id))
+      .slice(0, TIDY_MAX_ARCHIVE);
+    if (!chosen.length) return { ok: false, error: "没有可归档的条目（计划可能已过期，刷新再看）" };
+    const archived = [];
+    const mem = memory();
+    for (const pick of plan.picks.filter((p) => chosen.includes(p.id))) {
+      try {
+        mem.entryArchive({ id: pick.id });
+        archived.push({ id: pick.id, layer: pick.layer, title: pick.title, chars: pick.chars });
+      } catch { /* 单条失败不影响其它 */ }
+    }
+    if (!archived.length) return { ok: false, error: "归档失败：没有条目被移动" };
+    const freed = archived.reduce((n, p) => n + (Number(p.chars) || 0), 0);
+    const run = recordTidyRun({ botId, trigger, archived, freed, usedBefore: plan.used, budget: plan.budget });
+    try { onTidy(String(botId || "")); } catch { /* 镜像刷新失败不影响归档 */ }
+    onChange();
+    return { ok: true, archived: archived.length, freed, run, items: archived };
+  }
+
+  /**
+   * 到 80% 自动整理（默认开；policy.tidyAuto === false 可关）。
+   * 返回 { ok, skipped?, ready?, archived?, freed?, run? }；任何失败都只返回结果，不抛。
+   */
+  function autoTidy(botId, { trigger = "auto", force = false } = {}) {
+    const bot = bots().find((b) => b.id === String(botId || ""));
+    if (!bot) return { ok: false, skipped: true, reason: "bot 不存在" };
+    if (!force && bot.policy?.tidyAuto === false) return { ok: false, skipped: true, reason: "自动整理已关闭" };
+    let plan;
+    try { plan = tidyPlanFor(bot.id); } catch { plan = null; }
+    if (!plan) return { ok: false, skipped: true, reason: "当前环境没有记忆库" };
+    if (!plan.ready || !(plan.picks || []).length) return { ok: false, skipped: true, ready: false, ratio: plan.ratio };
+    return tidyApply(bot.id, plan.picks.map((p) => p.id), { trigger: "auto" === trigger ? "auto" : trigger });
+  }
+
   /* ------------------------------------------------------------------ 日程 */
 
   const routinesOf = () => (stateOf().routines = Array.isArray(stateOf().routines) ? stateOf().routines : []);
@@ -935,6 +1059,50 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     const list = routinesOf();
     const mine = botId ? list.filter((r) => r.botId === String(botId)) : list;
     return mine.map((r) => ({ ...r, when: describeRoutine(r), nextAt: nextRunAt(r, now()) }));
+  }
+
+  /** 日程运行历史：保留每个日程最近 50 条，回答「今天怎么没来」 */
+  const ROUTINE_RUN_LIMIT = 50;
+  const routineRunsOf = () => (stateOf().routineRuns = Array.isArray(stateOf().routineRuns) ? stateOf().routineRuns : []);
+
+  /**
+   * 记一条日程运行结果。
+   * - fired / quiet / asked：真的跑过（会推进 lastFiredAt）；
+   * - blocked / failed / skipped / silent / waiting：没真的开口，原因留着可查。
+   * 未推进窗口的重复原因 30 分钟内只记一条，避免 tick 每分钟刷一行。
+   */
+  function recordRoutineRun(routine, { outcome = "fired", reason = "", turnId = null } = {}) {
+    if (!routine?.id) return null;
+    const runs = routineRunsOf();
+    const terminal = outcome === "fired" || outcome === "quiet" || outcome === "asked";
+    if (!terminal) {
+      const recent = [...runs].reverse().find((r) => r.routineId === routine.id);
+      if (recent && recent.outcome === outcome && recent.reason === reason && now() - (recent.at || 0) < 30 * MINUTE) return recent;
+    }
+    const row = {
+      id: `rr${now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      routineId: routine.id, botId: routine.botId || "", outcome, reason: String(reason || ""),
+      turnId: turnId || null, at: now(),
+    };
+    runs.push(row);
+    const mine = runs.filter((r) => r.routineId === routine.id);
+    if (mine.length > ROUTINE_RUN_LIMIT) {
+      const drop = new Set(mine.slice(0, mine.length - ROUTINE_RUN_LIMIT).map((r) => r.id));
+      stateOf().routineRuns = runs.filter((r) => !drop.has(r.id));
+    }
+    store.persist();
+    return row;
+  }
+
+  /** 某个 bot / 某个日程最近的运行历史（新到旧） */
+  function routineRuns(botId = "", routineId = "", limit = 20) {
+    const cap = Math.max(1, Math.min(200, Number(limit) || 20));
+    return routineRunsOf()
+      .filter((r) => !botId || r.botId === String(botId))
+      .filter((r) => !routineId || r.routineId === String(routineId))
+      .sort((a, b) => (b.at || 0) - (a.at || 0))
+      .slice(0, cap)
+      .map((r) => ({ ...r }));
   }
 
   function saveRoutine(patch = {}) {
@@ -953,6 +1121,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
 
   function removeRoutine(id) {
     stateOf().routines = routinesOf().filter((r) => r.id !== String(id));
+    stateOf().routineRuns = routineRunsOf().filter((r) => r.routineId !== String(id));
     store.persist();
     onChange();
     return true;
@@ -962,7 +1131,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
   function routineStatus(botId = "") {
     return listRoutines(botId).map((r) => {
       const verdict = routineDue(r, { now: now(), probe: probeWatch });
-      return { ...r, due: verdict.due, why: verdict.reason };
+      return { ...r, due: verdict.due, why: verdict.reason, lastRun: routineRuns(r.botId, r.id, 1)[0] || null };
     });
   }
 
@@ -1005,6 +1174,10 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     pushNew(stateOf().botTurns, data.turns);
     stateOf().routines = stateOf().routines || [];
     pushNew(stateOf().routines, data.routines);
+    stateOf().routineRuns = stateOf().routineRuns || [];
+    pushNew(stateOf().routineRuns, data.routineRuns || []);
+    stateOf().botTidyRuns = stateOf().botTidyRuns || [];
+    pushNew(stateOf().botTidyRuns, data.tidyRuns || []);
     stateOf().botRevisions = stateOf().botRevisions || [];
     pushNew(stateOf().botRevisions, data.revisions);
     stateOf().botEvents = stateOf().botEvents || [];
@@ -1210,6 +1383,9 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     const turns = turnsOf();
     const turnId = nextTurnId();
 
+    // 3.0) 记忆到 80% 先自动归档一轮（只归档可恢复，留整理记录供审阅）
+    try { autoTidy(bot.id); } catch { /* 整理失败不挡这一轮 */ }
+
     // 0) 创建后第一轮：先问用途。不问的话它永远是个"默认 bot"（Rakazo 的 hidden intro 同款做法）
     if (bot.intro && !turns.some((t) => t.botId === bot.id)) {
       const question = `我是${bot.name}。你想让我干什么？说一句就行，我记成职责；以后随时能改。`;
@@ -1231,6 +1407,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     const look = !due ? lookDue(bot, { now: now(), busy: Boolean(busyReason(bot)) }) : { due: false, reason: "本轮先跑日程" };
     const gate = gatesFor(bot, { now: now(), turns, force, ignoreGap: Boolean(due || look.due) });
     if (!gate.ok) {
+      if (due?.routine) recordRoutineRun(due.routine, { outcome: gate.decision === "blocked" ? "blocked" : "skipped", reason: gate.reason, turnId });
       const lastSilent = [...turns].reverse().find((t) => t.botId === bot.id && (t.decision === "silent" || t.decision === "blocked"));
       if (lastSilent && now() - lastSilent.createdAt < 30 * MINUTE) return null; // 沉默/被拦 30 分钟最多记一条
       return record({ id: turnId, botId: bot.id, trigger: { kind: "tick", ref: "" }, decision: gate.decision, reason: gate.reason, injected: [], reply: "", cost: {} });
@@ -1241,7 +1418,11 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
       const busy = busyReason(bot);
       const waited = due.routine.waitingSince ? now() - due.routine.waitingSince : 0;
       if (busy && waited < WAIT_LIMIT_MS) {
-        if (!due.routine.waitingSince) { due.routine.waitingSince = now(); store.persist(); }
+        if (!due.routine.waitingSince) {
+          due.routine.waitingSince = now();
+          store.persist();
+          recordRoutineRun(due.routine, { outcome: "waiting", reason: "这个 bot 正在回话，等它空下来（最多 5 分钟）", turnId });
+        }
         return null; // 这一轮先不说话（不写静默回合，否则每次 tick 都刷一行）
       }
       if (due.routine.waitingSince) { due.routine.waitingSince = 0; store.persist(); }
@@ -1257,7 +1438,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
             title: "只读自查",
             instruction: lookPrompt({ bot, workspaces: lookWorkspaces, items: lookItems, runs: lookRuns }),
           }
-        : collectCandidates(stateOf(), { now: now(), recentTurns: turns, botId: bot.id })[0];
+        : collectCandidates(stateOf(), { now: now(), recentTurns: turns, botId: bot.id, memoryDue: memoryDueFor(bot) })[0];
 
     // 日程是"已经判定该跑"，不参与事件打分（否则会被 0 分当成不值得说）
     const score = due || look.due ? 1 : (candidate?.score ?? 0);
@@ -1276,6 +1457,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     // 3) 事件级防重复（同一事件说过太多次 / 与上一条近重复）
     const suppress = suppressionReason({ turns, botId: bot.id, candidate, now: now() });
     if (suppress.blocked) {
+      if (due?.routine) recordRoutineRun(due.routine, { outcome: "blocked", reason: suppress.reason, turnId });
       return record({
         id: turnId, botId: bot.id, trigger: { kind: candidate.kind || "tick", ref: candidate.ref || "" },
         input: candidate.title, decision: "blocked", reason: suppress.reason, injected: [], reply: "", cost: {},
@@ -1289,6 +1471,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
       result = await speak(bot, candidate, markdown, recentSaid(bot));
     } catch (err) {
       log.warn?.(`[bot] ${bot.id} 调用模型失败：${String(err?.message || err)}`);
+      if (due?.routine) recordRoutineRun(due.routine, { outcome: "failed", reason: `模型调用失败：${String(err?.message || err).slice(0, 120)}`, turnId });
       return record({
         id: turnId, botId: bot.id, trigger: { kind: candidate.kind, ref: candidate.ref }, decision: "silent",
         reason: `模型调用失败：${String(err?.message || err).slice(0, 120)}`, injected, reply: "", cost: {},
@@ -1311,6 +1494,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
         if (due.verdict?.hash) due.routine.lastHash = due.verdict.hash;
         due.routine.lastError = "";
         due.routine.updatedAt = now();
+        recordRoutineRun(due.routine, { outcome: "quiet", reason: result.reason || "没有值得说的事（NO_REPLY）", turnId });
       }
       return record({
         id: turnId, botId: bot.id, trigger: { kind: candidate.kind, ref: candidate.ref },
@@ -1320,6 +1504,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
       });
     }
     if (!result.reply) {
+      if (due?.routine) recordRoutineRun(due.routine, { outcome: "silent", reason: result.reason || "无话可说", turnId });
       return record({
         id: turnId, botId: bot.id, trigger: { kind: candidate.kind, ref: candidate.ref },
         decision: "silent", reason: result.reason || "无话可说", injected, reply: "", cost: {},
@@ -1329,6 +1514,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     // 4) 生成之后再查一次"是不是换了个说法重说"
     const dup = suppressionReason({ turns, botId: bot.id, candidate, now: now(), reply: result.reply });
     if (dup.blocked) {
+      if (due?.routine) recordRoutineRun(due.routine, { outcome: "blocked", reason: dup.reason, turnId });
       return record({
         id: turnId, botId: bot.id, trigger: { kind: candidate.kind, ref: candidate.ref },
         input: candidate.title, injected, reply: result.reply, decision: "blocked", proposal: null,
@@ -1344,13 +1530,19 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
         ask: { text: result.ask, status: "open", options: [], createdAt: now() },
         cost: { tokens: result.usage?.totalTokens ?? null, ms: now() - started },
       });
-      if (due?.routine) { due.routine.lastFiredAt = now(); due.routine.waitingSince = 0; store.persist(); }
+      if (due?.routine) {
+        due.routine.lastFiredAt = now();
+        due.routine.waitingSince = 0;
+        store.persist();
+        recordRoutineRun(due.routine, { outcome: "asked", reason: `提问卡片：${String(result.ask).slice(0, 120)}`, turnId });
+      }
       return asked;
     }
 
     // 5) 出站敏感词
     const hitWord = hitBlocklist(bot, result.reply);
     if (hitWord) {
+      if (due?.routine) recordRoutineRun(due.routine, { outcome: "blocked", reason: `命中敏感词「${hitWord}」，未发送`, turnId });
       return record({
         id: turnId, botId: bot.id, trigger: { kind: candidate.kind, ref: candidate.ref },
         input: candidate.title, injected, reply: result.reply, decision: "blocked", proposal: null,
@@ -1367,6 +1559,7 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
       due.routine.lastError = "";
       due.routine.updatedAt = now();
       store.persist();
+      recordRoutineRun(due.routine, { outcome: "fired", reason: "", turnId });
     }
 
     // dispatch 档位：建议落成一条待确认的任务；不自动起 run（审批仍在桌面）
@@ -1768,6 +1961,24 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
       .map((t) => ({ from: t.from || "", text: String(t.reply || "") }));
   }
 
+  /** 24 小时内到期的观察：给 memory.due 候选（按 owner 过滤，只看共享 + 自己的） */
+  function memoryDueFor(bot) {
+    if (typeof memory !== "function" || !memory()?.noteList) return [];
+    try {
+      const from = now();
+      const until = from + 24 * HOUR;
+      const owner = `bot:${bot.id}`;
+      return memory().noteList({ limit: 200 })
+        .filter((n) => n && n.status === "new" && n.expiresAt && n.expiresAt > from && n.expiresAt <= until)
+        .filter((n) => !n.owner || n.owner === owner)
+        .slice(0, 5)
+        .map((n) => ({
+          id: n.id, botId: bot.id, ref: `memory:note:${n.id}`,
+          title: `观察快到期（${new Date(n.expiresAt).toLocaleString("zh-CN", { hour12: false })}）：${String(n.body || "").replace(/\s+/g, " ").slice(0, 60)}`,
+        }));
+    } catch { return []; }
+  }
+
   async function tick({ botId = "", force = false } = {}) {
     const list = botId ? bots().filter((b) => b.id === botId) : bots();
     const out = [];
@@ -1784,7 +1995,8 @@ export function createBots({ store, memory, chat, chatStream, key, probeWatch, r
     ensureSeed, list: bots, snapshot, turns: turnsOf, save, setStatus, remove, undoRemove, tick, reply,
     report, watch, unwatch, noted, recentNotes,
     workspaces: botWorkspaces, handOff, releaseWorkspace, setWorkspaceGoal,
-    listRoutines, saveRoutine, removeRoutine, routineStatus,
+    listRoutines, saveRoutine, removeRoutine, routineStatus, routineRuns,
+    tidyPlan: tidyPlanFor, tidyApply, tidyRuns, autoTidy,
     revisions, restore, revisionDiff,
     openAsks,
     settleAsks,

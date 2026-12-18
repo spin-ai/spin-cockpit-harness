@@ -18,6 +18,7 @@ protocol.registerSchemesAsPrivileged([{
 import { fileURLToPath } from "node:url";
 import { formatToolContent, normalizeToolStatus, toolFamily, toolOutputText } from "./tool-format.mjs";
 import { openDb, DEFAULT_SETTINGS } from "./db.mjs";
+import { openDuckDataset, closeDuckDataset, duckChart, duckRows, duckDistinct, duckCount, duckExportCsv, duckExportParquet } from "./analytics-duckdb.mjs";
 import { levelsOf, normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
 import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
 import { safeStorage } from "electron";
@@ -26,9 +27,10 @@ import { createKnowledge } from "./knowledge/index.mjs";
 import { CHAT_MODEL_CATALOG, MODELS, chat as arkChat, chatStream as arkChatStream, resolveArkKey as resolveArkKeyFor } from "./knowledge/ark.mjs";
 import { BOT_INJECT_CHARS, createBots, soulMarkdown } from "./bot/index.mjs";
 import { crossTopicDigest, groupAudience, groupContextLines, groupMarkdown, replyMentions, settleGroupAsks } from "./bot/group.mjs";
-import { mailPrompt, pendingMailsFor } from "./bot/mail.mjs";
+import { isCrossContextMail, mailPrompt, pendingMailsFor } from "./bot/mail.mjs";
 import { handoffPrompt, peerMentionNote, resolveHandoffTarget } from "./bot/peer-note.mjs";
 import { runsToStopForCancel } from "./bot/hands.mjs";
+import { feishuConfigOf, routeFeishuMessage, stripBotMention, withFeishuBinding } from "./bot/channel.mjs";
 import { notifyAllowed, notifyDecision } from "./bot/notify.mjs";
 import { TIDY_MAX_ARCHIVE, planTidy } from "./bot/tidy.mjs";
 import { LINEAR_QUERY, eventRowsFromLinear, parseLinearJson } from "./bot/linear.mjs";
@@ -43,9 +45,14 @@ import { BOT_TOOL_META, matchBotRef, redactToolArgs, redactToolResult } from "./
 import { createItems } from "./bot/items.mjs";
 import { BOT_PATCH_MERGE_MS, buildBotPatch, mergeBotPatch } from "./bot/patch.mjs";
 import { clipChars, grepWorkspace, listWorkspace, readWorkspaceFile } from "./bot/workspace.mjs";
+import { WORKTREE_TOOL_NAMES, resolveWorktreeRoot } from "./bot/worktree.mjs";
 import { redactSecrets } from "./redact.mjs";
-import { agentCliBinName, agentCliShimContent, clipAgentText, remoteAgentCliShimContent } from "./agent-bridge.mjs";
+import { agentCliBinName, agentCliBinaryShimContent, agentCliShimContent, clipAgentText, remoteAgentCliShimContent } from "./agent-bridge.mjs";
+import { agentCommandSpec, payloadField } from "./agent-commands.mjs";
+import { createAgentCommandRuntime } from "./agent-command-runtime.mjs";
 import { createPairing } from "./im/pairing.mjs";
+import { publicPairUrl, startLocalhostRunTunnel } from "./im/pair-tunnel.mjs";
+import { feishuAssistantPlan } from "./bot/onboard.mjs";
 import { createFeishu, createDedup, parseFeishuSetup } from "./im/feishu.mjs";
 import { createFeishuWs } from "./im/feishu-ws.mjs";
 import QRCode from "qrcode";
@@ -693,6 +700,25 @@ const agentAsks = new Map();
 const AGENT_CLI_PATH = app.isPackaged
   ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "agent-cli.mjs")
   : path.join(__dirname, "agent-cli.mjs");
+/** Rust `harness` 二进制：打包后在 Resources/bin/<os>-<arch>/，开发态在仓库 resources/bin。 */
+function platformBinDirName(platform = process.platform, arch = process.arch) {
+  const os = platform === "win32" ? "win" : platform;
+  return `${os}-${arch}`;
+}
+function resolveHarnessCliBinary() {
+  const exe = process.platform === "win32" ? "harness.exe" : "harness";
+  const candidates = [];
+  if (app.isPackaged) candidates.push(path.join(process.resourcesPath, "bin", platformBinDirName(), exe));
+  candidates.push(path.join(__dirname, "..", "resources", "bin", platformBinDirName(), exe));
+  for (const candidate of candidates) {
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      if (process.platform !== "win32") fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch { /* 继续找下一个 / 最后回退 Node 脚本 */ }
+  }
+  return "";
+}
 const HARNESS_MCP_BRIDGE_PATH = app.isPackaged
   ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "harness-mcp-bridge.mjs")
   : path.join(__dirname, "harness-mcp-bridge.mjs");
@@ -3767,13 +3793,21 @@ function agentBinDir() {
 }
 
 let agentCliReady = false;
-/** PATH 里放一个 `harness`：Electron 以 node 模式跑 agent-cli.mjs（mac/linux sh，Windows cmd）。 */
+/**
+ * PATH 里放一个 `harness`：优先指向 Rust 二进制；
+ * 二进制还没构建出来时回退 Electron-as-Node 脚本（不假装有二进制）。
+ */
 function ensureAgentCliShim() {
   const dir = agentBinDir();
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, agentCliBinName());
-  const content = agentCliShimContent({ platform: process.platform, electronPath: process.execPath, scriptPath: AGENT_CLI_PATH });
-  if (!agentCliReady || !fs.existsSync(file)) {
+  const harnessBin = resolveHarnessCliBinary();
+  const content = harnessBin
+    ? agentCliBinaryShimContent({ platform: process.platform, binaryPath: harnessBin })
+    : agentCliShimContent({ platform: process.platform, electronPath: process.execPath, scriptPath: AGENT_CLI_PATH });
+  let current = "";
+  try { current = fs.readFileSync(file, "utf8"); } catch { /* 还没写过 */ }
+  if (!agentCliReady || current !== content) {
     fs.writeFileSync(file, content, "utf8");
     if (process.platform !== "win32") fs.chmodSync(file, 0o755);
     agentCliReady = true;
@@ -3812,6 +3846,22 @@ function resolveAgentScope(rec = {}) {
   return { run, todo, agent };
 }
 
+/**
+ * 共享命令运行时：终端 CLI / ACP MCP 走 HTTP，内置 bot 工具循环进程内调用同一份 handler。
+ * store / bots 等是主进程闭包，延迟取值（运行时才初始化）。
+ */
+const agentRuntime = createAgentCommandRuntime({
+  store: () => store,
+  bots: () => bots(),
+  threadForTodo: (todo) => threadForTodo(todo),
+  broadcast: () => broadcast(),
+  redactSecrets,
+  clipAgentText,
+  matchBotRef,
+});
+const agentSay = (opts) => agentRuntime.say(opts);
+const agentInbox = (opts) => agentRuntime.inbox(opts);
+
 function startAgentBridge() {
   if (agentBridgeReady) return agentBridgeReady;
   agentBridgeReady = new Promise((resolve) => {
@@ -3831,8 +3881,11 @@ function startAgentBridge() {
           return send(403, { ok: false, error: "agent token expired" });
         }
         const payload = await readRequestBody(req);
-        const textOf = (p) => String(p.text || (p.textB64 ? Buffer.from(String(p.textB64), "base64").toString("utf8") : "") || "");
+        const textOf = (p) => payloadField(p, "text");
         const command = String(payload.command || "");
+        if (command !== "ask_status" && !agentCommandSpec(command)) {
+          return send(400, { ok: false, error: `不认识 command：${command}` });
+        }
         const { run, todo, agent } = resolveAgentScope(rec);
         if (command === "ask") {
           if (!run) return send(400, { ok: false, error: "这次终端没有对应的运行，不能请求审批" });
@@ -3906,16 +3959,30 @@ function startAgentBridge() {
           store.persist(); broadcast();
           return send(200, { ok: true, runId: run.id });
         }
+        if (command === "say") {
+          const out = agentSay({
+            actor: "agent", text: textOf(payload), to: payloadField(payload, "to"),
+            agent, run, todo,
+          });
+          return send(out.status, out.body);
+        }
+        if (command === "inbox") {
+          const out = agentInbox({
+            actor: "agent", limit: payloadField(payload, "limit"), agent, run, todo,
+          });
+          return send(out.status, out.body);
+        }
         // 会议导入：外部脚本 / agent 也能写（同一套 token 边界；只写会议，不动任务与审批）
         if (command === "meeting_import") {
-          const mode = ["new", "merge", "replace"].includes(String(payload.mode)) ? String(payload.mode) : "new";
+          const rawMode = payloadField(payload, "mode");
+          const mode = ["new", "merge", "replace"].includes(rawMode) ? rawMode : "new";
           const text = clipAgentText(textOf(payload), 200000).trim();
           if (!text) return send(400, { ok: false, error: "text 不能为空" });
           const parsed = parseImport(text);
           if (!parsed.ok) return send(400, { ok: false, error: parsed.error });
           const list = (store.state.meetings = Array.isArray(store.state.meetings) ? store.state.meetings : []);
           if (mode === "new" || !list.length) {
-            const meeting = { ...mergeMeeting(null, parsed.meeting, { mode: "new" }), id: store.nextId("mt"), title: String(payload.title || parsed.meeting?.title || "会议").slice(0, 80) };
+            const meeting = { ...mergeMeeting(null, parsed.meeting, { mode: "new" }), id: store.nextId("mt"), title: String(payloadField(payload, "title") || parsed.meeting?.title || "会议").slice(0, 80) };
             store.state.meetings = [meeting, ...list].slice(0, 50);
             store.persist(); broadcast();
             return send(200, { ok: true, id: meeting.id, sections: meeting.sections.length, created: true });
@@ -4293,20 +4360,111 @@ function feishuClient() {
   return imFeishu;
 }
 
+/** 确保有一个启用飞书通道的助手：优先复用已有飞书 bot，没有就建一个只读助手 */
+function ensureFeishuAssistant({ botName = "" } = {}) {
+  const plan = feishuAssistantPlan(store.state.bots || [], { botName });
+  const bot = bots().save(plan.patch);
+  try { syncBotFiles(bot.id); } catch { /* 镜像失败不影响创建 */ }
+  broadcast();
+  return { bot, created: plan.created };
+}
+
+/**
+ * 飞书一条龙开局：先用临时 client 验证凭据 → 写设置（secret 加密）→ 重启网关（长连接）
+ * → 建 / 复用飞书助手 → 通知渲染层（关二维码 + toast）。
+ */
+async function completeFeishuOnboarding({ appId, appSecret, allowIds = "", botName = "", emit = true } = {}) {
+  const id = String(appId || "").trim();
+  const sec = String(appSecret || "").trim();
+  const probe = createFeishu({
+    getCredentials: () => ({ appId: id, appSecret: sec }),
+    log: console,
+  });
+  let token = "";
+  let warning = "";
+  try {
+    const timeout = new Promise((_, reject) => {
+      const t = setTimeout(() => reject(new Error("验证超时（8 秒）")), 8000);
+      t.unref?.();
+    });
+    token = await Promise.race([probe.token({ force: true }), timeout]);
+  } catch (err) {
+    // 验证失败不把一条龙卡死：凭据先存下来 + 助手照建，桌面端会继续重试；页面明确写明「待验证」
+    warning = `凭据验证未通过：${String(err?.message || err)}`;
+  }
+  store.state.settings.imFeishuAppId = id;
+  store.state.settings.imFeishuAppSecret = encSecret(sec);
+  store.state.settings.imFeishuBoundAt = Date.now();
+  store.state.settings.imEnabled = true;
+  if (allowIds) store.state.settings.imAllowIds = allowIds;
+  store.persist();
+  try { imFeishu?._reset?.(); } catch { /* 旧缓存清不掉也会在过期后刷新 */ }
+  restartImGateway();
+  const { bot, created } = ensureFeishuAssistant({ botName });
+  store.addEvent("im.feishu.onboard", `im.feishu.onboard ${id} → ${created ? "created" : "reused"} ${bot.name}`);
+  store.persist();
+  if (emit && win && !win.isDestroyed()) {
+    win.webContents.send("harness:im-paired", { appId: id, allowIds, botId: bot.id, botName: bot.name, created, ...(warning ? { warning } : {}) });
+  }
+  // 等手机页拿到响应后再收掉配对服务与公网隧道（不然成功页会被掐断）
+  setTimeout(() => {
+    stopImPairTunnel();
+    try { imPairing().stop(); } catch { /* ignore */ }
+  }, 1500).unref?.();
+  return { ok: true, appId: id, botId: bot.id, botName: bot.name, created, tokenLength: token.length, ...(warning ? { warning } : {}) };
+}
+
+/** 公网配对隧道（localhost.run）：只用于局域网不可达时；关闭弹窗 / 配对成功即杀 ssh */
+let imPairTunnel = null;
+let imPairTunnelTimer = null;
+function stopImPairTunnel() {
+  if (imPairTunnelTimer) { clearTimeout(imPairTunnelTimer); imPairTunnelTimer = null; }
+  try { imPairTunnel?.kill?.(); } catch { /* ignore */ }
+  imPairTunnel = null;
+}
+
+async function startImPairSession({ tunnel = false } = {}) {
+  stopImPairTunnel();
+  const p = await imPairing().start();
+  const urls = Array.isArray(p.urls) && p.urls.length ? p.urls : [p.url];
+  const qrOf = (url) => QRCode.toDataURL(url, { margin: 1, width: 320, color: { dark: "#0a0a0a", light: "#ffffff" } });
+  const localWithQr = await Promise.all(urls.map(async (url) => ({ url, qr: await qrOf(url) })));
+  let tunnelError = "";
+  if (tunnel) {
+    try {
+      const tun = await startLocalhostRunTunnel({ port: p.port });
+      const publicUrl = publicPairUrl(tun.url, p.url);
+      if (!publicUrl) throw new Error("隧道地址无法拼接");
+      imPairTunnel = tun;
+      const ttl = Math.max(60_000, (Number(p.expiresAt) || Date.now() + 10 * 60_000) - Date.now() + 5000);
+      imPairTunnelTimer = setTimeout(() => { stopImPairTunnel(); }, ttl);
+      imPairTunnelTimer.unref?.();
+      const publicQr = await qrOf(publicUrl);
+      return {
+        ok: true, tunnel: true, url: publicUrl, qr: publicQr,
+        urls: [{ url: publicUrl, qr: publicQr, tunnel: true }, ...localWithQr],
+        port: p.port, expiresAt: p.expiresAt,
+      };
+    } catch (err) {
+      tunnelError = String(err?.message || err);
+    }
+  }
+  return {
+    ok: true, tunnel: false,
+    url: localWithQr[0]?.url || p.url,
+    qr: localWithQr[0]?.qr || "",
+    urls: localWithQr,
+    port: p.port, expiresAt: p.expiresAt,
+    ...(tunnelError ? { warning: `公网隧道未建立：${tunnelError}。先用局域网地址；请确认手机和电脑在同一个 Wi-Fi。` } : {}),
+  };
+}
+
 /** 扫码配置：局域网一次性配对页，手机扫码填凭据，成功即关闭监听 */
 let imPairingStore = null;
 function imPairing() {
   if (!imPairingStore) {
     imPairingStore = createPairing({
-      onSave: async ({ appId, appSecret, allowIds }) => {
-        store.state.settings.imFeishuAppId = appId;
-        store.state.settings.imFeishuAppSecret = encSecret(appSecret);
-        store.state.settings.imFeishuBoundAt = Date.now();
-        if (allowIds) store.state.settings.imAllowIds = allowIds;
-        store.persist();
-        broadcast();
-        if (win && !win.isDestroyed()) win.webContents.send("harness:im-paired", { appId, allowIds });
-      },
+      onSave: async (payload) => completeFeishuOnboarding(payload),
       log: console,
     });
   }
@@ -4478,11 +4636,9 @@ function syncGroupFile(groupId = "") {
 function botMemoryTidyPlan(botId = "") {
   const id = String(botId || "");
   if (!bots().list().some((b) => b.id === id)) throw new Error("bot 不存在");
-  const budget = BOT_INJECT_CHARS;
-  const ctx = memory().inject({ maxChars: budget, owner: `bot:${id}` });
-  const plan = planTidy({ items: ctx.items || [], used: ctx.chars || 0, budget: ctx.budget || budget });
-  const usage = memory().usage({ maxChars: budget });
-  return { ...plan, usage: { entries: usage.entries, notes: usage.notes, dropped: usage.dropped } };
+  const plan = bots().tidyPlan(id);
+  if (!plan) throw new Error("当前环境没有记忆库");
+  return plan;
 }
 
 function parseRoutineWhen(raw) {
@@ -4601,7 +4757,17 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
     : null;
   if (handedRef && !handed) return { error: `找不到工作区「${handedRef}」：先用 work_list 看交给你的是哪几个` };
   const projectId = handed?.projectId || project?.id || null;
-  const root = handed?.path || project?.path || activeProjectPath();
+  let root = handed?.path || project?.path || activeProjectPath();
+  // 观察面跟 run / todo 的 worktree：workspace_* / git_* 传 run 或 todo 时切到它的 cwd（权限在校验里）
+  if (WORKTREE_TOOL_NAMES.has(name)) {
+    const wt = resolveWorktreeRoot({
+      args, bot: ctx?.bot || null, state: st, project, handed,
+      activeProjectPath: activeProjectPath(),
+      exists: (dir) => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } },
+    });
+    if (wt.error) return { error: wt.error };
+    root = wt.root;
+  }
   switch (name) {
     case "memory_search": {
       const query = String(args.query || "").trim();
@@ -4796,29 +4962,16 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
       if (!bot || !["work", "dispatch"].includes(bot.capability || "")) {
         return { error: "当前能力档不能往对话里说（只读档只能看）" };
       }
-      const text = String(args.text || "").trim().slice(0, 800);
+      const text = String(args.text || "").trim();
       if (!text) return { error: "text 不能为空" };
       const ref = String(args.todo || "").trim();
       if (!ref) return { error: "task_say 要指定任务（编号或 id）" };
       const todo = st.todos.find((t) => t.id === ref || t.key === ref || t.key.replace(/^#/, "") === ref.replace(/^#/, ""));
       if (!todo) return { error: `找不到任务 ${ref}` };
-      if (todo.kind === "mission") return { error: "Mission 的计划对话不在这个工具里" };
-      const own = Boolean(todo.botId) && todo.botId === bot.id;
-      const inHanded = Boolean(handed && todo.cwd === handed.path);
-      const inBound = Boolean(bot.projectId && todo.projectId === bot.projectId);
-      if (!own && !inHanded && !inBound) return { error: "这条任务不在你手上（自己的任务 / 交接工作区 / 绑定项目之外不说）" };
-      const thread = threadForTodo(todo);
-      const active = [...st.runs].reverse().find((r) => r.todoId === todo.id && ["queued", "running", "waiting_input"].includes(r.status));
-      const clean = redactSecrets(text).text;
-      const msg = store.addMessage(thread.id, active?.id || null, "system", "system", `〔${bot.name}〕${clean}`);
-      store.addEvent("bot.task_say", `bot.task_say ${todo.key} by ${bot.id}`);
-      store.persist();
-      broadcast();
-      return {
-        ok: true, todoId: todo.id, key: todo.key, threadId: thread.id, messageId: msg?.id || null,
-        delivered: false,
-        note: active ? "只写进了对话；要让它现在改做法，用 worker_send" : "只写进了对话（这条任务现在没有在跑的 run）",
-      };
+      // 走共享的 say handler（与 harness say / MCP harness_say 同一套授权与写入）
+      const out = agentSay({ actor: "bot", text, to: `todo:${todo.id}`, bot });
+      if (!out.body?.ok) return { error: out.body?.error || "task_say 失败" };
+      return out.body;
     }
     case "terminal_write": {
       const bot = ctx?.bot;
@@ -4972,6 +5125,7 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
       const owner = (st.bots || []).find((b) => b.id === todo.botId);
       const runs = (st.runs || []).filter((r) => r.todoId === todo.id).slice(-3).map((r) => ({
         runId: r.id, status: r.status, startedAt: r.startedAt || r.createdAt || null, endedAt: r.endedAt || null,
+        cwd: r.cwd || null,
         error: r.error ? String(r.error).slice(0, 200) : null,
       }));
       return {
@@ -5071,6 +5225,7 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
             queueReason: r.queueReason || null,
             elapsedMs: r.startedAt ? (r.endedAt ? r.endedAt - r.startedAt : Date.now() - r.startedAt) : null,
             endedAt: r.endedAt || null,
+            cwd: r.cwd || null,
             hasResult: Boolean(r.result),
             resultSource: r.resultSource || null,
           };
@@ -5199,7 +5354,8 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
           owner: `bot:${bot.id}`,
         });
         try { botMemoryFile(bot.id); } catch { /* 镜像失败不影响写入 */ }
-        return { ok: true, id: note.id, deduped: Boolean(note.deduped), scope: `bot:${bot.id}` };
+        const tidy = bots().autoTidy(bot.id, { trigger: "write" });
+        return { ok: true, id: note.id, deduped: Boolean(note.deduped), scope: `bot:${bot.id}`, ...(tidy?.ok ? { tidied: { archived: tidy.archived, freed: tidy.freed } } : {}) };
       } catch (err) {
         return { error: String(err?.message || err) };
       }
@@ -5240,15 +5396,17 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
         || handleOf(b) === raw);
       if (!target) return { error: `找不到机器人 ${args.to || "（空）"}` };
       if (target.id === bot.id) return { error: isAsk ? "不能问自己" : "不能交给自己" };
-      if (group && !(group.memberIds || []).includes(target.id)) return { error: `${target.name} 不在这个群里` };
       const task = String((isAsk ? args.question : args.task) || "").trim().slice(0, 400);
       if (!task) return { error: isAsk ? "question 不能为空：一句话说清要问什么" : "task 不能为空：说清要它接什么" };
+      // 不同群 / 非本群成员也能问 / 交接：本轮结束后走跨群同事信箱（异步到达，答完回投到本群），不再报「不在这个群里」
+      const outsideGroup = Boolean(group && !(group.memberIds || []).includes(target.id));
       return {
         ok: true,
         handoff: {
           kind: isAsk ? "question" : "handoff",
           to: target.id, toName: target.name, task,
           reason: String(args.reason || "").trim().slice(0, 160),
+          ...(outsideGroup ? { outsideGroup: true } : {}),
         },
       };
     }
@@ -5307,6 +5465,28 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
       const routine = normalizeRoutine(patch);
       return { ok: true, routine: { ...routine, when: describeRoutine(routine), nextAt: nextRunAt(routine) } };
     }
+    case "inbox": {
+      const out = agentInbox({ actor: "bot", limit: args.limit, bot: ctx?.bot });
+      if (!out.body?.ok) return { error: out.body?.error || "inbox 失败" };
+      return out.body;
+    }
+    case "routine_list": {
+      const bot = ctx?.bot;
+      if (!bot) return { error: "缺少 bot 上下文" };
+      const ref = String(args.routine || "").trim().toLowerCase();
+      const limit = Math.min(Math.max(Number(args.limit) || 5, 1), 20);
+      const rows = bots().routineStatus(bot.id)
+        .filter((r) => !ref || r.id.toLowerCase() === ref || String(r.name || "").toLowerCase().includes(ref))
+        .map((r) => ({
+          id: r.id, name: r.name || r.when, when: r.when, enabled: r.enabled !== false,
+          due: Boolean(r.due), why: r.why || "", nextAt: r.nextAt || null,
+          lastFiredAt: r.lastFiredAt || 0, lastError: r.lastError || "",
+          lastRun: r.lastRun || null,
+          runs: bots().routineRuns(bot.id, r.id, limit).map((x) => ({ at: x.at, outcome: x.outcome, reason: x.reason || "", turnId: x.turnId || null })),
+        }));
+      if (ref && !rows.length) return { error: `找不到日程 ${args.routine}` };
+      return { routines: rows };
+    }
     case "run_log":
     case "run_detail": {
       // 一次运行的产出：状态 / 错误 / 来源；正文来自 run.result（ACP 结论 / 终端尾巴 / 报错）
@@ -5332,6 +5512,8 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
         agent: st.agents.find((a) => a.id === run.agentId)?.alias || run.agentId,
         status: run.status,
         runtime: run.runtime || null,
+        cwd: run.cwd || null,
+        branch: run.branch || null,
         startedAt: run.startedAt || null,
         endedAt: run.endedAt || null,
         durationMs: run.durationMs ?? (run.startedAt && run.endedAt ? run.endedAt - run.startedAt : null),
@@ -5369,6 +5551,7 @@ function bots() {
       key: () => arkKeyFromSettings(),
       runTool: botReadTool,
       onChange: () => broadcast(),
+      onTidy: (id) => syncBotFiles(id),
       log: console,
     });
     botStore.ensureSeed();
@@ -5553,6 +5736,7 @@ function startGithubPoll() {
 /** 一个 bot 回合要不要弹通知：先看它自己的开关，再走统一的时长 / 频次 / 未读节流 */
 function notifyBotTurn(turn, kind) {
   if (!turn) return;
+  if (turn.reply && (turn.decision === "reported" || turn.decision === "answered" || turn.decision === "asked")) void sendBotFeishu(turn.botId, turn.reply);
   const bot = (store.state.bots || []).find((b) => b.id === turn.botId);
   if (!notifyAllowed(bot?.policy, kind || turn.trigger?.kind || "")) return;
   const verdict = notifyDecision({
@@ -5572,6 +5756,7 @@ function startBotTick() {
       for (const turn of out || []) {
         broadcastBot(turn.botId, ["turns", "chats"]);
         if (turn.decision === "asked") {
+          void sendBotFeishu(turn.botId, turn.reply);
           const askBot = bots().list().find((b) => b.id === turn.botId);
           if (!notifyAllowed(askBot?.policy, "asked")) continue;
           botUnread += 1;
@@ -5579,6 +5764,7 @@ function startBotTick() {
           continue;
         }
         if (turn.decision !== "answered") continue;
+        void sendBotFeishu(turn.botId, turn.reply);
         // 通知是"打扰"，要有量化规则：180 字上限 / 每小时最多 3 条 / 未读太多就不叠加
         const bot = bots().list().find((b) => b.id === turn.botId);
         if (!notifyAllowed(bot?.policy, "answered")) continue;
@@ -5622,6 +5808,56 @@ function saveImSessions() {
     fs.writeFileSync(imSessionsFile(), JSON.stringify(imSessions, null, 2));
   } catch { /* ignore */ }
 }
+/** 飞书 Bot 通道：入站消息 → 对应 bot 的同一套 reply()，再把回复发回原会话 */
+async function handleFeishuBotMessage({ text = "", chatId = "", openId = "", chatType = "p2p" } = {}) {
+  const list = bots().list();
+  const routed = routeFeishuMessage({ text, chatId, openId, chatType, bots: list });
+  if (!routed.targets.length) return null;
+  const target = routed.targets[0];
+  const bot = list.find((b) => b.id === target.botId);
+  if (!bot) return null;
+  if (target.bind) {
+    try {
+      const bound = withFeishuBinding(bot, target.bind);
+      bots().save({ id: bot.id, policy: bound.policy, channels: bound.channels });
+      broadcastBot(bot.id, ["turns", "chats"]);
+    } catch (err) { console.warn(`[bot] feishu auto-bind failed: ${String(err?.message || err)}`); }
+  }
+  const to = target.chatId || chatId || openId;
+  const mailCtx = peerMailContextFor(bot.id);
+  try {
+    const turn = await bots().reply(bot, stripBotMention(text, bot), {
+      trigger: { kind: "mention", ref: `feishu:${chatId || openId}` },
+      groupContext: mailCtx.text,
+    });
+    settlePeerMailsAfterReply(bot, mailCtx.pending, turn, { pushAll: true });
+    broadcastBot(bot.id, ["turns", "chats"]);
+    if (turn?.reply && turn.decision !== "quiet" && turn.decision !== "silent") {
+      try { await imGateway?.send(turn.reply, { to, kind: "feishu" }); } catch (err) { console.warn(`[im] bot feishu reply failed: ${String(err?.message || err)}`); }
+    }
+    return { mode: "bot", botId: bot.id, turnId: turn?.id || null };
+  } catch (err) {
+    console.warn(`[bot] feishu reply failed: ${String(err?.message || err)}`);
+    try { await imGateway?.send(`处理失败：${String(err?.message || err).slice(0, 300)}`, { to, kind: "feishu" }); } catch { /* 回执失败不抛 */ }
+    return { mode: "bot", botId: bot.id, error: String(err?.message || err) };
+  }
+}
+
+/** Bot 主动开口 / 汇报：如果它的飞书通道启用并绑了会话，同步推过去 */
+async function sendBotFeishu(botId, text) {
+  const body = String(text || "").trim();
+  if (!body || !imGateway) return { sent: false };
+  const bot = bots().list().find((b) => b.id === String(botId || ""));
+  const cfg = feishuConfigOf(bot);
+  if (!bot || !cfg.enabled || !cfg.chatId) return { sent: false };
+  try {
+    return await imGateway.send(body, { to: cfg.chatId, kind: "feishu" });
+  } catch (err) {
+    console.warn(`[im] bot feishu send failed: ${String(err?.message || err)}`);
+    return { sent: false, error: String(err?.message || err) };
+  }
+}
+
 function startImGateway() {
   if (imGateway) return imGateway;
   loadImSessions();
@@ -5643,7 +5879,7 @@ function startImGateway() {
     dedup: imDedup,
     verificationToken: () => store.state.settings?.imFeishuVerificationToken || "",
     onLog: (line) => console.log(`[im] ${line}`),
-    onMessage: async ({ text, chatId, kind, from }) => {
+    onMessage: async ({ text, chatId, kind, from, feishuChatId, chatType }) => {
       // 被「观察」的会话才落语料；没点过就什么都不存（隐私默认关）
       try { persona().observeTurn({ chat: String(chatId || ""), speaker: String(from || "im"), text: String(text || "") }); } catch { /* 观察失败不影响消息处理 */ }
       // 记住最近一个会话：设置页的「发送测试消息」要用它验证出站链路
@@ -5652,6 +5888,17 @@ function startImGateway() {
           store.state.settings.imFeishuLastChat = String(chatId);
           store.persist();
         }
+      }
+      // 0) 飞书 Bot 通道：启用了 feishu 的 bot 接管（同一个身份、同一套记忆）；
+      //    没有命中任何 bot 才继续走 IM 任务 / 审批链路
+      if (kind === "feishu") {
+        const handled = await handleFeishuBotMessage({
+          text: String(text || ""),
+          chatId: String(feishuChatId || chatId || ""),
+          openId: String(from || chatId || ""),
+          chatType: String(chatType || "p2p"),
+        });
+        if (handled) return handled;
       }
       // 1) 审批回复：数字 → 对应 run 的审批选项
       const pending = [...approvals.values()].filter((a) => imSessions[chatId] && a.todoId === imSessions[chatId]);
@@ -6432,6 +6679,117 @@ function markPeerMail(id, status, turnId = null) {
   return mail;
 }
 
+/** 同事消息的展示名 / 来源群名（mailPrompt 与回投用） */
+function peerNameMap() {
+  return Object.fromEntries((store.state.bots || []).map((b) => [b.id, b.name || b.id]));
+}
+function peerGroupMap() {
+  return Object.fromEntries((store.state.botGroups || []).map((g) => [g.id, g.name || "群"]));
+}
+
+/** 往某个群话题追加一条消息（跨群同事回复 / 留信托底用；和 botGroupSend 的消息形状一致） */
+function appendGroupMessage(groupId, threadId, { author = "system", bot = null, text = "", decision = "answered", meta = null } = {}) {
+  const gid = String(groupId || "");
+  const group = (store.state.botGroups || []).find((g) => g.id === gid);
+  if (!group) return null;
+  const msgs = store.state.botGroupMessages || (store.state.botGroupMessages = []);
+  const tid = String(threadId || "");
+  const seq = msgs.filter((m) => m.groupId === gid).reduce((mx, m) => Math.max(mx, m.seq || 0), 0) + 1;
+  const msg = {
+    id: `gmsg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    groupId: gid, threadId: tid && tid !== "main" ? tid : null, seq,
+    author, botId: bot?.id || null, botName: bot?.name || "",
+    text: String(text || ""), decision, createdAt: Date.now(), ...(meta ? { meta } : null),
+  };
+  msgs.push(msg);
+  store.saveGroupMessage?.(msg);
+  try { sendGroupMessage(gid, msg); } catch { /* 广播失败不挡落库 */ }
+  return msg;
+}
+
+/** 同事回的答案投回源上下文：源是群 → 落一条群消息；源是 1:1 → 挂一条 noted 回合 */
+function pushPeerAnswerToSource(mail, fromBot, text, turn) {
+  const body = String(text || "").trim();
+  if (!mail || !body) return null;
+  if (mail.groupId) {
+    const msg = appendGroupMessage(mail.groupId, mail.threadId || "", {
+      author: "bot", bot: fromBot, text: body, decision: "answered",
+      meta: { peerReply: true, mailId: mail.id, turnId: turn?.id || null, cost: turn?.cost || null },
+    });
+    if (msg) {
+      const gid = mail.groupId;
+      broadcastBot(fromBot.id, ["groups"], { groupMessages: (store.state.botGroupMessages || []).filter((m) => m.groupId === gid) });
+    }
+    return msg;
+  }
+  try {
+    bots().noted({ botId: mail.fromBotId, threadId: mail.threadId || "", text: body, from: fromBot.name, kind: "peer.reply" });
+    broadcastBot(mail.fromBotId, ["turns", "chats"]);
+  } catch { /* 注记失败不影响主流程 */ }
+  return null;
+}
+
+/** 独立收件箱：这个 bot 所有上下文里还欠着的同事消息（跨群 + 1:1 + 本群） */
+function peerMailContextFor(botId) {
+  const pending = pendingMailsFor(store.state.botPeerMails || [], { toBotId: botId, anyContext: true });
+  return { pending, text: mailPrompt(pending, peerNameMap(), 1200, peerGroupMap()) };
+}
+
+/** 答完了：销账，并把跨上下文的答案回投到来源（同群同话题的答案就留在本轮回复里，不重复发） */
+function settlePeerMailsAfterReply(bot, pending, turn, { groupId = "", threadId = "", pushAll = false } = {}) {
+  if (!turn?.reply || turn.decision === "quiet") return 0;
+  let count = 0;
+  for (const mail of pending || []) {
+    markPeerMail(mail.id, "answered", turn.id || null);
+    if (pushAll || isCrossContextMail(mail, { groupId, threadId })) pushPeerAnswerToSource(mail, bot, turn.reply, turn);
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * 跨群 / 非群成员交接：不占本轮群回复位；先落 peer mail，立刻叫目标一跳，
+ * 叫得动就把答案回投到源群，叫不动留在收件箱等它下次开口（不丢、不假装问过）。
+ */
+async function deliverCrossGroupHandoff({ fromBotId, fromName, handoff, target, sourceGroupId, sourceThreadId = "" } = {}) {
+  if (!target) return null;
+  const mail = createPeerMail({
+    fromBotId, toBotId: target.id, groupId: sourceGroupId, threadId: sourceThreadId || null,
+    kind: handoff.kind === "handoff" ? "handoff" : "question", body: String(handoff.task || ""),
+  });
+  try {
+    const targetThreadId = bots().threadOf(target.id)?.id
+      || bots().ensureBotThread?.(target)?.id
+      || bots().newChat({ botId: target.id }).id;
+    const mailCtx = peerMailContextFor(target.id);
+    const prompt = [handoffPrompt(handoff, fromName), mailCtx.text].filter(Boolean).join("\n\n");
+    const answer = await bots().reply(target, prompt, {
+      threadId: targetThreadId,
+      trigger: { kind: "peer", ref: mail.id },
+      inputRole: "none",
+    });
+    if (answer?.reply && answer.decision !== "quiet") {
+      markPeerMail(mail.id, "answered", answer.id || null);
+      pushPeerAnswerToSource(mail, target, answer.reply, answer);
+      settlePeerMailsAfterReply(target, mailCtx.pending.filter((m) => m.id !== mail.id), answer, { pushAll: true });
+    } else {
+      appendGroupMessage(sourceGroupId, sourceThreadId, {
+        author: "system", text: `（${target.name} 接了这件事，这一轮没有回话）`, decision: "routed",
+      });
+    }
+    broadcastBot(target.id, ["turns", "chats"]);
+  } catch (err) {
+    console.warn(`[bot] 跨群交接没有立即送达：${String(err?.message || err)}`);
+    appendGroupMessage(sourceGroupId, sourceThreadId, {
+      author: "system", text: `已把这件事留给 ${target.name}；它下次开口会看到（这条不会丢）`, decision: "routed",
+    });
+    broadcastBot(target.id, ["turns", "chats"]);
+  }
+  store.persist();
+  broadcast();
+  return mail;
+}
+
 /**
  * 1:1 里的交接 / 问同事：立即唤醒目标一跳；叫不动就留 peer mail（对方下一轮带上）。
  * 无论成败都把目标的回答（或「已转交」）作为一条 `noted` 回合挂回源会话 —— 用户不用去翻别人的会话。
@@ -6829,12 +7187,8 @@ const actions = {
     return { ok: true, roots: WORKTREE_ROOTS, repos: repos.size, removed, kept, busy: busy.size, at: Date.now() };
   },
   /** 扫码配置：起一次性配对页 + 返回二维码（dataURL）；成功由 pairing 回调写设置 */
-  imPairStart: async () => {
-    const p = await imPairing().start();
-    const qr = await QRCode.toDataURL(p.url, { margin: 1, width: 320, color: { dark: "#0a0a0a", light: "#ffffff" } });
-    return { ok: true, url: p.url, port: p.port, expiresAt: p.expiresAt, qr };
-  },
-  imPairCancel: async () => { imPairing().stop(); return { ok: true }; },
+  imPairStart: async ({ tunnel } = {}) => startImPairSession({ tunnel: Boolean(tunnel) }),
+  imPairCancel: async () => { stopImPairTunnel(); imPairing().stop(); return { ok: true }; },
   /** 从剪贴板读取配置串并写入（避免密钥出现在聊天/日志里：先复制，再点这个） */
   imFeishuSetupFromClipboard: async () => {
     // Safari/飞书后台的复制是「惰性剪贴板」：Electron 的 clipboard.readText() 可能只拿到截断的
@@ -6867,19 +7221,9 @@ const actions = {
     }
     if (!parsed && !/\s/.test(text) && text.length >= 16) {
       const appId = String(store.state.settings?.imFeishuAppId || "");
-      if (!appId) return { ok: false, error: "先复制 App ID 点一次，再复制 Secret" };
-      store.state.settings.imFeishuAppSecret = encSecret(text);
-      store.state.settings.imFeishuBoundAt = Date.now();
-      store.state.settings.imEnabled = true;
-      store.persist();
-      broadcast();
-      restartImGateway();
-      try {
-        await feishuClient().token({ force: true });
-        return { ok: true, mode: "app", appId };
-      } catch (err) {
-        return { ok: false, mode: "app", appId, error: `已保存，但验证失败：${String(err?.message || err)}` };
-      }
+      if (!appId) return { ok: false, error: "先复制 App ID，再复制 Secret（只复制就行）" };
+      const done = await completeFeishuOnboarding({ appId, appSecret: text, emit: false });
+      return { ...done, mode: "app" };
     }
     if (!parsed) {
       // 只回「形状」，绝不回内容：用来判断是 Electron 读到的不是纯文本，还是格式确实不认
@@ -6895,23 +7239,13 @@ const actions = {
     if (parsed.mode === "webhook") {
       store.state.settings.imWebhookUrl = parsed.webhookUrl;
       store.state.settings.imEnabled = true;
-    } else {
-      store.state.settings.imFeishuAppId = parsed.appId;
-      store.state.settings.imFeishuAppSecret = encSecret(parsed.appSecret);
-      store.state.settings.imFeishuBoundAt = Date.now();
-      store.state.settings.imEnabled = true;
+      store.persist();
+      broadcast();
+      restartImGateway();
+      return { ok: true, mode: "webhook" };
     }
-    store.persist();
-    broadcast();
-    restartImGateway();
-    // 不回传任何凭据本身，只回「读到了什么形态」
-    if (parsed.mode === "webhook") return { ok: true, mode: "webhook" };
-    try {
-      await feishuClient().token({ force: true });
-      return { ok: true, mode: "app", appId: parsed.appId };
-    } catch (err) {
-      return { ok: false, mode: "app", appId: parsed.appId, error: `已保存，但验证失败：${String(err?.message || err)}` };
-    }
+    const done = await completeFeishuOnboarding({ appId: parsed.appId, appSecret: parsed.appSecret, emit: false });
+    return { ...done, mode: "app" };
   },
   /** 一次粘贴就配好：自动识别「自建应用凭据」或「群机器人 webhook」，存完顺手验一次 */
   imFeishuSetup: async ({ text } = {}) => {
@@ -6927,19 +7261,8 @@ const actions = {
       restartImGateway();
       return { ok: true, mode: "webhook", note: "已保存自定义机器人 webhook（只能发群，收不到 @）" };
     }
-    store.state.settings.imFeishuAppId = parsed.appId;
-    store.state.settings.imFeishuAppSecret = encSecret(parsed.appSecret);
-    store.state.settings.imFeishuBoundAt = Date.now();
-    store.state.settings.imEnabled = true;
-    store.persist();
-    broadcast();
-    restartImGateway();
-    try {
-      const token = await feishuClient().token({ force: true });
-      return { ok: true, mode: "app", appId: parsed.appId, tokenLength: token.length, inbound: store.state.settings.imInboundPort || 0 };
-    } catch (err) {
-      return { ok: false, mode: "app", appId: parsed.appId, error: `已保存，但验证失败：${String(err?.message || err)}` };
-    }
+    const done = await completeFeishuOnboarding({ appId: parsed.appId, appSecret: parsed.appSecret, emit: false });
+    return { ...done, mode: "app", inbound: store.state.settings.imInboundPort || 0 };
   },
   /** 自检：机器人当前在哪些群里（确认 bot 是否真的被加进去） */
   imFeishuChats: async () => {
@@ -7115,6 +7438,7 @@ const actions = {
   botRoutineSave: async (patch = {}) => bots().saveRoutine(patch || {}),
   botRoutineRemove: async ({ id } = {}) => { bots().removeRoutine(String(id || "")); return { ok: true }; },
   botRoutineStatus: async ({ botId } = {}) => bots().routineStatus(String(botId || "")),
+  botRoutineHistory: async ({ botId, routineId, limit } = {}) => bots().routineRuns(String(botId || ""), String(routineId || ""), Number(limit) || 20),
   /** 把一张提问卡片划掉（"先不管"）：卡片不挡聊天，但也不该一直挂着 */
   botAskDismiss: async ({ turnId } = {}) => ({ ok: true, changed: bots().settleAsks("", { status: "dismissed", turnId: String(turnId || "") }) }),
   // 群里的提问卡：落 meta.ask，划掉只改这一条，不动别人的
@@ -7224,22 +7548,16 @@ const actions = {
   },
   botMemoryTidyPlan: async ({ botId } = {}) => botMemoryTidyPlan(String(botId || "")),
   botMemoryTidyApply: async ({ botId, ids } = {}) => {
-    const plan = botMemoryTidyPlan(String(botId || ""));
-    const allowed = new Set(plan.picks.map((p) => p.id));
-    const chosen = (Array.isArray(ids) ? ids : [])
-      .map(String)
-      .filter((id) => allowed.has(id))
-      .slice(0, TIDY_MAX_ARCHIVE);
-    if (!chosen.length) return { ok: false, error: "没有可归档的条目（计划可能已过期，刷新再看）" };
-    for (const id of chosen) memory().entryArchive({ id });
+    const res = bots().tidyApply(String(botId || ""), ids, { trigger: "manual" });
+    if (!res?.ok) return res || { ok: false, error: "归档失败" };
     try { botMemoryFile(String(botId || "")); } catch { /* 镜像失败不影响归档 */ }
     broadcast();
-    return {
-      ok: true,
-      archived: chosen.length,
-      freed: plan.picks.filter((p) => chosen.includes(p.id)).reduce((n, p) => n + p.chars, 0),
-    };
+    return { ok: true, archived: res.archived, freed: res.freed, runId: res.run?.id || null };
   },
+  /** 记忆整理记录（自动 + 手动），供记忆页审阅 / 恢复 */
+  botTidyRuns: async ({ botId, limit } = {}) => bots().tidyRuns(String(botId || ""), Number(limit) || 20),
+  /** 自动整理（也供「现在整理一次」/ 测试调用；默认受 policy.tidyAuto 约束，force 可忽略开关） */
+  botMemoryTidyAuto: async ({ botId, force } = {}) => bots().autoTidy(String(botId || ""), { trigger: "manual", force: Boolean(force) }),
   /** bot 对话可选模型（composer 右下角选择器） */
   botModels: async () => CHAT_MODEL_CATALOG,
   botStatus: async ({ id, status, mutedUntil } = {}) => bots().setStatus(String(id || ""), { status, mutedUntil }),
@@ -7516,12 +7834,13 @@ const actions = {
             : `${botValue}\n\n[${handoff.fromName} 把这件事交给你]：${handoff.task}${handoff.reason ? `；原因：${handoff.reason}` : ""}`
           : botValue;
         const sessionId = sessionFor(bot);
-        // 以前没送达的同事消息：这次在这个话题里开口就带上，答完销账
+        // 还欠着的同事消息（独立收件箱：跨群 / 1:1 的 pending 也带上），答完销账并回投来源
         const waiting = pendingMailsFor(store.state.botPeerMails || [], {
           groupId: gid, threadId: tid, toBotId: bot.id,
           excludeIds: handoff?.mailId ? [handoff.mailId] : [],
+          anyContext: true,
         });
-        const waitingText = mailPrompt(waiting, Object.fromEntries(all.map((b) => [b.id, b.name])));
+        const waitingText = mailPrompt(waiting, peerNameMap(), 1200, peerGroupMap());
         const turn = await bots().reply(bot, waitingText ? `${input}\n\n${waitingText}` : input, {
           threadId: sessionId,
           signal: controller.signal,
@@ -7535,9 +7854,9 @@ const actions = {
           onTool: (tool) => sendTool(base, tool),
         });
         flushDelta(base);
-        // 这次答了就销账；失败的公开回复不销账，留给下一轮
-        for (const mail of waiting) markPeerMail(mail.id, "answered", turn?.id || null);
-        if (handoff?.mailId) markPeerMail(handoff.mailId, "answered", turn?.id || null);
+        // 这次答了就销账；失败的公开回复 / 静默不销账，留给下一轮
+        settlePeerMailsAfterReply(bot, waiting, turn, { groupId: gid, threadId: tid });
+        if (handoff?.mailId && turn?.reply && turn.decision !== "quiet") markPeerMail(handoff.mailId, "answered", turn?.id || null);
         // 静默回合（NO_REPLY）：群里不留空消息，也不进未读；回合本身已经落库可审计
         if (turn?.decision === "quiet") { out.push(turn); return; }
         const msg = push("bot", bot, turn?.reply || "", turn?.decision || "answered", {
@@ -7596,7 +7915,19 @@ const actions = {
     const wakeAll = [...handoffs.map((h) => ({ ...h, __kind: "handoff" })), ...mentionWakes.map((w) => ({ ...w, __kind: "mention" }))];
     for (const h of wakeAll.slice(0, 2)) {
       const target = all.find((b) => b.id === h.to);
-      if (!target || repliedIds.has(target.id) || woken.has(target.id)) continue;
+      if (!target) {
+        // 不是本群成员：跨群 / 外部同事走同事信箱（不占本轮群回复位；答完投回本群）
+        if (h.__kind === "mention") continue;
+        const outside = bots().list().find((b) => b.id === h.to);
+        if (!outside || repliedIds.has(outside.id) || woken.has(outside.id)) continue;
+        woken.add(outside.id);
+        await deliverCrossGroupHandoff({
+          fromBotId: h.fromId, fromName: h.fromName, handoff: h, target: outside,
+          sourceGroupId: gid, sourceThreadId: tid,
+        });
+        continue;
+      }
+      if (repliedIds.has(target.id) || woken.has(target.id)) continue;
       woken.add(target.id);
       if (h.__kind === "mention") {
         const line = push("system", null, `【@】${h.fromName} → ${target.name}`, "mention");
@@ -7664,15 +7995,18 @@ const actions = {
     const base = { botId: bot.id, name: bot.name };
     sendPhase(base, "thinking");
     const peerNote = peerMentionNote(mentions, bots().list(), { selfId: bot.id });
+    const mailCtx = peerMailContextFor(bot.id);
     try {
       const turn = await bots().reply(bot, text, {
         threadId: String(threadId || ""),
         signal: controller.signal,
-        groupContext: peerNote || "",
+        groupContext: [peerNote, mailCtx.text].filter(Boolean).join("\n\n"),
         onDelta: (delta) => sendDelta(base, delta),
         onReasoning: (delta) => sendThought(base, delta),
         onTool: (tool) => sendTool(base, tool),
       });
+      // 独立收件箱：这次答了就把欠着的同事消息销账，并把答案回投到来源上下文
+      settlePeerMailsAfterReply(bot, mailCtx.pending, turn, { pushAll: true });
       broadcastBot(bot.id, ["turns", "chats"]);
       // 交接：以前 1:1 里只有工具返回，没有消费者（群聊才有）——这里补上，不静默丢弃
       if (turn?.handoff) await deliverHandoffFromOneToOne({ from: bot, handoff: turn.handoff, turn, threadId: String(threadId || ""), signal: controller.signal });
@@ -7865,6 +8199,8 @@ const actions = {
 
   // ── 记忆：L1–L4 / note / Dream ───────────────────────────────
   memoryOverview: async () => memory().overview(),
+  /** 记忆归属显示：bot:<id> -> 展示名（不触发 botSnapshot 的已读清零） */
+  memoryOwnerNames: async () => Object.fromEntries((store.state.bots || []).map((b) => [String(b.id), String(b.name || b.id)])),
   memoryInject: async ({ maxChars } = {}) => memory().inject({ maxChars }),
   memoryInjectStats: async ({ limit } = {}) => memory().injectionStats({ limit }),
   memoryNoteAdd: async (args) => memory().noteAdd(args || {}),
@@ -8438,6 +8774,64 @@ const actions = {
     if (!doc) throw new Error("文档不存在");
     return knowledge().ingestFile({ source: doc.uri, id: doc.id, title: doc.title, engine: engine || undefined });
   },
+  analyticsDuckPick: async () => {
+    const res = await dialog.showOpenDialog(win, {
+      title: "打开大型数据文件（DuckDB）",
+      properties: ["openFile"],
+      filters: [
+        { name: "Parquet（推荐，最快）", extensions: ["parquet", "pq"] },
+        { name: "表格 / 列式文件", extensions: ["csv", "tsv", "txt", "parquet", "pq", "json", "ndjson", "jsonl"] },
+        { name: "CSV / TSV", extensions: ["csv", "tsv", "txt"] },
+        { name: "JSON / NDJSON", extensions: ["json", "ndjson", "jsonl"] },
+      ],
+    });
+    if (res.canceled || !res.filePaths?.length) return null;
+    const file = res.filePaths[0];
+    let size = 0;
+    try { size = fs.statSync(file).size; } catch { /* ignore */ }
+    return { path: file, name: path.basename(file), size };
+  },
+  analyticsDuckOpen: async ({ path: file, name } = {}) => openDuckDataset({ path: file, name }),
+  analyticsDuckChart: async ({ id, recipe, filters, overview } = {}) => duckChart({ id, recipe, filters, overview: Boolean(overview) }),
+  analyticsDuckOverview: async ({ id, recipes, filters } = {}) => {
+    const out = {};
+    for (const item of Array.isArray(recipes) ? recipes : []) {
+      const type = String(item?.type || "");
+      if (!type || !item?.recipe) continue;
+      try {
+        out[type] = (await duckChart({ id, recipe: item.recipe, filters, overview: true })).data;
+      } catch {
+        out[type] = null;
+      }
+    }
+    return out;
+  },
+
+  analyticsDuckRows: async ({ id, filters, limit, preview } = {}) => duckRows({ id, filters, limit, preview: Boolean(preview) }),
+  analyticsDuckDistinct: async ({ id, field, limit } = {}) => duckDistinct({ id, field, limit }),
+  analyticsDuckClose: async ({ id } = {}) => closeDuckDataset(id),
+  analyticsDuckCount: async ({ id } = {}) => duckCount({ id }),
+  analyticsDuckExportParquet: async ({ id, name } = {}) => {
+    const base = String(name || "analytics").replace(/\.[a-z0-9]+$/i, "").replace(/[^\w.-]+/g, "-").slice(0, 60) || "analytics";
+    const res = await dialog.showSaveDialog(win, {
+      title: "另存为 Parquet",
+      defaultPath: path.join(app.getPath("downloads") || app.getPath("home"), `${base}.parquet`),
+      filters: [{ name: "Parquet", extensions: ["parquet"] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    return duckExportParquet({ id, path: res.filePath });
+  },
+  analyticsDuckExportCsv: async ({ id, filters, name } = {}) => {
+    const base = String(name || "analytics").replace(/\.[a-z0-9]+$/i, "").replace(/[^\w.-]+/g, "-").slice(0, 60) || "analytics";
+    const res = await dialog.showSaveDialog(win, {
+      title: "导出 DuckDB 筛选结果（CSV）",
+      defaultPath: path.join(app.getPath("downloads") || app.getPath("home"), `${base}-export.csv`),
+      filters: [{ name: "CSV", extensions: ["csv"] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    return duckExportCsv({ id, filters, path: res.filePath });
+  },
+
   pluginInvoke: async ({ pluginId, method, args } = {}) => {
     if (!pluginHost) throw new Error("插件宿主未启动");
     // 「问知识库」优先走模型：知识库页面作候选集，答案必须带页面引用；没有 key 时落回插件的检索式
@@ -8522,6 +8916,8 @@ const actions = {
     const next = sanitizeSettings(raw);
     store.state.settings = { ...(store.state.settings || DEFAULT_SETTINGS), ...next };
     if ("uiScale" in next) applyUiScale(next.uiScale);
+    // 视图菜单里的「界面风格」勾选状态跟着 settings 走（设置页改或菜单改都同步）
+    if ("shellStyle" in next) { try { installMenu(); } catch { /* 菜单重建失败不影响设置 */ } }
     store.addEvent("settings.changed", `settings.changed ${Object.keys(next).join(",") || "noop"}`);
     if ("defaultAgentId" in next) {
       for (const thread of store.state.threads) if (!thread.todoId && !thread.agentId) thread.agentId = next.defaultAgentId || null;
@@ -8533,6 +8929,7 @@ const actions = {
   },
   resetSettings: () => {
     store.state.settings = { ...DEFAULT_SETTINGS, dshEnv: encSecret("") };
+    try { installMenu(); } catch { /* ignore */ }
     store.addEvent("settings.reset", "settings.reset");
     return store.state.settings;
   },
@@ -10773,6 +11170,7 @@ ipcMain.handle("files:create", (_e, { rel = "", root, kind = "file", name } = {}
   if (fs.existsSync(full)) throw new Error("同名文件或目录已存在");
   if (kind === "folder") fs.mkdirSync(full, { recursive: true });
   else fs.writeFileSync(full, "", { flag: "wx" });
+  fileIndexCache.delete(base);
   return { path: path.relative(base, full), name: fileName };
 });
 
@@ -10785,7 +11183,34 @@ ipcMain.handle("files:rename", (_e, { rel, root, name } = {}) => {
   if (!next.startsWith(base + path.sep)) throw new Error("path outside project");
   if (fs.existsSync(next)) throw new Error("同名文件或目录已存在");
   fs.renameSync(full, next);
+  fileIndexCache.delete(base);
   return { path: path.relative(base, next), name: fileName };
+});
+
+// 拖拽移动：移到目标目录里（保留原名）。禁止移进自己 / 子孙目录，目标同名直接报错。
+ipcMain.handle("files:move", (_e, { rel, root, targetDir = "" } = {}) => {
+  const base = rootOf(root);
+  if (!rel) throw new Error("不能移动项目根目录");
+  const full = filesInside(base, rel);
+  if (full === base) throw new Error("不能移动项目根目录");
+  const dir = filesInside(base, targetDir || "");
+  if (dir === full || dir.startsWith(full + path.sep)) throw new Error("不能把目录移到它自己里面");
+  const fileName = path.basename(full);
+  const next = path.join(dir, fileName);
+  if (!next.startsWith(base + path.sep)) throw new Error("path outside project");
+  if (next === full) return { path: rel, name: fileName };
+  if (fs.existsSync(next)) throw new Error(`目标目录里已有同名项：${fileName}`);
+  try {
+    fs.renameSync(full, next);
+  } catch (err) {
+    if (err?.code !== "EXDEV") throw err;
+    // 跨卷：复制后删源
+    if (fs.statSync(full).isDirectory()) fs.cpSync(full, next, { recursive: true });
+    else fs.copyFileSync(full, next);
+    fs.rmSync(full, { recursive: true, force: true });
+  }
+  fileIndexCache.delete(base);
+  return { path: path.relative(base, next).split(path.sep).join("/"), name: fileName };
 });
 
 ipcMain.handle("files:duplicate", (_e, { rel, root } = {}) => {
@@ -10801,6 +11226,7 @@ ipcMain.handle("files:duplicate", (_e, { rel, root } = {}) => {
   }
   if (fs.statSync(full).isDirectory()) fs.cpSync(full, target, { recursive: true });
   else fs.copyFileSync(full, target);
+  fileIndexCache.delete(base);
   return { path: path.relative(base, target), name: path.basename(target) };
 });
 
@@ -10809,6 +11235,7 @@ ipcMain.handle("files:trash", async (_e, { rel, root } = {}) => {
   const full = filesInside(base, rel);
   if (full === base) throw new Error("不能删除项目根目录");
   await shell.trashItem(full);
+  fileIndexCache.delete(base);
   return true;
 });
 
@@ -11067,6 +11494,7 @@ ipcMain.handle("files:write", (_e, { rel, root, text } = {}) => {
   const full = filesInside(base, rel);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, text, "utf8");
+  fileIndexCache.delete(base);
   store.addEvent("file.write", `file.write ${rel} ${Buffer.byteLength(text)}B`);
   return { ok: true, size: Buffer.byteLength(text) };
 });
@@ -11698,33 +12126,123 @@ function migrateUserData(legacyName) {
   }
 }
 
+/** 菜单项 → 渲染层：统一走 harness:menu-command，由 App 调同一套动作 */
+function sendMenuCommand(command, payload = null) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  win.webContents.send("harness:menu-command", { command, payload });
+}
+
 function installMenu() {
   // 去掉默认菜单里的几个冲突加速键：⌘W（关窗口而不是关终端标签）、
   // ⌘+/-/0（webContents 缩放而不是终端字号）、⌘R（重载应用）、⌘A（全选文本域而不是终端缓冲区）。
   // 编辑菜单保留 copy/paste 角色：悬浮终端 / 输入框的复制粘贴依赖 Electron 的菜单加速键。
+  // 只给全局动作挂 accelerator（菜单消费按键 → IPC 调同一动作）；上下文相关的快捷键不进菜单加速键。
   const isMac = process.platform === "darwin";
+  const shellStyle = String(store?.state?.settings?.shellStyle || "rail");
+  const settingsItem = { label: "设置…", accelerator: "CmdOrCtrl+,", click: () => sendMenuCommand("settings") };
   const template = [
-    ...(isMac ? [{ role: "appMenu" }] : []),
-    ...(isMac ? [] : [{ label: "文件", submenu: [{ role: "quit" }] }]),
+    ...(isMac ? [{
+      label: app.name,
+      submenu: [
+        { role: "about", label: `关于 ${app.name}` },
+        { type: "separator" },
+        settingsItem,
+        { type: "separator" },
+        { role: "services", label: "服务" },
+        { type: "separator" },
+        { role: "hide", label: `隐藏 ${app.name}` },
+        { role: "hideOthers", label: "隐藏其他" },
+        { role: "unhide", label: "全部显示" },
+        { type: "separator" },
+        { role: "quit", label: `退出 ${app.name}` },
+      ],
+    }] : []),
+    {
+      label: "文件",
+      submenu: [
+        { label: "新建会话", accelerator: "CmdOrCtrl+N", click: () => sendMenuCommand("new-thread") },
+        { label: "新建任务", accelerator: "CmdOrCtrl+Shift+N", click: () => sendMenuCommand("new-task") },
+        { label: "新建终端标签", click: () => sendMenuCommand("new-terminal") },
+        { type: "separator" },
+        { label: "快速记录到知识库", click: () => openQuickCapture() },
+        { label: "添加项目…", accelerator: "CmdOrCtrl+P", click: () => sendMenuCommand("add-project") },
+        { type: "separator" },
+        ...(isMac ? [] : [settingsItem, { type: "separator" }, { role: "quit", label: "退出" }]),
+      ],
+    },
     {
       label: "编辑",
       submenu: [
-        { role: "undo" }, { role: "redo" },
+        { role: "undo", label: "撤销" }, { role: "redo", label: "重做" },
         { type: "separator" },
-        { role: "cut" }, { role: "copy" }, { role: "paste" },
+        { role: "cut", label: "剪切" }, { role: "copy", label: "复制" }, { role: "paste", label: "粘贴" },
         { type: "separator" },
-        { role: "delete" },
+        { role: "delete", label: "删除" },
       ],
     },
     {
       label: "视图",
       submenu: [
-        { role: "toggleDevTools" },
+        {
+          label: "导航",
+          submenu: [
+            { label: "机器人", click: () => sendMenuCommand("view", { view: "workspace" }) },
+            { label: "工作台", click: () => sendMenuCommand("view", { view: "terminal" }) },
+            { label: "项目", click: () => sendMenuCommand("view", { view: "projects" }) },
+            { label: "场景", click: () => sendMenuCommand("view", { view: "scene" }) },
+            { label: "记忆", click: () => sendMenuCommand("view", { view: "memory" }) },
+            { label: "知识库", click: () => sendMenuCommand("view", { view: "notes" }) },
+            { label: "人物", click: () => sendMenuCommand("view", { view: "persona" }) },
+            { label: "插件市场", click: () => sendMenuCommand("view", { view: "plugins" }) },
+            { label: "说明", click: () => sendMenuCommand("view", { view: "guide" }) },
+          ],
+        },
+        {
+          label: "界面风格",
+          submenu: [
+            { label: "Rail（左侧图标栏）", type: "radio", checked: shellStyle !== "compact" && shellStyle !== "topbar", click: () => sendMenuCommand("set-settings", { shellStyle: "rail" }) },
+            { label: "Compact（更宽栏 · 更紧行）", type: "radio", checked: shellStyle === "compact", click: () => sendMenuCommand("set-settings", { shellStyle: "compact" }) },
+            { label: "Topbar（顶部导航）", type: "radio", checked: shellStyle === "topbar", click: () => sendMenuCommand("set-settings", { shellStyle: "topbar" }) },
+          ],
+        },
+        { label: "主题与外观…", click: () => sendMenuCommand("settings", { section: "appearance" }) },
         { type: "separator" },
-        { role: "togglefullscreen" },
+        { label: "命令面板", accelerator: "CmdOrCtrl+K", click: () => sendMenuCommand("palette") },
+        { label: "小龙（全局助手）", accelerator: "CmdOrCtrl+Shift+A", click: () => sendMenuCommand("assistant") },
+        { label: "切换对话 / 终端面", click: () => sendMenuCommand("chat-tab") },
+        { type: "separator" },
+        { label: "展开 / 收起左栏", click: () => sendMenuCommand("toggle-todo-pane") },
+        { label: "展开 / 收起右栏", click: () => sendMenuCommand("toggle-files-pane") },
+        { label: "最大化 / 还原窗格", click: () => sendMenuCommand("maximize-pane") },
+        { label: "重置面板尺寸", click: () => sendMenuCommand("reset-layout") },
+        { type: "separator" },
+        { role: "toggleDevTools", label: "开发者工具" },
+        { role: "togglefullscreen", label: "切换全屏" },
       ],
     },
-    ...(isMac ? [{ role: "windowMenu" }] : []),
+    {
+      label: "窗口",
+      submenu: [
+        { role: "minimize", label: "最小化" },
+        ...(isMac
+          ? [{ role: "zoom", label: "缩放" }, { type: "separator" }, { role: "front", label: "前置全部窗口" }]
+          : [{ role: "close", label: "关闭窗口" }]),
+      ],
+    },
+    {
+      role: "help",
+      label: "帮助",
+      submenu: [
+        { label: "使用说明", click: () => sendMenuCommand("view", { view: "guide" }) },
+        { label: "快捷键", click: () => sendMenuCommand("settings", { section: "shortcuts" }) },
+        { type: "separator" },
+        { label: "项目主页", click: () => void shell.openExternal("https://github.com/spin-ai/spin-cockpit-harness") },
+        { label: "报告问题", click: () => void shell.openExternal("https://github.com/spin-ai/spin-cockpit-harness/issues") },
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -11897,6 +12415,8 @@ app.whenReady().then(async () => {
     onTranscript: (row) => { memory().transcriptPut(row); },
   });
   seed();
+  // store 就绪后再装一次菜单：界面风格 / 主题的勾选状态要从用户设置读取
+  try { installMenu(); } catch { /* ignore */ }
   // 钥匙串 → 本机密钥文件（一次性；失败就保持原样，不影响启动）
   try { migrateLegacySecrets(); } catch (err) { console.warn(`[secrets] 迁移失败：${String(err?.message || err)}`); }
   // 启动时扫一次到期事实（只标 stale，不删）：否则复核队列要等进「人物」页才出现。

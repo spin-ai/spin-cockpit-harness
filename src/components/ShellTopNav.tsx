@@ -9,13 +9,14 @@ import { shellGlyph } from "./ShellIcons";
  * 所以切到 ZCode 时把 rail 收掉、把同一组入口搬到顶部一条 40px 的横向导航，
  * 而不是留一根和参考产品不一样的竖栏。其余外壳（Rail / ORCA）仍用竖 rail。
  */
-export function ShellTopNav({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant }: {
+export function ShellTopNav({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant, onOpenFeishu }: {
   view: View;
   onChange: (v: View) => void;
   notesEnabled?: boolean;
   badges?: Partial<Record<View, number>>;
   assistantOpen?: boolean;
   onToggleAssistant?: () => void;
+  onOpenFeishu?: () => void;
 }) {
   const t = useT();
   const items: { id: View; label: string }[] = [
@@ -57,6 +58,9 @@ export function ShellTopNav({ view, onChange, notesEnabled = false, badges = {},
       })}
       <span className="shell-topnav-gap" />
       <button className={`shell-topnav-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")}><span>{t("nav.guide")}</span></button>
+      {onOpenFeishu && (
+        <button className="shell-topnav-btn" onClick={onOpenFeishu} title={t("nav.feishu")}><span>{t("nav.feishu")}</span></button>
+      )}
       <button className={`shell-topnav-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")}><span>{t("nav.settings")}</span></button>
     </nav>
   );

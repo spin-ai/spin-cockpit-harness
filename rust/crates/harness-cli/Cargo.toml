@@ -1,0 +1,13 @@
+[package]
+name = "harness-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cockpit Harness agent CLI：终端 / ACP agent 调主进程窄通道"
+
+[[bin]]
+name = "harness"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { workspace = true }

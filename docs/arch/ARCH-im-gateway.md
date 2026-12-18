@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-15 · 覆盖：即时通信网关的目标渠道只做飞书以及它与桌面 Agent 的接线边界
+> 层：架构 · 状态：部分落地 · 核对：2026-12-17 · 覆盖：即时通信网关的目标渠道只做飞书以及它与桌面 Agent 的接线边界
 
 # Arch · 即时通信网关（飞书）
 
@@ -96,7 +96,7 @@ run 结束 ──▶ imNotifyRun() ──▶ 三段式卡片回同一个 chatId
 - **allowlist 为空时**：放行第一个跟 bot 说话的会话并写日志（否则"配好了却没人能说话"是更大的坑）；填了就严格匹配。
 - 扫码配置仍然保留（「用手机扫码」），不是唯一入口。
 
-**没解决的**：扫码只完成"凭据到位"，`tenant_access_token`、事件订阅长连接、发送与幂等仍是 §3 的 1→5 步；探测按钮也要等 token 交换做完才有意义。
+**一条龙（2026-12-17）**：扫码 / 粘贴提交后主进程串完「强刷 tenant token 验证 → 写设置（secret 加密）→ 打开 `imEnabled` 并重启长连接网关 → 建 / 复用飞书助手（`feishuAssistantPlan`：默认名「飞书助手」、只读档、局部职责、双通道 `local+feishu`，已有飞书 bot 则复用不改人格与绑定）→ 通知渲染层关二维码并 toast」。扫码页可填助手名字；凭据验证失败返回 500 且不写设置。第一次在飞书单聊 / 群里 @ 助手会由 Bot 通道路由自动绑定会话，无需手工填 chat id。
 
 ## 2.6 飞书通道（P1 已落地，2026-11-17）
 
@@ -129,6 +129,8 @@ run 结束 ──▶ imNotifyRun() ──▶ 三段式卡片回同一个 chatId
 代价：`@larksuiteoapi/node-sdk` 约 29MB（含 protobufjs / ws / axios），进安装包；这是目前唯一的重依赖。
 
 **仍未做**：卡片消息（`interactive`）、`card.action.trigger` 按钮回传、离线补拉。
+
+**Bot 通道（2026-12-17）**：飞书入站消息先经 `routeFeishuMessage()` 尝试路由到启用了 `policy.feishu` 的 bot（群里只回 @ 到且绑定该群的成员；1:1 未绑定时只有一个 bot 自动绑当前会话）；命中后走 `bots().reply()` 同一套人格 / 记忆 / 回合审计，回复由开放接口发回原会话；未命中才继续走原有 IM 任务 / 审批链路。bot 主动开口 / 提问 / run 汇报也会同步推到绑定会话。群消息的 `@_user_N` 占位符会还原为 `@名字`（带 `message.mentions` 时）再交给 @ 解析。弹窗打开期间自动监听剪贴板里的 App ID / App Secret（复制一次就自动保存并创建助手，不必粘贴），设置页只保留一个「配置飞书助手」入口；扫码 / 粘贴入口都会自动创建或复用飞书助手（`electron/bot/onboard.mjs`）。侧栏底部「设置」旁新增「飞书」入口，点开即弹窗展示二维码 / 粘贴框（`FeishuAssistantDialog`），不必再进 设置 → 即时通信 → 飞书 四层菜单；成功后直接跳到新建好的助手会话（`imPairStart` 立即返回二维码，不做阻塞联网自检；多网卡 / VPN 时给出 IP + `.local` 备用地址可切换，macOS `extendInfo` 带 `NSLocalNetworkUsageDescription` 以允许局域网配对）。手机报 `ERR_ADDRESS_UNREACHABLE`（不同 Wi-Fi / 访客网络隔离设备）时，弹窗默认走 **localhost.run 一次性 SSH 反向隧道**给出公网 HTTPS 配对链接（`electron/im/pair-tunnel.mjs`，`-R 80:localhost:<配对端口> nokey@localhost.run`）；隧道仍要求 128-bit 一次性 token、TTL 10 分钟，关闭弹窗 / 配对成功 / 过期自动 kill ssh；弹窗可在「公网扫码 / 局域网扫码」之间切换，公网失败自动退回局域网二维码。
 
 ## 3. 飞书要补的东西（按依赖顺序）
 

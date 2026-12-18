@@ -85,3 +85,34 @@ await test("Linear 事件进候选：kind=linear.issue，且提过标 seen 后�
   const seen = collectCandidates({ botEvents: rows.map((r) => ({ ...r, seen: true })) }, { now, botId: "b1" });
   assert.equal(seen.filter((c) => c.kind === "linear.issue").length, 0);
 });
+
+await test("run.finished：完成的 run 结论里有待确认项才进候选；提过（同 ref）不再提", async () => {
+  const { runNeedsConfirmation } = await import("../../electron/bot/index.mjs");
+  const base = { id: "r1", todoId: "t1", status: "completed", endedAt: now, result: "实现完成，有两条验收点待确认：A / B" };
+  assert.equal(runNeedsConfirmation(base), true);
+  assert.equal(runNeedsConfirmation({ ...base, status: "failed" }), false, "失败走 run.failed，不重复走 finished");
+  assert.equal(runNeedsConfirmation({ ...base, result: "全都做完了，无风险" }), false);
+  assert.equal(runNeedsConfirmation({ ...base, endedAt: 0 }), false);
+  const st = { todos: [{ id: "t1", key: "T-1", title: "修登录" }], runs: [base] };
+  const hit = collectCandidates(st, { now, botId: "b1" }).filter((c) => c.kind === "run.finished");
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].ref, "run:r1");
+  assert.match(hit[0].title, /T-1 修登录/);
+  const seen = collectCandidates(st, { now, botId: "b1", recentTurns: [{ botId: "b1", createdAt: now - 1000, trigger: { ref: "run:r1" } }] })
+    .filter((c) => c.kind === "run.finished");
+  assert.equal(seen.length, 0, "同一 run 30 分钟内不重复提");
+});
+
+await test("memory.due：到期观察进候选并带 instruction，按 bot 过滤、同 ref 去重", () => {
+  const due = [
+    { id: "n1", botId: "b1", ref: "memory:note:n1", title: "观察快到期：周报周五发" },
+    { id: "n2", botId: "b2", ref: "memory:note:n2", title: "别的 bot 的观察" },
+  ];
+  const out = collectCandidates({}, { now, botId: "b1", memoryDue: due });
+  assert.equal(out.filter((c) => c.kind === "memory.due").length, 1);
+  assert.equal(out[0].ref, "memory:note:n1");
+  assert.match(out[0].instruction, /确认或丢弃/);
+  assert.equal(out[0].score, 0.55);
+  const seen = collectCandidates({}, { now, botId: "b1", memoryDue: due, recentTurns: [{ botId: "b1", createdAt: now - 1000, trigger: { ref: "memory:note:n1" } }] });
+  assert.equal(seen.filter((c) => c.kind === "memory.due").length, 0);
+});

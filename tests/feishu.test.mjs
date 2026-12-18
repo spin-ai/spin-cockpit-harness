@@ -125,3 +125,34 @@ await test("一次粘贴：认不出的输入返回 null，而不是瞎猜", () 
 });
 
 console.log(`\nFeishu: ${passed} 项 · ${process.exitCode ? "failed" : "passed"}`);
+
+// 群消息 @ 占位符还原成名字：Bot 通道路由靠它判断叫到谁（旧的纯文本链路不受影响）
+await test("飞书群消息：@ 占位符还原为名字；没 mentions 时仍清掉占位符", () => {
+  const ev = normalizeEvent({
+    schema: "2.0",
+    header: { event_id: "ev-at", event_type: "im.message.receive_v1" },
+    event: {
+      sender: { sender_id: { open_id: "ou_owner" } },
+      message: {
+        chat_id: "oc_team", chat_type: "group", message_type: "text",
+        content: JSON.stringify({ text: "@_user_1 查一下 CI" }),
+        mentions: [{ key: "@_user_1", name: "DE-A" }],
+      },
+    },
+  });
+  assert.equal(ev.kind, "message");
+  assert.ok(ev.text.includes("@DE-A") && ev.text.includes("查一下 CI"), ev.text);
+  assert.equal(ev.chatType, "group");
+  const plain = normalizeEvent({
+    schema: "2.0",
+    header: { event_id: "ev-plain", event_type: "im.message.receive_v1" },
+    event: {
+      sender: { sender_id: { open_id: "ou_owner" } },
+      message: { chat_id: "oc_team", chat_type: "group", message_type: "text", content: JSON.stringify({ text: "@_user_1 好" }) },
+    },
+  });
+  assert.equal(plain.kind, "message");
+  assert.equal(plain.text.includes("@_user_"), false, plain.text);
+});
+
+console.log(`\nFeishu: ${passed} 项 · ${process.exitCode ? "failed" : "passed"}`);

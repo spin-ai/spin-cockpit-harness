@@ -1318,6 +1318,11 @@ body.resizing-row,body.resizing-row *{cursor:row-resize!important;user-select:no
 .tree-input{flex:1;min-width:0;height:22px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);padding:0 6px;font:12px var(--font-sans);color:var(--fg);outline:none}
 .tree-input:focus{border-color:var(--border-strong);box-shadow:0 0 0 2px color-mix(in srgb,var(--brand) 14%,transparent)}
 .tree-row.creating{background:var(--surface-hover)}
+.tree-row.drop-target{background:var(--surface-selected);outline:1px dashed var(--border-strong);outline-offset:-1px}
+.explorer-tree.drop-root{box-shadow:inset 0 0 0 1px var(--border-strong)}
+.explorer-bulk{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid var(--border);flex:none;font-size:12px;color:var(--muted)}
+.explorer-bulk-count{flex:1;min-width:0;color:var(--fg-2)}
+.explorer-bulk .icon-btn{width:var(--icon-size);height:var(--icon-size)}
 .fs-menu{position:fixed;z-index:var(--z-menu);min-width:196px;padding:4px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow-float)}
 :root[data-mode="dark"] .fs-menu{box-shadow:var(--shadow-float)}
 .fs-menu-item{width:100%;height:26px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 8px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--fg-2);font-size:13px;cursor:pointer;text-align:left}
@@ -2229,12 +2234,28 @@ button:focus-visible,[role="button"]:focus-visible,a:focus-visible{outline:2px s
 .git-mini-group{width:100%;display:flex;align-items:center;gap:6px;border:0;background:transparent;text-align:left;padding:6px 4px;font:600 10.5px var(--font-sans);letter-spacing:.02em;color:var(--muted);cursor:pointer}
 .git-mini-group em{font-style:normal;color:var(--faint);font-weight:500}
 .git-mini-group:hover{color:var(--fg)}
-.git-mini-file{display:grid;grid-template-columns:18px minmax(0,1fr) 20px;gap:6px;align-items:center;padding:2px 4px;border-radius:var(--radius-sm)}
+.git-mini-file{display:grid;grid-template-columns:18px minmax(0,1fr) auto auto;gap:4px;align-items:center;padding:2px 4px;border-radius:var(--radius-sm)}
 .git-mini-file:hover{background:var(--surface-hover)}
 .git-mini-none{font-size:12px;color:var(--faint);padding:2px 6px 6px}
 .git-mini-empty{display:flex;flex-direction:column;gap:8px;align-items:flex-start;padding:16px 12px;font-size:13px;color:var(--muted)}
 .git-mini-msg{margin:6px 8px;width:calc(100% - 16px);border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font:12px/1.55 var(--font-sans);padding:6px 8px;resize:vertical;outline:none}
 .git-mini-msg:focus{border-color:var(--border);box-shadow:var(--ring)}
+.git-mini-branch{height:26px;min-width:0;max-width:190px;padding:0 6px;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font:12px var(--font-sans);outline:none;flex:none}
+.git-mini-branch:focus{border-color:var(--border);box-shadow:var(--ring)}
+.git-mini-newbranch{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--border);flex:none}
+.git-mini-newbranch input{flex:1;min-width:0;height:26px;padding:0 6px;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:12px;outline:none}
+.git-mini-newbranch input:focus{border-color:var(--border);box-shadow:var(--ring)}
+.git-mini-wade{margin:6px 12px;padding:6px 8px;border:1px solid var(--border);background:var(--surface-hover);border-radius:var(--radius-sm);font-size:11px;line-height:1.5;color:var(--muted)}
+.git-mini-file-wrap.open .git-mini-file{background:var(--surface-selected)}
+.git-mini-file-path{border:0;background:transparent;padding:0;text-align:left;color:var(--fg-2);cursor:pointer;min-width:0}
+.git-mini-file-path:hover{color:var(--fg);text-decoration:underline}
+.git-mini-more{width:20px;height:20px}
+.git-mini-diff{margin:2px 4px 6px 24px;padding:4px 6px;border-radius:var(--radius-sm);background:var(--surface-hover);font:11px/1.5 var(--mono);overflow:auto;max-height:220px;white-space:pre}
+.git-mini-commit{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:6px;align-items:center;padding:2px 4px;font-size:11px;color:var(--fg-2)}
+.git-mini-commit-row{display:flex;align-items:center;gap:6px;padding:0 8px 6px}
+.git-mini-commit-row .btn{margin-left:auto}
+.git-mini-amend{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);cursor:pointer}
+.git-mini-amend input{margin:0}
 
 /* Native LLM Wiki */
 .notes-wiki-tabs{display:flex;gap:2px;flex:none;border-bottom:1px solid var(--border);padding-bottom:5px}

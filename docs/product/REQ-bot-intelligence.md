@@ -111,11 +111,11 @@
 | US-B03 | 我说"记住……"，它自己写进**自己的**记忆（判据：一轮内出现在记忆面板；`owner=bot:<id>`；可编辑 / 删除；不写进别人的记忆） | ✅ 2026-11-22 | ORCA 随时写 `MEMORY.md`；Rakazo 写 + revision | P0 |
 | US-B04 | 多步任务能连续查 8–12 次工具（判据："看任务 → 读文件 → 读失败日志 → 给结论"一次完成；超过上限说清楚为什么停，不静默截断） | ✅ 8 轮 / 24 次上限 | Rakazo loop guard 6/25 | P0 |
 | US-B05 | 一次能说完（判据："给我 10 条验收点 / 一份 800 字方案"输出完整；长文自动进文件或折叠，不出现半句） | ✅ 默认 2048 token | 两家都由 agent / 模型上限决定 | P0 |
-| US-B06 | 记忆满了它自己整理（判据：到 80% 自动合并 / 归档 / 删除；归档可查；误删可恢复；整理结果可审阅） | ◐ 80% 可一键归档（可恢复）；无自动合并 / 审阅 | ORCA 每晚 tidy-up | P1 |
-| US-B07 | 我在对话里让它排日程（判据："每天 9 点给我早报"→ 生成一条待确认日程，确认后到点执行 ±1 分钟；失败 / 跳过有记录；可停可改） | ◐ 对话可提、可停/改；没有运行历史 | 两家都能在对话里建 | P1 |
+| US-B06 | 记忆满了它自己整理（判据：到 80% 自动合并 / 归档 / 删除；归档可查；误删可恢复；整理结果可审阅） | ✅ 2026-12-17（80% 自动归档，记录 `bot_tidy_runs`，Bot 页可审阅并逐条恢复；不合并 / 不删除） | ORCA 每晚 tidy-up | P1 |
+| US-B07 | 我在对话里让它排日程（判据："每天 9 点给我早报"→ 生成一条待确认日程，确认后到点执行 ±1 分钟；失败 / 跳过有记录；可停可改） | ✅ 2026-11-29（`routine_runs` 记录每次开口 / 跳过 / 失败原因，UI 可看最近结果与历史） | 两家都能在对话里建 | P1 |
 | US-B08 | 群里它知道谁该答（判据：@ 精确命中；不 @ 时只有主管接；交接后能看到"从谁到谁 + 为什么"；同一条不被两个 bot 抢答） | ✅ @ 路由 + 同僚目录 + 一跳 handoff | ORCA `bot list` + orchestration；Rakazo 名册 + `message_bot` | P1 |
 | US-B09 | 我能用模板教它（判据：新建时选"周报 / 发布 / 客服"模板，预置职责、工具、日程、示例；创建后模板更新不覆盖我改过的字段） | ✅ 6 个内置模板 + 选择面板 | ORCA 6 类模板 + 13 技能 | P2 |
-| US-B10 | 外面的事它能被叫醒（判据：接 GitHub / 本地 CI 后，CI 失败 5 分钟内一条；同一事件不重复；没接就明说没接） | ◐ GitHub PR / CI（本机 gh 轮询）已接；邮件 / Slack 未接 | ORCA 30+ 事件；Rakazo 6 类触发 | P2 |
+| US-B10 | 外面的事它能被叫醒（判据：接 GitHub / 本地 CI 后，CI 失败 5 分钟内一条；同一事件不重复；没接就明说没接） | ◐ GitHub PR / CI / Linear / Webhook / run.finished / memory.due 已接；邮件 / Slack 未接（需要外部凭据与通道） | ORCA 30+ 事件；Rakazo 6 类触发 | P2 |
 | US-B11 | 我把它教坏了能回滚（判据：人格 / 职责 / 指令每次保存留版本；能 diff、能一键恢复；记忆删除可从归档恢复） | ✅ 历史 + diff + 恢复 + 并发冲突；记忆归档可恢复 | ORCA 记忆历史；Rakazo 指令 diff | P2 |
 | US-B12 | 我知道它为什么停下来（判据：每轮一行"用了 N 轮 / 多少 token / 为什么停（轮数 / 预算 / 报错 / 循环）"，展开能看每次工具调用与耗时） | ✅ 2026-11-22 | Rakazo 停止原因 + checkpoint；ORCA 运行历史 | P1 |
 
@@ -169,7 +169,7 @@
 
 | # | 规格 | 判据 / 失败语义 |
 |---|---|---|
-| SR-B09 | **日程**：`daily / every / once / watch` 四类（`once` 解决"提醒我 20 分钟后"）；routine 带 prompt 参数；bot 创建需人确认 | 到点 ±60s；跳过一次记 `skipped` + 原因（运行历史待做） |
+| SR-B09 | **日程**：`daily / every / once / watch` 四类（`once` 解决"提醒我 20 分钟后"）；routine 带 prompt 参数；bot 创建需人确认 | 到点 ±60s；每次运行记 `routine_runs`（fired / quiet / asked / blocked / failed / skipped / waiting / silent + 原因），跳过一次记 `skipped` + 原因 |
 | SR-B10 | **事件总线**：本地事件（`run.finished / waiting_input / todo.changed / memory.due`）统一成 `events`；外部连接器只做**插件式事件源**，复用现有 routine 调度 | 同一 `(botId, event.ref)` 去重；连接器断线不假装处理 |
 | SR-B11 | **群聊路由与 handoff**：bot 带 `purpose`（一句话职责）；`@` 解析用 id；非 @ 只给 lead；`handoff` = 群系统消息 + `turns.handoff={from,to,reason}`；目标 bot 回复回到该群 | 交接失败可见；不出现双答 |
 | SR-B12 | **模板包**：`bot_templates(id, category, persona, duty, tools, routines, example)`；创建时**深拷贝**，之后模板更新不跟随 | 重复创建同模板 = 打开已有 bot |
@@ -217,14 +217,14 @@
 | SR | 状态 | 落点与判据 |
 |---|---|---|
 | SR-B01 工具注册表 | ✅ | `electron/bot/tools.mjs` 的 `BOT_TOOL_META`（风险 / 超时 / 结果上限）；`botReadTool` 统一超时；未注册工具回 tool 错误 |
-| SR-B02 只读工作区 | ✅ | `electron/bot/workspace.mjs`：`workspace_list/read/grep` + `git_status/log/diff` + `run_log`；路径 jail（含 realpath）、拒绝 `.env`/密钥/二进制/超大文件；搜索跳过依赖目录 |
+| SR-B02 只读工作区 | ✅ | `electron/bot/workspace.mjs`：`workspace_list/read/grep` + `git_status/log/diff` + `run_log`；路径 jail（含 realpath）、拒绝 `.env`/密钥/二进制/超大文件；搜索跳过依赖目录；2026-11-29 补 `run`/`todo` 切到 worktree / cwd（`electron/bot/worktree.mjs`） |
 | SR-B03 循环与预算 | ✅ | 默认 8 轮（硬上限 16）、单轮 2048、工具轮温度 0.3；同参 3 次 / 总调用 24 次强制停 |
 | SR-B04 上下文编译器 | ✅ | `compileContext()` 分区（人格 / 同僚 / 记忆 / 规则）并回报 `sectionChars`；记忆预算 8000 |
 | SR-B05 历史压缩 | ✅ | `historyDigest()`：>24 条时把最近 10 条之外压成 `threads.digest`（纯函数，不额外调模型） |
 | SR-B06 记忆写入 | ✅ | `memory_write` / `memory_forget`，只写 `owner=bot:<id>`，走 `noteAdd`（不直写 L4）；密钥拒写 |
-| SR-B07 记忆整理 | ◐ | `planTidy()`：到 80% 按分数最低 / 最久未更新给候选（置顶与 note 不动），一键归档到 60%，记忆页可恢复；**没有自动整理 / 合并 / diff 审阅** |
+| SR-B07 记忆整理 | ✅ | `planTidy()`：到 80% 自动归档到 60%（`policy.tidyAuto === false` 可关；tick / 写入触发），手动按钮保留；记录 `bot_tidy_runs`（归档条目 / 释放字符 / 整理前占用），Bot 页「整理记录」可审阅并逐条恢复；仍只归档不删除 |
 | SR-B08 记忆检索 | ✅ | `memory.inject({ query })` 按本轮问题上浮，台账 reason 标「命中本轮问题」；语义 provider 仍未接 |
-| SR-B09 日程 | ◐ | 新增 `once`（绝对时间一次）+ `prompt`（到点做什么）；对话里可提草稿（`routine_propose` → 卡片「建日程」），到点 ±60s；**运行历史 / skipped 记录未做** |
+| SR-B09 日程 | ✅ | `once` + `prompt`；对话里可提草稿（`routine_propose` → 卡片「建日程」），到点 ±60s；2026-11-29 补运行历史 `routine_runs`（含 skipped / blocked / failed / waiting 原因）与 UI「运行历史」 |
 | SR-B10 事件总线 | ◐ | 本地 `run.failed` 是候选；GitHub「等你 review 的 PR / 失败 CI」用本机 `gh` 每 5 分钟轮询、去重 + 12h TTL；**邮件 / Slack 未接** |
 | SR-B11 群聊路由与 handoff | ✅ | `handoff_to_bot`（只在群聊）→ 群系统行「A → B：任务」→ 只跟一跳唤醒目标（已在队列里的不重复）；`bot_turns.handoff` 落库；跨群/私聊未做 |
 | SR-B12 模板包 | ✅ | 6 个内置模板（早报 / 发布守护 / 答疑 / 运行观察 / 代码审查 / 事故记录）+ 新建面板；深拷贝人格 / 职责 / 技能 / 能力，预置日程默认停用 |
@@ -237,8 +237,7 @@
 
 **旧数据升级**：`ensureSeed()` 把仍是 700 token / 6000 的旧 bot 一次性迁到 2048 / 12000（加了 `budget.brain2` 标记，不重复迁；手动调过的不碰）。
 
-**还没补的 P0**：没有。剩下的按体感排序：IR-B03 记忆归属可见、SR-B02 观察面跟 worktree、IR-B10 停因进页脚、
-外部事件源（SR-B10）；其余是增强项（语义召回、记忆条目 diff、跨群 handoff）。**下一轮验收清单见**
+**还没补的 P0**：没有。2026-11-29 已补 IR-B03 记忆归属可见（含晋升保留 owner）、SR-B02 观察面跟 worktree、IR-B10 停因进页脚；2026-12-17 已补自动 Tidy-up 与审阅（SR-B07）、飞书 Bot 通道文本收发、跨群 / 离线同事信箱、`run.finished` / `memory.due` 触发源。剩下的主要是外部依赖与增强项：语义召回（US-B02）、邮件 / Slack 事件源（US-B10）、飞书卡片与离线补拉、跨机群成员 / 群 home 自动沉淀。**下一轮验收清单见**
 [`VERIFY-bot-intelligence.md`](VERIFY-bot-intelligence.md) §2。
 
 ---

@@ -5,7 +5,7 @@ import { THEMES } from "../themes";
 import { PageHeader } from "./PageHeader";
 import { Hosts, Stats } from "./Views";
 import { useT } from "../i18n";
-import { ChevronDownIcon, XIcon } from "./Icons";
+import { ChevronDownIcon } from "./Icons";
 import { Segmented } from "./Tabs";
 import { SHELLS, ShellThumb } from "../shell/shellMeta";
 import { matchShortcut, shortcutRows } from "../shortcuts";
@@ -121,7 +121,7 @@ const SEARCH_INDEX: { section: Section; title: string; hint?: string; k?: string
 /** 行内「恢复默认」通过 context 读取，避免每个 Row 都传一大串 props */
 const ResetCtx = createContext<{ settings: SettingsModel; reset: (k: keyof SettingsModel) => void } | null>(null);
 
-export function Settings({ state, act, notify, now, onOpenTodo, initialSection }: {
+export function Settings({ state, act, notify, now, onOpenTodo, initialSection, onOpenFeishu }: {
   state: State;
   act: Act;
   notify: (m: string) => void;
@@ -130,6 +130,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
   onOpenTodo?: (todoId: string) => void;
   /** 从命令面板 / 旧版默认视图进来时直接落到某个分区 */
   initialSection?: SettingsSection;
+  onOpenFeishu?: () => void;
 }) {
   const [section, setSection] = useState<Section>(initialSection ?? "general");
   useEffect(() => {
@@ -139,54 +140,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
   }, [initialSection]);
   const [query, setQuery] = useState("");
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  const [pair, setPair] = useState<{ qr: string; url: string; expiresAt: number } | null>(null);
-  const [setupText, setSetupText] = useState("");
-  const [setupBusy, setSetupBusy] = useState(false);
-  const [setupStatus, setSetupStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [advanced, setAdvanced] = useState(false);
-  const [imInfo, setImInfo] = useState<{ ws?: boolean; wsReady?: boolean; wsError?: string; feishu?: boolean; inbound?: number; recent?: { at: number; line: string }[] } | null>(null);
-
-  const runSetup = async () => {
-    setSetupBusy(true);
-    setSetupStatus(null);
-    try {
-      const res = (await act("imFeishuSetup", { text: setupText })) as { ok?: boolean; mode?: string; error?: string; note?: string; appId?: string } | null;
-      if (res?.ok) {
-        setSetupStatus({ ok: true, text: res.mode === "webhook" ? (res.note || "已保存 webhook") : `凭据可用（${res.appId || "app_id 已保存"}），可以回群里试一句` });
-        setSetupText("");
-        notify(res.mode === "webhook" ? "已保存自定义机器人 webhook" : "飞书应用凭据已保存并验证通过");
-      } else {
-        setSetupStatus({ ok: false, text: res?.error || "配置失败" });
-      }
-    } catch (err) {
-      setSetupStatus({ ok: false, text: String((err as Error)?.message || err) });
-    } finally {
-      setSetupBusy(false);
-    }
-  };
-
-  // 扫码配置：手机提交成功后主进程发事件，这里关掉二维码
-  useEffect(() => {
-    const off = window.harness.onImPaired(() => {
-      setPair(null);
-      notify("飞书凭据已写入（secret 已加密存储）");
-    });
-    return off;
-  }, [notify]);
-
-  const startPair = async () => {
-    try {
-      const res = (await act("imPairStart", {})) as { ok?: boolean; qr?: string; url?: string; expiresAt?: number } | null;
-      if (!res?.ok || !res.qr) throw new Error("没有拿到二维码");
-      setPair({ qr: res.qr, url: res.url || "", expiresAt: res.expiresAt || 0 });
-    } catch (err) {
-      notify(String((err as Error)?.message || err));
-    }
-  };
-  const stopPair = async () => {
-    setPair(null);
-    try { await act("imPairCancel", {}); } catch { /* ignore */ }
-  };
   const searchRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const settings = state.settings;
@@ -709,117 +663,52 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection }
         {section === "im" && (
           <>
             <Card title="飞书">
-              <Row k="imEnabled" title="启用即时通信" hint="总开关；关闭后不再收发 IM 消息">
+              <Row k="imEnabled" title="启用即时通信" hint="总开关">
                 <Toggle value={Boolean(settings.imEnabled)} onChange={(v) => void set({ imEnabled: v })} />
               </Row>
-
-              <div className="im-quick">
-                <label className="im-quick-label">
-                  <b>一次粘贴就配好</b>
-                  <span>把飞书的 App ID + App Secret 一起粘进来（分行、冒号、等号都行）；只想收通知就粘自定义机器人的 webhook 地址。</span>
-                </label>
-                <textarea
-                  value={setupText}
-                  rows={2}
-                  spellCheck={false}
-                  placeholder="cli_xxxxxxxx  +  App Secret（可分成两行）&#10;或  https://open.feishu.cn/open-apis/bot/v2/hook/…"
-                  onChange={(event) => setSetupText(event.target.value)}
-                />
-                <div className="im-quick-actions">
-                  <button className="btn tiny primary" disabled={setupBusy || !setupText.trim()} onClick={() => void runSetup()}>{setupBusy ? "…" : t("action.saveAndTest")}</button>
-                  {(pair ? <button className="btn tiny" title="关闭二维码" aria-label="关闭二维码" onClick={() => void stopPair()}><XIcon size={14} /></button> : <button className="btn tiny" onClick={() => void startPair()}>用手机扫码</button>)}
-                  <button className="btn tiny" onClick={async () => {
-                    setSetupBusy(true);
-                    setSetupStatus(null);
-                    try {
-                      const res = (await act("imFeishuSetupFromClipboard", {})) as { ok?: boolean; mode?: string; appId?: string; error?: string } | null;
-                      setSetupStatus({ ok: Boolean(res?.ok), text: res?.ok ? `已从剪贴板读入（${res.mode === "webhook" ? "webhook" : res.appId || "app 凭据"}）` : (res?.error || "读取失败") });
-                      if (res?.ok) notify("已从剪贴板写入飞书配置");
-                    } finally { setSetupBusy(false); }
-                  }}>从剪贴板读入</button>
-                  <button className="btn tiny" onClick={async () => {
-                    const res = (await act("imFeishuTest", {})) as { ok?: boolean; error?: string; chat?: string } | null;
-                    notify(res?.ok ? `已发到 ${res.chat}（看飞书里有没有收到）` : `发送失败：${res?.error || "未知错误"}`);
-                  }}>发送测试消息</button>
-                  <button className="btn tiny" onClick={async () => {
-                    const res = (await act("imStatus", {})) as { result?: { ws?: boolean; wsReady?: boolean; wsError?: string; feishu?: boolean; inbound?: number; recent?: { at: number; line: string }[] } } | null;
-                    setImInfo(res?.result || null);
-                  }}>检查连接</button>
-                  <button className="btn tiny ghost" aria-expanded={advanced} title={advanced ? "收起高级" : "高级"} onClick={() => setAdvanced((v) => !v)}><ChevronDownIcon size={14} className={advanced ? "rot-180" : ""} />高级</button>
-                  <span className="tiny muted">{String(settings.imFeishuAppId || "") ? `已配置 ${String(settings.imFeishuAppId).slice(0, 12)}…` : settings.imWebhookUrl ? "已配置 webhook" : "未配置"}</span>
-                </div>
-                {setupStatus && <div className={`im-quick-status ${setupStatus.ok ? "ok" : "fail"}`}>{setupStatus.text}</div>}
-                {imInfo && (
-                  <div className="im-quick-status">
-                    长连接 {imInfo.wsReady ? "已就绪" : imInfo.ws ? "连接中" : "未建立"}{imInfo.wsError ? `（${imInfo.wsError}）` : ""} · 凭据 {imInfo.feishu ? "已配置" : "未配置"} · 入站端口 {imInfo.inbound || 0}
-                    {(imInfo.recent || []).slice(-6).map((row) => (
-                      <div key={`${row.at}-${row.line}`} className="mono tiny faint">{new Date(row.at).toLocaleTimeString("zh-CN")} · {row.line}</div>
-                    ))}
-                    {(imInfo.recent || []).length === 0 && <div className="tiny faint">还没有事件。到飞书里给 bot 发一句话再看。</div>}
-                  </div>
-                )}
-                {String(settings.imFeishuAppId || "") ? (
-                  <div className="settings-note">
-                    下一步（只在飞书后台做一次）：权限开通 <code>im:message</code> 与 <code>im:message:send_as_bot</code> → 事件订阅填回调地址 <code>/feishu/event</code>（需公网或内网穿透，入站端口 {Number(settings.imInboundPort) || 0}）并订阅 <code>im.message.receive_v1</code> → 把机器人加进群或开单聊 → 在飞书里发一句话，回来点「发送测试消息」。
-                  </div>
-                ) : null}
-                {pair && (
-                  <div className="im-pair">
-                    <img src={pair.qr} alt="扫码配置二维码" width={200} height={200} />
-                    <div className="im-pair-text">
-                      <b>手机扫码，填一次就完成</b>
-                      <span>需与电脑同一网络；页面上粘贴 App ID 与 App Secret。</span>
-                      <span className="mono tiny ellipsis" title={pair.url}>{pair.url}</span>
-                      <span className="faint tiny">一次性链接，10 分钟内有效；成功后立即失效</span>
-                    </div>
-                  </div>
-                )}
+              <div className="im-quick-actions" style={{ marginTop: 12, gap: 8 }}>
+                <button className="btn primary tiny" onClick={() => onOpenFeishu?.()}>配置飞书助手</button>
+                <button className="btn tiny ghost" aria-expanded={advanced} title={advanced ? "收起高级" : "高级"} onClick={() => setAdvanced((v) => !v)}>
+                  <ChevronDownIcon size={14} className={advanced ? "rot-180" : ""} />高级
+                </button>
+                <span className="tiny muted">
+                  {String(settings.imFeishuAppId || "") ? `已配置 ${String(settings.imFeishuAppId).slice(0, 12)}…` : settings.imWebhookUrl ? "已配置 webhook" : "未配置"}
+                </span>
               </div>
-
+              <p className="tiny faint" style={{ marginTop: 10 }}>
+                打开后复制飞书后台的 App ID / App Secret 会自动识别并建好助手；也可以在弹窗里扫码或粘贴。
+              </p>
               {advanced && (
                 <>
-                  <Row k="imFeishuMode" title="事件接收方式" hint="ws 是长连接（推荐，不需要公网域名），http 是公网回调（需要隧道）；改动会重启网关">
+                  <Row k="imFeishuMode" title="事件接收方式" hint="长连接不需要公网；http 需隧道">
                     <select className="settings-control" value={String(settings.imFeishuMode || "ws")} onChange={(e) => void set({ imFeishuMode: e.target.value as "ws" | "http" })}>
-                      <option value="ws">长连接（推荐）</option>
+                      <option value="ws">长连接</option>
                       <option value="http">公网回调</option>
                     </select>
                   </Row>
-                  <Row k="imFeishuVerificationToken" title="校验 Token" hint="开放平台「事件订阅」里的 Verification Token，填了就校验，不填只靠 allowlist">
+                  <Row k="imFeishuVerificationToken" title="校验 Token" hint="可选">
                     <TextSetting value={String(settings.imFeishuVerificationToken || "")} placeholder="可选" onCommit={(v) => void set({ imFeishuVerificationToken: v })} />
                   </Row>
-                  <Row k="imWebhookUrl" title="出站 Webhook" hint="飞书自定义机器人地址，只发它所在的群，收不到 @">
+                  <Row k="imWebhookUrl" title="自定义机器人 Webhook" hint="只发群通知，收不到 @">
                     <TextSetting value={settings.imWebhookUrl || ""} placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…" onCommit={(v) => void set({ imWebhookUrl: v })} />
                   </Row>
-                  <Row k="imWebhookToken" title="Webhook Token" hint="出站放在 Authorization 头，入站要求同值">
+                  <Row k="imWebhookToken" title="Webhook Token" hint="可选">
                     <TextSetting value={settings.imWebhookToken || ""} placeholder="可选" onCommit={(v) => void set({ imWebhookToken: v })} />
                   </Row>
-                  <Row k="imAllowIds" title="允许的会话" hint="留空表示允许第一个跟它说话的会话并写日志，填了就只认这些">
+                  <Row k="imAllowIds" title="允许的会话" hint="留空自动接第一个会话">
                     <TextSetting value={settings.imAllowIds || ""} placeholder="ou_xxx, oc_xxx" onCommit={(v) => void set({ imAllowIds: v })} />
+                  </Row>
+                  <Row k="imInboundPort" title="入站端口" hint="本地 HTTP，0 为关闭">
+                    <NumberSetting value={Number(settings.imInboundPort) || 0} min={0} max={65535} onCommit={(v) => void set({ imInboundPort: v })} />
+                  </Row>
+                  <Row k="imTelegramToken" title="Telegram Token" hint="实验渠道">
+                    <TextSetting value={settings.imTelegramToken || ""} placeholder="123456:ABC…" onCommit={(v) => void set({ imTelegramToken: v })} />
+                  </Row>
+                  <Row k="imTelegramAllow" title="Telegram 允许的会话" hint="逗号分隔">
+                    <TextSetting value={settings.imTelegramAllow || ""} placeholder="123456789" onCommit={(v) => void set({ imTelegramAllow: v })} />
                   </Row>
                 </>
               )}
-              <div className="settings-note">
-                粘贴的是应用凭据时，secret 用 safeStorage 加密存本机；入站需要公网或内网穿透（长连接未做），桌面关闭期间的消息不会被处理。
-              </div>
-            </Card>
-            <Card title="入站端口">
-              <Row k="imInboundPort" title="入站端口" hint="本地 POST { chat_id, text }，只绑 127.0.0.1；不是飞书事件协议，0 为关闭">
-                <NumberSetting value={Number(settings.imInboundPort) || 0} min={0} max={65535} onCommit={(v) => void set({ imInboundPort: v })} />
-              </Row>
-            </Card>
-            <Card title="其他渠道（实验）">
-              <Row k="imTelegramToken" title="Telegram Token" hint="非目标渠道：国内网络不可用，代码保留但不投入；桌面关闭时消息留在平台队列">
-                <TextSetting value={settings.imTelegramToken || ""} placeholder="123456:ABC…" onCommit={(v) => void set({ imTelegramToken: v })} />
-              </Row>
-              <Row k="imTelegramAllow" title="允许的会话 ID" hint="留空则忽略所有消息；支持多个、逗号分隔，* 表示全部" >
-                <TextSetting value={settings.imTelegramAllow || ""} placeholder="123456789" onCommit={(v) => void set({ imTelegramAllow: v })} />
-              </Row>
-            </Card>
-            <Card title="规则与边界">
-              <div className="settings-note">
-                陌生会话一律忽略并留日志；审批卡一次只问一个问题，回复数字即选择；敏感的人物事实默认不推 IM。
-                移动端不保存凭据，token 只存在本机设置里（当前是明文存储，共享机器上不要填写）。
-              </div>
             </Card>
           </>
         )}

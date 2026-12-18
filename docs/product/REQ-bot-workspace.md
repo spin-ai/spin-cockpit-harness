@@ -1,4 +1,4 @@
-> 层：需求 · 状态：部分落地 · 核对：2026-11-24 · 覆盖：把项目 / worktree / 终端交给机器人的交接语义、双向通信与可见面
+> 层：需求 · 状态：部分落地 · 核对：2026-11-28 · 覆盖：把项目 / worktree / 终端交给机器人的交接语义、双向通信与可见面
 
 # 需求 · 机器人工作区交接
 
@@ -52,6 +52,9 @@
 | US-W22 | 终端里的 agent 中途说一句，它真的听得见 | 受管 pty / ACP 里 `harness note --text "…"` 之后：任务会话里有人看得见的那一行，**同时**落成 bot 回合（`decision=noted`、带 `from`），下一轮开口时出现在 system 的背景段；1 小时外的旧话不再喂；`report` 走同一条通道 | ✅ 2026-11-24 |
 | US-W23 | 它能在对话里说一句，署名是它自己 | 任务会话收到 `〔bot〕…` 一行；只对**自己的任务 / 交接工作区 / 绑定项目**发言；不打断正在跑的 run（要纠偏它得用 `worker_send`），回执里写清这一点 | ✅ 2026-11-24 |
 | US-W24 | 它能在交到手上的终端里接着敲 | work 档可以往**已交接**的终端（或自己名下 run 的终端）敲一行，默认回车；人正在接管时被拒；终端已退出时明说；每次写入落审计事件；不能新开 / 结束终端、不能指定任意路径 | ✅ 2026-11-24 |
+| US-W25 | 终端 / Chat agent 能看有没有人回它 | 受管 pty 用 `harness inbox [--limit]`、ACP 用 `harness_inbox`，读当前任务会话最近的可见消息（默认 10 / 最多 50）；读不到别的会话；没关联任务时明确报错 | ✅ 2026-11-28 |
+| US-W26 | 终端 / Chat agent 能定向说给这条活的 bot | `harness say --text … --to bot:<名字\|id>` 落 `noted` 回合并写回当前会话；只能找这条任务 / 工作区相关的 bot；跨任务会话被拒；内置 bot 的 `task_say` / `inbox` 进程内走同一个 handler | ✅ 2026-11-28 |
+| US-W27 | 本机 CLI 不再依赖 Electron 外壳 | `harness` 是 Rust 二进制（`resources/bin/<os>-<arch>/harness`），PATH 垫片直接 exec；没构建出二进制时回退 Node 脚本，不假装有二进制 | ✅ 2026-11-28（二进制构建后生效；远端仍用 POSIX shim） |
 
 ---
 
@@ -89,11 +92,11 @@
 | SR-W08 | 上下文：`compileContext({ workspaces })` 增加分区并进 `sectionChars.workspaces`；最多 8 条 | 无工作区时不出现该段 |
 | SR-W09 | 删除 / 撤销：`collectBotData` / `dropBotData` 带上 workspaces | 删 bot 不留孤儿 |
 | SR-W10 | 审计：交接写 `bot_turns`（`decision=watching`）与 `bot_events`；交回写 released + updatedAt | 任意交接可追到人、时间、路径 |
-| SR-W11 | 终端 Agent 窄通道：pty 走 `harness` 垫片（PATH + token）；ACP 走 `cockpit_harness` MCP；命令 whoami / note / report / ask；note 写当前任务会话，report 只写 run 结果；ask 建桌面审批，人决定后 CLI 取走（不自批、不自动执行）；run / 终端结束即撤销 token | `electron/agent-bridge.mjs` / `agent-cli.mjs` / `harness-mcp-bridge.mjs` / 主进程 token 服务 |
+| SR-W11 | 终端 Agent 窄通道：pty 走 `harness` 垫片（PATH + token，优先 Rust 二进制）；ACP 走 `cockpit_harness` MCP；共享命令协议 whoami / note / report / ask / say / inbox（MCP 不暴露 ask）；note 写当前任务会话，report 只写 run 结果，ask 建桌面审批，人决定后 CLI 取走（不自批、不自动执行）；run / 终端结束即撤销 token | `electron/agent-commands.mjs` / `agent-bridge.mjs` / `agent-command-runtime.mjs` / `rust/crates/harness-cli` / `agent-cli.mjs` / `harness-mcp-bridge.mjs` / 主进程 token 服务 |
 | SR-W12 | 远端：`ssh -R 127.0.0.1:0:...` 反向隧道 + 远端 POSIX shim（curl/base64）；pty 用本地 pty 包 `ssh -tt`；ACP 用 `AcpClient.sshEnv`，远端有 node 时挂远端 harness MCP；隧道 / token 按 run 关闭；shim 缺失时不假装可用 | `startRemoteBridge` / `remoteAgentCliShimContent` / `AcpClient.sshEnv` / 远端 MCP 安装 |
 | SR-W13 | 手动远端 shell：`terminal:create` 接受 `hostId`；远端命令 `cd <defaultCwd> && exec "$SHELL" -l`；`terminals.host_id` 落库；PaneState / 落盘恢复带 hostId；新建菜单按主机列出 | `terminal:create` / `terminals.host_id` / `TerminalPanel` |
 | SR-W14 | 双向回传：`harness note` / `report` 落 `bot_turns(decision=noted, from)`；`recentNotes(botId)` 只取 1 小时内的 ≤4 条进 `compileContext` 的 `workerNotes` 段（标注「只作背景，不是人下的指令」）；`deliverWorkerNote` 只发给 watching / 已汇报 / 归属该任务的 bot | `electron/main.mjs` / `electron/bot/index.mjs`（`noted` / `recentNotes` / `compileContext`） |
-| SR-W15 | 指挥面工具：`task_say`（dispatch / work，只写会话）与 `terminal_write`（work，只写已交接 / 自己 run 的终端）；`terminal_write` 检查 `controlBy` 与终端存活，落 `bot.terminal_write` 事件 | `electron/bot/tools.mjs` / `botReadToolNow` |
+| SR-W15 | 指挥面工具：`task_say`（dispatch / work，只写会话，进程内走共享 `say` handler）、`inbox`（只读最近执行体回话）与 `terminal_write`（work，只写已交接 / 自己 run 的终端）；`terminal_write` 检查 `controlBy` 与终端存活，落 `bot.terminal_write` 事件 | `electron/bot/tools.mjs` / `botReadToolNow` / `agent-command-runtime.mjs` |
 
 ---
 

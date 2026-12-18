@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ElementContext } from "../types";
 import { DataTable, type TableRow } from "../analytics/chartkit/DataTable";
 import { RecipeChart } from "../analytics/chartkit/RecipeChart";
-import { normalizeRecipeTable, suggestRecipe, type ChartRecipe, type RecipeChartType, type RecipeTable } from "../analytics/chartkit/recipe";
+import { normalizeRecipeTable, suggestRecipe, type ChartRecipe, type RecipeChartData, type RecipeChartType, type RecipeField, type RecipeTable } from "../analytics/chartkit/recipe";
 import { RECIPE_SCHEMAS, RECIPE_TYPES, channelOptions, makeRecipe, type OptionSpec } from "../analytics/chartkit/recipeSchema";
 import { ContextMenuHost, openContextMenu } from "../analytics/ContextMenu";
 import { parseTable } from "../analytics/csv";
 import { sampleTable } from "../analytics/sample";
 import { downloadCsv } from "../analytics/utils/csv";
-import { svgToPngDataUrl } from "../analytics/chartImage";
+import { copyText } from "../analytics/utils/clipboard";
+import { chartImageToDataUrl } from "../analytics/chartImage";
 import { parseYmfig, buildYmfig, ymfigToTable } from "../analytics/ymfig";
 import { SpecialChart, SPECIAL_CARDS, type SpecialCardData, type SpecialKind } from "./AnalyticsSpecial";
 import { EmptyState } from "./EmptyState";
@@ -19,7 +20,7 @@ import "../analytics/analytics.css";
 const PLUGIN_ID = "ai.cockpit.analytics";
 const VIEW_ID = "analytics";
 
-/** 一张表 + 它从哪儿来；存回插件 storage 时只留这三样 */
+/** 一张表 + 它从哪儿来；存回插件 storage 时只留这三样（DuckDB 大表只留元数据 + 本地路径） */
 interface Dataset {
   name: string;
   source: "file" | "paste" | "sample";
@@ -27,6 +28,14 @@ interface Dataset {
   /** .ymfig 里 head 是显示名、keys 才是字段 key（CSV 导入时没有 keys，由表头推导） */
   keys?: string[];
   rows: (string | number | null)[][];
+  /** DuckDB 后端：大文件行数据留在主进程 DuckDB，渲染层只拿统计结果 */
+  backend?: "duckdb";
+  duckId?: string;
+  path?: string;
+  format?: string;
+  bytes?: number;
+  columns?: RecipeField[];
+  rowCount?: number | null;
 }
 
 /** 这些类型要么连 YieldMind 的晶圆接口、要么要专门的层级 / 坐标字段，平表里给不出意义 */
@@ -66,18 +75,51 @@ export function Analytics({ act, onContext, context }: {
   const [restored, setRestored] = useState(false);
   const [chartHeight, setChartHeight] = useState(300);
   const [picked, setPicked] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  /** DuckDB 数据集：样本表（概览 / 特殊图 / 表格预览）、聚合图数据、筛选取值 */
+  const [duckSample, setDuckSample] = useState<RecipeTable | null>(null);
+  const [duckChart, setDuckChart] = useState<{ data: RecipeChartData | null; facets: { label: string; data: RecipeChartData }[] } | null>(null);
+  const [duckOverview, setDuckOverview] = useState<Record<string, RecipeChartData | null>>({});
+  const [duckFilterChoices, setDuckFilterChoices] = useState<{ field: RecipeField; values: string[] }[]>([]);
+  const [duckBusy, setDuckBusy] = useState(false);
+  const [duckError, setDuckError] = useState("");
+  const [notice, setNotice] = useState("");
+  const noticeTimer = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<HTMLDivElement>(null);
+
+  const notify = useCallback((text: string) => {
+    setNotice(text);
+    if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(""), 2600);
+  }, []);
+  useEffect(() => () => { if (noticeTimer.current) window.clearTimeout(noticeTimer.current); }, []);
 
   const invoke = useCallback(
     (method: string, args: Record<string, unknown> = {}) => act("pluginInvoke", { pluginId: PLUGIN_ID, method, args }),
     [act],
   );
 
-  const rawTable = useMemo<RecipeTable | null>(() => (dataset ? { head: dataset.head, keys: dataset.keys, rows: dataset.rows } : null), [dataset]);
+  const isDuck = dataset?.backend === "duckdb";
+  const rawTable = useMemo<RecipeTable | null>(() => {
+    if (!dataset) return null;
+    if (isDuck) return null;
+    return { head: dataset.head, keys: dataset.keys, rows: dataset.rows };
+  }, [dataset, isDuck]);
   const normalizedAll = useMemo(() => normalizeRecipeTable(rawTable), [rawTable]);
-  const fields = normalizedAll.fields;
+  const fields: RecipeField[] = isDuck && dataset?.columns?.length ? dataset.columns : normalizedAll.fields;
   const filterKey = JSON.stringify(filters);
+  const filterParam = useMemo(
+    () => Object.fromEntries(Object.entries(filters).filter(([, values]) => Array.isArray(values) && values.length)),
+    [filterKey],
+  );
+
+  const overviewCards = useMemo<OverviewCardData[]>(() => (
+    TYPES
+      .map((t): OverviewCardData => ({ type: t.value, label: t.label, group: t.group, recipe: makeRecipe(t.value, fields) }))
+      .filter((card) => Boolean(card.recipe))
+  ), [fields]);
   /* 筛选后的行：字段表仍来自原始表（字段不因筛选消失） */
   const normalized = useMemo(() => {
     const entries = Object.entries(filters).filter(([, vals]) => Array.isArray(vals) && vals.length);
@@ -90,9 +132,13 @@ export function Analytics({ act, onContext, context }: {
     const rows = normalizedAll.rows.filter((row) => preds.every((p) => p.set.has(String(row[p.i] ?? "（空）"))));
     return { fields: normalizedAll.fields, labels: normalizedAll.labels, rows };
   }, [normalizedAll, filterKey]);
-  const table = useMemo<RecipeTable | null>(() => (
-    dataset ? { head: fields.map((f) => f.label), keys: fields.map((f) => f.key), rows: normalized.rows } : null
-  ), [dataset, fields, normalized]);
+  const table = useMemo<RecipeTable | null>(() => {
+    if (!dataset) return null;
+    const rows = isDuck ? (duckSample?.rows ?? []) : normalized.rows;
+    return { head: fields.map((f) => f.label), keys: fields.map((f) => f.key), rows };
+  }, [dataset, fields, normalized, isDuck, duckSample]);
+  const countPending = isDuck && dataset?.rowCount == null;
+  const rowCount = isDuck ? Number(dataset?.rowCount ?? 0) : normalized.rows.length;
   const labelOfField = useCallback((key: string) => fields.find((f) => f.key === key)?.label || key, [fields]);
   const activeFilters = useMemo(
     () => Object.entries(filters)
@@ -101,7 +147,7 @@ export function Analytics({ act, onContext, context }: {
     [filters, labelOfField],
   );
   const filterCount = activeFilters.length;
-  const filterChoices = useMemo(() => (
+  const memoryFilterChoices = useMemo(() => (
     normalizedAll.fields.map((field, idx) => {
       const counts = new Map<string, number>();
       for (const row of normalizedAll.rows) {
@@ -115,6 +161,7 @@ export function Analytics({ act, onContext, context }: {
       return { field, values };
     }).filter((item) => item.values.length > 1 && item.values.length <= 30)
   ), [normalizedAll]);
+  const filterChoices = isDuck ? duckFilterChoices : memoryFilterChoices;
   const toggleFilter = useCallback((key: string, value: string) => {
     setFilters((prev) => {
       const cur = prev[key] || [];
@@ -136,7 +183,28 @@ export function Analytics({ act, onContext, context }: {
     void (async () => {
       try {
         const saved = await invoke("analytics.state.load");
-        if (saved?.dataset?.head?.length && saved.dataset.rows?.length) {
+        if (saved?.dataset?.backend === "duckdb" && saved.dataset.path) {
+          try {
+            const meta = await act("analyticsDuckOpen", { path: saved.dataset.path, name: saved.dataset.name });
+            setDataset({
+              name: meta.name,
+              source: "file",
+              backend: "duckdb",
+              duckId: meta.id,
+              path: meta.path,
+              head: meta.columns.map((c: RecipeField) => c.label),
+              keys: meta.columns.map((c: RecipeField) => c.key),
+              columns: meta.columns,
+              rowCount: meta.rowCount,
+              format: meta.format,
+              bytes: meta.bytes,
+              rows: [],
+            });
+            setRecipe(saved.recipe || null);
+          } catch (err) {
+            setError(`上次的 DuckDB 文件打不开：${String((err as Error)?.message || err)}`);
+          }
+        } else if (saved?.dataset?.head?.length && saved.dataset.rows?.length) {
           setDataset({ ...saved.dataset, source: saved.dataset.source || "file" });
           setRecipe(saved.recipe ?? suggestRecipe(saved.dataset));
         } else if (saved?.recipe) {
@@ -145,7 +213,127 @@ export function Analytics({ act, onContext, context }: {
       } catch { /* 插件被禁用时照常能导入用 */ }
       setRestored(true);
     })();
-  }, [invoke]);
+  }, [invoke, act]);
+
+  /* 关闭面板 / 切换数据集时释放 DuckDB 实例（2 亿级数据不残留内存） */
+  const duckIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = dataset?.duckId || null;
+    const prev = duckIdRef.current;
+    if (prev && prev !== id) void act("analyticsDuckClose", { id: prev }).catch(() => undefined);
+    duckIdRef.current = id;
+  }, [dataset?.duckId, act]);
+  useEffect(() => () => {
+    const id = duckIdRef.current;
+    duckIdRef.current = null;
+    if (id) void act("analyticsDuckClose", { id }).catch(() => undefined);
+  }, [act]);
+
+  /* 大文件（CSV/JSON）后台精确统计行数：不阻塞打开与图表查询 */
+  useEffect(() => {
+    if (!isDuck || !dataset?.duckId || dataset.rowCount != null) return;
+    let cancelled = false;
+    act("analyticsDuckCount", { id: dataset.duckId })
+      .then((n: number) => {
+        if (cancelled) return;
+        setDataset((prev) => (prev && prev.duckId === dataset.duckId ? { ...prev, rowCount: Number(n) || 0 } : prev));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [isDuck, dataset?.duckId, dataset?.rowCount, act]);
+
+  /* DuckDB 样本预览（过滤后；概览特殊图 / 表格前 1000 行）。
+     主图视图不拉样本（图数据由 DuckDB 聚合下推，省一次查询）。 */
+  useEffect(() => {
+    if (!isDuck || !dataset?.duckId) { setDuckSample(null); return; }
+    if (view === "chart" && !special) return;
+    let cancelled = false;
+    const preview = view !== "table";
+    const timer = window.setTimeout(() => {
+      act("analyticsDuckRows", { id: dataset.duckId, filters: filterParam, limit: 1000, preview })
+        .then((res: { head: string[]; keys: string[]; rows: (string | number | null)[][] }) => {
+          if (!cancelled) setDuckSample({ head: res.head, keys: res.keys, rows: res.rows });
+        })
+        .catch(() => { if (!cancelled) setDuckSample(null); });
+    }, 60);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [isDuck, dataset?.duckId, filterKey, view, special, act]);
+
+  /* DuckDB 筛选取值：从 sample 表枚举（最多 8 个字段） */
+  useEffect(() => {
+    if (!isDuck || !dataset?.duckId || !dataset.columns?.length) { setDuckFilterChoices([]); return; }
+    let cancelled = false;
+    const candidates = dataset.columns.slice(0, 10);
+    Promise.all(candidates.map((field) =>
+      act("analyticsDuckDistinct", { id: dataset.duckId, field: field.key, limit: 31 })
+        .then((rows: { value: string; count: number }[]) => ({
+          field,
+          values: (rows || []).filter((r) => r.value !== "").map((r) => r.value),
+        }))
+        .catch(() => null),
+    )).then((list) => {
+      if (cancelled) return;
+      setDuckFilterChoices(list.filter((item): item is { field: RecipeField; values: string[] } =>
+        Boolean(item && item.values.length > 1 && item.values.length <= 30)));
+    });
+    return () => { cancelled = true; };
+  }, [isDuck, dataset?.duckId, act]);
+
+  const recipeKey = useMemo(() => (recipe ? JSON.stringify(recipe) : ""), [recipe]);
+
+  /* DuckDB 主图：把 recipe 下推到 DuckDB，返回聚合后的 RecipeChartData。
+     60ms 防抖合并连续改选项（输入框 / 下拉快速切换），主进程还有结果缓存。 */
+  useEffect(() => {
+    if (!isDuck || !dataset?.duckId || !recipe || view !== "chart" || special) {
+      if (!isDuck) return;
+      setDuckChart(null);
+      return;
+    }
+    let cancelled = false;
+    setDuckBusy(true);
+    setDuckError("");
+    const timer = window.setTimeout(() => {
+      act("analyticsDuckChart", { id: dataset.duckId, recipe, filters: filterParam, overview: false })
+        .then((res: { data: RecipeChartData | null; facets: { label: string; data: RecipeChartData }[] }) => {
+          if (cancelled) return;
+          setDuckChart(res || null);
+          setDuckBusy(false);
+        })
+        .catch((err: Error) => {
+          if (cancelled) return;
+          setDuckError(`DuckDB 查询失败：${String(err?.message || err)}`);
+          setDuckChart(null);
+          setDuckBusy(false);
+        });
+    }, 60);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [isDuck, dataset?.duckId, recipeKey, filterKey, view, special, act]);
+
+  /* DuckDB 概览：每张卡都查 sample 表（只做缩略图，不扫 2 亿行） */
+  useEffect(() => {
+    if (!isDuck || !dataset?.duckId || view !== "overview" || !overviewCards.length) {
+      if (!isDuck) return;
+      setDuckOverview({});
+      return;
+    }
+    let cancelled = false;
+    setDuckBusy(true);
+    const recipes = overviewCards.filter((card) => card.recipe).map((card) => ({ type: card.type, recipe: card.recipe }));
+    const timer = window.setTimeout(() => {
+      act("analyticsDuckOverview", { id: dataset.duckId, recipes, filters: filterParam })
+        .then((res: Record<string, RecipeChartData | null>) => {
+          if (cancelled) return;
+          setDuckOverview(res || {});
+          setDuckBusy(false);
+        })
+        .catch((err: Error) => {
+          if (cancelled) return;
+          setDuckError(`DuckDB 概览失败：${String(err?.message || err)}`);
+          setDuckBusy(false);
+        });
+    }, 70);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [isDuck, dataset?.duckId, view, filterKey, fields, act]);
 
   /* 自动保存（防抖）：数据本身只在内存，落盘的是快照 */
   useEffect(() => {
@@ -178,12 +366,19 @@ export function Analytics({ act, onContext, context }: {
 
   const applyDataset = (next: Dataset) => {
     const parse = { head: next.head, rows: next.rows };
+    if (dataset?.duckId) void act("analyticsDuckClose", { id: dataset.duckId }).catch(() => undefined);
+    setDuckSample(null);
+    setDuckChart(null);
+    setDuckOverview({});
+    setDuckFilterChoices([]);
+    setDuckError("");
     setDataset(next);
     setRecipe((prev) => (prev ? makeRecipe(prev.type, normalizeRecipeTable(parse).fields) ?? suggestRecipe(parse) : suggestRecipe(parse)));
     setError("");
     setView("overview");
     setPicked(null);
     setSpecial(null);
+    setHidden(new Set());
     setFilters({});
   };
 
@@ -198,7 +393,81 @@ export function Analytics({ act, onContext, context }: {
     setPasteText("");
   };
 
-  /** .ymfig（YieldMind figure 规格）：recipe + inline dataRef → 表 + 当前配方 */
+  /** DuckDB 大文件：主进程 DuckDB 扫描，渲染层只拿元数据 / 聚合结果 */
+  const openDuckPath = async (filePath: string, name?: string) => {
+    try {
+      setDuckBusy(true);
+      if (dataset?.duckId) void act("analyticsDuckClose", { id: dataset.duckId }).catch(() => undefined);
+      const meta = await act("analyticsDuckOpen", { path: filePath, name });
+      const columns = (meta.columns || []) as RecipeField[];
+      const head = columns.map((c) => c.label);
+      const keys = columns.map((c) => c.key);
+      const cats = columns.filter((c) => c.type === "category");
+      const nums = columns.filter((c) => c.type === "number");
+      const cat = cats[0];
+      const num = nums[0];
+      let suggested: ChartRecipe | null = null;
+      if (cat && num) {
+        const seq = /wafer|lot|date|time|day|month|year|week|step|stage|seq|index|序|日|月|年|周|批|片/i.test(`${cat.key} ${cat.label}`);
+        suggested = seq
+          ? { type: "line", x: cat.key, y: num.key, agg: "avg", topN: 20 }
+          : { type: "bar", x: cat.key, y: num.key, agg: "avg", topN: 20, vertical: true };
+      } else if (nums.length >= 2) {
+        suggested = { type: "scatter", x: nums[0].key, y: nums[1].key, agg: "avg", topN: 20 };
+      } else if (num) {
+        suggested = { type: "histogram", x: num.key, y: num.key, value: num.key, agg: "avg", topN: 20 };
+      }
+      setDataset({
+        name: meta.name,
+        source: "file",
+        backend: "duckdb",
+        duckId: meta.id,
+        path: meta.path,
+        format: meta.format,
+        bytes: meta.bytes,
+        head,
+        keys,
+        columns,
+        rowCount: meta.rowCount,
+        rows: [],
+      });
+      setRecipe(suggested);
+      setError("");
+      setDuckError("");
+      setDuckSample(null);
+      setDuckChart(null);
+      setDuckOverview({});
+      setDuckFilterChoices([]);
+      setFilters({});
+      setHidden(new Set());
+      setPicked(null);
+      setSpecial(null);
+      setView("overview");
+      setSheet(null);
+      if (meta.counting) notify("正在后台统计行数…");
+      if (meta.format === "csv" && Number(meta.bytes || 0) > 20 * 1024 * 1024) {
+        notify("CSV 查询需全表扫描：可在 ⋯ 里「转为 Parquet」提速");
+      } else if (meta.format === "parquet") {
+        notify("已用 Parquet 列式打开");
+      }
+    } catch (err) {
+      setError(`DuckDB 打开失败：${String((err as Error)?.message || err)}`);
+    } finally {
+      setDuckBusy(false);
+    }
+  };
+
+  const openDuckFile = async () => {
+    try {
+      const picked = await act("analyticsDuckPick");
+      if (!picked?.path) return;
+      await openDuckPath(picked.path, picked.name);
+    } catch (err) {
+      setError(`DuckDB 打开失败：${String((err as Error)?.message || err)}`);
+    }
+  };
+
+  /** .ymfig（YieldMind figure 规格）：recipe + inline dataRef → 表 + 当前配方 */  /** .ymfig（YieldMind figure 规格）：recipe + inline dataRef → 表 + 当前配方 */
   const loadYmfig = (text: string, fileName: string) => {
     try {
       const parsed = parseYmfig(text, fileName);
@@ -223,6 +492,7 @@ export function Analytics({ act, onContext, context }: {
       setRecipe(merged as unknown as ChartRecipe);
       setError("");
       setFilters({});
+      setHidden(new Set());
       setPicked(null);
       setSpecial(null);
       setSheet(null);
@@ -234,45 +504,134 @@ export function Analytics({ act, onContext, context }: {
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
-    if (file.size > 40 * 1024 * 1024) {
-      setError("文件超过 40MB：先在别处裁剪，或只粘贴需要的列。");
+    // .ymfig 走本地解析（规格 + inline 数据）；列式格式 / 大文件自动走 DuckDB
+    if (/\.ymfig$/i.test(file.name)) {
+      const text = await file.text();
+      loadYmfig(text, file.name);
+      return;
+    }
+    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    const columnar = ["parquet", "pq", "ndjson", "jsonl"].includes(ext);
+    const big = file.size > 8 * 1024 * 1024;
+    if (columnar || big) {
+      const filePath = window.harness?.getPathForFile?.(file) || "";
+      if (filePath) {
+        await openDuckPath(filePath, file.name);
+        notify(big ? "大文件已自动切换到 DuckDB" : "列式文件已用 DuckDB 打开");
+        return;
+      }
+      setError(big || columnar ? "大文件 / Parquet 请用「打开大文件（DuckDB）」选择本地文件。" : "读取文件失败");
       return;
     }
     const text = await file.text();
-    if (/\.ymfig$/i.test(file.name)) { loadYmfig(text, file.name); return; }
     loadText(text, file.name, "file");
   };
 
-  /** 导出 .ymfig：当前配方 + inline 数据，YieldMind IDE（chartkit 同一套渲染器）也能直接打开 */
+  const baseName = () => (dataset?.name || "chart").replace(/\.[a-z0-9]+$/i, "");
+
+  /** 导出 .ymfig：当前配方 + inline 数据；DuckDB 大数据集导出抽样预览（最多 1000 行） */
   const exportYmfig = () => {
     if (!dataset || !recipe) return;
+    const rows = isDuck ? (duckSample?.rows ?? []) : dataset.rows;
+    if (isDuck && !rows.length) { setError("DuckDB 抽样尚未加载完成，稍后再导出 .ymfig"); return; }
     const doc = buildYmfig({
-      title: dataset.name,
+      title: isDuck ? `${dataset.name}（抽样 ${rows.length} 行）` : dataset.name,
       recipe: recipe as unknown as Record<string, unknown>,
-      head: dataset.head,
-      keys: dataset.keys,
-      rows: dataset.rows,
+      head: isDuck ? fields.map((f) => f.label) : dataset.head,
+      keys: isDuck ? fields.map((f) => f.key) : dataset.keys,
+      rows: isDuck ? (rows as (string | number | null)[][]) : dataset.rows,
     });
     const blob = new Blob([JSON.stringify(doc, null, 2) + "\n"], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${dataset.name.replace(/\.[a-z0-9]+$/i, "")}.ymfig`;
+    a.download = `${baseName()}${isDuck ? "-sample" : ""}.ymfig`;
     a.click();
     URL.revokeObjectURL(url);
+    notify(isDuck ? `已导出 .ymfig（抽样 ${rows.length} 行）` : "已导出 .ymfig");
   };
 
-  const exportCsv = () => {
+  /** 导出数据 CSV：内存表导出当前筛选后的行；DuckDB 在主进程用 COPY 全量导出筛选结果 */
+  const exportCsv = async () => {
     if (!dataset) return;
-    downloadCsv(`${dataset.name.replace(/\.[a-z0-9]+$/i, "")}.csv`, dataset.head, dataset.rows.map((row) => row.map((cell) => cell ?? "")));
+    if (isDuck) {
+      try {
+        const res = await act("analyticsDuckExportCsv", { id: dataset.duckId, filters: filterParam, name: baseName() });
+        if (res?.path) notify("已导出 CSV");
+      } catch (err) {
+        setError(`导出 CSV 失败：${String((err as Error)?.message || err)}`);
+      }
+      return;
+    }
+    const rows = normalized.rows.map((row) => row.map((cell) => cell ?? ""));
+    downloadCsv(`${baseName()}${filterCount ? "-filtered" : ""}.csv`, fields.map((f) => f.label), rows);
+    notify("已导出 CSV");
+  };
+
+  /** 导出当前图表 PNG（Skia 离屏固定 1600×900，不按屏幕大小截图） */
+  const exportChartPng = async () => {
+    if (!dataset) return;
+    const url = await chartImageToDataUrl(chartRef.current);
+    if (!url) { setError("当前视图没有可导出的 Skia 图表（透视表请用表格导出）"); return; }
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${baseName()}-${recipe?.type || special || "chart"}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    notify("已导出 PNG（1600×900）");
+  };
+
+  /** 复制当前数据（TSV）：DuckDB 复制当前预览（最多 1000 行），小表复制当前筛选后的行 */
+  const copyDataTsv = async () => {
+    if (!dataset) return;
+    const rows = isDuck ? (duckSample?.rows ?? []) : normalized.rows;
+    if (!rows.length) { setError("当前没有可复制的数据"); return; }
+    const clean = (v: unknown) => String(v ?? "").replace(/[\t\r\n]+/g, " ");
+    const head = fields.map((f) => clean(f.label)).join("\t");
+    const body = (rows as (string | number | null)[][]).map((row) => fields.map((_, i) => clean(row[i])).join("\t"));
+    const text = [head, ...body].join("\n");
+    try {
+      if (window.harness?.clipboardWrite) await window.harness.clipboardWrite(text);
+      else await copyText(text);
+      notify(isDuck ? `已复制 TSV（预览 ${rows.length} 行）` : `已复制 TSV（${rows.length} 行）`);
+    } catch (err) {
+      setError(`复制失败：${String((err as Error)?.message || err)}`);
+    }
+  };
+
+  /** DuckDB 源表另存为 Parquet（后续打开 / 查询走列式裁剪） */
+  const convertToParquet = async () => {
+    if (!dataset?.duckId) return;
+    try {
+      const res = await act("analyticsDuckExportParquet", { id: dataset.duckId, name: baseName() });
+      if (res?.path) notify("已导出 Parquet，可用 DuckDB 打开");
+    } catch (err) {
+      setError(`转为 Parquet 失败：${String((err as Error)?.message || err)}`);
+    }
+  };
+
+  const resetChart = () => {
+    if (!recipe) return;
+    setRecipe(makeRecipe(recipe.type, fields));
+    setPicked(null);
+    setHidden(new Set());
+    notify("已恢复默认字段与选项");
   };
 
   const clear = () => {
+    if (dataset?.duckId) void act("analyticsDuckClose", { id: dataset.duckId }).catch(() => undefined);
     setDataset(null);
     setRecipe(null);
     setPicked(null);
     setSpecial(null);
     setFilters({});
+    setHidden(new Set());
+    setDuckSample(null);
+    setDuckChart(null);
+    setDuckOverview({});
+    setDuckFilterChoices([]);
+    setDuckError("");
     void invoke("analytics.state.clear").catch(() => undefined);
   };
 
@@ -284,6 +643,7 @@ export function Analytics({ act, onContext, context }: {
   const changeType = (type: RecipeChartType) => {
     setRecipe(makeRecipe(type, fields));
     setPicked(null);
+    setHidden(new Set());
   };
 
   /** 点图上的类目 / 点：把这一点的口径 + 字段 + 值做成 plugin-element 上下文交给 Chat */
@@ -297,7 +657,7 @@ export function Analytics({ act, onContext, context }: {
     const agg = AGG_LABEL[String(recipe.agg || "avg")] || String(recipe.agg || "avg");
     const payload = {
       dataset: dataset.name,
-      rows: normalized.rows.length,
+      rows: rowCount,
       filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.values])) : undefined,
       chart: recipe.type,
       chartLabel: spec?.label || recipe.type,
@@ -354,16 +714,11 @@ export function Analytics({ act, onContext, context }: {
   /* ---- 概览：各图表类型都出一张缩略图，点哪张看哪张大图 / 带入对话（PNG + 口径） ---- */
   const overviewTable = useMemo<RecipeTable | null>(() => {
     if (!dataset) return null;
+    if (isDuck) return duckSample;
     // 概览只是缩略图：超过 2000 行先取前 2000 行，别为了 26 张预览卡把整张大表算一遍
     const rows = normalized.rows.length > 2000 ? normalized.rows.slice(0, 2000) : normalized.rows;
     return { head: fields.map((f) => f.label), keys: fields.map((f) => f.key), rows };
-  }, [dataset, normalized, fields]);
-  const overviewCards = useMemo<OverviewCardData[]>(() => (
-    TYPES
-      .map((t): OverviewCardData => ({ type: t.value, label: t.label, group: t.group, recipe: makeRecipe(t.value, fields) }))
-      .filter((card) => Boolean(card.recipe))
-  ), [fields]);
-
+  }, [dataset, normalized, fields, isDuck, duckSample]);
   const useCard = (card: OverviewCardData) => {
     if (!card.recipe) return;
     setRecipe(card.recipe);
@@ -390,13 +745,13 @@ export function Analytics({ act, onContext, context }: {
     setView("chart");
   };
 
-  /** 「更多组件」带入对话：PNG（有 svg 的） + 组件口径，同样走 plugin-element 上下文 */
-  const askSpecial = async (card: SpecialCardData, svg: SVGSVGElement | null) => {
+  /** 「更多组件」带入对话：PNG（Skia 离屏固定尺寸导出） + 组件口径，同样走 plugin-element 上下文 */
+  const askSpecial = async (card: SpecialCardData, el: HTMLElement | null) => {
     if (!dataset) return;
     setPicked(card.label);
     if (!onContext) return;
     let imagePath: string | null = null;
-    const dataUrl = await svgToPngDataUrl(svg);
+    const dataUrl = await chartImageToDataUrl(el);
     if (dataUrl) {
       try {
         const saved = await invoke("analytics.chartImage.save", { dataUrl, name: `${card.kind}-special` });
@@ -410,7 +765,7 @@ export function Analytics({ act, onContext, context }: {
       label: card.label,
       payload: {
         dataset: dataset.name,
-        rows: normalized.rows.length,
+        rows: rowCount,
         filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.values])) : undefined,
         component: card.kind,
         chartLabel: card.label,
@@ -420,7 +775,7 @@ export function Analytics({ act, onContext, context }: {
       url: "",
       selector: `图表分析 · ${card.label}（更多组件）`,
       tag: "plugin",
-      text: `${card.label}（${dataset.name}，${normalized.rows.length} 行）：${card.hint}`,
+      text: `${card.label}（${dataset.name}，${rowCount.toLocaleString()} 行${isDuck ? " · DuckDB" : ""}）：${card.hint}`,
       outerHTML: "",
       component: "图表分析",
       source: { file: dataset.name },
@@ -428,13 +783,13 @@ export function Analytics({ act, onContext, context }: {
     });
   };
 
-  const askChartCard = async (card: OverviewCardData, svg: SVGSVGElement | null) => {
+  const askChartCard = async (card: OverviewCardData, el: HTMLElement | null) => {
     if (!dataset || !card.recipe) return;
     const chartLabel = RECIPE_SCHEMAS[card.recipe.type]?.label || card.label;
     setPicked(chartLabel);
     if (!onContext) return;
     let imagePath: string | null = null;
-    const dataUrl = await svgToPngDataUrl(svg);
+    const dataUrl = await chartImageToDataUrl(el);
     if (dataUrl) {
       try {
         const saved = await invoke("analytics.chartImage.save", { dataUrl, name: `${card.recipe.type}-overview` });
@@ -453,7 +808,7 @@ export function Analytics({ act, onContext, context }: {
       label: chartLabel,
       payload: {
         dataset: dataset.name,
-        rows: normalized.rows.length,
+        rows: rowCount,
         filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.values])) : undefined,
         chart: card.recipe.type,
         chartLabel,
@@ -466,7 +821,7 @@ export function Analytics({ act, onContext, context }: {
       url: "",
       selector: `图表分析 · ${chartLabel}（概览）`,
       tag: "plugin",
-      text: `概览图：${chartLabel} · ${dataset.name}（${normalized.rows.length} 行）· X ${xLabel} · Y ${yLabel}（${agg}）`,
+      text: `概览图：${chartLabel} · ${dataset.name}（${rowCount.toLocaleString()} 行${isDuck ? " · DuckDB" : ""}）· X ${xLabel} · Y ${yLabel}（${agg}）`,
       outerHTML: "",
       component: "图表分析",
       source: { file: dataset.name },
@@ -474,8 +829,8 @@ export function Analytics({ act, onContext, context }: {
     });
   };
   const tableRows = useMemo(
-    () => normalized.rows.map((row) => Object.fromEntries(fields.map((field, index) => [field.key, row[index] as string | number | null]))),
-    [normalized, fields],
+    () => ((isDuck ? (duckSample?.rows ?? []) : normalized.rows) as (string | number | null)[][]).map((row) => Object.fromEntries(fields.map((field, index) => [field.key, row[index] as string | number | null]))),
+    [normalized, fields, isDuck, duckSample],
   );
 
   return (
@@ -483,7 +838,7 @@ export function Analytics({ act, onContext, context }: {
       <input
         ref={fileRef}
         type="file"
-        accept=".csv,.tsv,.txt,.json,.ymfig,text/csv,text/plain,application/json"
+        accept=".csv,.tsv,.txt,.json,.ndjson,.jsonl,.parquet,.pq,.ymfig,text/csv,text/plain,application/json"
         style={{ display: "none" }}
         onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }}
       />
@@ -546,14 +901,59 @@ export function Analytics({ act, onContext, context }: {
             title="更多"
             aria-label="更多"
             onClick={(e) => openContextMenu(e, [
-              { id: "import", label: "导入文件…", hint: "CSV / TSV / JSON", onClick: () => fileRef.current?.click() },
-              { id: "paste", label: "粘贴表格", onClick: () => setPasteOpen(true) },
-              { id: "sample", label: "换成示例数据", onClick: () => applyDataset({ ...sampleTable(), source: "sample" }) },
-              { id: "export", label: "导出数据（CSV）", onClick: exportCsv },
-              ...(recipe ? [{ id: "ymfig", label: "导出 .ymfig（图表规格）", onClick: exportYmfig }] : []),
+              { id: "import", label: "导入文件…", hint: "CSV / TSV / JSON / .ymfig（≤ 40MB）", onClick: () => fileRef.current?.click() },
+              { id: "import-duck", label: "打开大文件（DuckDB）…", hint: "优先 Parquet · CSV / JSON 亿级行下推", onClick: () => void openDuckFile() },
+              ...(isDuck && dataset.format !== "parquet" ? [{
+                id: "to-parquet",
+                label: "转为 Parquet…",
+                hint: "ZSTD 列式压缩，后续查询提速",
+                onClick: () => void convertToParquet(),
+              }] : []),
+              { id: "paste", label: "粘贴表格", hint: "Excel / Sheets / CSV 文本", onClick: () => setPasteOpen(true) },
+              { id: "sample", label: "换成示例数据", hint: "17×17 晶圆示例", onClick: () => applyDataset({ ...sampleTable(), source: "sample" }) },
               { id: "sep", separator: true },
-              { id: "clear", label: "清空数据", danger: true, onClick: clear },
-            ], dataset.name, `${dataset.rows.length} 行 × ${dataset.head.length} 列`)}
+              {
+                id: "export-png",
+                label: "导出当前图表 PNG",
+                hint: view !== "chart" ? "先切到图表视图" : special === "pivot" ? "透视表请用表格导出" : "1600×900 · Skia",
+                disabled: view !== "chart" || !(recipe || special) || special === "pivot",
+                onClick: () => void exportChartPng(),
+              },
+              {
+                id: "copy-data",
+                label: "复制数据（TSV）",
+                hint: isDuck ? "当前预览（≤1000 行）" : `当前筛选 ${rowCount.toLocaleString()} 行`,
+                disabled: rowCount === 0,
+                onClick: () => void copyDataTsv(),
+              },
+              {
+                id: "export-csv",
+                label: "导出数据（CSV）",
+                hint: isDuck ? "DuckDB 全量导出当前筛选" : filterCount ? "当前筛选后的全部行" : "全部行",
+                onClick: () => void exportCsv(),
+              },
+              ...(recipe ?[{
+                id: "ymfig",
+                label: "导出 .ymfig（图表规格）",
+                hint: isDuck ? "抽样 1000 行 inline" : "inline 数据 + 配方",
+                disabled: isDuck && !duckSample?.rows?.length,
+                onClick: exportYmfig,
+              }] : []),
+              ...(filterCount ? [{
+                id: "clear-filters",
+                label: "清除筛选",
+                hint: `${filterCount} 个字段`,
+                onClick: clearFilters,
+              }] : []),
+              ...(recipe ? [{
+                id: "reset-chart",
+                label: "重置图表配置",
+                hint: "恢复默认字段与选项",
+                onClick: resetChart,
+              }] : []),
+              { id: "sep", separator: true },
+              { id: "clear", label: "清空数据", danger: true, hint: "不删除源文件", onClick: clear },
+            ], dataset.name, `${isDuck ? (countPending ? "行数统计中…" : `${rowCount.toLocaleString()} 行`) : `${dataset.rows.length.toLocaleString()} 行`} × ${fields.length} 列${isDuck ? ` · DuckDB${dataset.format ? ` · ${dataset.format.toUpperCase()}` : ""}` : ""}`)}
           ><EllipsisIcon size={13} /></button>
         </div>
       )}
@@ -626,11 +1026,11 @@ export function Analytics({ act, onContext, context }: {
         </div>
       )}
 
-      {error && (
+      {(error || duckError) && (
         <div className="analytics-bar">
           <span className="dot red" />
-          <span className="meta" style={{ color: "var(--red)" }}>{error}</span>
-          <button className="btn tiny ghost" onClick={() => setError("")} title="关闭提示" aria-label="关闭提示"><XIcon size={12} /></button>
+          <span className="meta" style={{ color: "var(--red)" }}>{error || duckError}</span>
+          <button className="btn tiny ghost" onClick={() => { setError(""); setDuckError(""); }} title="关闭提示" aria-label="关闭提示"><XIcon size={12} /></button>
         </div>
       )}
 
@@ -638,10 +1038,11 @@ export function Analytics({ act, onContext, context }: {
         <div className="analytics-empty">
           <EmptyState
             title="把一张表变成图"
-            desc="导入 CSV / 粘贴表格，点图上的类目就把这一个点作为上下文问对话。"
+            desc="小表导入 CSV / 粘贴表格，亿级数据用 DuckDB 打开本地 CSV / Parquet；点图上的类目就把这一个点作为上下文问对话。"
             action={
               <>
                 <button className="btn tiny" onClick={() => fileRef.current?.click()}><SheetIcon size={13} />导入文件</button>
+                <button className="btn tiny" onClick={() => void openDuckFile()} disabled={duckBusy}>打开大文件（DuckDB）</button>
                 <button className="btn tiny" onClick={() => setPasteOpen(true)}>粘贴表格</button>
                 <button className="btn tiny ghost" onClick={() => applyDataset({ ...sampleTable(), source: "sample" })}>用示例数据</button>
               </>
@@ -674,9 +1075,11 @@ export function Analytics({ act, onContext, context }: {
                           card={card}
                           table={overviewTable}
                           active={picked === card.label || (recipe?.type === card.type && picked === (RECIPE_SCHEMAS[recipe.type]?.label || card.label))}
+                          precomputed={isDuck ? (duckOverview[card.type] ?? null) : undefined}
+                          loading={isDuck && duckBusy && !(card.type in duckOverview)}
                           onUse={() => useCard(card)}
                           onConfig={() => configCard(card)}
-                          onAsk={(svg) => void askChartCard(card, svg)}
+                          onAsk={(el) => void askChartCard(card, el)}
                         />
                       ))}
                     </div>
@@ -691,11 +1094,11 @@ export function Analytics({ act, onContext, context }: {
                       <SpecialCardView
                         key={card.kind}
                         card={card}
-                        table={overviewTable}
+                        table={isDuck ? duckSample : overviewTable}
                         fields={fields}
                         active={picked === card.label}
                         onUse={() => openSpecial(card)}
-                        onAsk={(svg) => void askSpecial(card, svg)}
+                        onAsk={(el) => void askSpecial(card, el)}
                       />
                     ))}
                   </div>
@@ -704,11 +1107,26 @@ export function Analytics({ act, onContext, context }: {
               {!overviewCards.length && <div className="an-empty">当前字段生成不了图表：检查一下有没有数值列。</div>}
             </div>
           ) : view === "chart" ? (
-            <div className="analytics-chart" style={{ height: chartHeight }}>
+            <div className="analytics-chart" style={{ height: chartHeight }} ref={chartRef}>
               {special ? (
-                <SpecialChart kind={special} table={table} fields={fields} height={chartHeight} />
+                <SpecialChart kind={special} table={table} fields={fields} height={Math.max(140, chartHeight - 12)} />
               ) : recipe ? (
-                <RecipeChart table={table} recipe={recipe} height={chartHeight} selectedValue={picked} onPickValue={pickChartValue} />
+                <RecipeChart
+                  table={table}
+                  recipe={recipe}
+                  height={Math.max(140, chartHeight - 46)}
+                  selectedValue={picked}
+                  onPickValue={pickChartValue}
+                  hidden={hidden}
+                  onToggleLegend={(key) => setHidden((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(key)) next.delete(key); else next.add(key);
+                    return next;
+                  })}
+                  precomputedData={isDuck ? (duckChart?.data ?? null) : undefined}
+                  precomputedFacets={isDuck ? (duckChart?.facets ?? []) : undefined}
+                  loading={isDuck && (duckBusy || !duckChart)}
+                />
               ) : <div className="an-empty">选一个图表类型开始。</div>}
             </div>
           ) : (
@@ -724,6 +1142,7 @@ export function Analytics({ act, onContext, context }: {
                 onRowClick={(row, index) => pickRow(row, index)}
                 rowKey={(_row, index) => index}
                 searchable
+                virtual
                 columnPicker
                 resizable
                 stickyHeader
@@ -737,9 +1156,15 @@ export function Analytics({ act, onContext, context }: {
           <div className="analytics-foot">
             <span className="ellipsis" title={dataset.name}>{dataset.name}</span>
             <span className="sep" aria-hidden>·</span>
-            <span title={filterCount ? `原始 ${dataset.rows.length.toLocaleString()} 行` : undefined}>
-              {filterCount ? `${normalized.rows.length.toLocaleString()} / ${dataset.rows.length.toLocaleString()}` : dataset.rows.length.toLocaleString()} 行 × {dataset.head.length} 列
-            </span>
+            {isDuck ? (
+              <span title={dataset.path || dataset.name}>
+                {countPending ? "行数统计中…" : `${rowCount.toLocaleString()} 行`} × {fields.length} 列 · DuckDB{dataset.format ? ` · ${dataset.format.toUpperCase()}` : ""}{filterCount ? "（筛选下推）" : ""}
+              </span>
+            ) : (
+              <span title={filterCount ? `原始 ${dataset.rows.length.toLocaleString()} 行` : undefined}>
+                {filterCount ? `${normalized.rows.length.toLocaleString()} / ${dataset.rows.length.toLocaleString()}` : dataset.rows.length.toLocaleString()} 行 × {dataset.head.length} 列
+              </span>
+            )}
             {activeFilters.map((f) => (
               <button key={f.key} className="an-fchip" onClick={() => clearFieldFilter(f.key)} title={`清除筛选：${f.label}`} aria-label={`清除筛选 ${f.label}`}>
                 <span className="ellipsis">{f.label}: {f.values.length > 2 ? `${f.values.slice(0, 2).join("/")} +${f.values.length - 2}` : f.values.join("/")}</span>
@@ -747,7 +1172,7 @@ export function Analytics({ act, onContext, context }: {
               </button>
             ))}
             <span className="spacer" />
-            {picked
+            {notice ? <span className="analytics-notice">{notice}</span> : picked
               ? <span className="analytics-picked" title="下一条消息会带上这个上下文">已选 {picked} · 随下一条消息带给对话</span>
               : <span className="analytics-hint">{view === "overview" ? "点缩略图看大图 ·「带入对话」把这张图（PNG + 口径）发给对话" : view === "chart" ? (special ? "「带入对话」把这张图（PNG + 口径）发给对话" : "点图上的类目 → 作为上下文问对话") : "点一行 → 作为上下文问对话"}</span>}
           </div>
@@ -862,13 +1287,15 @@ function OptionField({ option, recipe, onChange }: { option: OptionSpec; recipe:
 /** 概览卡片：一张图一缩略图；点缩略图看大图，「带入对话」把这张图（PNG + 口径）塞进 composer 上下文 */
 type OverviewCardData = { type: RecipeChartType; label: string; group: string; recipe: ChartRecipe | null };
 
-function OverviewCard({ card, table, active, onUse, onConfig, onAsk }: {
+function OverviewCard({ card, table, active, onUse, onConfig, onAsk, precomputed, loading }: {
   card: OverviewCardData;
   table: RecipeTable | null;
   active: boolean;
   onUse: () => void;
   onConfig: () => void;
-  onAsk: (svg: SVGSVGElement | null) => void;
+  onAsk: (el: HTMLElement | null) => void;
+  precomputed?: RecipeChartData | null;
+  loading?: boolean;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   return (
@@ -886,15 +1313,17 @@ function OverviewCard({ card, table, active, onUse, onConfig, onAsk }: {
           <span className="an-card-group">{card.group}</span>
         </div>
         <div className="an-card-chart" ref={boxRef}>
-          {card.recipe
-            ? <RecipeChart table={table} recipe={card.recipe} height={168} />
-            : <div className="an-card-empty">当前字段生成不了这张图</div>}
+          {loading
+            ? <div className="an-card-empty">DuckDB 查询中…</div>
+            : card.recipe
+              ? <RecipeChart table={table} recipe={card.recipe} height={168} precomputedData={precomputed} loading={loading} />
+              : <div className="an-card-empty">当前字段生成不了这张图</div>}
         </div>
       </div>
       <div className="an-card-foot">
         <button type="button" className="btn tiny" onClick={onUse}>看大图</button>
         <button type="button" className="btn tiny" disabled={!card.recipe} onClick={onConfig} title="打开字段绑定（Color By / Size By / 分面）和选项">配置</button>
-        <button type="button" className="btn tiny" disabled={!card.recipe} onClick={() => onAsk(boxRef.current?.querySelector("svg") ?? null)} title="把这张图的 PNG + 口径作为上下文发给对话">带入对话</button>
+        <button type="button" className="btn tiny" disabled={!card.recipe} onClick={() => onAsk(boxRef.current)} title="把这张图的 PNG + 口径作为上下文发给对话">带入对话</button>
       </div>
     </div>
   );
@@ -908,7 +1337,7 @@ function SpecialCardView({ card, table, fields, active, onUse, onAsk }: {
   fields: { key: string; label: string; type: "number" | "category" }[];
   active: boolean;
   onUse: () => void;
-  onAsk: (svg: SVGSVGElement | null) => void;
+  onAsk: (el: HTMLElement | null) => void;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   return (
@@ -931,7 +1360,7 @@ function SpecialCardView({ card, table, fields, active, onUse, onAsk }: {
       </div>
       <div className="an-card-foot">
         <button type="button" className="btn tiny" onClick={onUse}>看大图</button>
-        <button type="button" className="btn tiny" onClick={() => onAsk(boxRef.current?.querySelector("svg") ?? null)} title="把这张图的 PNG + 口径作为上下文发给对话">带入对话</button>
+        <button type="button" className="btn tiny" onClick={() => onAsk(boxRef.current)} title="把这张图的 PNG + 口径作为上下文发给对话">带入对话</button>
       </div>
     </div>
   );

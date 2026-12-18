@@ -83,12 +83,13 @@ xterm 在 textarea 上自己处理 keydown，部分组合会 `preventDefault`。
 
 ### 3.3 应用菜单（Electron 默认菜单的冲突）
 
-Electron 默认菜单自带的加速键会和终端抢：`⌘W` 关窗口、`⌘+/-/0` 缩放整个 webContents、`⌘R` 重载应用、`⌘A` 只作用于 textarea。`electron/main.mjs` 用 `installMenu()` 重新设置了一个最小菜单：
+Electron 默认菜单自带的加速键会和终端抢：`⌘W` 关窗口、`⌘+/-/0` 缩放整个 webContents、`⌘R` 重载应用、`⌘A` 只作用于 textarea。`electron/main.mjs` 的 `installMenu()` 保留完整菜单（Cockpit Harness / 文件 / 编辑 / 视图 / 窗口 / 帮助），但把冲突键从菜单加速键里拿掉：
 
-- 去掉 File > Close Window、View > Reload、View > Zoom；
+- 不去抢 File > Close Window、View > Reload、View > Zoom；
 - 去掉 Edit > Select All（⌘A 交给终端缓冲区；`App` 另外给 input/textarea 补了 ⌘A 全选）；
-- 保留 Edit > Copy / Paste（xterm 监听原生 copy/paste 事件，Bracketed Paste 正常）；
-- 保留 DevTools / 全屏 / 窗口菜单。
+- 保留 Edit > Undo / Redo / Cut / Copy / Paste / Delete 角色；
+- 视图 / 窗口 / 帮助 / 文件菜单项走 `harness:menu-command` IPC，由 `App` 调和按钮 / 快捷键同一套动作（新建会话 / 任务 / 终端、添加项目、命令面板、小龙、页面导航、外观风格 Rail / Compact / Topbar、主题与外观…、窗格开合 / 最大化 / 重置、开发者工具、全屏、说明、快捷键、项目主页与 issue）；
+- 只有全局且无上下文歧义的动作挂菜单 accelerator（⌘N / ⇧⌘N / ⌘P / ⌘, / ⌘K / ⇧⌘A）；上下文相关的快捷键仍只在渲染层处理。
 
 ### 3.4 终端拆分（pane tree）
 

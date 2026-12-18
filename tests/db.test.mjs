@@ -190,6 +190,8 @@ try {
   rt.state.terminals.push({ id: "term-rt", projectId: "p1", todoId: null, runId: null, agentId: null,
     hostId: "h-remote", cwd: "/srv/app", kind: "shell", title: "远端 shell", status: "exited",
     exitCode: 0, tail: "", createdAt: 1700000000008, endedAt: 1700000000009 });
+  rt.state.routineRuns.push({ id: "rr-rt", routineId: "rt-rt", botId: "bot-rt", outcome: "skipped", reason: "静音时段", turnId: null, at: 1700000000010 });
+  rt.state.botTidyRuns.push({ id: "tr-rt", botId: "bot-rt", at: 1700000000011, trigger: "auto", archived: [{ id: "m1", layer: "L4", title: "旧条目", chars: 120 }], freed: 120, usedBefore: 7000, budget: 8000 });
   rt.state.botPeerMails.push({ id: "pm-rt", fromBotId: "bot-a", toBotId: "bot-rt", groupId: "grp-rt",
     threadId: "gth-rt", kind: "question", body: "CI 为什么红", status: "pending",
     createdAt: 1700000000007, deliveredAt: null, answeredAt: null, answerTurnId: null });
@@ -247,6 +249,15 @@ try {
   assert.equal(grp?.sessions?.main?.["bot-rt"], "th-group-rt", "群话题会话映射要能往返");
   const tr = (rt2.state.terminals || []).find((t) => t.id === "term-rt");
   assert.equal(tr?.hostId, "h-remote", "terminals.host_id 要能往返（远端终端重启后回到同一台）");
+  const tidyRun = (rt2.state.botTidyRuns || []).find((r) => r.id === "tr-rt");
+  assert.equal(tidyRun?.trigger, "auto", "bot_tidy_runs.trigger 要能往返");
+  assert.equal(tidyRun?.archived?.[0]?.title, "旧条目", "整理记录里的归档条目要能往返（可审阅 / 恢复）");
+  assert.equal(tidyRun?.freed, 120);
+  const rr = (rt2.state.routineRuns || []).find((r) => r.id === "rr-rt");
+  assert.equal(rr?.outcome, "skipped", "routine_runs.outcome 要能往返（日程为什么没来）");
+  assert.equal(rr?.reason, "静音时段");
+  assert.equal(rr?.routineId, "rt-rt");
+  assert.equal(rr?.at, 1700000000010);
   const pm = (rt2.state.botPeerMails || []).find((m) => m.id === "pm-rt");
   assert.equal(pm?.body, "CI 为什么红", "peer mail 正文要能往返");
   assert.equal(pm?.status, "pending");

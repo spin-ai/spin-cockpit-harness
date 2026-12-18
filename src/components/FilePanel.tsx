@@ -123,6 +123,11 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [showHidden, setShowHidden] = useState(false);
+  const [showIgnored, setShowIgnored] = useState(true);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const dragPathsRef = useRef<string[]>([]);
+  const anchorRef = useRef("");
   const [refreshing, setRefreshing] = useState(false);
   const [activePath, setActivePath] = useState("");
   const [activeDir, setActiveDir] = useState("");
@@ -163,6 +168,10 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
     setExpanded(new Set([""]));
     setError("");
     setQuery("");
+    setSelected(new Set());
+    setDropTarget(null);
+    dragPathsRef.current = [];
+    anchorRef.current = "";
     void loadDir("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base]);
@@ -177,11 +186,12 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
     if (!children[path]) void loadDir(path);
   };
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (extraDir?: string) => {
     setRefreshing(true);
     setChildren({});
     const paths = ["", ...[...expanded].filter(Boolean)];
-    await Promise.all(paths.map((p) => loadDir(p)));
+    if (extraDir) paths.push(extraDir);
+    await Promise.all([...new Set(paths)].map((p) => loadDir(p)));
     setRefreshing(false);
   }, [expanded, loadDir]);
 
@@ -345,12 +355,14 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
       return { cls, label };
     }
     if (dir) {
-      // 目录：只要下面有改动就点一个状态点
+      // 目录：下面任一文件有改动就点一个状态点，颜色取优先级最高的那种
       const prefix = `${rel}/`;
-      const hit = Object.keys(gitMap).find((f) => f.startsWith(prefix));
-      if (hit) {
-        const f = gitMap[hit];
-        const cls = f.staged ? "git-staged" : f.untracked ? "git-new" : "git-mod";
+      const hits = Object.keys(gitMap).filter((f) => f.startsWith(prefix)).map((f) => gitMap[f]);
+      if (hits.length) {
+        const deleted = hits.some((f) => f.conflict || f.worktree === "D" || f.index === "D");
+        const staged = hits.some((f) => f.staged);
+        const fresh = hits.some((f) => f.untracked);
+        const cls = deleted ? "git-deleted" : staged ? "git-staged" : fresh ? "git-new" : "git-mod";
         return { cls, label: "•" };
       }
     }
@@ -366,10 +378,85 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
   }, [children, q]);
 
   const visibleEntries = useCallback((rel: string) => {
-    const list = (children[rel] ?? []).filter((e) => showHidden || !e.name.startsWith("."));
+    const list = (children[rel] ?? [])
+      .filter((e) => showHidden || !e.name.startsWith("."))
+      .filter((e) => showIgnored || !isIgnored(e.path));
     if (!q) return list;
     return list.filter((e) => e.name.toLowerCase().includes(q) || (e.dir && matchesBelow(e.path)));
-  }, [children, q, showHidden, matchesBelow]);
+  }, [children, q, showHidden, showIgnored, isIgnored, matchesBelow]);
+
+  /** 当前展开可见的行（按显示顺序）：Shift 连选和键盘导航都用它 */
+  const flatVisible = useCallback(() => {
+    const rows: { entry: Entry; depth: number }[] = [];
+    const walk = (rel: string, depth: number) => {
+      for (const entry of visibleEntries(rel)) {
+        rows.push({ entry, depth });
+        const open = entry.dir && (expanded.has(entry.path) || Boolean(q && matchesBelow(entry.path)));
+        if (open) walk(entry.path, depth + 1);
+      }
+    };
+    walk("", 0);
+    return rows;
+  }, [visibleEntries, expanded, q, matchesBelow]);
+
+  const clearSelection = () => { setSelected(new Set()); anchorRef.current = ""; };
+  const selectRange = (path: string) => {
+    const rows = flatVisible().map((r) => r.entry.path);
+    const a = rows.indexOf(anchorRef.current);
+    const b = rows.indexOf(path);
+    if (a < 0 || b < 0) { setSelected(new Set([path])); return; }
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    setSelected(new Set(rows.slice(lo, hi + 1)));
+  };
+
+  const copySelectedPaths = async () => {
+    const list = [...selected];
+    if (!list.length) return;
+    await window.harness.clipboardWrite(list.map((rel) => absOf(rel)).join("\n"));
+    notify(`已复制 ${list.length} 个路径`);
+  };
+
+  const trashSelected = async () => {
+    const list = [...selected].filter(Boolean);
+    if (!list.length) return;
+    if (!(await confirmDialog(`删除这 ${list.length} 项？会移到废纸篓。`))) return;
+    let failed = "";
+    for (const rel of list) {
+      try {
+        await window.harness.filesTrash(rel, base);
+        if (activePath === rel) setActivePath("");
+        if (activeDir === rel || activeDir.startsWith(`${rel}/`)) setActiveDir(parentOf(rel));
+      } catch (e) { failed = errText(e); }
+    }
+    clearSelection();
+    if (failed) setError(failed);
+    await refresh();
+  };
+
+  const movePathsTo = async (targetDir: string) => {
+    const paths = dragPathsRef.current;
+    dragPathsRef.current = [];
+    setDropTarget(null);
+    if (!paths.length) return;
+    const moving = paths.filter((rel) => parentOf(rel) !== targetDir);
+    if (!moving.length) return;
+    let moved = 0;
+    let lastError = "";
+    for (const rel of moving) {
+      if (!rel || rel === targetDir || targetDir.startsWith(`${rel}/`)) continue;
+      try {
+        const res = await window.harness.filesMove(rel, targetDir, base);
+        if (baseRef.current !== base) return;
+        setActivePath(res.path);
+        moved += 1;
+      } catch (e) { lastError = errText(e); }
+    }
+    if (!moved) { if (lastError) setError(lastError); return; }
+    clearSelection();
+    if (targetDir) setExpanded((prev) => new Set(prev).add(targetDir));
+    await refresh(targetDir || undefined);
+    if (lastError) setError(lastError);
+  };
 
   const renderDir = (rel: string, depth: number): React.ReactNode => {
     const loadingNow = loading.has(rel);
@@ -411,17 +498,68 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
         {createRow}
         {list.map((entry) => {
           const open = expanded.has(entry.path) || (q && matchesBelow(entry.path));
-          const selected = activePath === entry.path;
+          const inMulti = selected.has(entry.path);
+          const highlighted = selected.size > 0 ? inMulti : activePath === entry.path;
           const tone = gitTone(entry.path, entry.dir);
+          const dropOk = entry.dir && dropTarget === entry.path;
           return (
             <div key={entry.path}>
               <div
-                className={`tree-row ${selected ? "on" : ""} ${tone ? tone.cls : ""}`}
+                className={`tree-row ${highlighted ? "on" : ""} ${inMulti && selected.size > 1 ? "multi" : ""} ${dropOk ? "drop-target" : ""} ${tone ? tone.cls : ""}`}
                 style={{ paddingLeft: 8 + depth * 14 }}
                 role="button"
                 tabIndex={0}
                 title={entry.path}
-                onClick={() => {
+                draggable={renaming?.rel !== entry.path}
+                onDragStart={(e) => {
+                  const paths = selected.has(entry.path) ? [...selected] : [entry.path];
+                  if (!selected.has(entry.path)) setSelected(new Set([entry.path]));
+                  anchorRef.current = entry.path;
+                  dragPathsRef.current = paths;
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", paths.join("\n"));
+                }}
+                onDragEnd={() => { dragPathsRef.current = []; setDropTarget(null); }}
+                onDragOver={(e) => {
+                  if (!entry.dir) return;
+                  const paths = dragPathsRef.current;
+                  if (!paths.length) return;
+                  if (paths.some((p) => p === entry.path || entry.path.startsWith(`${p}/`))) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dropTarget !== entry.path) setDropTarget(entry.path);
+                }}
+                onDragLeave={() => { if (dropTarget === entry.path) setDropTarget(null); }}
+                onDrop={(e) => {
+                  if (!entry.dir) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void movePathsTo(entry.path);
+                }}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey) {
+                    e.stopPropagation();
+                    setSelected((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path);
+                      return next;
+                    });
+                    anchorRef.current = entry.path;
+                    setActivePath(entry.path);
+                    setActiveDir(entry.dir ? entry.path : parentOf(entry.path));
+                    return;
+                  }
+                  if (e.shiftKey) {
+                    e.stopPropagation();
+                    selectRange(entry.path);
+                    anchorRef.current = anchorRef.current || entry.path;
+                    setActivePath(entry.path);
+                    setActiveDir(entry.dir ? entry.path : parentOf(entry.path));
+                    return;
+                  }
+                  clearSelection();
+                  anchorRef.current = entry.path;
                   setActivePath(entry.path);
                   setActiveDir(entry.dir ? entry.path : parentOf(entry.path));
                   if (entry.dir) toggleDir(entry.path); else openPreviewInTerminal(entry);
@@ -429,15 +567,40 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  if (!(selected.has(entry.path) && selected.size > 1)) {
+                    setSelected(new Set());
+                    anchorRef.current = entry.path;
+                  }
                   setActivePath(entry.path);
                   setActiveDir(entry.dir ? entry.path : parentOf(entry.path));
                   setMenu({ x: e.clientX, y: e.clientY, entry, dir: entry.dir ? entry.path : parentOf(entry.path) });
                 }}
                 onKeyDown={(e) => {
+                  if (e.key === "Escape") { clearSelection(); return; }
                   if (e.key === "F2") { e.preventDefault(); startRename(entry); return; }
-                  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); void trashEntry(entry); return; }
+                  if (e.key === "Delete" || e.key === "Backspace") {
+                    e.preventDefault();
+                    if (selected.has(entry.path) && selected.size > 1) void trashSelected(); else void trashEntry(entry);
+                    return;
+                  }
                   if (e.key === "ArrowRight" && entry.dir && !open) { e.preventDefault(); toggleDir(entry.path); return; }
                   if (e.key === "ArrowLeft" && entry.dir && open) { e.preventDefault(); toggleDir(entry.path); return; }
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    const rows = flatVisible();
+                    const cur = rows.findIndex((r) => r.entry.path === entry.path);
+                    const next = rows[cur + (e.key === "ArrowDown" ? 1 : -1)];
+                    if (next) {
+                      clearSelection();
+                      anchorRef.current = next.entry.path;
+                      setActivePath(next.entry.path);
+                      setActiveDir(next.entry.dir ? next.entry.path : parentOf(next.entry.path));
+                      const el = document.querySelector(`.tree-row[title="${CSS.escape(next.entry.path)}"]`) as HTMLElement | null;
+                      el?.focus();
+                      el?.scrollIntoView({ block: "nearest" });
+                    }
+                    return;
+                  }
                   if (e.key !== "Enter" && e.key !== " ") return;
                   e.preventDefault();
                   if (entry.dir) toggleDir(entry.path); else openPreviewInTerminal(entry);
@@ -549,6 +712,14 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
         { label: refreshing ? "刷新中…" : "刷新", disabled: refreshing, run: () => void refresh() },
         { label: "全部折叠", run: collapseAll },
         { label: showHidden ? "隐藏点文件" : "显示点文件", run: () => setShowHidden((v) => !v) },
+        { label: showIgnored ? "隐藏被忽略的文件" : "显示被忽略的文件", run: () => setShowIgnored((v) => !v) },
+      ];
+    }
+    if (selected.size > 1 && selected.has(entry.path)) {
+      return [
+        { label: `复制 ${selected.size} 个路径`, run: () => void copySelectedPaths() },
+        "sep",
+        { label: `删除这 ${selected.size} 项`, hint: "⌫", danger: true, run: () => void trashSelected() },
       ];
     }
     const items: FsMenuItem[] = [];
@@ -651,6 +822,7 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
                 </button>
                 <RowMenu title="文件操作">
                   <button onClick={() => setShowHidden((v) => !v)}>{showHidden ? "隐藏点文件" : "显示点文件"}</button>
+                  <button onClick={() => setShowIgnored((v) => !v)}>{showIgnored ? "隐藏被忽略的文件" : "显示被忽略的文件"}</button>
                   <button onClick={collapseAll}>全部折叠</button>
                   <button onClick={() => void refresh()}>{refreshing ? "刷新中…" : "刷新"}</button>
                 </RowMenu>
@@ -663,13 +835,40 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
                 {query && <button className="icon-btn" title="清除" aria-label="清除" onClick={() => setQuery("")}><XIcon size={11} /></button>}
               </div>
             </div>
+            {selected.size > 0 && (
+              <div className="explorer-bulk" role="toolbar" aria-label="批量操作">
+                <span className="explorer-bulk-count">已选 {selected.size} 项</span>
+                <button className="btn tiny" onClick={() => void copySelectedPaths()}>复制路径</button>
+                <button className="btn tiny danger" onClick={() => void trashSelected()}>删除</button>
+                <button className="icon-btn" title="取消选择" aria-label="取消选择" onClick={clearSelection}><XIcon size={11} /></button>
+              </div>
+            )}
             {error && <div className="preview-error tree-error">{error}</div>}
             <div
-              className="explorer-tree"
+              className={`explorer-tree ${dropTarget === "__root__" ? "drop-root" : ""}`}
+              tabIndex={-1}
+              onKeyDown={(e) => { if (e.key === "Escape" && selected.size) clearSelection(); }}
               onContextMenu={(e) => {
                 if ((e.target as HTMLElement).closest(".tree-row")) return;
                 e.preventDefault();
                 setMenu({ x: e.clientX, y: e.clientY, entry: null, dir: "" });
+              }}
+              onDragOver={(e) => {
+                if ((e.target as HTMLElement).closest(".tree-row")) return;
+                if (!dragPathsRef.current.length) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (dropTarget !== "__root__") setDropTarget("__root__");
+              }}
+              onDragLeave={(e) => {
+                if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) {
+                  if (dropTarget === "__root__") setDropTarget(null);
+                }
+              }}
+              onDrop={(e) => {
+                if ((e.target as HTMLElement).closest(".tree-row")) return;
+                e.preventDefault();
+                void movePathsTo("");
               }}
               onClick={(e) => { if (!(e.target as HTMLElement).closest(".tree-row")) { setActivePath(""); setActiveDir(""); } }}
             >

@@ -101,6 +101,10 @@ check("owner 条目只给本 bot 注入", asGolo.markdown.includes(botOnly.title
 check("别的 bot 看不到私有条目", !asOther.markdown.includes(botOnly.title) && !asOther.markdown.includes(noteBot.body));
 check("共享条目对所有 bot 都注入", asOther.markdown.includes("置顶结论") && asGolo.markdown.includes("置顶结论"));
 check("不传 owner 时不掉私有条目（默认行为不变）", mem.inject({ maxChars: 12000 }).markdown.includes(botOnly.title));
+// 晋升要保留归属：bot 的私有观察 -> 条目后仍然只属于它
+const promotedBot = mem.promoteNote({ id: noteBot.id, layer: "L4" });
+check("晋升保留 owner", promotedBot.entry.owner === "bot:golo", promotedBot.entry.owner);
+check("晋升后的私有条目不漏给别的 bot", !mem.inject({ maxChars: 12000, owner: "bot:other" }).markdown.includes("周报在周五下午发"));
 
 for (let i = 0; i < 20; i += 1) mem.entryUpsert({ layer: "L4", title: `压测条目 ${i}`, body: "x".repeat(150) });
 const tiny = mem.inject({ maxChars: 900 });

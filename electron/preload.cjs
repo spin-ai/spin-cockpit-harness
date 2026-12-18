@@ -1,6 +1,7 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("harness", {
   getState: () => ipcRenderer.invoke("harness:state"),
+  getPathForFile: (file) => { try { return webUtils.getPathForFile(file) || ""; } catch { return ""; } },
   action: (type, payload) => ipcRenderer.invoke("harness:action", { type, payload }),
   onState: (cb) => {
     const handler = (_event, state) => cb(state);
@@ -39,6 +40,7 @@ contextBridge.exposeInMainWorld("harness", {
   filesRead: (rel, root) => ipcRenderer.invoke("files:read", { rel, root }),
   filesCreate: (rel, kind, name, root) => ipcRenderer.invoke("files:create", { rel, kind, name, root }),
   filesRename: (rel, name, root) => ipcRenderer.invoke("files:rename", { rel, name, root }),
+  filesMove: (rel, targetDir, root) => ipcRenderer.invoke("files:move", { rel, targetDir, root }),
   filesDuplicate: (rel, root) => ipcRenderer.invoke("files:duplicate", { rel, root }),
   filesTrash: (rel, root) => ipcRenderer.invoke("files:trash", { rel, root }),
   filesReveal: (rel, root) => ipcRenderer.invoke("files:reveal", { rel, root }),
@@ -174,6 +176,12 @@ contextBridge.exposeInMainWorld("harness", {
     const handler = (_event, payload) => cb(payload);
     ipcRenderer.on("harness:plugin-open-view", handler);
     return () => ipcRenderer.removeListener("harness:plugin-open-view", handler);
+  },
+  /** 原生菜单 → 渲染层动作（新会话 / 命令面板 / 页面导航 / 窗格开合…） */
+  onMenuCommand: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("harness:menu-command", handler);
+    return () => ipcRenderer.removeListener("harness:menu-command", handler);
   },
   onPluginEvent: (cb) => {
     const handler = (_event, payload) => cb(payload);

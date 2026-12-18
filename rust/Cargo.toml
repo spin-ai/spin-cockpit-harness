@@ -5,6 +5,7 @@ members = [
   "crates/sag-index",
   "crates/sag-decision",
   "crates/sagd",
+  "crates/harness-cli",
 ]
 
 [workspace.package]

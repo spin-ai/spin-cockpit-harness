@@ -81,12 +81,17 @@ export function ContextMenuHost() {
       }
     };
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setMenu(null); };
+    const onBlur = () => setMenu(null);
+    const onResize = () => setMenu(null);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("blur", () => setMenu(null));
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("resize", onResize);
     };
   }, [menu, pos.ready]);
 
@@ -114,7 +119,7 @@ export function ContextMenuHost() {
             disabled={item.disabled}
             onClick={() => { setMenu(null); void item.onClick?.(); }}
           >
-            <span className="an-ctx-label">{item.label}</span>
+            <span className="an-ctx-label" title={item.label}>{item.label}</span>
             {item.hint && <span className="an-ctx-hint">{item.hint}</span>}
           </button>
         )

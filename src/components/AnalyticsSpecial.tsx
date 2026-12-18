@@ -3,11 +3,8 @@
  * 每组都尽量做成「换了数据集就能看」：散点矩阵 / 平行坐标 / 透视表 / 仪表 / 构成条。
  */
 import { useMemo } from "react";
-import { SplomChart } from "../analytics/chartkit/SplomChart";
-import { ParallelCoordinatesChart } from "../analytics/chartkit/ParallelCoordinates";
 import { PivotTable } from "../analytics/chartkit/PivotTable";
-import { GaugeChart } from "../analytics/chartkit/GaugeChart";
-import { StackedBar } from "../analytics/chartkit/StackedBar";
+import { GaugeSkia, ParallelSkiaChart, SplomChart, StackedSkiaBar } from "../analytics/skia/SpecialSkia";
 import { normalizeRecipeTable, type RecipeField, type RecipeTable } from "../analytics/chartkit/recipe";
 
 export type SpecialKind = "splom" | "parallel" | "pivot" | "gauge" | "stacked";
@@ -82,11 +79,10 @@ export function SpecialChart({ kind, table, fields, compact = false, height }: {
       });
     return (
       <div className="an-special an-special-parallel">
-        <ParallelCoordinatesChart
+        <ParallelSkiaChart
           axes={picked.map((f) => ({ key: f.key, label: f.label }))}
           rows={rows}
           height={compact ? 168 : Math.max(220, height ?? 340)}
-          maxRows={compact ? 220 : 400}
         />
       </div>
     );
@@ -127,7 +123,7 @@ export function SpecialChart({ kind, table, fields, compact = false, height }: {
     const max = Math.max(...vals, 1) > 100 ? Math.max(...vals) : 100;
     return (
       <div className="an-chart an-special an-special-gauge">
-        <GaugeChart value={mean} max={max} label={`${f.label} 均值`} size={compact ? 140 : Math.min(240, Math.max(150, (height ?? 300) - 90))} valueFormat={(v) => v.toFixed(2)} />
+        <GaugeSkia value={mean} max={max} label={`${f.label} 均值`} size={compact ? 140 : Math.min(240, Math.max(150, (height ?? 300) - 90))} valueFormat={(v) => v.toFixed(2)} />
       </div>
     );
   }
@@ -146,7 +142,7 @@ export function SpecialChart({ kind, table, fields, compact = false, height }: {
   return (
     <div className="an-chart an-special an-special-stacked">
       <div className="an-special-stacked-head">{dim.label} 构成 · {records.length} 行</div>
-      <StackedBar segments={segments} height={compact ? 26 : 34} showValues={!compact} valueFormat={(v) => `${v}`} />
+      <StackedSkiaBar segments={segments} height={compact ? 26 : 34} showValues={!compact} valueFormat={(v) => `${v}`} />
       <div className="an-special-legend">
         {segments.map((s) => (
           <span key={s.name}><i style={{ background: s.color }} />{s.name} <em>{s.value}</em></span>

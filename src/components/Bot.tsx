@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "./ConfirmHost";
 import { createPortal } from "react-dom";
 import { EmptyState } from "./EmptyState";
@@ -35,6 +35,13 @@ type Act = (type: string, payload?: unknown) => Promise<any>;
 type Persona = { mission?: string; tone?: string; address?: string; length?: string; boundary?: string; habit?: string;
   /** 职责卡：目标 / 范围 / 交付物 / 不做 / 汇报口径（进 system prompt，见 buildSystemPrompt） */
   duty?: { goal?: string; scope?: string; deliverable?: string; forbidden?: string; report?: string } };
+type RoutineRun = {
+  id: string; routineId: string; botId: string; outcome: "fired" | "quiet" | "asked" | "blocked" | "failed" | "skipped" | "waiting" | "silent" | string;
+  reason?: string; turnId?: string | null; at: number;
+};
+const ROUTINE_RUN_LABEL: Record<string, string> = {
+  fired: "已开口", quiet: "判断不必说", asked: "问了人一句", blocked: "被拦", failed: "失败", skipped: "跳过", waiting: "等待中", silent: "沉默",
+};
 type Routine = {
   id: string; botId: string; name?: string; kind?: "daily" | "every" | "once" | "watch";
   atHour?: number; everyMs?: number; onceAt?: number; prompt?: string; enabled?: boolean;
@@ -42,9 +49,13 @@ type Routine = {
   mode?: "alongside" | "in-chat"; waitingSince?: number;
   watch?: { kind?: "file" | "cmd"; path?: string; cmd?: string };
   lastFiredAt?: number; lastError?: string; when?: string; nextAt?: number | null;
-  due?: boolean; why?: string;
+  due?: boolean; why?: string; lastRun?: RoutineRun | null;
 };
 type Policy = { maxTurnsPerHour?: number; minGapMs?: number; quietHours?: [number, number]; escalate?: string; whoCanAsk?: "owner" | "group" | "anyone";
+  /** 到 80% 自动归档整理（默认开；false = 只手动） */
+  tidyAuto?: boolean;
+  /** 飞书 Bot 通道：启用 + 绑定会话（oc_ 群 / ou_ 单聊）；只回被 @ 的群消息 */
+  feishu?: { enabled?: boolean; chatId?: string };
   notify?: { proactive?: boolean; needPermission?: boolean; taskDone?: boolean; failed?: boolean };
   standing?: { enabled?: boolean; maxRunsPerHour?: number };
   github?: { enabled?: boolean };
@@ -99,6 +110,11 @@ type TidyPlan = {
   need: number; freed: number; short?: boolean; reason?: string;
   picks: { id: string; layer: string; title: string; chars: number; score: number }[];
   usage?: { entries?: number; notes?: number; dropped?: number };
+};
+type TidyRun = {
+  id: string; botId: string; at: number; trigger: "auto" | "manual" | string;
+  archived: { id: string; layer: string; title: string; chars: number }[];
+  freed: number; usedBefore: number; budget: number;
 };
 /** 一个 bot 的会话（照搬 ORCA 的 Chats）：标题 / 最后一句 / 条数 */
 type Chat = { id: string; title: string; createdAt: number; updatedAt: number; count: number; last: string; lastAt: number };
@@ -987,6 +1003,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const [revisionDiff, setRevisionDiff] = useState<{ id: string; rows: { label: string; from: unknown; to: unknown }[] } | null>(null);
   /** 记忆整理计划：到 80% 才给候选，人点「归档」才动 */
   const [tidy, setTidy] = useState<TidyPlan | null>(null);
+  const [tidyRuns, setTidyRuns] = useState<TidyRun[]>([]);
   const [botId, setBotId] = useState("");
   /** 机器人列表搜索：按名字 / 职责 / 能力档 / 执行体过滤（群聊按名字） */
   const [botQuery, setBotQuery] = useState("");
@@ -1059,6 +1076,8 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const [routineDraft, setRoutineDraft] = useState<{
     kind: "daily" | "every" | "once" | "watch"; name: string; prompt: string; atHour: number; minutes: number; onceAt: string; path: string;
   } | null>(null);
+  /** 日程运行历史：点「运行历史」后展开这一个日程的最近记录 */
+  const [routineHistory, setRoutineHistory] = useState<{ routineId: string; rows: RoutineRun[] } | null>(null);
   const [streaming, setStreaming] = useState<{ botId: string; text: string; phase: "thinking" | "tool" | "streaming"; tool?: string; at: number; thought?: string } | null>(null);
   /** 群聊：每个成员一条流式块（主进程逐个回，不能只存一条） */
   const [groupStream, setGroupStream] = useState<{ botId: string; name: string; text: string }[]>([]);
@@ -1429,11 +1448,17 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   }, [act, bot?.id, snapshot?.bots]);
 
   const refreshTidy = useCallback(async () => {
-    if (!bot?.id) { setTidy(null); return; }
+    if (!bot?.id) { setTidy(null); setTidyRuns([]); return; }
     try {
-      setTidy((await act("botMemoryTidyPlan", { botId: bot.id })) as TidyPlan | null);
+      const [plan, runs] = await Promise.all([
+        act("botMemoryTidyPlan", { botId: bot.id }),
+        act("botTidyRuns", { botId: bot.id, limit: 5 }),
+      ]);
+      setTidy(plan as TidyPlan | null);
+      setTidyRuns(Array.isArray(runs) ? runs as TidyRun[] : []);
     } catch {
       setTidy(null);
+      setTidyRuns([]);
     }
   }, [act, bot?.id]);
 
@@ -2017,6 +2042,12 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   };
   const notifyCfg = { proactive: true, needPermission: true, taskDone: true, failed: true, ...(bot?.policy?.notify || {}) };
   const standingCfg = { enabled: false, maxRunsPerHour: 1, ...(bot?.policy?.standing || {}) };
+  const feishuCfg = { enabled: false, chatId: "", ...(bot?.policy?.feishu || {}) };
+  const saveFeishu = (patch: { enabled?: boolean; chatId?: string }) => {
+    const next = { ...feishuCfg, ...patch };
+    const channels = Array.from(new Set([...(bot?.channels || ["local"]).filter((c) => c !== "feishu"), ...(next.enabled ? ["feishu"] : [])]));
+    void savePatch({ policy: { ...(bot?.policy || {}), feishu: next }, channels });
+  };
   const toggleNotify = (key: (typeof NOTIFY_ROWS)[number][0]) =>
     void savePolicy({ notify: { ...notifyCfg, [key]: !notifyCfg[key] } });
   useEffect(() => {
@@ -2155,7 +2186,16 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     if (!(await confirmDialog(`删除日程「${routine.name || routine.when}」？`))) return;
     void run("routine", async () => {
       await act("botRoutineRemove", { id: routine.id });
+      if (routineHistory?.routineId === routine.id) setRoutineHistory(null);
       notify("已删除");
+    });
+  };
+
+  const toggleRoutineHistory = (routine: Routine) => {
+    if (routineHistory?.routineId === routine.id) { setRoutineHistory(null); return; }
+    void run("routine", async () => {
+      const rows = (await act("botRoutineHistory", { botId: routine.botId, routineId: routine.id, limit: 12 })) as RoutineRun[] | null;
+      setRoutineHistory({ routineId: routine.id, rows: Array.isArray(rows) ? rows : [] });
     });
   };
 
@@ -2304,6 +2344,13 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     const res = (await act("botMemoryTidyApply", { botId: bot?.id, ids: tidy.picks.map((p) => p.id) })) as { ok?: boolean; archived?: number; freed?: number; error?: string } | null;
     if (!res?.ok) { notify(res?.error || "没有可归档的条目"); return; }
     notify(`已归档 ${res.archived ?? 0} 条，释放约 ${res.freed ?? 0} 字符（记忆页可恢复）`);
+    await load();
+    await refreshTidy();
+  });
+
+  const restoreTidy = (id: string) => run("tidy", async () => {
+    await act("memoryEntryRestore", { id });
+    notify("已恢复这条记忆");
     await load();
     await refreshTidy();
   });
@@ -2503,6 +2550,18 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   <span>预算</span><b>{bot?.budget?.tokensPerTurn ?? 2048} tokens / 轮</b>
                 </div>
                 <div className="bot-label" style={{ marginTop: 14 }}>整理</div>
+                <div className="bot-field">
+                  <span>到 80% 自动归档整理（只归档，不删除）</span>
+                  <label className="bot-check">
+                    <input
+                      type="checkbox"
+                      checked={bot?.policy?.tidyAuto !== false}
+                      disabled={Boolean(busy)}
+                      onChange={(e) => void savePolicy({ tidyAuto: e.target.checked })}
+                    />
+                    <span>自动整理</span>
+                  </label>
+                </div>
                 {tidy?.ready ? (
                   <>
                     <p className="bot-note">
@@ -2523,6 +2582,28 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     {tidy ? `占用 ${Math.round((tidy.ratio || 0) * 100)}% · ${tidy.reason || "不需要整理"}` : "正在算占用…"}
                     （到 80% 才给候选；只归档，不删除）
                   </p>
+                )}
+                {tidyRuns.length > 0 && (
+                  <>
+                    <div className="bot-label" style={{ marginTop: 10 }}>整理记录</div>
+                    {tidyRuns.map((r) => (
+                      <div className="bot-auto" key={r.id}>
+                        <div className="bot-auto-main">
+                          <b className="ellipsis">{r.trigger === "auto" ? "自动整理" : "手动整理"} · {botTime(r.at)}</b>
+                          <span className="tiny faint">
+                            归档 {(r.archived || []).length} 条 · 释放 {r.freed} 字符
+                            {r.budget ? `（整理前 ${r.usedBefore}/${r.budget}）` : ""}
+                          </span>
+                          {(r.archived || []).slice(0, 4).map((a) => (
+                            <span className="tiny faint ellipsis" key={a.id} title={a.title}>
+                              {a.layer} {a.title}
+                              <button className="btn tiny" style={{ marginLeft: 6 }} onClick={() => void restoreTidy(a.id)}>恢复</button>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </>
                 )}
                 <div className="row gap8" style={{ marginTop: 8 }}>
                   <button
@@ -2551,7 +2632,8 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 <div className="bot-label">自动化（到点 / 到间隔 / 变化才跑）</div>
                 {myRoutines.length
                   ? myRoutines.map((r) => (
-                    <div className="bot-auto" key={r.id}>
+                    <Fragment key={r.id}>
+                    <div className="bot-auto">
                       <div className="bot-auto-main">
                         <b className="ellipsis">{r.name || r.when}</b>
                         <span className="tiny faint">
@@ -2560,6 +2642,12 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                           {r.due ? " · 到点了" : r.nextAt ? ` · 下次 ${botTime(r.nextAt)}` : ""}
                           {r.lastFiredAt ? ` · 上次 ${botTime(r.lastFiredAt)}` : " · 还没跑过"}
                         </span>
+                        {r.lastRun && (
+                          <span className="tiny faint ellipsis" title={r.lastRun.reason || ""}>
+                            最近 {botTime(r.lastRun.at)} · {ROUTINE_RUN_LABEL[r.lastRun.outcome] || r.lastRun.outcome}
+                            {r.lastRun.reason ? `：${r.lastRun.reason}` : ""}
+                          </span>
+                        )}
                         {r.prompt && <span className="tiny faint ellipsis" title={r.prompt}>要它做：{r.prompt}</span>}
                         {r.lastError && <span className="tiny faint">上次失败：{r.lastError}</span>}
                       </div>
@@ -2577,9 +2665,25 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                         {r.mode === "in-chat" ? "到点就跑" : "等这一轮"}
                       </button>
                       <RowMenu title="自动化操作">
+                        <button onClick={() => toggleRoutineHistory(r)}>{routineHistory?.routineId === r.id ? "收起历史" : "运行历史"}</button>
                         <button className="danger" onClick={() => void removeRoutine(r)}>删除</button>
                       </RowMenu>
                     </div>
+                    {routineHistory?.routineId === r.id && (
+                      <div className="bot-note">
+                        {routineHistory.rows.length
+                          ? routineHistory.rows.map((run) => (
+                            <div className="bot-mem-row" key={run.id}>
+                              <span className="mono tiny faint">{botTime(run.at)}</span>
+                              <span className="ellipsis" title={run.reason || ""}>
+                                {ROUTINE_RUN_LABEL[run.outcome] || run.outcome}{run.reason ? `：${run.reason}` : ""}
+                              </span>
+                            </div>
+                          ))
+                          : <span>还没有运行记录。到点后这里会记下开口 / 跳过 / 失败的原因。</span>}
+                      </div>
+                    )}
+                    </Fragment>
                   ))
                   : <p className="bot-note">还没有自动化。加一条：它会在到点时自己开口，跑过的每一次都记在会话里。</p>}
                 {/* 只读自查：借 ORCA 的 look-around —— 定时扫自己的工作区，只在有异常时开口 */}
@@ -2826,7 +2930,37 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 <div className="bot-label" style={{ marginTop: 12 }}>通道</div>
                 <div className="bot-mem-row"><span className="mono">local</span><span>桌面 Chat / Bot 页<em className="faint"> · 已连接</em></span></div>
                 <div className="bot-mem-row"><span className="mono">group</span><span>群聊<em className="faint"> · {groups.length} 个群</em></span></div>
-                <div className="bot-mem-row"><span className="mono">feishu</span><span>飞书<em className="faint"> · 未接入（P2，见 ARCH-im-gateway）</em></span></div>
+                <div className="bot-field">
+                  <span className="mono">feishu</span>
+                  <span>
+                    飞书 Bot 通道
+                    <em className="faint"> · {state?.settings?.imFeishuAppId ? "应用凭据已配置" : "先在 设置 → 即时通信 配置飞书应用"}</em>
+                  </span>
+                  <label className="bot-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(feishuCfg.enabled)}
+                      disabled={Boolean(busy)}
+                      onChange={(e) => saveFeishu({ enabled: e.target.checked })}
+                    />
+                    <span>启用</span>
+                  </label>
+                </div>
+                {feishuCfg.enabled && (
+                  <label className="bot-num">
+                    <span>绑定飞书会话（oc_ 群 / ou_ 单聊；单聊留空自动绑第一个）</span>
+                    <input
+                      defaultValue={feishuCfg.chatId || ""}
+                      placeholder="oc_xxx 或 ou_xxx"
+                      onBlur={(e) => {
+                        const chatId = e.target.value.trim();
+                        if (chatId !== (feishuCfg.chatId || "")) saveFeishu({ chatId });
+                      }}
+                      onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                    />
+                  </label>
+                )}
+                <p className="bot-note">群里只回 @ 到它的消息；单聊直接回到同一会话；主动开口 / 汇报也会同步推到这个会话（本地 Bot 页照常留痕）。</p>
                 <div className="bot-mem-row"><span className="mono">mobile</span><span>手机端<em className="faint"> · 不适用：本仓库只有桌面端</em></span></div>
                 <div className="bot-label" style={{ marginTop: 12 }}>插件</div>
                 {(state?.plugins || []).length ? (state?.plugins || []).slice(0, 8).map((p) => (
@@ -3786,6 +3920,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                       )}
                     </RowMenu>
                     {turn.feedback && <span className="ds-usage">{turn.feedback === "up" ? "已赞" : "已踩"}</span>}
+                    {turn.stopReason && <span className="ds-usage" title={`${t("bot.why.stop", "停止")}：${turn.stopReason}`}>{t("bot.stopShort", "停因")}：{turn.stopReason}</span>}
                     {typeof turn.cost?.tokens === "number" && turn.cost.tokens > 0 && (
                       <span className="ds-usage">
                         {turn.cost.tokens >= 1000 ? `${(turn.cost.tokens / 1000).toFixed(1)}k` : turn.cost.tokens} tokens

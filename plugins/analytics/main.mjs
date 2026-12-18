@@ -27,7 +27,18 @@ function sanitizeState(input) {
       name: String(dataset.name || "").slice(0, 200),
       head: Array.isArray(dataset.head) ? dataset.head.slice(0, 200).map((h) => String(h).slice(0, 120)) : [],
       keys: Array.isArray(dataset.keys) && dataset.keys.length ? dataset.keys.slice(0, 200).map((k) => String(k).slice(0, 120)) : undefined,
-      rows: Array.isArray(dataset.rows) ? dataset.rows : [],
+      // DuckDB 大数据集只存元数据 + 路径（行留在 DuckDB，避免把 2 亿行/4MB 快照写爆）
+      ...(dataset.backend === "duckdb" ? {
+        backend: "duckdb",
+        path: String(dataset.path || "").slice(0, 2000),
+        columns: Array.isArray(dataset.columns) ? dataset.columns.slice(0, 200).map((c) => ({ key: String(c.key || "").slice(0, 120), label: String(c.label || c.key || "").slice(0, 120), type: c.type === "number" ? "number" : "category" })) : [],
+        rowCount: dataset.rowCount == null ? null : Math.max(0, Number(dataset.rowCount) || 0),
+        format: String(dataset.format || "").slice(0, 20),
+        bytes: Math.max(0, Number(dataset.bytes) || 0),
+        rows: [],
+      } : {
+        rows: Array.isArray(dataset.rows) ? dataset.rows : [],
+      }),
       source: ["file", "paste", "sample"].includes(dataset.source) ? dataset.source : "file",
     } : null,
     recipe: input.recipe && typeof input.recipe === "object" ? input.recipe : null,

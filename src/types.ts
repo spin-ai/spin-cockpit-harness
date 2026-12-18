@@ -179,7 +179,11 @@ export interface BotPolicy { maxTurnsPerHour?: number; minGapMs?: number; quietH
   notify?: { proactive?: boolean; needPermission?: boolean; taskDone?: boolean; failed?: boolean };
   standing?: { enabled?: boolean; maxRunsPerHour?: number };
   github?: { enabled?: boolean };
-  webhook?: { enabled?: boolean; token?: string } }
+  webhook?: { enabled?: boolean; token?: string };
+  /** 到 80% 自动归档整理（默认开；false = 只手动） */
+  tidyAuto?: boolean;
+  /** 飞书 Bot 通道：启用 + 绑定会话（oc_ 群 / ou_ 单聊）；群聊只回 @ 到它的消息 */
+  feishu?: { enabled?: boolean; chatId?: string } }
 export interface Bot {
   id: string;
   name: string;

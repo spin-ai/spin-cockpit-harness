@@ -127,6 +127,8 @@
 
 ### P1-1 夜间 Tidy-up：模型出草稿，Orca 校验后写
 
+> 2026-12-17：我们已补「到 80% 自动归档 + `bot_tidy_runs` 审阅 / 可恢复」，仍是确定性归档不是模型草稿合并。
+
 - **ORCA 的做法**：每晚 3–8 点（睡过头则醒来补一次，不补前一夜）跑一次**无工具**会话（`reply-only`），输入是 MEMORY.md 的编号哈希行（`L12#a3f9`）+ `memory/*.md` + archive + 最近 20 个会话（每个 4000 字、总 40000）；模型只回一个 ops JSON 数组：`merge` / `retire` / `demote`；Orca 逐条校验，坏 op 跳过而不是整次失败；硬上限：目标 60 条、一次最多新增 6 条、最多归档 20 条、一次最多移出 25%；**主人的规则/偏好/决定行与「always/never/from now on」行一律不动**；没有「改词」的 op；每次变更留 90 天历史行，一条 Undo 写回。
 - **对应文件**：`src/main/bots/bot-memory-tidy-up.ts`（常量与失败码）、`-ops.ts`（快照与校验）、`-ops-prompt.ts`、`-draft.ts`、`-runner.ts`、`-groups.ts`、`-failures.ts`；历史与归档：`src/shared/bots/bot-memory-history.ts`、`bot-memory-archive.ts`。
 - **我们的差距**：`electron/bot/tidy.mjs` 的 `planTidy()` 只在 80% 时按分数/时间给一份「归档到 60%」的候选，人工点一下；**没有自动执行、没有合并、没有主题文件、没有 per-line 历史与 Undo**（`REQ-bot-intelligence.md` 的 SR-B07 标 ◐）。
@@ -174,7 +176,7 @@
 
 - **ORCA 的做法**：每次 look / tidy-up / automation 都留一行结果（时间、耗时、结论、失败码）；失败码集中在一张英文表里（`lookTimedOut`、`tidyUpTooManyRemoved`、`asleep`…），主进程只发 code + 英文，客户端按 code 翻译；睡过头的时段记「错过」而不是「失败」。
 - **对应文件**：`src/shared/bots/bot-failure-copy.ts`、`src/main/bots/bot-memory-tidy-up.ts` 的 `TIDY_UP_FAILURE_CODES`、`bot-look-around-failures.ts`、`src/shared/bots/bot-tidy-up.ts`（摘要）。
-- **我们的差距**：`routines` 只存 `lastFiredAt`，没有运行历史，也没有 skipped/asleep；失败只有一条 `bot_turns.reason` 字符串（`REQ-bot-intelligence.md` SR-B09 明确「运行历史 / skipped 记录未做」）。用户问「早报今天怎么没来」答不出。
+- **我们的差距**：`routines` 原先只存 `lastFiredAt`，没有运行历史，也没有 skipped/asleep；失败只有一条 `bot_turns.reason` 字符串。用户问「早报今天怎么没来」答不出。→ **2026-11-29 已补**：`routine_runs` 记录 fired / quiet / asked / blocked / failed / skipped / waiting / silent + 原因 + turnId，Bot 页显示最近结果并可展开「运行历史」。
 - **抄**：一日志行 + code 表 + 「错过 ≠ 失败」。
 - **不抄**：i18n 的 code→译文机制（我们是中文单语，直接一句话）。
 - **落点**：`electron/db.mjs` 新表 `routine_runs(id, routine_id, kind, at, status, code, ms, note)`；`electron/bot/routine.mjs` 判定与触发处写行；`Bot.tsx` 自动化面板每行加「历史」展开。
