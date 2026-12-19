@@ -121,7 +121,12 @@ await check("⑤ 对话面产出卡「在终端里继续」跳回终端面", asy
   await waitFor(`document.querySelector('.run-focus')`, "RunFocusCard");
   const clicked = await q(`(()=>{ const b=[...document.querySelectorAll('.run-focus .link')].find(x=>x.textContent.includes('在终端里继续')); if(!b) return false; b.click(); return true; })()`);
   if (!clicked) throw new Error("产出卡上没有「在终端里继续」");
-  await waitFor(`document.querySelector('.term-tab.on')?.getAttribute('data-tab-id') !== 'chat' && document.querySelector('.term-face-btn.on')?.textContent.trim()==='终端'`, "跳回终端面");
+  try {
+    await waitFor(`document.querySelector('.term-face-btn.on')?.textContent.trim()==='终端'`, "跳回终端面");
+  } catch (err) {
+    const after = await q(`({ face: document.querySelector('.term-face-btn.on')?.textContent.trim() || '', tabs: [...document.querySelectorAll('.term-tab')].map(t=>t.textContent.trim().slice(0,12)) })`);
+    throw new Error(`${err.message} · ${JSON.stringify(after)}`);
+  }
 });
 
 await check("⑥ 不同 run 绑不同 pty（两面不会串成同一条）", async () => {

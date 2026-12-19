@@ -1308,7 +1308,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                 <span className="dot amber" />
                 <span className="ellipsis">{agent.name} {t("chat.warn.terminalOnly", "只在终端里跑")}</span>
                 {chatFace && (
-                  <button className="link" onClick={() => window.dispatchEvent(new Event("harness:chat-tab"))}>{t("chat.act.toTerminal", "切到终端继续")}</button>
+                  <button className="link" onClick={() => window.dispatchEvent(new Event("harness:terminal-tab"))}>{t("chat.act.toTerminal", "切到终端继续")}</button>
                 )}
                 <button className="link" onClick={() => void useDshAgent()}>{t("chat.act.switchDsh", "换用 dsh")}</button>
               </div>

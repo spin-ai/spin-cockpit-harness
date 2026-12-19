@@ -701,12 +701,26 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
     setFocusToken((n) => n + 1);
   }, []);
 
-  // ⌘J 在两面之间来回切（在对话里切回终端，在终端里切到对话）
+  /**
+   * 三个事件别混：
+   *  - `harness:chat-tab`     = **打开**对话面（幂等；openSession / focus-chat / 产出卡「在对话里继续」都发它）
+   *  - `harness:terminal-tab` = **打开**终端面（幂等；「切到终端继续」发它）
+   *  - `harness:face-toggle`  = ⌘J：在两面之间来回切
+   * 之前 `harness:chat-tab` 被写成 toggle，程序化「打开对话」一按就翻回终端（两面互相迁移直接失效）。
+   */
   useEffect(() => {
-    const on = () => setFace((f) => (f === "chat" ? "terminal" : "chat"));
-    window.addEventListener("harness:chat-tab", on);
-    return () => window.removeEventListener("harness:chat-tab", on);
-  }, []);
+    const openChat = () => openChatTab();
+    const openTerminal = () => setFace("terminal");
+    const toggle = () => setFace((f) => (f === "chat" ? "terminal" : "chat"));
+    window.addEventListener("harness:chat-tab", openChat);
+    window.addEventListener("harness:terminal-tab", openTerminal);
+    window.addEventListener("harness:face-toggle", toggle);
+    return () => {
+      window.removeEventListener("harness:chat-tab", openChat);
+      window.removeEventListener("harness:terminal-tab", openTerminal);
+      window.removeEventListener("harness:face-toggle", toggle);
+    };
+  }, [openChatTab]);
 
   const patchTab = useCallback((tabId: string, patch: Partial<Tab>) => {
     setTabs((list) => list.map((t) => (t.id === tabId ? { ...t, ...patch } : t)));

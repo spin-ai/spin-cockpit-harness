@@ -678,8 +678,8 @@ export default function App() {
       if (matchShortcut(e, "app.settings")) { e.preventDefault(); setView("settings"); return; }
       if (matchShortcut(e, "app.chatTab") && view === "terminal") {
         e.preventDefault();
-        // Chat 现在是终端窗格的一面：⌘J 原意不变，切到对话并把光标放进输入框
-        window.dispatchEvent(new Event("harness:chat-tab"));
+        // ⌘J：在「对话 / 终端」两面之间来回切（打开对话面用 harness:chat-tab，别用这个）
+        window.dispatchEvent(new Event("harness:face-toggle"));
         window.setTimeout(() => document.querySelector<HTMLTextAreaElement>(".dispatch-input")?.focus(), 40);
         return;
       }
@@ -813,7 +813,7 @@ export default function App() {
           />
         }
         main={
-          <TerminalPanel state={state} todo={selected} act={act} onOpenThread={openSession} threadId={threadId} onFocusThread={(id) => setThreadId(id)} onPickedContext={setPendingContext} previewRoot={workdir} previewHost={previewHost} onCollapse={() => togglePane("terminal")} terminalFontSize={state.settings?.terminalFontSize} terminalScrollback={state.settings?.terminalScrollback} previewHomeUrl={state.settings?.previewHomeUrl} maximized={maximized === "terminal"} onToggleMaximize={() => toggleMaximize("terminal")} chat={pluginPanelOpen ? undefined : chatPane} onOpenRunFocus={(runId) => { setFocusRunId(runId); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} onContinueInChat={(taskId) => { const runs = state.runs.filter((r) => r.todoId === taskId); const last = runs.length ? runs[runs.length - 1] : null; setFocusRunId(last?.id ?? null); const th = state.threads.find((t) => t.todoId === taskId); if (th) setThreadId(th.id); window.setTimeout(() => window.dispatchEvent(new Event("harness:chat-tab")), 20); }} />
+          <TerminalPanel state={state} todo={selected} act={act} onOpenThread={openSession} threadId={threadId} onFocusThread={(id) => setThreadId(id)} onPickedContext={setPendingContext} previewRoot={workdir} previewHost={previewHost} onCollapse={() => togglePane("terminal")} terminalFontSize={state.settings?.terminalFontSize} terminalScrollback={state.settings?.terminalScrollback} previewHomeUrl={state.settings?.previewHomeUrl} maximized={maximized === "terminal"} onToggleMaximize={() => toggleMaximize("terminal")} chat={pluginPanelOpen ? undefined : chatPane} onOpenRunFocus={(runId) => { setFocusRunId(runId); window.dispatchEvent(new Event("harness:chat-tab")); }} onContinueInChat={(taskId) => { const runs = state.runs.filter((r) => r.todoId === taskId); const last = runs.length ? runs[runs.length - 1] : null; setFocusRunId(last?.id ?? null); const th = state.threads.find((t) => t.todoId === taskId); if (th) setThreadId(th.id); window.dispatchEvent(new Event("harness:chat-tab")); }} />
         }
         overlay={pluginPanelOpen ? (
           <div className="plugin-workbench-overlay">
