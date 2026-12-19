@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>cockpit-harness-tui · 原型</title>
+<style>
+  :root{
+    --bg:#0c0f13; --fg:#e6e8eb; --fg2:#b8bfc8; --muted:#7d8590; --faint:#4d5561;
+    --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.045);
+    --sel:rgba(255,255,255,.055); --blue:#6ea8fe; --amber:#e5b567; --green:#7fc47f; --red:#e06c75;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.55 var(--mono);-webkit-font-smoothing:antialiased;overflow:hidden}
+  button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+  .app{height:100%;display:flex;flex-direction:column;min-height:0}
+  .workspace{flex:1;min-height:0;display:flex;overflow:hidden}
+  .sidebar{flex:none;display:flex;flex-direction:column;min-height:0;background:rgba(255,255,255,.015);overflow:auto;scrollbar-width:none}
+  .sidebar::-webkit-scrollbar{display:none}
+  .sidebar.left{width:204px;border-right:1px solid var(--line2);padding:12px 8px 10px}
+  .sidebar.right{width:232px;border-left:1px solid var(--line2);padding:14px 14px 12px}
+  .sidebar.hidden{display:none}
+  .side-brand{display:flex;align-items:baseline;gap:8px;padding:2px 8px 12px;color:var(--fg);font-weight:600;letter-spacing:.02em}
+  .side-brand span{font-weight:400;color:var(--faint);font-size:11px}
+  .side-ws{display:flex;align-items:center;gap:7px;padding:6px 8px 10px;color:var(--muted);font-size:12px}
+  .side-label{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:12px 8px 5px}
+  .side-item{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:3px;color:var(--muted);cursor:pointer;user-select:none;min-width:0}
+  .side-item:hover{background:var(--line2);color:var(--fg2)}
+  .side-item.on{background:var(--sel);color:var(--fg)}
+  .side-item .ico{width:12px;text-align:center;color:var(--faint);font-size:11px}
+  .side-item.on .ico{color:var(--fg2)}
+  .side-item .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .side-project{display:block;height:26px;line-height:26px;padding:0 8px;border-radius:3px;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+  .side-project:hover{background:var(--line2);color:var(--fg2)}
+  .side-project.on{color:var(--fg2)}
+  .side-spacer{flex:1;min-height:10px}
+  .side-foot{padding:10px 8px 0;border-top:1px solid var(--line2);color:var(--faint);font-size:11px;line-height:1.7}
+  .side-foot b{font-weight:400;color:var(--muted)}
+  .side-title{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin:0 0 10px}
+  .side-block{margin-bottom:16px}
+  .side-block:last-child{margin-bottom:0}
+  .kv{display:grid;grid-template-columns:60px 1fr;gap:7px 8px;font-size:12px;line-height:1.45}
+  .kv dt{color:var(--faint);margin:0}
+  .kv dd{margin:0;color:var(--fg2);overflow-wrap:anywhere;min-width:0}
+  .kv dd.dim{color:var(--muted)}
+  .side-hr{height:1px;background:var(--line2);margin:14px 0}
+  .side-note{color:var(--muted);font-size:12px;line-height:1.6}
+  .side-note b{color:var(--fg2);font-weight:500}
+  .side-btn{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;margin:0 -8px;border-radius:3px;color:var(--muted);font-size:12px;width:calc(100% + 16px);text-align:left}
+  .side-btn:hover{background:var(--line2);color:var(--fg)}
+  .side-tag{display:inline-block;border:1px solid var(--line);border-radius:3px;padding:0 5px;line-height:17px;font-size:11px;color:var(--muted);margin:0 4px 4px 0}
+  main{flex:1;min-height:0;display:flex;flex-direction:column;min-width:0}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block;box-shadow:0 0 0 3px rgba(127,196,127,.08)}
+  .sep{color:var(--faint)}
+  .view{flex:1;min-height:0;display:none;flex-direction:column}
+  .view.on{display:flex}
+  .list-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px 6px;flex:none;color:var(--muted);font-size:12px}
+  .list-head b{font-weight:500;color:var(--fg2)}
+  .list-head .count{color:var(--faint);margin-left:6px}
+  .hairline{height:1px;background:var(--line2);flex:none;margin:0 16px}
+  .list{flex:none;padding:4px 8px 10px;overflow:auto;max-height:34vh;scrollbar-width:thin;scrollbar-color:var(--faint) transparent}
+  .row{display:grid;grid-template-columns:14px 42px 1fr 94px 80px;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:3px;cursor:pointer;min-width:0}
+  .row:hover{background:var(--line2)}
+  .row.sel{background:var(--sel)}
+  .row .cursor{color:var(--accent,var(--fg2));opacity:0;font-size:12px}
+  .row.sel .cursor{opacity:1}
+  .row .key{color:var(--muted);font-size:12px}
+  .row .title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+  .row .st{font-size:12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .row .dur{color:var(--faint);font-size:12px;text-align:right;white-space:nowrap}
+  .row .extra{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .st.running{color:var(--blue)} .st.waiting{color:var(--amber)} .st.done{color:var(--green)} .st.failed,.st.stopped{color:var(--red)}
+  .detail{flex:1;min-height:0;overflow:auto;padding:14px 20px 24px;scrollbar-width:thin;scrollbar-color:var(--faint) transparent}
+  .d-head{display:flex;align-items:baseline;gap:12px;margin-bottom:2px}
+  .d-title{font-size:15px;font-weight:600;letter-spacing:.01em}
+  .d-st{font-size:12px;margin-left:auto;display:inline-flex;align-items:center;gap:6px}
+  .d-goal{color:var(--muted);margin-bottom:16px}
+  .d-goal b{color:var(--fg2);font-weight:400}
+  .d-actions{display:flex;gap:14px;margin:0 0 14px;color:var(--muted);font-size:12px}
+  .d-actions button{color:var(--muted)} .d-actions button:hover{color:var(--fg)} .d-actions button[disabled]{opacity:.35;cursor:default}
+  .log{display:flex;flex-direction:column;gap:8px}
+  .log-line{display:grid;grid-template-columns:72px 1fr auto;gap:10px;align-items:baseline;min-width:0}
+  .log-k{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
+  .log-k.tool{color:#6f7a89}
+  .log-t{color:var(--fg2);white-space:pre-wrap;word-break:break-word}
+  .log-m{font-size:12px;color:var(--faint);white-space:nowrap}
+  .muted{color:var(--muted)} .faint{color:var(--faint)}
+  .empty{padding:28px 4px;color:var(--muted)}
+  .empty b{display:block;color:var(--fg2);font-weight:500;margin-bottom:4px}
+  .statusbar{height:34px;flex:none;border-top:1px solid var(--line2);display:flex;align-items:center;justify-content:space-between;padding:0 16px;color:var(--muted);font-size:12px;gap:16px}
+  .hints{display:flex;align-items:center;gap:14px;min-width:0;overflow:hidden;white-space:nowrap}
+  .hint{display:inline-flex;align-items:center;gap:5px}
+  .hint kbd{font:inherit;color:var(--fg2);background:var(--sel);border:1px solid var(--line);border-radius:3px;padding:0 5px;line-height:17px;font-size:11px}
+  .status-right{display:flex;align-items:center;gap:14px;white-space:nowrap;color:var(--faint)}
+  .status-right b{font-weight:400;color:var(--muted)}
+  .layout-btn{font:inherit;color:var(--faint);border:1px solid transparent;border-radius:3px;padding:0 4px;line-height:18px;font-size:12px}
+  .layout-btn:hover{color:var(--fg2);border-color:var(--line);background:var(--line2)}
+  .layout-btn.on{color:var(--fg2)}
+  /* chat */
+  .chat-head{display:flex;align-items:baseline;gap:10px;padding:14px 20px 10px;border-bottom:1px solid var(--line2)}
+  .chat-head .title{font-weight:600}
+  .chat-head .sub{color:var(--muted);font-size:12px}
+  .messages{flex:1;min-height:0;overflow:auto;padding:18px 20px;display:flex;flex-direction:column;gap:16px;scrollbar-width:thin}
+  .msg{display:grid;grid-template-columns:56px 1fr;gap:12px;min-width:0}
+  .msg .who{color:var(--muted);font-size:12px;padding-top:1px}
+  .msg.you .who{color:var(--fg2)}
+  .msg .body{white-space:pre-wrap;color:var(--fg2);word-break:break-word}
+  .msg .body .step{color:var(--muted);display:block}
+  .msg .body .step::before{content:"› ";color:var(--faint)}
+  .composer{flex:none;border-top:1px solid var(--line2);padding:12px 20px 14px;display:flex;gap:12px;align-items:flex-start}
+  .composer .prompt{color:var(--muted);padding-top:2px}
+  .composer textarea{flex:1;resize:none;background:transparent;border:0;outline:0;color:var(--fg);font:inherit;line-height:1.55;min-height:20px;max-height:120px;padding:0}
+  .composer textarea::placeholder{color:var(--faint)}
+  .composer .send{color:var(--muted);font-size:12px;padding-top:2px;white-space:nowrap}
+  /* overlay */
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:20;padding:24px}
+  .overlay.hidden{display:none}
+  .panel{width:min(520px,100%);background:#11151b;border:1px solid var(--line);border-radius:8px;box-shadow:0 18px 60px rgba(0,0,0,.45);padding:18px 20px 16px}
+  .panel h3{margin:0 0 14px;font-size:13px;font-weight:600;color:var(--fg)}
+  .opt{display:flex;gap:10px;align-items:baseline;padding:7px 8px;margin:0 -8px;border-radius:4px;color:var(--fg2);cursor:pointer}
+  .opt:hover,.opt:focus{background:var(--sel)}
+  .opt kbd{font:inherit;font-size:11px;color:var(--fg2);border:1px solid var(--line);border-radius:3px;padding:0 5px;line-height:17px;background:var(--sel)}
+  .opt .desc{color:var(--muted);margin-left:auto;font-size:12px}
+  .panel .foot{margin-top:14px;color:var(--faint);font-size:12px}
+  .panel .cmd{margin:10px 0 14px;padding:8px 10px;background:#0b0e12;border:1px solid var(--line);border-radius:4px;color:var(--fg2);font-size:12px;overflow:auto}
+  .panel .primary{margin-top:6px;padding:6px 10px;border:1px solid var(--line);border-radius:4px;color:var(--fg);background:var(--sel)}
+  .panel .primary:hover{background:rgba(255,255,255,.09)}
+  .help-grid{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:12px}
+  .help-grid kbd{font:inherit;color:var(--fg2)}
+  .help-grid span{color:var(--muted)}
+  .searchbar{display:none;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line2);flex:none;color:var(--muted);font-size:12px}
+  .searchbar.on{display:flex}
+  .searchbar input{flex:1;background:transparent;border:0;outline:0;color:var(--fg);font:inherit}
+  .toast{position:fixed;left:50%;top:46px;transform:translateX(-50%);background:#161b22;border:1px solid var(--line);color:var(--fg2);padding:6px 12px;border-radius:6px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .15s;z-index:30}
+  .toast.on{opacity:1}
+  @media (max-width:980px){
+    .sidebar.right{width:204px}
+    .sidebar.left{width:176px}
+  }
+  @media (max-width:820px){
+    .sidebar.left{width:156px}
+    .sidebar.right{display:none}
+    .row{grid-template-columns:14px 36px 1fr 86px}
+    .row .dur,.row .extra{display:none}
+    .detail,.messages{padding-left:12px;padding-right:12px}
+    .list-head{padding-left:12px;padding-right:12px}
+    .hairline{margin:0 12px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="workspace">
+    <aside class="sidebar left" id="left-sidebar">
+      <div class="side-brand">cockpit <span>tui</span></div>
+      <div class="side-ws"><span class="dot"></span><span>prod-1</span><span class="sep">·</span><span class="faint">已连接</span></div>
+      <div class="side-label">工作区</div>
+      <div id="nav-list"></div>
+      <div class="side-label">项目</div>
+      <div id="project-list"></div>
+      <div class="side-spacer"></div>
+      <div class="side-foot">
+        <div>tmux · <b>cockpit-harness-tui</b></div>
+        <div><b>core</b> running · <span id="side-clock">12:42</span></div>
+      </div>
+    </aside>
+
+    <main>
+    <div class="searchbar" id="searchbar">
+      <span>/</span>
+      <input id="search-input" placeholder="搜索当前列表…" autocomplete="off" />
+      <span class="faint">esc 清除</span>
+    </div>
+    <section class="view on" data-view="tasks" id="view-tasks">
+      <div class="list-head"><span><b>进行中</b><span class="count" id="task-count"></span></span><span class="faint">/ 搜索</span></div>
+      <div class="list" id="task-list"></div>
+      <div class="hairline"></div>
+      <div class="detail" id="task-detail"></div>
+    </section>
+    <section class="view" data-view="runs" id="view-runs">
+      <div class="list-head"><span><b>运行</b><span class="count" id="run-count"></span></span><span class="faint">s 停止选中运行</span></div>
+      <div class="list" id="run-list"></div>
+      <div class="hairline"></div>
+      <div class="detail" id="run-detail"></div>
+    </section>
+    <section class="view" data-view="bots" id="view-bots">
+      <div class="list-head"><span><b>机器人</b><span class="count" id="bot-count"></span></span><span class="faint">m 打开对话</span></div>
+      <div class="list" id="bot-list"></div>
+      <div class="hairline"></div>
+      <div class="detail" id="bot-detail"></div>
+    </section>
+    <section class="view" data-view="chat" id="view-chat">
+      <div class="chat-head"><span class="title" id="chat-title"></span><span class="sub" id="chat-sub"></span></div>
+      <div class="messages" id="messages"></div>
+      <div class="composer">
+        <span class="prompt">›</span>
+        <textarea id="composer" rows="1" placeholder="写消息…"></textarea>
+        <span class="send">enter 发送</span>
+      </div>
+    </section>
+    </main>
+
+    <aside class="sidebar right" id="right-sidebar"></aside>
+  </div>
+
+  <footer class="statusbar">
+    <div class="hints" id="hints"></div>
+    <div class="status-right">
+      <button class="layout-btn" data-layout="left" title="[ 显示/隐藏左侧栏">◧ 左栏</button>
+      <button class="layout-btn" data-layout="right" title="] 显示/隐藏右侧栏">◨ 右栏</button>
+      <span><span id="clock">12:42</span></span>
+      <span>⌃b d 离开</span>
+    </div>
+  </footer>
+</div>
+
+<div class="overlay hidden" id="overlay"><div class="panel" id="panel"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = (sel) => document.querySelector(sel);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const SPINS = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+  let spinFrame = 0;
+
+  const statusText = { running: "running", waiting: "waiting", done: "done", failed: "failed", stopped: "stopped" };
+  const statusGlyph = { running: () => SPINS[spinFrame % SPINS.length], waiting: () => "◐", done: () => "✓", failed: () => "×", stopped: () => "■" };
+
+  const tasks = [
+    { id: "t12", key: "#12", title: "修登录收口", status: "running", elapsed: 134, goal: "修好登录页校验，补一次回归",
+      log: [
+        { k: "agent", t: "正在读 src/components/Bot.tsx" },
+        { k: "tool", t: "workspace_grep", m: "3 matches · 12ms" },
+        { k: "agent", t: "参数没传进去，准备改…" },
+      ],
+      messages: [
+        { role: "you", at: "12:38", text: "跑一下登录相关的测试" },
+        { role: "agent", at: "12:38", text: "› 先看 auth/login.ts 和现有用例\n› 跑 npm test -- login" },
+      ] },
+    { id: "t11", key: "#11", title: "周报生成", status: "waiting", elapsed: 0, waitingCount: 2, goal: "汇总本周需求进展，找出风险与求助",
+      approval: { title: "npm test", desc: "运行 #11 请求执行" }, approvalResolved: false,
+      log: [
+        { k: "agent", t: "草稿已生成，等待确认" },
+        { k: "tool", t: "report_weekly", m: "4 sections · 1.2s" },
+        { k: "agent", t: "需要你确认：是否发送到群里？" },
+      ],
+      messages: [{ role: "agent", at: "12:31", text: "周报草稿在 #11 里，确认后我发到群里。" }] },
+    { id: "t10", key: "#10", title: "依赖升级", status: "done", elapsed: 0, goal: "升级构建依赖并清理 npm audit",
+      log: [
+        { k: "agent", t: "已升级 4 个依赖，测试通过" },
+        { k: "tool", t: "npm test", m: "24 passed · 3.1s" },
+        { k: "agent", t: "完成" },
+      ],
+      messages: [{ role: "you", at: "11:58", text: "升级一下依赖" }, { role: "agent", at: "12:02", text: "完成，24 项测试通过。" }] },
+    { id: "t09", key: "#09", title: "飞书助手接入", status: "failed", elapsed: 0, goal: "把飞书通道接到助手并验证",
+      log: [
+        { k: "agent", t: "尝试连接飞书网关" },
+        { k: "tool", t: "ws_connect", m: "invalid appId", failed: true },
+        { k: "agent", t: "凭据验证失败，需要重新配置" },
+      ],
+      messages: [{ role: "agent", at: "11:02", text: "飞书凭据验证失败：invalid appId" }] },
+  ];
+
+  const runs = [
+    { id: "r12", taskId: "t12", label: "#12 修登录收口", agent: "DE-A", status: "running", elapsed: 134, tokens: "3.2k",
+      log: [{ k: "tool", t: "workspace_grep", m: "3 matches · 12ms" }, { k: "agent", t: "准备修改 src/auth/login.ts" }] },
+    { id: "r11", taskId: "t11", label: "#11 周报生成", agent: "PM", status: "waiting", elapsed: 0, tokens: "1.8k",
+      log: [{ k: "tool", t: "report_weekly", m: "4 sections · 1.2s" }] },
+    { id: "r10", taskId: "t10", label: "#10 依赖升级", agent: "DE-B", status: "done", elapsed: 0, tokens: "4.1k",
+      log: [{ k: "tool", t: "npm test", m: "24 passed · 3.1s" }] },
+  ];
+
+  const bots = [
+    { id: "b1", name: "PM · 项目经理", role: "主管", status: "active", mission: "拆解需求、分派任务、汇总风险", channels: "local · feishu", last: "2 分钟前" },
+    { id: "b2", name: "DE-A", role: "开发", status: "running", mission: "在远端 /worktree 里改代码并跑测试", channels: "local", last: "正在跑 #12" },
+    { id: "b3", name: "飞书助手", role: "助手", status: "active", mission: "在飞书里回答问题、记下要事", channels: "local · feishu", last: "昨天 18:22" },
+  ];
+
+  const state = {
+    tab: "tasks",
+    selTask: "t12",
+    selRun: "r12",
+    selBot: "b1",
+    selProject: "cockpit-harness",
+    filter: "",
+    searchOpen: false,
+    overlay: null,
+    waitingApproval: false,
+    left: true,
+    right: true,
+  };
+
+  const projects = [
+    { id: "cockpit-harness", name: "cockpit-harness" },
+    { id: "api-server", name: "api-server" },
+    { id: "demo", name: "demo" },
+  ];
+  const navIcons = { tasks: "▸", runs: "↻", bots: "◈", chat: "…" };
+  const tabMeta = {
+    "t12": { agent: "DE-A", workspace: "worktrees/t12", branch: "feat/login-fix", changes: "+38 −6 · 2 files", artifacts: "report.md" },
+    "t11": { agent: "PM", workspace: "main", branch: "main", changes: "clean", artifacts: "weekly.md", pending: "2 项待确认" },
+    "t10": { agent: "DE-B", workspace: "main", branch: "chore/deps", changes: "+124 −190 · 4 files", artifacts: "audit.txt" },
+    "t09": { agent: "DE-A", workspace: "worktrees/t09", branch: "feat/feishu", changes: "+12 −3 · 1 file", artifacts: "" },
+  };
+  const botMeta = {
+    b1: { model: "deepseek-v4-flash", effort: "标准", memory: "42 行", skills: "状态简报 · 周报" },
+    b2: { model: "deepseek-v4-flash", effort: "深入", memory: "18 行", skills: "代码审查" },
+    b3: { model: "doubao-seed-2.1-turbo", effort: "标准", memory: "9 行", skills: "答疑" },
+  };
+
+  const tabs = [
+    { id: "tasks", label: "任务" },
+    { id: "runs", label: "运行" },
+    { id: "bots", label: "机器人" },
+    { id: "chat", label: "对话" },
+  ];
+
+  const taskById = (id) => tasks.find((t) => t.id === id) || tasks[0];
+  const runById = (id) => runs.find((r) => r.id === id) || runs[0];
+  const botById = (id) => bots.find((b) => b.id === id) || bots[0];
+  const visible = (list, fields) => {
+    const q = state.filter.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((x) => fields.some((f) => String(x[f] || "").toLowerCase().includes(q)));
+  };
+  const fmtDur = (s) => {
+    if (!s) return "";
+    const m = Math.floor(s / 60), ss = s % 60;
+    return `${m}m${String(ss).padStart(2, "0")}s`;
+  };
+  const stHtml = (status) => `<span class="st ${status}">${statusGlyph[status] ? statusGlyph[status]() : "·"} ${statusText[status] || status}</span>`;
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $("#toast");
+    el.textContent = msg; el.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("on"), 1600);
+  }
+
+  function renderNav() {
+    $("#nav-list").innerHTML = tabs.map((t) => `<div class="side-item ${state.tab === t.id ? "on" : ""}" data-tab="${t.id}">
+      <span class="ico">${navIcons[t.id] || "·"}</span><span class="name">${esc(t.label)}</span>
+    </div>`).join("");
+    $("#project-list").innerHTML = projects.map((p) => `<div class="side-project ${state.selProject === p.id ? "on" : ""}" data-project="${p.id}">${state.selProject === p.id ? "▸ " : "  "}${esc(p.name)}</div>`).join("");
+  }
+
+  function renderRight() {
+    const side = $("#right-sidebar");
+    if (!side) return;
+    side.classList.toggle("hidden", !state.right);
+    if (!state.right) { side.innerHTML = ""; return; }
+    if (state.tab === "bots") {
+      const b = botById(state.selBot);
+      const m = botMeta[b.id] || {};
+      side.innerHTML = `
+        <div class="side-title">机器人信息</div>
+        <div class="side-block"><dl class="kv">
+          <dt>角色</dt><dd>${esc(b.role)}</dd>
+          <dt>状态</dt><dd>${esc(b.status)}</dd>
+          <dt>通道</dt><dd>${esc(b.channels)}</dd>
+          <dt>模型</dt><dd>${esc(m.model || "跟随默认")}</dd>
+          <dt>思考档</dt><dd class="dim">${esc(m.effort || "标准")}</dd>
+        </dl></div>
+        <div class="side-hr"></div>
+        <div class="side-title">能力</div>
+        <div class="side-block"><div>
+          ${String(m.skills || "").split(" · ").filter(Boolean).map((s) => `<span class="side-tag">${esc(s)}</span>`).join("") || `<span class="faint">没有启用技能</span>`}
+        </div></div>
+        <div class="side-block"><dl class="kv"><dt>记忆</dt><dd>${esc(m.memory || "—")}</dd><dt>最近</dt><dd class="dim">${esc(b.last)}</dd></dl></div>
+        <div class="side-hr"></div>
+        <button class="side-btn" data-act="bot-chat">打开对话 →</button>`;
+      return;
+    }
+    if (state.tab === "runs") {
+      const r = runById(state.selRun);
+      const meta = tabMeta[r.taskId] || {};
+      side.innerHTML = `
+        <div class="side-title">运行信息</div>
+        <div class="side-block"><dl class="kv">
+          <dt>任务</dt><dd>${esc(r.label)}</dd>
+          <dt>执行体</dt><dd>${esc(r.agent)}</dd>
+          <dt>状态</dt><dd>${esc(statusText[r.status] || r.status)}</dd>
+          <dt>用时</dt><dd>${r.status === "running" ? fmtDur(r.elapsed) : "—"}</dd>
+          <dt>用量</dt><dd>${esc(r.tokens)} tokens</dd>
+          <dt>分支</dt><dd>${esc(meta.branch || "—")}</dd>
+        </dl></div>
+        <div class="side-hr"></div>
+        <div class="side-title">工作区</div>
+        <div class="side-block"><dl class="kv">
+          <dt>目录</dt><dd>${esc(meta.workspace || "main")}</dd>
+          <dt>变更</dt><dd class="dim">${esc(meta.changes || "clean")}</dd>
+        </dl></div>`;
+      return;
+    }
+    const t = taskById(state.selTask);
+    const m = tabMeta[t.id] || {};
+    const lastMsg = t.messages[t.messages.length - 1];
+    side.innerHTML = `
+      <div class="side-title">上下文</div>
+      <div class="side-block"><dl class="kv">
+        <dt>执行体</dt><dd>${esc(m.agent || "—")}</dd>
+        <dt>工作区</dt><dd>${esc(m.workspace || "main")}</dd>
+        <dt>分支</dt><dd>${esc(m.branch || "main")}</dd>
+        <dt>变更</dt><dd class="dim">${esc(m.changes || "clean")}</dd>
+      </dl></div>
+      <div class="side-hr"></div>
+      <div class="side-title">需要你处理</div>
+      <div class="side-block">
+        ${t.status === "waiting" ? `<div class="side-note"><b>${esc(t.key)} ${esc(t.title)}</b><br/> ${esc(m.pending || "等待确认")}</div>
+          <button class="side-btn" data-act="approve">处理审批 →</button>`
+          : `<div class="side-note faint">没有待处理项</div>`}
+      </div>
+      <div class="side-hr"></div>
+      <div class="side-title">产物</div>
+      <div class="side-block">
+        ${m.artifacts ? `<span class="side-tag">${esc(m.artifacts)}</span>` : `<span class="faint" style="font-size:12px">还没有产物</span>`}
+      </div>
+      <div class="side-hr"></div>
+      <div class="side-title">最近消息</div>
+      <div class="side-block"><div class="side-note">${lastMsg ? esc(lastMsg.text.replace(/\n/g, " ").slice(0, 80)) : "—"}</div></div>
+      <button class="side-btn" data-act="message">打开对话 →</button>`;
+  }
+
+  function renderTasks() {
+    const list = visible(tasks, ["key", "title", "status", "goal"]);
+    $("#task-count").textContent = tasks.length;
+    $("#task-list").innerHTML = list.map((t) => {
+      const extra = t.status === "waiting" ? `等你确认 ${t.waitingCount || 1} 项` : "";
+      return `<div class="row ${state.selTask === t.id ? "sel" : ""}" data-task="${t.id}">
+        <span class="cursor">▌</span><span class="key">${esc(t.key)}</span>
+        <span class="title">${esc(t.title)}</span>${stHtml(t.status)}
+        <span class="dur">${t.status === "running" ? fmtDur(t.elapsed) : extra}</span>
+      </div>`;
+    }).join("") || `<div class="empty"><b>没有匹配的任务</b>按 esc 清除搜索</div>`;
+    renderTaskDetail();
+  }
+
+  function renderTaskDetail() {
+    const t = taskById(state.selTask);
+    if (!t) return;
+    const actions = [];
+    if (t.status === "waiting" && t.approval && !t.approvalResolved) actions.push(`<button data-act="approve">a 审批</button>`);
+    if (t.status === "running") actions.push(`<button data-act="stop">s 停止</button>`);
+    actions.push(`<button data-act="message">m 消息</button>`);
+    const log = t.log.map((row) => `<div class="log-line">
+      <span class="log-k ${esc(row.k)}">${esc(row.k)}</span>
+      <span class="log-t">${esc(row.t)}</span>
+      <span class="log-m">${esc(row.m || "")}</span>
+    </div>`).join("");
+    const wait = t.status === "waiting" ? `<div class="log-line"><span class="log-k">wait</span><span class="log-t" style="color:var(--amber)">等你确认 ${t.waitingCount || 1} 项 · 按 a 处理</span><span class="log-m"></span></div>` : "";
+    $("#task-detail").innerHTML = `
+      <div class="d-head"><span class="d-title">${esc(t.key)}  ${esc(t.title)}</span><span class="d-st">${stHtml(t.status)}</span></div>
+      <div class="d-goal"><b>目标</b>  ${esc(t.goal)}</div>
+      <div class="d-actions">${actions.join("")}</div>
+      <div class="log">${log}${wait}</div>`;
+  }
+
+  function renderRuns() {
+    const list = visible(runs, ["label", "agent", "status"]);
+    $("#run-count").textContent = runs.length;
+    $("#run-list").innerHTML = list.map((r) => `<div class="row ${state.selRun === r.id ? "sel" : ""}" data-run="${r.id}">
+      <span class="cursor">▌</span><span class="key">${esc(r.id)}</span>
+      <span class="title">${esc(r.label)}</span>${stHtml(r.status)}
+      <span class="dur">${r.status === "running" ? fmtDur(r.elapsed) : esc(r.agent)}</span>
+    </div>`).join("") || `<div class="empty"><b>没有匹配的运行</b>按 esc 清除搜索</div>`;
+    const r = runById(state.selRun);
+    if (!r) return;
+    $("#run-detail").innerHTML = `
+      <div class="d-head"><span class="d-title">${esc(r.label)}</span><span class="d-st">${stHtml(r.status)}</span></div>
+      <div class="d-goal"><b>执行体</b>  ${esc(r.agent)}   <b style="margin-left:16px">用量</b>  ${esc(r.tokens)} tokens</div>
+      <div class="d-actions">${r.status === "running" ? `<button data-act="stop">s 停止</button>` : ""}<button data-act="message">m 任务对话</button></div>
+      <div class="log">${r.log.map((row) => `<div class="log-line"><span class="log-k ${esc(row.k)}">${esc(row.k)}</span><span class="log-t">${esc(row.t)}</span><span class="log-m">${esc(row.m || "")}</span></div>`).join("")}</div>`;
+  }
+
+  function renderBots() {
+    const list = visible(bots, ["name", "role", "mission", "status"]);
+    $("#bot-count").textContent = bots.length;
+    $("#bot-list").innerHTML = list.map((b) => `<div class="row ${state.selBot === b.id ? "sel" : ""}" data-bot="${b.id}">
+      <span class="cursor">▌</span><span class="key">${esc(b.id)}</span>
+      <span class="title">${esc(b.name)}</span><span class="st ${b.status === "running" ? "running" : "done"}">● ${esc(b.status)}</span>
+      <span class="dur">${esc(b.role)}</span>
+    </div>`).join("") || `<div class="empty"><b>没有匹配的机器人</b>按 esc 清除搜索</div>`;
+    const b = botById(state.selBot);
+    if (!b) return;
+    $("#bot-detail").innerHTML = `
+      <div class="d-head"><span class="d-title">${esc(b.name)}</span><span class="d-st"><span class="st done">● ${esc(b.status)}</span></span></div>
+      <div class="d-goal"><b>职责</b>  ${esc(b.mission)}</div>
+      <div class="d-goal"><b>通道</b>  ${esc(b.channels)}   <b style="margin-left:16px">最近</b>  ${esc(b.last)}</div>
+      <div class="d-actions"><button data-act="bot-chat">m 打开对话</button></div>`;
+  }
+
+  function renderChat() {
+    const t = taskById(state.selTask);
+    $("#chat-title").textContent = `${t.key}  ${t.title}`;
+    $("#chat-sub").textContent = statusText[t.status] || t.status;
+    $("#messages").innerHTML = t.messages.map((m) => `<div class="msg ${m.role === "you" ? "you" : ""}">
+      <span class="who">${m.role === "you" ? "你" : "我"}</span>
+      <span class="body">${esc(m.text).replace(/\n/g, "<br>")}</span>
+    </div>`).join("");
+    const box = $("#messages"); box.scrollTop = box.scrollHeight;
+    $("#composer").placeholder = `给 ${t.key} ${t.title} 发消息…`;
+  }
+
+  function renderHints() {
+    const h = [];
+    const k = (key, label) => `<span class="hint"><kbd>${key}</kbd>${label}</span>`;
+    if (state.tab === "tasks") {
+      const t = taskById(state.selTask);
+      if (t.status === "waiting" && t.approval && !t.approvalResolved) h.push(k("a", "审批"));
+      if (t.status === "running") h.push(k("s", "停止"));
+      h.push(k("m", "消息"), k("/", "搜索"), k("?", "帮助"));
+    } else if (state.tab === "runs") {
+      h.push(k("s", "停止"), k("m", "对话"), k("/", "搜索"), k("?", "帮助"));
+    } else if (state.tab === "bots") {
+      h.push(k("m", "对话"), k("/", "搜索"), k("?", "帮助"));
+    } else {
+      h.push(k("enter", "发送"), k("esc", "返回任务"));
+    }
+    h.push(k("tab", "切页"));
+    $("#hints").innerHTML = h.join("");
+  }
+
+  function render() {
+    renderNav();
+    renderTasks();
+    renderRuns();
+    renderBots();
+    renderChat();
+    renderHints();
+    renderRight();
+    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.dataset.view === state.tab));
+    $("#left-sidebar").classList.toggle("hidden", !state.left);
+    document.querySelectorAll("[data-layout]").forEach((b) => b.classList.toggle("on", b.dataset.layout === "left" ? state.left : state.right));
+    const sb = $("#searchbar");
+    sb.classList.toggle("on", state.searchOpen);
+    if (state.searchOpen && document.activeElement !== $("#search-input")) {
+      $("#search-input").value = state.filter;
+      $("#search-input").focus();
+    }
+  }
+
+  function setTab(tab) {
+    if (!tabs.some((t) => t.id === tab)) return;
+    state.tab = tab;
+    closeOverlay();
+    render();
+    if (tab === "chat") {
+      requestAnimationFrame(() => {
+        const box = $("#messages"); box.scrollTop = box.scrollHeight;
+        $("#composer").focus();
+      });
+    }
+  }
+
+  function selectTask(id) { state.selTask = id; render(); }
+  function selectRun(id) { state.selRun = id; render(); }
+  function selectBot(id) { state.selBot = id; render(); }
+
+  function currentListIds() {
+    if (state.tab === "tasks") return visible(tasks, ["key", "title", "status", "goal"]).map((t) => t.id);
+    if (state.tab === "runs") return visible(runs, ["label", "agent", "status"]).map((r) => r.id);
+    if (state.tab === "bots") return visible(bots, ["name", "role", "mission", "status"]).map((b) => b.id);
+    return [];
+  }
+  function moveSel(delta) {
+    if (state.tab === "chat") return;
+    const ids = currentListIds();
+    if (!ids.length) return;
+    const cur = state.tab === "tasks" ? state.selTask : state.tab === "runs" ? state.selRun : state.selBot;
+    let idx = ids.indexOf(cur);
+    if (idx < 0) idx = 0;
+    idx = Math.max(0, Math.min(ids.length - 1, idx + delta));
+    if (state.tab === "tasks") state.selTask = ids[idx];
+    else if (state.tab === "runs") state.selRun = ids[idx];
+    else state.selBot = ids[idx];
+    render();
+  }
+
+  function stopSelected() {
+    const t = state.tab === "runs" ? taskById(runById(state.selRun).taskId) : taskById(state.selTask);
+    const r = state.tab === "runs" ? runById(state.selRun) : runs.find((x) => x.taskId === t.id && x.status === "running");
+    if (!t || t.status !== "running") { toast("当前没有正在运行的任务"); return; }
+    t.status = "stopped"; t.elapsed = 0;
+    t.log.push({ k: "agent", t: "已停止运行（用户）" });
+    if (r) { r.status = "stopped"; r.log.push({ k: "agent", t: "已停止" }); }
+    toast("已停止 #12".replace("#12", t.key));
+    render();
+  }
+
+  function openApproval() {
+    const t = taskById(state.selTask);
+    if (state.tab !== "tasks" || t.status !== "waiting" || !t.approval || t.approvalResolved) {
+      toast("当前选中项没有待审批"); return;
+    }
+    state.overlay = "approval";
+    const panel = $("#panel");
+    panel.innerHTML = `
+      <h3>需要你确认</h3>
+      <div class="d-goal" style="margin-bottom:10px">${esc(t.approval.desc)}：<b style="color:var(--fg)">${esc(t.approval.title)}</b></div>
+      <div class="opt" data-choice="1"><kbd>1</kbd><span>允许一次</span><span class="desc">只放行这一次</span></div>
+      <div class="opt" data-choice="2"><kbd>2</kbd><span>本任务放行</span><span class="desc">这个任务后续不再问</span></div>
+      <div class="opt" data-choice="3"><kbd>3</kbd><span>拒绝</span><span class="desc">停止并标记失败</span></div>
+      <div class="foot">esc 稍后处理</div>`;
+    $("#overlay").classList.remove("hidden");
+  }
+
+  function chooseApproval(choice) {
+    const t = taskById(state.selTask);
+    closeOverlay();
+    t.approvalResolved = true;
+    if (choice === "3") {
+      t.status = "failed";
+      t.log.push({ k: "agent", t: `已拒绝：${t.approval.title}` });
+      toast("已拒绝审批");
+      render(); return;
+    }
+    t.status = "running"; t.elapsed = 0;
+    t.log.push({ k: "agent", t: choice === "2" ? "已允许本任务后续执行" : "已允许一次" });
+    const r = runs.find((x) => x.taskId === t.id);
+    if (r) { r.status = "running"; r.elapsed = 0; r.log.push({ k: "agent", t: "已获得审批，继续运行" }); }
+    toast(choice === "2" ? "本任务后续已放行" : "已允许一次");
+    render();
+    setTimeout(() => {
+      if (t.status !== "running") return;
+      t.log.push({ k: "tool", t: t.approval.title, m: "通过 · 1.4s" });
+      if (r) r.log.push({ k: "tool", t: t.approval.title, m: "通过 · 1.4s" });
+      render();
+    }, 1000);
+    setTimeout(() => {
+      if (t.status !== "running") return;
+      t.status = "done"; t.waitingCount = 0; t.elapsed = 0;
+      t.log.push({ k: "agent", t: "完成" });
+      if (r) { r.status = "done"; r.log.push({ k: "agent", t: "完成" }); }
+      render();
+    }, 2300);
+  }
+
+  function openHelp() {
+    state.overlay = "help";
+    $("#panel").innerHTML = `
+      <h3>快捷键</h3>
+      <div class="help-grid">
+        <kbd>j / k · ↑ / ↓</kbd><span>移动选中行</span>
+        <kbd>[</kbd><span>显示 / 隐藏左侧栏</span>
+        <kbd>]</kbd><span>显示 / 隐藏右侧栏</span>
+        <kbd>tab</kbd><span>切换 任务 / 运行 / 机器人 / 对话</span>
+        <kbd>enter</kbd><span>对话里发送 / 确认弹层</span>
+        <kbd>/</kbd><span>搜索当前列表</span>
+        <kbd>a</kbd><span>处理待审批</span>
+        <kbd>s</kbd><span>停止选中的运行</span>
+        <kbd>m</kbd><span>打开当前任务 / 机器人的对话</span>
+        <kbd>?</kbd><span>打开本帮助</span>
+        <kbd>q</kbd><span>离开 TUI（tmux 留在远端）</span>
+        <kbd>esc</kbd><span>关闭弹层 / 清除搜索</span>
+      </div>
+      <div class="foot">点击导航或行也能操作。</div>`;
+    $("#overlay").classList.remove("hidden");
+  }
+
+  function openDetach() {
+    state.overlay = "detach";
+    $("#panel").innerHTML = `
+      <h3>已离开 TUI</h3>
+      <div class="d-goal" style="margin-bottom:8px">远端 tmux 会话仍在运行，任务没有停止。</div>
+      <div class="cmd">ssh prod-1<br/>cockpit-harness-tui</div>
+      <div class="foot">重新登录后再运行同一命令，会 attach 回当前会话。</div>
+      <button class="primary" id="reconnect">重新连接（演示）</button>`;
+    $("#overlay").classList.remove("hidden");
+    setTimeout(() => $("#reconnect")?.focus(), 0);
+  }
+
+  function closeOverlay() {
+    state.overlay = null;
+    $("#overlay").classList.add("hidden");
+  }
+
+  function openChatForSelected() {
+    if (state.tab === "bots") {
+      setTab("chat");
+      toast(`已打开 ${botById(state.selBot).name} 的对话`);
+      return;
+    }
+    setTab("chat");
+  }
+
+  function openSearch() {
+    state.searchOpen = true;
+    render();
+    setTimeout(() => $("#search-input").focus(), 0);
+  }
+
+  function closeSearch() {
+    state.searchOpen = false;
+    state.filter = "";
+    render();
+  }
+
+  function sendChat() {
+    const ta = $("#composer");
+    const text = ta.value.trim();
+    if (!text) return;
+    const t = taskById(state.selTask);
+    const now = new Date();
+    const at = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    t.messages.push({ role: "you", at, text });
+    ta.value = ""; autoGrow(ta);
+    renderChat();
+    setTimeout(() => {
+      t.messages.push({ role: "agent", at, text: "› 收到，已经记到任务上下文\n› 正在继续查当前运行…" });
+      renderChat();
+    }, 700);
+  }
+
+  function autoGrow(ta) {
+    ta.style.height = "auto";
+    ta.style.height = Math.min(120, ta.scrollHeight) + "px";
+  }
+
+  // ---- events ----
+  $("#nav-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tab]");
+    if (btn) setTab(btn.dataset.tab);
+  });
+  $("#project-list").addEventListener("click", (e) => {
+    const p = e.target.closest("[data-project]");
+    if (!p) return;
+    state.selProject = p.dataset.project;
+    render();
+    toast(`已切到项目 ${p.dataset.project}`);
+  });
+  $("#task-list").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-task]");
+    if (row) selectTask(row.dataset.task);
+  });
+  $("#run-list").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-run]");
+    if (row) selectRun(row.dataset.run);
+  });
+  $("#bot-list").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-bot]");
+    if (row) selectBot(row.dataset.bot);
+  });
+  document.addEventListener("click", (e) => {
+    const layout = e.target.closest("[data-layout]");
+    if (layout) {
+      if (layout.dataset.layout === "left") state.left = !state.left;
+      else state.right = !state.right;
+      render();
+      return;
+    }
+    const act = e.target.closest("[data-act]");
+    if (act) {
+      const a = act.dataset.act;
+      if (a === "approve") openApproval();
+      else if (a === "stop") stopSelected();
+      else if (a === "message") openChatForSelected();
+      else if (a === "bot-chat") openChatForSelected();
+      return;
+    }
+    const choice = e.target.closest("[data-choice]");
+    if (choice) chooseApproval(choice.dataset.choice);
+    if (e.target.id === "reconnect") { closeOverlay(); toast("已重新 attach 到 cockpit-harness-tui"); }
+    if (e.target.id === "overlay") closeOverlay();
+  });
+  $("#search-input").addEventListener("input", (e) => {
+    state.filter = e.target.value;
+    renderTasks(); renderRuns(); renderBots(); renderHints();
+  });
+  $("#search-input").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); closeSearch(); }
+    if (e.key === "Enter") { e.preventDefault(); state.searchOpen = false; $("#search-input").blur(); render(); }
+  });
+  $("#composer").addEventListener("input", (e) => autoGrow(e.target));
+  $("#composer").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+    if (e.key === "Escape") { e.preventDefault(); e.target.blur(); setTab("tasks"); }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const target = e.target;
+    const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    if (state.overlay) {
+      if (e.key === "Escape") { e.preventDefault(); closeOverlay(); return; }
+      if (state.overlay === "approval" && ["1", "2", "3"].includes(e.key)) { e.preventDefault(); chooseApproval(e.key); return; }
+      if (state.overlay === "detach" && e.key === "Enter") { e.preventDefault(); closeOverlay(); toast("已重新 attach 到 cockpit-harness-tui"); return; }
+      return;
+    }
+    if (typing) return;
+    if (e.key === "/") { e.preventDefault(); openSearch(); return; }
+    if (e.key === "[") { e.preventDefault(); state.left = !state.left; render(); return; }
+    if (e.key === "]") { e.preventDefault(); state.right = !state.right; render(); return; }
+    if (e.key === "?") { e.preventDefault(); openHelp(); return; }
+    if (e.key === "q") { e.preventDefault(); openDetach(); return; }
+    if (e.key === "Tab") { e.preventDefault(); const idx = tabs.findIndex((t) => t.id === state.tab); setTab(tabs[(idx + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length].id); return; }
+    if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); moveSel(1); return; }
+    if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); moveSel(-1); return; }
+    if (e.key === "a") { e.preventDefault(); openApproval(); return; }
+    if (e.key === "s") { e.preventDefault(); stopSelected(); return; }
+    if (e.key === "m") { e.preventDefault(); openChatForSelected(); return; }
+    if (e.key === "Escape") { if (state.searchOpen) closeSearch(); return; }
+  });
+
+  // clock + spinner + running timers
+  function tickClock() {
+    const now = new Date();
+    const t = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    $("#clock").textContent = t;
+    const side = $("#side-clock");
+    if (side) side.textContent = t;
+  }
+  tickClock();
+  setInterval(tickClock, 10000);
+  setInterval(() => {
+    spinFrame += 1;
+    for (const t of tasks) if (t.status === "running") t.elapsed += 1;
+    for (const r of runs) if (r.status === "running") r.elapsed += 1;
+    if (state.tab === "tasks" || state.tab === "runs") {
+      const active = document.activeElement;
+      const keepScroll = [".list", ".detail"].map((s) => { const el = $(s); return el ? el.scrollTop : 0; });
+      render();
+      [".list", ".detail"].forEach((s, i) => { const el = $(s); if (el) el.scrollTop = keepScroll[i]; });
+    }
+  }, 750);
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+[package]
+name = "cockpit-harness-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cockpit Harness terminal UI (TUI): tmux-persistent core client"
+
+[[bin]]
+name = "cockpit-harness-tui"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+ratatui = "0.29"
+crossterm = "0.28"
+unicode-width = "0.2"

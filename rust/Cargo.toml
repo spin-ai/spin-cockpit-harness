@@ -6,6 +6,7 @@ members = [
   "crates/sag-decision",
   "crates/sagd",
   "crates/harness-cli",
+  "crates/cockpit-harness-tui",
 ]
 
 [workspace.package]

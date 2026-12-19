@@ -2,7 +2,10 @@
 /**
  * 把刚打好的 macOS 安装包装到本机（默认 /Applications），方便直接双击验证。
  *
- *   node scripts/install-mac.mjs                 # 装到 /Applications（必要时回落到 ~/Applications）
+ *   node scripts/install-mac.mjs                 # 默认装 GUI 到 /Applications（必要时回落到 ~/Applications）
+ *   node scripts/install-mac.mjs --variant gui   # GUI 版本
+ *   node scripts/install-mac.mjs --variant tui   # TUI 版本（只装 ~/.cockpit-harness + 命令，不放 /Applications）
+ *   node scripts/install-mac.mjs --variant both  # 两个都装
  *   node scripts/install-mac.mjs --open          # 装完顺手启动
  *   node scripts/install-mac.mjs --dest ~/Applications
  *   SKIP_LOCAL_INSTALL=1 npm run dist:mac        # 打包但跳过安装（CI/只出包时）
@@ -36,8 +39,26 @@ if (process.platform !== "darwin") {
   process.exit(0);
 }
 if (!fs.existsSync(SRC)) {
-  console.error(`[install] 找不到构建产物：${SRC}\n先跑 npm run dist:mac`);
+  console.error(`[install] 找不到构建产物：${SRC}\n先跑 npm run dist:mac 或 npm run pack`);
   process.exit(1);
+}
+const variantRaw = String(valueOf("--variant") || (has("--tui") ? "tui" : has("--both") ? "both" : "gui")).toLowerCase();
+const variant = ["gui", "tui", "both"].includes(variantRaw) ? variantRaw : "gui";
+if (variant === "tui") {
+  try {
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/install-tui.mjs"), "--app", SRC, ...argv.filter((a) => a === "--install-tmux")], { stdio: "inherit" });
+    // TUI 版也不把 staging app 留在 release/ 里被 Spotlight 索引
+    try {
+      const releaseDir = path.join(ROOT, "release");
+      for (const entry of fs.readdirSync(releaseDir)) {
+        if (!entry.startsWith("mac")) continue;
+        const full = path.join(releaseDir, entry);
+        if (fs.statSync(full).isDirectory()) fs.rmSync(full, { recursive: true, force: true });
+      }
+      fs.writeFileSync(path.join(releaseDir, ".metadata_never_index"), "");
+    } catch { /* ignore */ }
+  } catch (err) { console.error(String(err?.message || err)); process.exit(1); }
+  process.exit(0);
 }
 
 function writableDir(dir) {
@@ -134,6 +155,12 @@ if (engineVersion === "未内置" && fs.existsSync(dsh)) {
   engineVersion = `dsh ${String(res.stdout || res.stderr || "").trim().split("\n")[0] || "unknown"}`;
 }
 console.log(`[install] 已安装 v${version} · ${engineVersion}`);
+
+if (variant === "both") {
+  try {
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/install-tui.mjs"), "--app", SRC, ...argv.filter((a) => a === "--install-tmux")], { stdio: "inherit" });
+  } catch (err) { console.error(`[install] TUI 部分安装失败：${String(err?.message || err)}`); process.exitCode = 1; }
+}
 
 // 构建产物（release/mac-arm64/*.app）会同时出现在 Spotlight / Launchpad：
 // 装完后删掉 staging app，只留 DMG（可分发）和 /Applications（已安装），避免看起来装了两份。

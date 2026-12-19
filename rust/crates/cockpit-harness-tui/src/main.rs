@@ -1,0 +1,2187 @@
+//! cockpit-harness-tui —— Cockpit Harness 的 Rust 终端界面（TUI）。
+//!
+//! 设计：
+//!  - 客户端无状态：通过本机 Unix socket 连接 headless core（Electron --headless 或桌面版），
+//!    协议与 Node 版完全一致：GET /snapshot、POST /action；
+//!  - 断线恢复：不在 tmux 里时自动 `tmux new-session -A -s <session>`，q 只 detach 客户端；
+//!  - 只依赖标准库 + ratatui/crossterm/serde_json，不引入 Node 运行要求。
+
+#![allow(dead_code)]
+
+use std::env;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use crossterm::execute;
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::{Frame, Terminal};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+const RUST_LOG_PREFIX: &str = "[tui]";
+
+// ────────────────────────────── 参数 / tmux ──────────────────────────────
+
+#[derive(Clone, Debug)]
+struct Args {
+    session: String,
+    no_tmux: bool,
+    in_tmux: bool,
+    kill: bool,
+    socket: String,
+    help: bool,
+}
+
+fn parse_args(raw: &[String]) -> Args {
+    let mut out = Args {
+        session: "cockpit-harness-tui".into(),
+        no_tmux: false,
+        in_tmux: false,
+        kill: false,
+        socket: String::new(),
+        help: false,
+    };
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i].as_str() {
+            "--session" | "-s" => {
+                if let Some(v) = raw.get(i + 1) {
+                    out.session = v.clone();
+                    i += 1;
+                }
+            }
+            "--no-tmux" => out.no_tmux = true,
+            "--in-tmux" => out.in_tmux = true,
+            "--kill" => out.kill = true,
+            "--socket" => {
+                if let Some(v) = raw.get(i + 1) {
+                    out.socket = v.clone();
+                    i += 1;
+                }
+            }
+            "--help" | "-h" => out.help = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    out.session = out
+        .session
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
+        .collect::<String>()
+        .chars()
+        .take(60)
+        .collect();
+    if out.session.is_empty() {
+        out.session = "cockpit-harness-tui".into();
+    }
+    out
+}
+
+fn print_help() {
+    println!("cockpit-harness-tui — Cockpit Harness 终端界面\n\n用法:\n  cockpit-harness-tui [--session <name>] [--no-tmux] [--kill] [--socket <path>]\n\n选项:\n  --session <name>  tmux 会话名（默认 cockpit-harness-tui）\n  --no-tmux         不自动包 tmux（断线后不可恢复）\n  --kill            结束对应的 tmux 会话\n  --socket <path>   指定 core socket 路径\n  -h, --help        显示帮助\n\n快捷键:\n  j/k ↑/↓  选择    Tab 切页    / 搜索    a 审批    s 停止运行\n  r 启动任务       n 新建任务  m 对话 / 机器人对话\n  c 飞书配置       [ 左栏    ] 右栏    ? 帮助    q 离开");
+}
+
+fn socket_path(args: &Args) -> String {
+    if !args.socket.is_empty() {
+        return args.socket.clone();
+    }
+    if let Ok(v) = env::var("COCKPIT_HARNESS_SOCKET") {
+        if !v.trim().is_empty() {
+            return v;
+        }
+    }
+    if cfg!(windows) {
+        return "\\\\.\\pipe\\cockpit-harness-tui".into();
+    }
+    let home = env::var("COCKPIT_HARNESS_HOME").ok().filter(|v| !v.trim().is_empty());
+    let base = home.map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(env::var("HOME").unwrap_or_else(|_| ".".into())).join(".cockpit-harness")
+    });
+    base.join("core.sock").to_string_lossy().to_string()
+}
+
+/// 不在 tmux 里时自动包一层；返回 true 表示已经由 tmux 子会话接管（调用方应退出）。
+fn wrap_tmux(args: &Args, tmux_available: &mut bool) -> bool {
+    if args.no_tmux || args.in_tmux || env::var("TMUX").is_ok() {
+        return false;
+    }
+    let probe = Command::new("tmux").arg("-V").stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if probe.map(|s| s.success()).unwrap_or(false) {
+        let exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("cockpit-harness-tui"));
+        let mut child = Command::new("tmux");
+        child.arg("new-session").arg("-A").arg("-s").arg(&args.session).arg(exe);
+        child.arg("--in-tmux");
+        if args.session != "cockpit-harness-tui" {
+            child.arg("--session").arg(&args.session);
+        }
+        if !args.socket.is_empty() {
+            child.arg("--socket").arg(&args.socket);
+        }
+        let status = child.status();
+        std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(0));
+    } else {
+        *tmux_available = false;
+        eprintln!("{} 未找到 tmux：本次会话断线后不会保留（安装 tmux 后可自动恢复）", RUST_LOG_PREFIX);
+        false
+    }
+}
+
+// ────────────────────────────── 协议类型 ──────────────────────────────
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Project {
+    #[serde(default)] id: String,
+    #[serde(default)] name: String,
+    #[serde(default)] path: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Agent {
+    #[serde(default)] id: String,
+    #[serde(default)] name: String,
+    #[serde(default)] alias: String,
+    #[serde(default)] cli: String,
+    #[serde(default)] host_id: Option<String>,
+    #[serde(default)] role: String,
+    #[serde(default)] project_id: Option<String>,
+    #[serde(default)] cwd: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Todo {
+    #[serde(default)] id: String,
+    #[serde(default)] key: String,
+    #[serde(default)] title: String,
+    #[serde(default)] desc: String,
+    #[serde(default)] status: String,
+    #[serde(default)] confirmed: bool,
+    #[serde(default)] agent_id: Option<String>,
+    #[serde(default)] project_id: Option<String>,
+    #[serde(default)] bot_id: Option<String>,
+    #[serde(default)] kind: String,
+    #[serde(default)] mission_state: Option<String>,
+    #[serde(default)] cwd: String,
+    #[serde(default)] priority: String,
+    #[serde(default)] last_run_failed: bool,
+    #[serde(default)] updated_at: i64,
+    #[serde(default)] created_at: i64,
+    #[serde(default)] acceptance: Vec<String>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Run {
+    #[serde(default)] id: String,
+    #[serde(default)] todo_id: Option<String>,
+    #[serde(default)] thread_id: Option<String>,
+    #[serde(default)] agent_id: Option<String>,
+    #[serde(default)] status: String,
+    #[serde(default)] trigger: String,
+    #[serde(default)] started_at: Option<i64>,
+    #[serde(default)] ended_at: Option<i64>,
+    #[serde(default)] tokens: Option<i64>,
+    #[serde(default)] error: Option<String>,
+    #[serde(default)] result: Option<String>,
+    #[serde(default)] cwd: String,
+    #[serde(default)] branch: Option<String>,
+    #[serde(default)] runtime: Option<String>,
+    #[serde(default)] kind: String,
+    #[serde(default)] created_at: i64,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Thread {
+    #[serde(default)] id: String,
+    #[serde(default)] title: String,
+    #[serde(default)] todo_id: Option<String>,
+    #[serde(default)] kind: String,
+    #[serde(default)] bot_id: Option<String>,
+    #[serde(default)] updated_at: i64,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Message {
+    #[serde(default)] id: String,
+    #[serde(default)] todo_id: Option<String>,
+    #[serde(default)] thread_id: Option<String>,
+    #[serde(default)] run_id: Option<String>,
+    #[serde(default)] role: String,
+    #[serde(default)] kind: String,
+    #[serde(default)] content: String,
+    #[serde(default)] created_at: i64,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct BotFeishu {
+    #[serde(default)] enabled: bool,
+    #[serde(default)] chat_id: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Bot {
+    #[serde(default)] id: String,
+    #[serde(default)] name: String,
+    #[serde(default)] role: String,
+    #[serde(default)] capability: String,
+    #[serde(default)] status: String,
+    #[serde(default)] channels: Vec<String>,
+    #[serde(default)] mission: String,
+    #[serde(default)] feishu: BotFeishu,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct BotTurn {
+    #[serde(default)] id: String,
+    #[serde(default)] bot_id: String,
+    #[serde(default)] thread_id: Option<String>,
+    #[serde(default)] decision: String,
+    #[serde(default)] trigger: String,
+    #[serde(default)] reply: String,
+    #[serde(default)] input: String,
+    #[serde(default)] reason: String,
+    #[serde(default)] created_at: i64,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct ImRecent {
+    #[serde(default)] at: i64,
+    #[serde(default)] line: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct ImStatusSummary {
+    #[serde(default)] enabled: bool,
+    #[serde(default)] feishu: bool,
+    #[serde(default)] webhook: bool,
+    #[serde(default)] ws: bool,
+    #[serde(default)] ws_ready: bool,
+    #[serde(default)] ws_error: String,
+    #[serde(default)] inbound: i64,
+    #[serde(default)] recent: Vec<ImRecent>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct ImAssistant {
+    #[serde(default)] id: String,
+    #[serde(default)] name: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct ImInfo {
+    #[serde(default)] enabled: bool,
+    #[serde(default)] configured: bool,
+    #[serde(default)] app_id: String,
+    #[serde(default)] mode: String,
+    #[serde(default)] allow_ids: String,
+    #[serde(default)] assistant: Option<ImAssistant>,
+    #[serde(default)] status: ImStatusSummary,
+}
+
+#[allow(dead_code)]
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct ApprovalOption {
+    #[serde(default)] id: String,
+    #[serde(default)] name: String,
+    #[serde(default)] kind: String,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Approval {
+    #[serde(default)] id: String,
+    #[serde(default)] run_id: Option<String>,
+    #[serde(default)] todo_id: Option<String>,
+    #[serde(default)] title: String,
+    #[serde(default)] description: String,
+    #[serde(default)] source: String,
+    #[serde(default)] options: Vec<ApprovalOption>,
+    #[serde(default)] created_at: i64,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct EventRow {
+    #[serde(default)] id: String,
+    #[serde(default)] ts: i64,
+    #[serde(rename = "type", default)] kind: String,
+    #[serde(default)] text: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct Snapshot {
+    #[serde(default)] time: i64,
+    #[serde(default)] active_project_id: Option<String>,
+    #[serde(default)] projects: Vec<Project>,
+    #[serde(default)] agents: Vec<Agent>,
+    #[serde(default)] todos: Vec<Todo>,
+    #[serde(default)] runs: Vec<Run>,
+    #[serde(default)] threads: Vec<Thread>,
+    #[serde(default)] messages: Vec<Message>,
+    #[serde(default)] bots: Vec<Bot>,
+    #[serde(default)] approvals: Vec<Approval>,
+    #[serde(default)] events: Vec<EventRow>,
+    #[serde(default)] bot_turns: Vec<BotTurn>,
+    #[serde(default)] im: ImInfo,
+    #[serde(default)] model: String,
+}
+
+// ────────────────────────────── Unix socket HTTP ──────────────────────────────
+
+fn parse_http_response(raw: &[u8]) -> Result<(u16, Value), String> {
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| "HTTP 响应缺少头".to_string())?;
+    let headers = String::from_utf8_lossy(&raw[..header_end]);
+    let mut lines = headers.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| format!("HTTP 状态行不合法：{status_line}"))?;
+    let mut chunked = false;
+    let mut content_length: Option<usize> = None;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let name = name.trim().to_ascii_lowercase();
+            let value = value.trim();
+            if name == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked") {
+                chunked = true;
+            } else if name == "content-length" {
+                content_length = value.parse().ok();
+            }
+        }
+    }
+    let body_raw = &raw[header_end + 4..];
+    let body = if chunked {
+        decode_chunked(body_raw)?
+    } else if let Some(len) = content_length {
+        body_raw[..len.min(body_raw.len())].to_vec()
+    } else {
+        body_raw.to_vec()
+    };
+    let data: Value = serde_json::from_slice(&body).map_err(|e| format!("响应不是 JSON：{e}"))?;
+    Ok((status, data))
+}
+
+fn decode_chunked(body: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    loop {
+        let line_end = body[i..]
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .map(|p| i + p)
+            .ok_or_else(|| "chunked 响应缺少行尾".to_string())?;
+        let line = String::from_utf8_lossy(&body[i..line_end]);
+        let size_str = line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(size_str, 16).map_err(|_| "chunk 大小不合法".to_string())?;
+        i = line_end + 2;
+        if size == 0 {
+            break;
+        }
+        if i + size > body.len() {
+            return Err("chunk 数据不完整".into());
+        }
+        out.extend_from_slice(&body[i..i + size]);
+        i += size;
+        if i + 2 <= body.len() && &body[i..i + 2] == b"\r\n" {
+            i += 2;
+        }
+    }
+    Ok(out)
+}
+
+fn http_request(socket: &str, method: &str, path: &str, body: Option<&Value>, timeout_ms: u64) -> Result<(u16, Value), String> {
+    let payload = match body {
+        Some(v) => serde_json::to_string(v).map_err(|e| e.to_string())?,
+        None => String::new(),
+    };
+    let request = if payload.is_empty() {
+        format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    } else {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        )
+    };
+    let mut raw = Vec::new();
+    if cfg!(windows) {
+        let addr = socket.replace("\\\\.\\pipe\\", "127.0.0.1:");
+        let mut stream = TcpStream::connect(&addr).map_err(|e| format!("连不上 core：{e}"))?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(timeout_ms)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(2000)));
+        stream.write_all(request.as_bytes()).map_err(|e| format!("写请求失败：{e}"))?;
+        stream.read_to_end(&mut raw).map_err(|e| format!("读响应失败：{e}"))?;
+    } else {
+        let mut stream = UnixStream::connect(socket).map_err(|e| format!("连不上 core：{e}"))?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(timeout_ms)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(2000)));
+        stream.write_all(request.as_bytes()).map_err(|e| format!("写请求失败：{e}"))?;
+        stream.read_to_end(&mut raw).map_err(|e| format!("读响应失败：{e}"))?;
+    }
+    parse_http_response(&raw)
+}
+
+fn api_get(socket: &str, path: &str, timeout_ms: u64) -> Result<Value, String> {
+    let (status, data) = http_request(socket, "GET", path, None, timeout_ms)?;
+    if !(200..300).contains(&status) || data.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+        return Err(data.get("error").and_then(|v| v.as_str()).unwrap_or("core 返回错误").to_string());
+    }
+    Ok(data)
+}
+
+fn api_action(socket: &str, kind: &str, payload: Value) -> Result<Value, String> {
+    let body = json!({ "type": kind, "payload": payload });
+    let (status, data) = http_request(socket, "POST", "/action", Some(&body), 15000)?;
+    if !(200..300).contains(&status) || data.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+        return Err(data.get("error").and_then(|v| v.as_str()).unwrap_or("操作失败").to_string());
+    }
+    Ok(data.get("result").cloned().unwrap_or(Value::Null))
+}
+
+// ────────────────────────────── core 拉起 ──────────────────────────────
+
+fn resolve_core() -> Option<(PathBuf, Vec<String>)> {
+    if let Ok(explicit) = env::var("COCKPIT_HARNESS_CORE") {
+        let p = PathBuf::from(explicit.trim());
+        if p.exists() {
+            return Some((p, vec!["--headless".into()]));
+        }
+    }
+    let home = env::var("HOME").unwrap_or_else(|_| ".".into());
+    if cfg!(target_os = "macos") {
+        let tui_app = PathBuf::from(&home).join(".cockpit-harness/app/Cockpit Harness.app/Contents/MacOS/Cockpit Harness");
+        if tui_app.exists() {
+            return Some((tui_app, vec!["--headless".into()]));
+        }
+        let gui_app = PathBuf::from("/Applications/Cockpit Harness.app/Contents/MacOS/Cockpit Harness");
+        if gui_app.exists() {
+            return Some((gui_app, vec!["--headless".into()]));
+        }
+    } else {
+        let tui_bin = PathBuf::from(&home).join(".cockpit-harness/app/cockpit-harness");
+        if tui_bin.exists() {
+            return Some((tui_bin, vec!["--headless".into()]));
+        }
+    }
+    // 开发态：编译时记下仓库根；在仓库里跑 cargo build 后可直接找到 Electron
+    if let Some(repo) = option_env!("CARGO_MANIFEST_DIR") {
+        let repo = Path::new(repo).ancestors().nth(3).map(|p| p.to_path_buf());
+        if let Some(repo) = repo {
+            if repo.join("electron/main.mjs").exists() {
+                let bin = if cfg!(target_os = "macos") {
+                    repo.join("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron")
+                } else if cfg!(windows) {
+                    repo.join("node_modules/electron/dist/electron.exe")
+                } else {
+                    repo.join("node_modules/electron/dist/electron")
+                };
+                if bin.exists() {
+                    return Some((bin, vec![repo.to_string_lossy().to_string(), "--headless".into()]));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn ensure_core(socket: &str) -> Result<(), String> {
+    if api_get(socket, "/health", 800).is_ok() {
+        return Ok(());
+    }
+    let (bin, args) = resolve_core().ok_or_else(|| "找不到 Cockpit Harness core；请先安装 GUI 或运行 install-tui".to_string())?;
+    let mut cmd = Command::new(&bin);
+    cmd.args(&args)
+        .env("COCKPIT_HARNESS_SOCKET", socket)
+        .env("COCKPIT_HEADLESS", "1")
+        .env_remove("ELECTRON_RUN_AS_NODE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let child = cmd.spawn().map_err(|e| format!("启动 core 失败：{e}（{}）", bin.display()))?;
+    std::mem::forget(child);
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(350));
+        match api_get(socket, "/health", 800) {
+            Ok(_) => return Ok(()),
+            Err(e) => last = e,
+        }
+    }
+    Err(format!("core 启动超时：{last}（{}）", bin.display()))
+}
+
+// ────────────────────────────── 界面状态 / 渲染 ──────────────────────────────
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab { Tasks, Runs, Bots, Feishu, Chat }
+
+#[derive(Clone, Copy, PartialEq)]
+enum InputMode { None, Search, Chat }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Overlay { None, Help, Approval, FeishuSetup, NewTask, NewBot, ProjectPicker, AgentPicker, ConfirmCancel, ConfirmDelete }
+
+struct Ui {
+    socket: String,
+    session: String,
+    tmux_in: bool,
+    tmux_available: bool,
+    tab: Tab,
+    sel_todo: Option<String>,
+    sel_run: Option<String>,
+    sel_bot: Option<String>,
+    filter: String,
+    input_mode: InputMode,
+    overlay: Overlay,
+    approval: Option<Approval>,
+    chat_text: String,
+    overlay_input: String,
+    overlay_items: Vec<(String, String)>,
+    overlay_index: usize,
+    chat_bot: Option<String>,
+    detached: bool,
+    left: bool,
+    right: bool,
+    snap: Snapshot,
+    toast: String,
+    toast_at: Instant,
+    error: String,
+    busy: bool,
+    spin: usize,
+    last_refresh: Instant,
+    need_redraw: bool,
+}
+
+impl Ui {
+    fn new(socket: String, session: String, tmux_in: bool, tmux_available: bool) -> Self {
+        Self {
+            socket, session, tmux_in, tmux_available,
+            tab: Tab::Tasks,
+            sel_todo: None, sel_run: None, sel_bot: None,
+            filter: String::new(), input_mode: InputMode::None, overlay: Overlay::None,
+            approval: None, chat_text: String::new(),
+            overlay_input: String::new(), overlay_items: Vec::new(), overlay_index: 0, chat_bot: None, detached: false,
+            left: true, right: true,
+            snap: Snapshot::default(),
+            toast: String::new(), toast_at: Instant::now() - Duration::from_secs(10),
+            error: String::new(), busy: false, spin: 0,
+            last_refresh: Instant::now() - Duration::from_secs(10), need_redraw: true,
+        }
+    }
+
+    fn toast(&mut self, msg: impl Into<String>) {
+        self.toast = msg.into().chars().take(80).collect();
+        self.toast_at = Instant::now();
+        self.need_redraw = true;
+    }
+
+    fn refresh(&mut self) {
+        match api_get(&self.socket, "/snapshot", 2000) {
+            Ok(data) => {
+                if let Ok(mut snap) = serde_json::from_value::<Snapshot>(data) {
+                    ensure_selection(self, &mut snap);
+                    self.snap = snap;
+                    self.error.clear();
+                }
+            }
+            Err(e) => self.error = format!("无法连接 core：{e}"),
+        }
+        self.last_refresh = Instant::now();
+        self.need_redraw = true;
+    }
+
+    fn selected_todo(&self) -> Option<&Todo> {
+        self.sel_todo.as_ref().and_then(|id| self.snap.todos.iter().find(|t| &t.id == id))
+    }
+    fn selected_run(&self) -> Option<&Run> {
+        self.sel_run.as_ref().and_then(|id| self.snap.runs.iter().find(|r| &r.id == id))
+    }
+    fn selected_bot(&self) -> Option<&Bot> {
+        self.sel_bot.as_ref().and_then(|id| self.snap.bots.iter().find(|b| &b.id == id))
+    }
+    fn visible_todos(&self) -> Vec<&Todo> {
+        let q = self.filter.trim().to_lowercase();
+        let active = self.snap.active_project_id.as_deref();
+        self.snap.todos.iter()
+            .filter(|t| active.is_none() || t.project_id.is_none() || t.project_id.as_deref() == active)
+            .filter(|t| q.is_empty() || format!("{} {} {}", t.key, t.title, t.desc).to_lowercase().contains(&q))
+            .collect()
+    }
+    fn visible_runs(&self) -> Vec<&Run> {
+        let q = self.filter.trim().to_lowercase();
+        let active = self.snap.active_project_id.as_deref();
+        self.snap.runs.iter()
+            .filter(|r| {
+                if let Some(a) = active {
+                    if let Some(t) = self.snap.todos.iter().find(|t| Some(&t.id) == r.todo_id.as_ref()) {
+                        if let Some(pid) = t.project_id.as_deref() {
+                            if pid != a { return false; }
+                        }
+                    }
+                }
+                if q.is_empty() { return true; }
+                let title = self.snap.todos.iter().find(|t| Some(&t.id) == r.todo_id.as_ref()).map(|t| t.title.clone()).unwrap_or_default();
+                format!("{} {} {}", r.id, r.status, title).to_lowercase().contains(&q)
+            })
+            .collect()
+    }
+    fn visible_bots(&self) -> Vec<&Bot> {
+        let q = self.filter.trim().to_lowercase();
+        self.snap.bots.iter()
+            .filter(|b| q.is_empty() || format!("{} {}", b.name, b.mission).to_lowercase().contains(&q))
+            .collect()
+    }
+    fn latest_run_for(&self, todo_id: &str) -> Option<&Run> {
+        self.snap.runs.iter().find(|r| r.todo_id.as_deref() == Some(todo_id))
+    }
+    fn task_status(&self, t: &Todo) -> &'static str {
+        let run = self.latest_run_for(&t.id);
+        if t.confirmed || t.status == "done" { return "done"; }
+        if let Some(r) = run {
+            match r.status.as_str() {
+                "queued" | "running" => return "running",
+                "waiting_input" | "waiting_plan" | "waiting_children" => return "waiting",
+                "failed" | "error" | "interrupted" => return "failed",
+                _ => {}
+            }
+        }
+        if t.last_run_failed { return "failed"; }
+        if t.status == "cancelled" { return "stopped"; }
+        "todo"
+    }
+    fn todo_title(&self, id: Option<&str>) -> String {
+        let Some(id) = id else { return String::new(); };
+        self.snap.todos.iter().find(|t| t.id == id).map(|t| t.title.clone()).unwrap_or_else(|| id.to_string())
+    }
+    fn todo_thread(&self, t: &Todo) -> Option<&Thread> {
+        self.snap.threads.iter().find(|x| x.todo_id.as_deref() == Some(&t.id) && x.kind != "mission")
+            .or_else(|| self.snap.threads.iter().find(|x| x.todo_id.as_deref() == Some(&t.id)))
+    }
+    fn messages_for_todo(&self, t: &Todo) -> Vec<&Message> {
+        let thread_id = self.todo_thread(t).map(|x| x.id.clone());
+        let mut rows: Vec<&Message> = self.snap.messages.iter()
+            .filter(|m| m.todo_id.as_deref() == Some(&t.id) || (thread_id.is_some() && m.thread_id == thread_id))
+            .collect();
+        rows.sort_by_key(|m| m.created_at);
+        rows
+    }
+    fn approvals_for_todo(&self, t: &Todo) -> Vec<&Approval> {
+        let run_id = self.latest_run_for(&t.id).map(|r| r.id.clone());
+        self.snap.approvals.iter()
+            .filter(|a| a.todo_id.as_deref() == Some(&t.id) || (run_id.is_some() && a.run_id == run_id))
+            .collect()
+    }
+    fn bot_threads(&self, bot_id: &str) -> Vec<&Thread> {
+        let mut rows: Vec<&Thread> = self.snap.threads.iter().filter(|t| t.bot_id.as_deref() == Some(bot_id)).collect();
+        rows.sort_by_key(|t| t.updated_at);
+        rows
+    }
+    fn messages_for_bot(&self, bot_id: &str) -> Vec<&Message> {
+        let ids: Vec<&str> = self.snap.threads.iter().filter(|t| t.bot_id.as_deref() == Some(bot_id)).map(|t| t.id.as_str()).collect();
+        let mut rows: Vec<&Message> = self.snap.messages.iter().filter(|m| m.thread_id.as_deref().map(|id| ids.contains(&id)).unwrap_or(false)).collect();
+        rows.sort_by_key(|m| m.created_at);
+        rows
+    }
+    fn chat_bot(&self) -> Option<&Bot> {
+        self.chat_bot.as_ref().and_then(|id| self.snap.bots.iter().find(|b| &b.id == id))
+    }
+}
+
+fn ensure_selection(ui: &mut Ui, snap: &mut Snapshot) {
+    if ui.sel_todo.as_ref().map(|id| !snap.todos.iter().any(|t| &t.id == id)).unwrap_or(true) {
+        ui.sel_todo = snap.todos.first().map(|t| t.id.clone());
+    }
+    if ui.sel_run.as_ref().map(|id| !snap.runs.iter().any(|r| &r.id == id)).unwrap_or(true) {
+        ui.sel_run = snap.runs.first().map(|r| r.id.clone());
+    }
+    if ui.sel_bot.as_ref().map(|id| !snap.bots.iter().any(|b| &b.id == id)).unwrap_or(true) {
+        ui.sel_bot = snap.bots.first().map(|b| b.id.clone());
+    }
+}
+
+// ────────────────────────────── 颜色 / 文本辅助 ──────────────────────────────
+
+const C_FG: Color = Color::Rgb(230, 232, 235);
+const C_DIM: Color = Color::Rgb(125, 133, 144);
+const C_FAINT: Color = Color::Rgb(77, 85, 97);
+const C_BLUE: Color = Color::Rgb(110, 168, 254);
+const C_AMBER: Color = Color::Rgb(229, 181, 103);
+const C_GREEN: Color = Color::Rgb(127, 196, 127);
+const C_RED: Color = Color::Rgb(224, 108, 117);
+const C_BORDER: Color = Color::Rgb(40, 46, 54);
+const C_SEL_BG: Color = Color::Rgb(28, 33, 40);
+
+fn status_color(s: &str) -> Color {
+    match s {
+        "running" | "queued" => C_BLUE,
+        "waiting" | "waiting_input" | "waiting_plan" | "waiting_children" => C_AMBER,
+        "done" | "completed" => C_GREEN,
+        "failed" | "error" | "interrupted" | "stopped" => C_RED,
+        _ => C_DIM,
+    }
+}
+
+fn pad_right(s: &str, width: usize) -> String {
+    let w = UnicodeWidthStr::width(s);
+    if w >= width { return s.to_string(); }
+    format!("{}{}", s, " ".repeat(width - w))
+}
+
+fn trunc(s: &str, width: usize) -> String {
+    if width == 0 { return String::new(); }
+    let mut out = String::new();
+    let mut w = 0usize;
+    let cleaned: String = s.chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).collect();
+    if UnicodeWidthStr::width(cleaned.as_str()) <= width { return cleaned; }
+    for ch in cleaned.chars() {
+        let cw = UnicodeWidthChar::width(ch).unwrap_or(1);
+        if w + cw > width.saturating_sub(1) { break; }
+        out.push(ch);
+        w += cw;
+    }
+    out.push('…');
+    out
+}
+
+fn wrap(s: &str, width: usize) -> Vec<String> {
+    if width == 0 { return vec![]; }
+    let mut out = Vec::new();
+    for para in s.split('\n') {
+        if para.is_empty() { out.push(String::new()); continue; }
+        let mut line = String::new();
+        let mut w = 0usize;
+        for ch in para.chars() {
+            let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if w + cw > width {
+                out.push(std::mem::take(&mut line));
+                w = 0;
+            }
+            line.push(ch);
+            w += cw;
+        }
+        if !line.is_empty() { out.push(line); }
+    }
+    out
+}
+
+fn two_col(left: Line<'static>, right: &str, width: usize, right_style: Style) -> Line<'static> {
+    let lw = left.width();
+    let rw = UnicodeWidthStr::width(right);
+    let pad = width.saturating_sub(lw + rw);
+    let mut spans = left.spans;
+    if pad > 0 { spans.push(Span::raw(" ".repeat(pad))); }
+    spans.push(Span::styled(right.to_string(), right_style));
+    Line::from(spans)
+}
+
+fn fmt_dur(run: &Run) -> String {
+    let Some(start) = run.started_at else { return String::new(); };
+    let end = run.ended_at.unwrap_or_else(|| now_ms());
+    let ms = (end - start).max(0);
+    let s = ms / 1000;
+    if s < 60 { format!("{s}s") } else { format!("{}m{:02}s", s / 60, s % 60) }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+// ────────────────────────────── 绘制 ──────────────────────────────
+
+fn fmt_time(ts: i64) -> String {
+    if ts <= 0 { return String::new(); }
+    let local_min = ((ts / 1000 / 60) % (24 * 60) + 8 * 60) % (24 * 60);
+    format!("{:02}:{:02}", local_min / 60, local_min % 60)
+}
+
+fn task_marker(ui: &Ui, status: &str) -> String {
+    if status == "running" {
+        const SPINS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+        format!("{} running", SPINS[ui.spin % SPINS.len()])
+    } else {
+        match status {
+            "waiting" => "◐ waiting".into(),
+            "done" => "✓ done".into(),
+            "failed" => "× failed".into(),
+            "stopped" => "■ stopped".into(),
+            _ => "○ todo".into(),
+        }
+    }
+}
+
+fn draw_left(f: &mut Frame, area: Rect, ui: &Ui) {
+    let inner_w = area.width.saturating_sub(1) as usize;
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("  cockpit", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+        Span::styled(" tui", Style::default().fg(C_FAINT)),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("  ● ", Style::default().fg(C_GREEN)),
+        Span::styled("prod-1", Style::default().fg(C_DIM)),
+    ]));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("  工作区", Style::default().fg(C_FAINT))));
+    let nav = [
+        ("tasks", "▸", "任务", ui.tab == Tab::Tasks),
+        ("runs", "↻", "运行", ui.tab == Tab::Runs),
+        ("bots", "◈", "机器人", ui.tab == Tab::Bots),
+        ("feishu", "✈", "飞书", ui.tab == Tab::Feishu),
+        ("chat", "…", "对话", ui.tab == Tab::Chat),
+    ];
+    for (_, ico, label, on) in nav {
+        let content = format!("  {} {} {}", if on { "▌" } else { " " }, ico, label);
+        let style = if on {
+            Style::default().fg(C_FG).bg(C_SEL_BG).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(C_DIM)
+        };
+        lines.push(Line::from(Span::styled(pad_right(&content, inner_w), style)));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("  项目", Style::default().fg(C_FAINT))));
+    for p in ui.snap.projects.iter().take(8) {
+        let active = Some(&p.id) == ui.snap.active_project_id.as_ref().or_else(|| ui.snap.projects.first().map(|x| &x.id));
+        let text = format!("  {} {}", if active { "▸" } else { " " }, p.name);
+        lines.push(Line::from(Span::styled(trunc(&text, inner_w), Style::default().fg(if active { C_FG } else { C_DIM }))));
+    }
+    let fixed_bottom = 3usize;
+    while lines.len() + fixed_bottom < area.height as usize {
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(trunc("  ─────────────────", inner_w), Style::default().fg(C_FAINT))));
+    lines.push(Line::from(vec![
+        Span::styled("  tmux ", Style::default().fg(C_FAINT)),
+        Span::styled(if ui.tmux_in { ui.session.clone() } else { "off".into() }, Style::default().fg(C_DIM)),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("  core ", Style::default().fg(C_FAINT)),
+        Span::styled("running", Style::default().fg(C_GREEN)),
+    ]));
+    let block = Block::default().borders(Borders::RIGHT).border_style(Style::default().fg(C_BORDER));
+    f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_right(f: &mut Frame, area: Rect, ui: &Ui) {
+    let inner_w = area.width.saturating_sub(2) as usize;
+    let mut lines: Vec<Line> = Vec::new();
+    let label = |lines: &mut Vec<Line>, s: &str| {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(format!(" {}", s.to_uppercase()), Style::default().fg(C_FAINT))));
+    };
+    let kv = |lines: &mut Vec<Line>, k: &str, v: &str, color: Color| {
+        let mut spans = vec![Span::styled(format!(" {} ", k), Style::default().fg(C_FAINT))];
+        let val = trunc(v, inner_w.saturating_sub(k.width() + 3));
+        spans.push(Span::styled(val, Style::default().fg(color)));
+        lines.push(Line::from(spans));
+    };
+    if ui.tab == Tab::Feishu {
+        label(&mut lines, "飞书助手");
+        if let Some(a) = &ui.snap.im.assistant {
+            let bot = ui.snap.bots.iter().find(|b| b.id == a.id);
+            kv(&mut lines, "名字", &a.name, C_FG);
+            if let Some(b) = bot {
+                kv(&mut lines, "状态", &b.status, if b.status == "paused" { C_AMBER } else { C_GREEN });
+                kv(&mut lines, "档位", &b.capability, C_DIM);
+                kv(&mut lines, "通道", &b.channels.join(" · "), C_DIM);
+                kv(&mut lines, "绑定会话", if b.feishu.chat_id.is_empty() { "自动接首个单聊" } else { &b.feishu.chat_id }, C_DIM);
+            }
+            label(&mut lines, "最近回合");
+            let turns: Vec<&BotTurn> = ui.snap.bot_turns.iter().filter(|t| t.bot_id == a.id).rev().take(4).collect();
+            if turns.is_empty() {
+                lines.push(Line::from(Span::styled(" 还没有回合", Style::default().fg(C_FAINT))));
+            } else {
+                for t in turns {
+                    let label = match t.decision.as_str() { "answered" => "说", "silent" => "默", "blocked" => "拦", "replied" => "回", "noted" => "记", _ => "·" };
+                    let text = if t.reply.is_empty() { &t.reason } else { &t.reply };
+                    lines.push(Line::from(vec![
+                        Span::styled(format!(" {} ", label), Style::default().fg(if t.decision == "blocked" { C_RED } else { C_DIM })),
+                        Span::styled(trunc(&text.replace('\n', " "), inner_w.saturating_sub(4)), Style::default().fg(C_DIM)),
+                    ]));
+                }
+            }
+        } else {
+            lines.push(Line::from(Span::styled(" 还没有飞书助手", Style::default().fg(C_FAINT))));
+            lines.push(Line::from(Span::styled(" 按 c 粘贴 App ID / Secret", Style::default().fg(C_DIM))));
+            lines.push(Line::from(Span::styled(" 会自动创建助手并启用通道", Style::default().fg(C_FAINT))));
+        }
+        return;
+    }
+    if ui.tab == Tab::Bots {
+        let Some(b) = ui.selected_bot() else { return; };
+        label(&mut lines, "机器人信息");
+        kv(&mut lines, "名字", &b.name, C_FG);
+        kv(&mut lines, "角色", &b.role, C_DIM);
+        kv(&mut lines, "状态", &b.status, if b.status == "paused" { C_AMBER } else { C_GREEN });
+        kv(&mut lines, "通道", &b.channels.join(" · "), C_DIM);
+        label(&mut lines, "职责");
+        for ln in wrap(if b.mission.is_empty() { "—" } else { &b.mission }, inner_w.saturating_sub(2)).into_iter().take(8) {
+            lines.push(Line::from(Span::styled(format!(" {}", ln), Style::default().fg(C_DIM))));
+        }
+    } else if ui.tab == Tab::Runs {
+        let Some(r) = ui.selected_run() else { return; };
+        label(&mut lines, "运行信息");
+        kv(&mut lines, "任务", &ui.todo_title(r.todo_id.as_deref()), C_FG);
+        kv(&mut lines, "执行体", r.agent_id.as_deref().unwrap_or("—"), C_DIM);
+        kv(&mut lines, "状态", &r.status, status_color(&r.status));
+        kv(&mut lines, "用时", &fmt_dur(r), C_DIM);
+        kv(&mut lines, "tokens", &r.tokens.map(|t| t.to_string()).unwrap_or_else(|| "—".into()), C_DIM);
+        kv(&mut lines, "分支", r.branch.as_deref().unwrap_or("—"), C_DIM);
+        kv(&mut lines, "工作区", if r.cwd.is_empty() { "—" } else { &r.cwd }, C_DIM);
+    } else {
+        let Some(t) = ui.selected_todo() else { return; };
+        let run = ui.latest_run_for(&t.id);
+        let agent = ui.snap.agents.iter().find(|a| Some(&a.id) == t.agent_id.as_ref());
+        let project = ui.snap.projects.iter().find(|p| Some(&p.id) == t.project_id.as_ref());
+        label(&mut lines, "上下文");
+        let aname = agent.map(|a| if a.alias.is_empty() { a.name.clone() } else { a.alias.clone() }).unwrap_or_else(|| "未指派".into());
+        kv(&mut lines, "执行体", &aname, if agent.is_some() { C_DIM } else { C_AMBER });
+        kv(&mut lines, "项目", project.map(|p| p.name.as_str()).unwrap_or("—"), C_DIM);
+        let cwd = run.map(|r| r.cwd.as_str()).filter(|s| !s.is_empty()).unwrap_or(if t.cwd.is_empty() { "—" } else { &t.cwd });
+        kv(&mut lines, "工作区", cwd, C_DIM);
+        kv(&mut lines, "分支", run.and_then(|r| r.branch.as_deref()).unwrap_or("—"), C_DIM);
+        kv(&mut lines, "运行", run.map(|r| r.status.as_str()).unwrap_or("—"), run.map(|r| status_color(&r.status)).unwrap_or(C_FAINT));
+        kv(&mut lines, "用量", &run.and_then(|r| r.tokens).map(|n| format!("{n} tok")).unwrap_or_else(|| "—".into()), C_DIM);
+        let appr = ui.approvals_for_todo(t);
+        label(&mut lines, "需要你处理");
+        if appr.is_empty() {
+            lines.push(Line::from(Span::styled(" 没有待处理项", Style::default().fg(C_FAINT))));
+        } else {
+            lines.push(Line::from(Span::styled(format!(" {} 项待确认", appr.len()), Style::default().fg(C_AMBER))));
+            lines.push(Line::from(Span::styled(" 按 a 处理 →", Style::default().fg(C_DIM))));
+        }
+        label(&mut lines, "最近消息");
+        let msgs = ui.messages_for_todo(t);
+        if let Some(last) = msgs.last() {
+            for ln in wrap(&last.content, inner_w.saturating_sub(2)).into_iter().take(4) {
+                lines.push(Line::from(Span::styled(format!(" {}", ln), Style::default().fg(C_DIM))));
+            }
+        } else {
+            lines.push(Line::from(Span::styled(" —", Style::default().fg(C_FAINT))));
+        }
+    }
+    let block = Block::default().borders(Borders::LEFT).border_style(Style::default().fg(C_BORDER));
+    f.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_tasks(f: &mut Frame, area: Rect, ui: &mut Ui) {
+    let w = area.width as usize;
+    let h = area.height as usize;
+    let list = ui.visible_todos();
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled(" 任务", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" {}", list.len()), Style::default().fg(C_FAINT)),
+    ]));
+    let list_h = ((h.saturating_sub(3)) * 42 / 100).clamp(3, 10);
+    for row in 0..list_h {
+        let Some(t) = list.get(row) else { lines.push(Line::from("")); continue; };
+        let status = ui.task_status(t);
+        let run = ui.latest_run_for(&t.id);
+        let dur = if status == "running" { run.map(fmt_dur).unwrap_or_default() } else { String::new() };
+        let label = task_marker(ui, status);
+        let right = format!("{} {}", label, dur);
+        let left = format!("{} {} {}", if Some(&t.id) == ui.sel_todo.as_ref() { "▌" } else { " " }, pad_right(&t.key, 4), t.title);
+        let lw = UnicodeWidthStr::width(left.as_str());
+        let rw = UnicodeWidthStr::width(right.as_str());
+        let pad = w.saturating_sub(lw + rw + 2);
+        let mut spans = vec![
+            Span::styled(format!(" {}", if Some(&t.id) == ui.sel_todo.as_ref() { "▌ " } else { "  " }), Style::default().fg(C_BLUE)),
+            Span::styled(pad_right(&t.key, 4), Style::default().fg(C_DIM)),
+            Span::raw(" "),
+            Span::styled(trunc(&t.title, w.saturating_sub(4 + 6 + rw + 4)), Style::default().fg(C_FG)),
+            Span::raw(" ".repeat(pad)),
+            Span::styled(label, Style::default().fg(status_color(status))),
+            Span::styled(format!(" {}", pad_right(&dur, 6)), Style::default().fg(C_FAINT)),
+        ];
+        // 选中行铺底
+        if Some(&t.id) == ui.sel_todo.as_ref() {
+            spans = spans.into_iter().map(|s| Span::styled(s.content.into_owned(), s.style.bg(C_SEL_BG))).collect();
+        }
+        lines.push(Line::from(spans));
+    }
+    while lines.len() < 1 + list_h { lines.push(Line::from("")); }
+    lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+    if let Some(t) = ui.selected_todo().cloned() {
+        let status = ui.task_status(&t);
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {}  {}", t.key, t.title), Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+            Span::raw("  "),
+            Span::styled(task_marker(ui, status), Style::default().fg(status_color(status))),
+        ]));
+        let mut acts: Vec<Span> = Vec::new();
+        if !ui.approvals_for_todo(&t).is_empty() { acts.push(Span::styled("a 审批", Style::default().fg(C_AMBER))); }
+        if status == "running" { acts.push(Span::styled("s 停止", Style::default().fg(C_DIM))); }
+        if status == "todo" || status == "failed" { acts.push(Span::styled("r 启动", Style::default().fg(C_DIM))); }
+        acts.push(Span::styled("m 对话", Style::default().fg(C_DIM)));
+        let mut with_gap = Vec::new();
+        for (i, a) in acts.into_iter().enumerate() {
+            if i > 0 { with_gap.push(Span::raw("  ")); }
+            with_gap.push(a);
+        }
+        lines.push(Line::from(with_gap));
+        lines.push(Line::from(""));
+        let mut log_lines: Vec<(String, String)> = Vec::new();
+        if !t.desc.is_empty() { log_lines.push(("goal".into(), t.desc.lines().next().unwrap_or("").to_string())); }
+        if !t.acceptance.is_empty() {
+            log_lines.push(("accept".into(), t.acceptance.iter().take(4).cloned().collect::<Vec<_>>().join("；")));
+        }
+        for m in ui.messages_for_todo(&t).into_iter().rev().take(8).rev() {
+            let who = match m.role.as_str() { "user" => "you", "agent" => "agent", "system" => "sys", _ => "log" };
+            log_lines.push((who.into(), m.content.replace('\n', " ")));
+        }
+        if let Some(r) = ui.latest_run_for(&t.id) {
+            if let Some(err) = &r.error { if !err.is_empty() { log_lines.push(("error".into(), err.clone())); } }
+            if let Some(result) = &r.result {
+                for ln in result.lines().filter(|x| !x.trim().is_empty()).rev().take(4).collect::<Vec<_>>().into_iter().rev() {
+                    log_lines.push(("result".into(), ln.to_string()));
+                }
+            }
+        }
+        if log_lines.is_empty() {
+            let mut evs: Vec<&EventRow> = ui.snap.events.iter().filter(|e| !t.key.is_empty() && e.text.contains(&t.key)).collect();
+            evs = evs.into_iter().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect();
+            for e in evs {
+                log_lines.push(("event".into(), e.text.clone()));
+            }
+        }
+        let avail = h.saturating_sub(lines.len());
+        let start = log_lines.len().saturating_sub(avail);
+        for (kind, text) in log_lines.into_iter().skip(start) {
+            let kstyle = if kind == "error" { Style::default().fg(C_RED) } else { Style::default().fg(C_FAINT) };
+            let tstyle = if kind == "error" { Style::default().fg(C_RED) } else if kind == "you" { Style::default().fg(C_FG) } else { Style::default().fg(C_DIM) };
+            lines.push(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(pad_right(&kind, 8), kstyle),
+                Span::raw(" "),
+                Span::styled(trunc(&text, w.saturating_sub(12)), tstyle),
+            ]));
+        }
+    } else {
+        lines.push(Line::from(Span::styled("  还没有任务", Style::default().fg(C_DIM))));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_runs(f: &mut Frame, area: Rect, ui: &mut Ui) {
+    let w = area.width as usize;
+    let h = area.height as usize;
+    let list = ui.visible_runs();
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled(" 运行", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" {}", list.len()), Style::default().fg(C_FAINT)),
+    ]));
+    let list_h = ((h.saturating_sub(3)) * 42 / 100).clamp(3, 10);
+    for row in 0..list_h {
+        let Some(r) = list.get(row) else { lines.push(Line::from("")); continue; };
+        let title = ui.todo_title(r.todo_id.as_deref());
+        let dur = fmt_dur(r);
+        let right = format!("{} {}", r.status, dur);
+        let lw = w.saturating_sub(UnicodeWidthStr::width(right.as_str()) + 18);
+        let selected = Some(&r.id) == ui.sel_run.as_ref();
+        let mut spans = vec![
+            Span::styled(format!(" {} ", if selected { "▌" } else { " " }), Style::default().fg(C_BLUE)),
+            Span::styled(pad_right(&r.id.chars().rev().take(6).collect::<String>().chars().rev().collect::<String>(), 6), Style::default().fg(C_DIM)),
+            Span::raw(" "),
+            Span::styled(trunc(&title, lw), Style::default().fg(C_FG)),
+            Span::styled(format!(" {} ", r.status), Style::default().fg(status_color(&r.status))),
+            Span::styled(pad_right(&dur, 6), Style::default().fg(C_FAINT)),
+        ];
+        if selected {
+            spans = spans.into_iter().map(|s| Span::styled(s.content.into_owned(), s.style.bg(C_SEL_BG))).collect();
+        }
+        lines.push(Line::from(spans));
+    }
+    while lines.len() < 1 + list_h { lines.push(Line::from("")); }
+    lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+    if let Some(r) = ui.selected_run().cloned() {
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {}  {}", ui.todo_title(r.todo_id.as_deref()), r.id), Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+            Span::raw("  "),
+            Span::styled(format!("● {}", r.status), Style::default().fg(status_color(&r.status))),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(" 执行体 ", Style::default().fg(C_FAINT)),
+            Span::styled(r.agent_id.clone().unwrap_or_else(|| "—".into()), Style::default().fg(C_DIM)),
+            Span::styled("  用量 ", Style::default().fg(C_FAINT)),
+            Span::styled(r.tokens.map(|t| format!("{t} tok")).unwrap_or_else(|| "—".into()), Style::default().fg(C_DIM)),
+            Span::styled("  分支 ", Style::default().fg(C_FAINT)),
+            Span::styled(r.branch.clone().unwrap_or_else(|| "—".into()), Style::default().fg(C_DIM)),
+        ]));
+        lines.push(Line::from(""));
+        let avail = h.saturating_sub(lines.len());
+        let mut out: Vec<Line> = Vec::new();
+        if let Some(err) = &r.error {
+            for ln in wrap(err, w.saturating_sub(12)) {
+                out.push(Line::from(vec![Span::styled(" error  ", Style::default().fg(C_RED)), Span::styled(ln, Style::default().fg(C_RED))]));
+            }
+        }
+        if let Some(result) = &r.result {
+            for ln in result.lines().filter(|x| !x.trim().is_empty()).collect::<Vec<_>>() {
+                out.push(Line::from(vec![Span::styled(" result ", Style::default().fg(C_FAINT)), Span::styled(trunc(ln, w.saturating_sub(10)), Style::default().fg(C_DIM))]));
+            }
+        }
+        let start = out.len().saturating_sub(avail);
+        lines.extend(out.into_iter().skip(start));
+    } else {
+        lines.push(Line::from(Span::styled("  还没有运行", Style::default().fg(C_DIM))));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_bots(f: &mut Frame, area: Rect, ui: &mut Ui) {
+    let w = area.width as usize;
+    let h = area.height as usize;
+    let list = ui.visible_bots();
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled(" 机器人", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" {}", list.len()), Style::default().fg(C_FAINT)),
+    ]));
+    let list_h = ((h.saturating_sub(3)) * 42 / 100).clamp(3, 10);
+    for row in 0..list_h {
+        let Some(b) = list.get(row) else { lines.push(Line::from("")); continue; };
+        let selected = Some(&b.id) == ui.sel_bot.as_ref();
+        let right = format!("● {}  {}", b.status, b.role);
+        let title_w = w.saturating_sub(UnicodeWidthStr::width(right.as_str()) + 16);
+        let mut spans = vec![
+            Span::styled(format!(" {} ", if selected { "▌" } else { " " }), Style::default().fg(C_BLUE)),
+            Span::styled(pad_right(&b.id.chars().rev().take(6).collect::<String>().chars().rev().collect::<String>(), 6), Style::default().fg(C_DIM)),
+            Span::raw(" "),
+            Span::styled(trunc(&b.name, title_w), Style::default().fg(C_FG)),
+            Span::styled(format!(" ● {}  {}", b.status, b.role), Style::default().fg(if b.status == "paused" { C_AMBER } else { C_GREEN })),
+        ];
+        if selected {
+            spans = spans.into_iter().map(|s| Span::styled(s.content.into_owned(), s.style.bg(C_SEL_BG))).collect();
+        }
+        lines.push(Line::from(spans));
+    }
+    while lines.len() < 1 + list_h { lines.push(Line::from("")); }
+    lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+    if let Some(b) = ui.selected_bot().cloned() {
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {}", b.name), Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+            Span::raw("  "),
+            Span::styled(format!("● {}", b.status), Style::default().fg(C_GREEN)),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(" 职责 ", Style::default().fg(C_FAINT)),
+            Span::styled(trunc(if b.mission.is_empty() { "—" } else { &b.mission }, w.saturating_sub(8)), Style::default().fg(C_DIM)),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(" 通道 ", Style::default().fg(C_FAINT)),
+            Span::styled(trunc(&b.channels.join(" · "), w.saturating_sub(20)), Style::default().fg(C_DIM)),
+            Span::styled("  档位 ", Style::default().fg(C_FAINT)),
+            Span::styled(b.capability.clone(), Style::default().fg(C_DIM)),
+        ]));
+    } else {
+        lines.push(Line::from(Span::styled("  还没有机器人", Style::default().fg(C_DIM))));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_feishu(f: &mut Frame, area: Rect, ui: &mut Ui) {
+    let w = area.width as usize;
+    let h = area.height as usize;
+    let im = &ui.snap.im;
+    let st = &im.status;
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled(" 飞书", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+        Span::raw("  "),
+        if im.configured
+            && { let _ = st; true }
+        {
+            Span::styled("已配置", Style::default().fg(C_GREEN))
+        } else {
+            Span::styled("未配置", Style::default().fg(C_AMBER))
+        },
+    ]));
+    lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+    let mut kvline = |label: &str, value: String, color: Color| {
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {}", pad_right(label, 10)), Style::default().fg(C_FAINT)),
+            Span::styled(trunc(&value, w.saturating_sub(14)), Style::default().fg(color)),
+        ]));
+    };
+    let ws_text = if st.ws_ready {
+        "已就绪".to_string()
+    } else if st.ws {
+        "连接中".to_string()
+    } else if !st.ws_error.is_empty() {
+        format!("异常：{}", st.ws_error)
+    } else {
+        "未建立".to_string()
+    };
+    let ws_color = if st.ws_ready { C_GREEN } else if st.ws { C_AMBER } else if !st.ws_error.is_empty() { C_RED } else { C_DIM };
+    kvline("即时通信", if im.enabled { "已启用".into() } else { "未启用".into() }, if im.enabled { C_GREEN } else { C_DIM });
+    kvline("应用凭据", if im.configured { format!("{}…", im.app_id.chars().take(12).collect::<String>()) } else { "未配置".into() }, if im.configured { C_DIM } else { C_AMBER });
+    kvline("长连接", format!("{} · {}", ws_text, if im.mode.is_empty() { "ws" } else { &im.mode }), ws_color);
+    kvline("助手", im.assistant.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| "还没有".into()), if im.assistant.is_some() { C_FG } else { C_DIM });
+    if let Some(b) = im.assistant.as_ref().and_then(|a| ui.snap.bots.iter().find(|b| b.id == a.id)) {
+        kvline("绑定会话", if b.feishu.chat_id.is_empty() { "自动接首个单聊".into() } else { b.feishu.chat_id.clone() }, C_DIM);
+    }
+    kvline("允许会话", if im.allow_ids.is_empty() { "自动接首个会话".into() } else { im.allow_ids.clone() }, C_DIM);
+    lines.push(Line::from(""));
+    if !im.configured {
+        lines.push(Line::from(Span::styled("  在飞书后台创建「企业自建应用」，复制 App ID 与 App Secret，按 c 粘贴。", Style::default().fg(C_DIM))));
+        lines.push(Line::from(Span::styled("  需要权限 im:message / im:message:send_as_bot，事件订阅选长连接。", Style::default().fg(C_FAINT))));
+    } else if st.ws_error.is_empty() {
+        lines.push(Line::from(Span::styled("  长连接正常；在飞书里给助手发一句话即可开始对话。", Style::default().fg(C_FAINT))));
+    }
+    lines.push(Line::from(""));
+    let mut acts: Vec<Span> = vec![Span::styled("c 配置飞书", Style::default().fg(C_AMBER))];
+    if im.assistant.is_some() {
+        acts.push(Span::raw("   "));
+        acts.push(Span::styled("m 打开助手对话", Style::default().fg(C_DIM)));
+    }
+    lines.push(Line::from(acts));
+    if !st.recent.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled("  最近事件", Style::default().fg(C_FAINT))));
+        for r in st.recent.iter().rev().take(6).rev() {
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {} ", fmt_time(r.at)), Style::default().fg(C_FAINT)),
+                Span::styled(trunc(&r.line, w.saturating_sub(12)), Style::default().fg(C_DIM)),
+            ]));
+        }
+    }
+    while lines.len() < h {
+        lines.push(Line::from(""));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_chat(f: &mut Frame, area: Rect, ui: &mut Ui) {
+    let w = area.width as usize;
+    let h = area.height as usize;
+    let bot = ui.chat_bot().cloned();
+    let todo = if bot.is_none() { ui.selected_todo().cloned() } else { None };
+    if bot.is_none() && todo.is_none() {
+        f.render_widget(Paragraph::new(Line::from(Span::styled(" 先选一个任务或机器人再对话", Style::default().fg(C_DIM)))), area);
+        return;
+    }
+    let mut lines: Vec<Line> = Vec::new();
+    if let Some(b) = &bot {
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {}  {}", b.name, if b.role.is_empty() { "" } else { &b.role }), Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+            Span::raw("  "),
+            Span::styled(format!("● {}", b.status), Style::default().fg(if b.status == "paused" { C_AMBER } else { C_GREEN })),
+        ]));
+    } else if let Some(t) = &todo {
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {}  {}", t.key, t.title), Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+            Span::raw("  "),
+            Span::styled(ui.task_status(t), Style::default().fg(status_color(ui.task_status(t)))),
+        ]));
+    }
+    lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+    let avail = h.saturating_sub(4);
+    let mut msg_lines: Vec<Line> = Vec::new();
+    let msgs: Vec<Message> = if let Some(b) = &bot {
+        ui.messages_for_bot(&b.id).into_iter().cloned().collect()
+    } else if let Some(t) = &todo {
+        ui.messages_for_todo(t).into_iter().cloned().collect()
+    } else { Vec::new() };
+    for m in msgs.iter().rev().take(20).rev() {
+        let who = match m.role.as_str() { "user" => "你", "agent" => "我", "system" => "·", _ => "·" };
+        let color = if m.role == "user" { C_FG } else if m.role == "agent" { C_DIM } else { C_FAINT };
+        let body = m.content.replace('\n', " ");
+        for (i, ln) in wrap(&body, w.saturating_sub(8)).into_iter().enumerate() {
+            let label = if i == 0 { pad_right(who, 4) } else { "    ".into() };
+            msg_lines.push(Line::from(vec![
+                Span::styled(format!(" {} ", label), Style::default().fg(C_FAINT)),
+                Span::styled(ln, Style::default().fg(color)),
+            ]));
+        }
+        msg_lines.push(Line::from(""));
+    }
+    let start = msg_lines.len().saturating_sub(avail);
+    lines.extend(msg_lines.into_iter().skip(start));
+    while lines.len() < h.saturating_sub(2) { lines.push(Line::from("")); }
+    lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+    if ui.input_mode == InputMode::Chat {
+        lines.push(Line::from(vec![
+            Span::styled(" › ", Style::default().fg(C_DIM)),
+            Span::styled(ui.chat_text.clone(), Style::default().fg(C_FG)),
+            Span::styled("▌", Style::default().fg(C_BLUE)),
+        ]));
+    } else {
+        lines.push(Line::from(Span::styled(" m 开始输入…", Style::default().fg(C_FAINT))));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_main(f: &mut Frame, area: Rect, ui: &mut Ui) {
+    match ui.tab {
+        Tab::Tasks => draw_tasks(f, area, ui),
+        Tab::Runs => draw_runs(f, area, ui),
+        Tab::Bots => draw_bots(f, area, ui),
+        Tab::Feishu => draw_feishu(f, area, ui),
+        Tab::Chat => draw_chat(f, area, ui),
+    }
+}
+
+fn draw_overlay(f: &mut Frame, area: Rect, ui: &Ui) {
+    if ui.overlay == Overlay::None { return; }
+    let width = area.width.min(64);
+    let lines: Vec<Line> = if ui.overlay == Overlay::FeishuSetup {
+        vec![
+            Line::from(Span::styled(" 配置飞书助手", Style::default().fg(C_FG).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(" 在飞书后台 → 企业自建应用 → 凭证与基础信息，复制 App ID + App Secret", Style::default().fg(C_DIM))),
+            Line::from(Span::styled(" 粘贴到下面（可分行/空格分隔）；提交后自动验证、创建助手、启用长连接", Style::default().fg(C_FAINT))),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" › ", Style::default().fg(C_DIM)),
+                Span::styled(if ui.overlay_input.is_empty() { "等待粘贴 App ID + App Secret…".into() } else { trunc(&ui.overlay_input.replace('\n', " "), (width as usize).saturating_sub(6)) }, Style::default().fg(if ui.overlay_input.is_empty() { C_FAINT } else { C_FG })),
+                Span::styled("▌", Style::default().fg(C_BLUE)),
+            ]),
+            Line::from(""),
+            Line::from(Span::styled(" enter 保存并创建助手 · esc 取消 · 支持终端粘贴", Style::default().fg(C_FAINT))),
+        ]
+    } else if ui.overlay == Overlay::NewTask {
+        vec![
+            Line::from(Span::styled(" 新建任务", Style::default().fg(C_FG).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(" 任务名会作为标题写进当前项目；执行体和起跑稍后在任务里指定", Style::default().fg(C_DIM))),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" › ", Style::default().fg(C_DIM)),
+                Span::styled(if ui.overlay_input.is_empty() { "输入任务标题…".into() } else { ui.overlay_input.clone() }, Style::default().fg(if ui.overlay_input.is_empty() { C_FAINT } else { C_FG })),
+                Span::styled("▌", Style::default().fg(C_BLUE)),
+            ]),
+            Line::from(""),
+            Line::from(Span::styled(" enter 创建 · esc 取消", Style::default().fg(C_FAINT))),
+        ]
+    } else if ui.overlay == Overlay::NewBot {
+        vec![
+            Line::from(Span::styled(" 新建机器人", Style::default().fg(C_FG).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(" 先给个名字，其余用默认人格 / 配额；创建后可再按 m 对话", Style::default().fg(C_DIM))),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" › ", Style::default().fg(C_DIM)),
+                Span::styled(if ui.overlay_input.is_empty() { "输入机器人名字…".into() } else { ui.overlay_input.clone() }, Style::default().fg(if ui.overlay_input.is_empty() { C_FAINT } else { C_FG })),
+                Span::styled("▌", Style::default().fg(C_BLUE)),
+            ]),
+            Line::from(""),
+            Line::from(Span::styled(" enter 创建 · esc 取消", Style::default().fg(C_FAINT))),
+        ]
+    } else if ui.overlay == Overlay::ProjectPicker || ui.overlay == Overlay::AgentPicker {
+        let title = if ui.overlay == Overlay::ProjectPicker { "切换项目" } else { "指派执行体" };
+        let mut out = vec![
+            Line::from(Span::styled(format!(" {title}"), Style::default().fg(C_FG).add_modifier(Modifier::BOLD))),
+            Line::from(""),
+        ];
+        if ui.overlay_items.is_empty() {
+            out.push(Line::from(Span::styled(" 没有可选项", Style::default().fg(C_FAINT))));
+        } else {
+            for (i, (_, label)) in ui.overlay_items.iter().enumerate() {
+                let on = i == ui.overlay_index;
+                let text = format!(" {} {}", if on { "▌" } else { " " }, label);
+                let style = if on {
+                    Style::default().fg(C_FG).bg(C_SEL_BG).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(C_DIM)
+                };
+                out.push(Line::from(Span::styled(pad_right(&text, width.saturating_sub(4) as usize), style)));
+            }
+        }
+        out.push(Line::from(""));
+        out.push(Line::from(Span::styled(" j/k 选择 · enter 确认 · esc 取消", Style::default().fg(C_FAINT))));
+        out
+    } else if ui.overlay == Overlay::ConfirmCancel || ui.overlay == Overlay::ConfirmDelete {
+        let is_delete = ui.overlay == Overlay::ConfirmDelete;
+        let subject = ui.selected_todo().map(|t| format!("{}  {}", t.key, t.title)).unwrap_or_else(|| "当前任务".into());
+        vec![
+            Line::from(Span::styled(if is_delete { " 删除任务？" } else { " 取消任务？" }, Style::default().fg(C_FG).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(format!(" {subject}"), Style::default().fg(if is_delete { C_RED } else { C_AMBER }))),
+            Line::from(""),
+            Line::from(Span::styled(if is_delete {
+                " 删除任务记录（会话与运行保留）；enter 确认 · esc 取消"
+            } else {
+                " 状态置为已取消并停掉正在跑的 run；enter 确认 · esc 取消"
+            }, Style::default().fg(C_FAINT))),
+        ]
+    } else if ui.overlay == Overlay::Help {
+        let rows = [
+            ("j / k  ↑ / ↓", "移动选中行"),
+            ("Tab", "切换 任务 / 运行 / 机器人 / 对话"),
+            ("/", "搜索当前列表"),
+            ("[  ]", "显示/隐藏 左侧栏 / 右侧栏"),
+            ("a", "处理待审批"),
+            ("s", "停止选中的运行"),
+            ("r", "启动选中任务（需要执行体）"),
+            ("n", "新建任务 / 新建机器人"),
+            ("e", "指派执行体（任务页）"),
+            ("d", "确认完成 / 撤销确认（任务页）"),
+            ("x / X", "取消任务 / 删除任务（带确认）"),
+            ("p", "切换项目"),
+            ("b / t", "暂停/恢复机器人 · 手动跑一次决策"),
+            ("c", "配置飞书助手（飞书页，粘贴 App ID / Secret）"),
+            ("m", "打开当前任务 / 机器人对话"),
+            ("?", "打开本帮助"),
+            ("q", "离开 TUI（tmux 留在远端）"),
+            ("esc", "关闭弹层 / 清除搜索"),
+        ];
+        let mut out = vec![Line::from(Span::styled(" 快捷键", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)))];
+        for (k, v) in rows {
+            out.push(Line::from(vec![
+                Span::styled(format!("   {:<14}", k), Style::default().fg(C_FG)),
+                Span::styled(v, Style::default().fg(C_DIM)),
+            ]));
+        }
+        out.push(Line::from(Span::styled("   按 esc / ? 关闭", Style::default().fg(C_FAINT))));
+        out
+    } else if let Some(a) = &ui.approval {
+        let mut out = vec![
+            Line::from(Span::styled(" 需要你确认", Style::default().fg(C_FG).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(format!(" {}  {}", a.description, a.title), Style::default().fg(C_DIM))),
+        ];
+        for (i, opt) in a.options.iter().enumerate() {
+            out.push(Line::from(vec![
+                Span::styled(format!("   {}  ", i + 1), Style::default().fg(C_BLUE)),
+                Span::styled(opt.name.clone(), Style::default().fg(C_FG)),
+                Span::styled(format!("  {}", opt.kind), Style::default().fg(C_FAINT)),
+            ]));
+        }
+        if a.options.is_empty() {
+            out.push(Line::from(vec![
+                Span::styled("   1  ", Style::default().fg(C_BLUE)),
+                Span::styled("拒绝    ", Style::default().fg(C_FG)),
+                Span::styled("2  ", Style::default().fg(C_BLUE)),
+                Span::styled("允许", Style::default().fg(C_FG)),
+            ]));
+        }
+        out.push(Line::from(Span::styled("   数字选择 · esc 稍后处理", Style::default().fg(C_FAINT))));
+        out
+    } else { vec![] };
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
+    let rect = Rect { x, y, width, height };
+    f.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(C_BORDER))
+        .style(Style::default().bg(Color::Rgb(17, 21, 27)));
+    f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), rect);
+}
+
+fn draw_footer(f: &mut Frame, area: Rect, ui: &Ui) {
+    let width = area.width as usize;
+    let h = |k: &str, l: &str| vec![
+        Span::styled(k.to_string(), Style::default().fg(C_DIM)),
+        Span::raw(" "),
+        Span::styled(l.to_string(), Style::default().fg(C_FAINT)),
+    ];
+    let mut left_spans: Vec<Span> = Vec::new();
+    if ui.input_mode == InputMode::Search {
+        left_spans.push(Span::styled(" / ", Style::default().fg(C_DIM)));
+        left_spans.push(Span::styled(ui.filter.clone(), Style::default().fg(C_FG)));
+        left_spans.push(Span::styled("▌", Style::default().fg(C_BLUE)));
+    } else if ui.toast_at.elapsed() < Duration::from_millis(2200) && !ui.toast.is_empty() {
+        left_spans.push(Span::styled(format!(" {}", ui.toast), Style::default().fg(C_AMBER)));
+    } else if !ui.error.is_empty() && ui.snap.time == 0 {
+        left_spans.push(Span::styled(format!(" {}", trunc(&ui.error, width.saturating_sub(40))), Style::default().fg(C_RED)));
+    } else {
+        let mut add = |mut sp: Vec<Span<'static>>| { if !left_spans.is_empty() { left_spans.push(Span::raw("   ")); } left_spans.append(&mut sp); };
+        match ui.tab {
+            Tab::Tasks => {
+                if let Some(t) = ui.selected_todo() {
+                    if !ui.approvals_for_todo(t).is_empty() { add(h("a", "审批")); }
+                    if ui.task_status(t) == "running" { add(h("s", "停止")); }
+                    if matches!(ui.task_status(t), "todo" | "failed") { add(h("r", "启动")); }
+                }
+                add(h("n", "新建")); add(h("e", "指派")); add(h("d", "完成")); add(h("m", "对话"));
+                add(h("x", "取消")); add(h("/", "搜索")); add(h("?", "帮助"));
+            }
+            Tab::Runs => { add(h("s", "停止")); add(h("m", "对话")); add(h("/", "搜索")); add(h("?", "帮助")); }
+            Tab::Bots => { add(h("m", "对话")); add(h("n", "新建")); add(h("b", "暂停/恢复")); add(h("t", "跑一次")); add(h("/", "搜索")); add(h("?", "帮助")); }
+            Tab::Feishu => { add(h("c", "配置")); add(h("m", "助手对话")); add(h("p", "项目")); add(h("[ ]", "侧栏")); add(h("?", "帮助")); }
+            Tab::Chat => { add(h("m", "输入")); add(h("esc", "返回")); add(h("/", "搜索")); add(h("?", "帮助")); }
+        }
+    }
+    let left = Line::from(left_spans);
+    let tmux_state = if env::var("TMUX").is_ok() { ui.session.clone() } else if ui.tmux_available { "off".into() } else { "missing".into() };
+    let right = format!("tmux {tmux_state}  q 离开");
+    f.render_widget(Paragraph::new(two_col(left, &right, width.saturating_sub(1), Style::default().fg(C_FAINT))), area);
+}
+
+fn draw(f: &mut Frame, ui: &mut Ui) {
+    let area = f.area();
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(3), Constraint::Length(1)])
+        .split(area);
+    let main_area = chunks[0];
+    let footer_area = chunks[1];
+    let show_left = ui.left && area.width >= 76;
+    let show_right = ui.right && area.width >= 92;
+    let left_w: u16 = if show_left { if area.width >= 110 { 22 } else { 18 } } else { 0 };
+    let right_w: u16 = if show_right { if area.width >= 130 { 30 } else { 26 } } else { 0 };
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(left_w),
+            Constraint::Min(20),
+            Constraint::Length(right_w),
+        ])
+        .split(main_area);
+    if show_left {
+        draw_left(f, cols[0], ui);
+    }
+    draw_main(f, cols[1], ui);
+    if show_right {
+        draw_right(f, cols[2], ui);
+    }
+    draw_overlay(f, main_area, ui);
+    draw_footer(f, footer_area, ui);
+}
+
+// ────────────────────────────── 交互动作 ──────────────────────────────
+
+fn refresh_silent(ui: &mut Ui) -> Result<(), String> {
+    let data = api_get(&ui.socket, "/snapshot", 2000)?;
+    if let Ok(mut snap) = serde_json::from_value::<Snapshot>(data) {
+        ensure_selection(ui, &mut snap);
+        ui.snap = snap;
+        ui.error.clear();
+    }
+    ui.last_refresh = Instant::now();
+    Ok(())
+}
+
+fn run_action(ui: &mut Ui, kind: &str, payload: Value, ok_msg: &str) {
+    if ui.busy { return; }
+    ui.busy = true;
+    match api_action(&ui.socket, kind, payload) {
+        Ok(_) => {
+            ui.toast(ok_msg);
+            let _ = refresh_silent(ui);
+        }
+        Err(e) => ui.toast(e),
+    }
+    ui.busy = false;
+}
+
+fn start_selected(ui: &mut Ui) {
+    let Some(t) = ui.selected_todo().cloned() else { return; };
+    if let Some(r) = ui.latest_run_for(&t.id) {
+        if matches!(r.status.as_str(), "queued" | "running" | "waiting_input" | "waiting_plan" | "waiting_children") {
+            ui.toast("已经在运行");
+            return;
+        }
+    }
+    if t.confirmed { ui.toast("任务已完成"); return; }
+    let agent_id = if let Some(id) = t.agent_id.clone() {
+        id
+    } else if let Some(a) = ui.snap.agents.iter().find(|a| a.role != "supervisor" && (t.project_id.is_none() || a.project_id.is_none() || a.project_id == t.project_id))
+        .or_else(|| ui.snap.agents.iter().find(|a| a.role != "supervisor"))
+    {
+        a.id.clone()
+    } else {
+        ui.toast("没有可用的执行体");
+        return;
+    };
+    run_action(ui, "run", json!({ "id": t.id, "agentId": agent_id }), "已启动任务");
+}
+
+fn stop_selected(ui: &mut Ui) {
+    let run_id = if ui.tab == Tab::Runs {
+        ui.selected_run().map(|r| r.id.clone())
+    } else {
+        ui.selected_todo().and_then(|t| {
+            let r = ui.latest_run_for(&t.id)?;
+            if matches!(r.status.as_str(), "queued" | "running" | "waiting_input" | "waiting_plan" | "waiting_children") { Some(r.id.clone()) } else { None }
+        })
+    };
+    let Some(run_id) = run_id else { ui.toast("当前没有正在运行的运行"); return; };
+    run_action(ui, "stop", json!({ "runId": run_id }), "已停止运行");
+}
+
+fn open_approval(ui: &mut Ui) {
+    if ui.overlay == Overlay::Approval {
+        ui.overlay = Overlay::None;
+        ui.approval = None;
+        ui.need_redraw = true;
+        return;
+    }
+    let appr = ui.selected_todo().and_then(|t| ui.approvals_for_todo(t).into_iter().next().cloned())
+        .or_else(|| ui.snap.approvals.first().cloned());
+    match appr {
+        Some(a) => {
+            ui.approval = Some(a);
+            ui.overlay = Overlay::Approval;
+        }
+        None => ui.toast("当前没有待审批"),
+    }
+    ui.need_redraw = true;
+}
+
+fn choose_approval(ui: &mut Ui, key: char) {
+    let Some(a) = ui.approval.clone() else { return; };
+    let opts = &a.options;
+    let (allow, option_id) = if opts.is_empty() {
+        match key {
+            '1' => (false, None),
+            '2' => (true, None),
+            _ => return,
+        }
+    } else {
+        let idx = match key.to_digit(10) {
+            Some(d) if d >= 1 && (d as usize) <= opts.len() => (d as usize) - 1,
+            _ => return,
+        };
+        let opt = &opts[idx];
+        let allow = opt.kind.starts_with("allow") || opt.name.to_lowercase().contains("allow") || opt.name.contains("允许");
+        (allow, Some(opt.id.clone()))
+    };
+    ui.overlay = Overlay::None;
+    ui.approval = None;
+    run_action(ui, "approval", json!({ "id": a.id, "allow": allow, "optionId": option_id }), "已处理审批");
+}
+
+fn open_project_picker(ui: &mut Ui) {
+    let active = ui.snap.active_project_id.clone();
+    ui.overlay_items = ui.snap.projects.iter().map(|p| (p.id.clone(), format!("{} {}", if Some(&p.id) == active.as_ref() { "●" } else { "○" }, p.name))).collect();
+    let idx = ui.snap.projects.iter().position(|p| Some(&p.id) == active.as_ref()).unwrap_or(0);
+    ui.overlay_index = idx.min(ui.overlay_items.len().saturating_sub(1));
+    ui.overlay = Overlay::ProjectPicker;
+    ui.need_redraw = true;
+}
+
+fn open_agent_picker(ui: &mut Ui) {
+    if ui.selected_todo().is_none() { ui.toast("先选一个任务"); return; }
+    ui.overlay_items = ui.snap.agents.iter()
+        .filter(|a| a.role != "supervisor")
+        .map(|a| {
+            let extra = [a.alias.clone(), a.cli.clone(), a.host_id.clone().unwrap_or_default()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+            (a.id.clone(), format!("{}  {}", a.name, extra))
+        })
+        .collect();
+    let current = ui.selected_todo().and_then(|t| t.agent_id.clone());
+    ui.overlay_index = ui.snap.agents.iter().position(|a| Some(&a.id) == current.as_ref()).unwrap_or(0).min(ui.overlay_items.len().saturating_sub(1));
+    ui.overlay = Overlay::AgentPicker;
+    ui.need_redraw = true;
+}
+
+fn submit_new_bot(ui: &mut Ui) {
+    let name = ui.overlay_input.trim().to_string();
+    if name.is_empty() { ui.toast("先输入机器人名字"); return; }
+    if ui.busy { return; }
+    ui.busy = true;
+    match api_action(&ui.socket, "botSave", json!({ "name": name })) {
+        Ok(result) => {
+            ui.sel_bot = result.get("id").and_then(|v| v.as_str()).map(|s| s.to_string());
+            ui.toast("已创建机器人");
+            ui.overlay = Overlay::None;
+            ui.overlay_input.clear();
+            let _ = refresh_silent(ui);
+        }
+        Err(e) => ui.toast(e),
+    }
+    ui.busy = false;
+}
+
+fn submit_picker(ui: &mut Ui) {
+    let Some((id, label)) = ui.overlay_items.get(ui.overlay_index).cloned() else {
+        ui.overlay = Overlay::None;
+        return;
+    };
+    let kind = ui.overlay;
+    ui.overlay = Overlay::None;
+    ui.overlay_items.clear();
+    ui.overlay_index = 0;
+    match kind {
+        Overlay::ProjectPicker => run_action(ui, "switchProject", json!({ "id": id }), &format!("已切到项目 {}", label.split_once(' ').map(|x| x.1).unwrap_or(&label))),
+        Overlay::AgentPicker => {
+            let Some(todo_id) = ui.sel_todo.clone() else { return; };
+            run_action(ui, "assign", json!({ "id": todo_id, "agentId": id }), "已指派执行体");
+        }
+        _ => {}
+    }
+}
+
+fn confirm_todo_action(ui: &mut Ui, kind: Overlay) {
+    let Some(t) = ui.selected_todo().cloned() else { return; };
+    ui.overlay = Overlay::None;
+    match kind {
+        Overlay::ConfirmCancel => run_action(ui, "cancelTodo", json!({ "id": t.id }), "已取消任务"),
+        Overlay::ConfirmDelete => run_action(ui, "removeTodo", json!({ "id": t.id }), "已删除任务"),
+        _ => {}
+    }
+}
+
+fn toggle_confirmed(ui: &mut Ui) {
+    let Some(t) = ui.selected_todo().cloned() else { return; };
+    if t.confirmed {
+        run_action(ui, "unconfirm", json!({ "id": t.id }), "已撤销确认");
+    } else {
+        if t.status == "cancelled" { ui.toast("任务已取消"); return; }
+        run_action(ui, "confirm", json!({ "id": t.id }), "已确认完成");
+    }
+}
+
+fn toggle_bot_paused(ui: &mut Ui) {
+    let Some(b) = ui.selected_bot().cloned() else { ui.toast("先选一个机器人"); return; };
+    let next = if b.status == "paused" { "active" } else { "paused" };
+    run_action(ui, "botStatus", json!({ "id": b.id, "status": next }), if next == "paused" { "已暂停机器人" } else { "已恢复机器人" });
+}
+
+fn tick_selected_bot(ui: &mut Ui) {
+    let Some(b) = ui.selected_bot().cloned() else { ui.toast("先选一个机器人"); return; };
+    run_action(ui, "botTick", json!({ "botId": b.id, "force": true }), "已跑一次决策");
+}
+
+fn send_chat(ui: &mut Ui) {
+    let text = ui.chat_text.trim().to_string();
+    if text.is_empty() { return; }
+    ui.chat_text.clear();
+    ui.need_redraw = true;
+    if let Some(bot_id) = ui.chat_bot.clone() {
+        let thread_id = ui.bot_threads(&bot_id).last().map(|t| t.id.clone());
+        let mut payload = serde_json::Map::new();
+        payload.insert("botId".into(), json!(bot_id));
+        payload.insert("text".into(), json!(text));
+        if let Some(tid) = thread_id { payload.insert("threadId".into(), json!(tid)); }
+        run_action(ui, "botChat", Value::Object(payload), "已发送给助手");
+        return;
+    }
+    let Some(t) = ui.selected_todo().cloned() else { ui.toast("没有对话对象"); return; };
+    let thread_id = ui.todo_thread(&t).map(|x| x.id.clone());
+    let mut payload = serde_json::Map::new();
+    if let Some(tid) = thread_id { payload.insert("threadId".into(), json!(tid)); }
+    payload.insert("text".into(), json!(text));
+    if let Some(aid) = t.agent_id.clone() { payload.insert("agentId".into(), json!(aid)); }
+    if let Some(pid) = t.project_id.clone() { payload.insert("projectId".into(), json!(pid)); }
+    run_action(ui, "send", Value::Object(payload), "已发送");
+}
+
+fn submit_feishu_setup(ui: &mut Ui) {
+    let text = ui.overlay_input.trim().to_string();
+    if text.is_empty() { ui.toast("先粘贴 App ID + App Secret"); return; }
+    if ui.busy { return; }
+    ui.busy = true;
+    match api_action(&ui.socket, "imFeishuSetup", json!({ "text": text })) {
+        Ok(result) => {
+            let bot_name = result.get("botName").and_then(|v| v.as_str()).unwrap_or("飞书助手");
+            let warning = result.get("warning").and_then(|v| v.as_str()).unwrap_or("");
+            let msg = if warning.is_empty() {
+                format!("飞书助手「{bot_name}」已配置")
+            } else {
+                format!("已创建「{bot_name}」；{warning}")
+            };
+            ui.toast(msg);
+            ui.overlay = Overlay::None;
+            ui.overlay_input.clear();
+            let _ = refresh_silent(ui);
+        }
+        Err(e) => ui.toast(e),
+    }
+    ui.busy = false;
+}
+
+fn submit_new_task(ui: &mut Ui) {
+    let title = ui.overlay_input.trim().to_string();
+    if title.is_empty() { ui.toast("先输入任务标题"); return; }
+    if ui.busy { return; }
+    ui.busy = true;
+    match api_action(&ui.socket, "createTodo", json!({ "title": title })) {
+        Ok(result) => {
+            ui.sel_todo = result.get("id").and_then(|v| v.as_str()).map(|s| s.to_string());
+            ui.toast("已创建任务");
+            ui.overlay = Overlay::None;
+            ui.overlay_input.clear();
+            let _ = refresh_silent(ui);
+        }
+        Err(e) => ui.toast(e),
+    }
+    ui.busy = false;
+}
+
+fn move_sel(ui: &mut Ui, delta: i32) {
+    match ui.tab {
+        Tab::Tasks => {
+            let ids: Vec<String> = ui.visible_todos().into_iter().map(|t| t.id.clone()).collect();
+            if ids.is_empty() { return; }
+            let idx = ui.sel_todo.as_ref().and_then(|id| ids.iter().position(|x| x == id)).unwrap_or(0) as i32;
+            let next = (idx + delta).clamp(0, ids.len() as i32 - 1) as usize;
+            ui.sel_todo = Some(ids[next].clone());
+        }
+        Tab::Runs => {
+            let ids: Vec<String> = ui.visible_runs().into_iter().map(|r| r.id.clone()).collect();
+            if ids.is_empty() { return; }
+            let idx = ui.sel_run.as_ref().and_then(|id| ids.iter().position(|x| x == id)).unwrap_or(0) as i32;
+            let next = (idx + delta).clamp(0, ids.len() as i32 - 1) as usize;
+            ui.sel_run = Some(ids[next].clone());
+        }
+        Tab::Bots => {
+            let ids: Vec<String> = ui.visible_bots().into_iter().map(|b| b.id.clone()).collect();
+            if ids.is_empty() { return; }
+            let idx = ui.sel_bot.as_ref().and_then(|id| ids.iter().position(|x| x == id)).unwrap_or(0) as i32;
+            let next = (idx + delta).clamp(0, ids.len() as i32 - 1) as usize;
+            ui.sel_bot = Some(ids[next].clone());
+        }
+        Tab::Chat | Tab::Feishu => {}
+    }
+    ui.need_redraw = true;
+}
+
+fn switch_tab(ui: &mut Ui, delta: i32) {
+    let tabs = [Tab::Tasks, Tab::Runs, Tab::Bots, Tab::Feishu, Tab::Chat];
+    let idx = tabs.iter().position(|t| *t == ui.tab).unwrap_or(0) as i32;
+    let next = ((idx + delta) % tabs.len() as i32 + tabs.len() as i32) % tabs.len() as i32;
+    ui.tab = tabs[next as usize];
+    ui.overlay = Overlay::None;
+    ui.input_mode = InputMode::None;
+    ui.need_redraw = true;
+}
+
+fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
+    if mods.contains(KeyModifiers::CONTROL) && code == KeyCode::Char('c') {
+        exit_clean();
+    }
+    if ui.overlay == Overlay::Help {
+        if matches!(code, KeyCode::Esc) || code == KeyCode::Char('?') { ui.overlay = Overlay::None; ui.need_redraw = true; }
+        return;
+    }
+    if ui.overlay == Overlay::Approval {
+        match code {
+            KeyCode::Esc => { ui.overlay = Overlay::None; ui.approval = None; ui.need_redraw = true; }
+            KeyCode::Char(c) if c.is_ascii_digit() => choose_approval(ui, c),
+            KeyCode::Enter => choose_approval(ui, '1'),
+            _ => {}
+        }
+        return;
+    }
+    if ui.overlay == Overlay::FeishuSetup {
+        match code {
+            KeyCode::Esc => { ui.overlay = Overlay::None; ui.overlay_input.clear(); ui.need_redraw = true; }
+            KeyCode::Enter => submit_feishu_setup(ui),
+            KeyCode::Backspace => { ui.overlay_input.pop(); ui.need_redraw = true; }
+            KeyCode::Char(c) => { ui.overlay_input.push(c); ui.need_redraw = true; }
+            _ => {}
+        }
+        return;
+    }
+    if ui.overlay == Overlay::NewTask {
+        match code {
+            KeyCode::Esc => { ui.overlay = Overlay::None; ui.overlay_input.clear(); ui.need_redraw = true; }
+            KeyCode::Enter => submit_new_task(ui),
+            KeyCode::Backspace => { ui.overlay_input.pop(); ui.need_redraw = true; }
+            KeyCode::Char(c) => { ui.overlay_input.push(c); ui.need_redraw = true; }
+            _ => {}
+        }
+        return;
+    }
+    if ui.overlay == Overlay::NewBot {
+        match code {
+            KeyCode::Esc => { ui.overlay = Overlay::None; ui.overlay_input.clear(); ui.need_redraw = true; }
+            KeyCode::Enter => submit_new_bot(ui),
+            KeyCode::Backspace => { ui.overlay_input.pop(); ui.need_redraw = true; }
+            KeyCode::Char(c) => { ui.overlay_input.push(c); ui.need_redraw = true; }
+            _ => {}
+        }
+        return;
+    }
+    if ui.overlay == Overlay::ProjectPicker || ui.overlay == Overlay::AgentPicker {
+        match code {
+            KeyCode::Esc => { ui.overlay = Overlay::None; ui.overlay_items.clear(); ui.need_redraw = true; }
+            KeyCode::Enter => submit_picker(ui),
+            KeyCode::Char('j') | KeyCode::Down => {
+                if !ui.overlay_items.is_empty() {
+                    ui.overlay_index = (ui.overlay_index + 1).min(ui.overlay_items.len() - 1);
+                    ui.need_redraw = true;
+                }
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                ui.overlay_index = ui.overlay_index.saturating_sub(1);
+                ui.need_redraw = true;
+            }
+            _ => {}
+        }
+        return;
+    }
+    if ui.overlay == Overlay::ConfirmCancel || ui.overlay == Overlay::ConfirmDelete {
+        match code {
+            KeyCode::Esc => { ui.overlay = Overlay::None; ui.need_redraw = true; }
+            KeyCode::Enter => confirm_todo_action(ui, ui.overlay),
+            _ => {}
+        }
+        return;
+    }
+    if ui.input_mode == InputMode::Search {
+        match code {
+            KeyCode::Esc => { ui.filter.clear(); ui.input_mode = InputMode::None; ui.need_redraw = true; }
+            KeyCode::Enter => { ui.input_mode = InputMode::None; ui.need_redraw = true; }
+            KeyCode::Backspace => { ui.filter.pop(); ui.need_redraw = true; }
+            KeyCode::Char(c) => { ui.filter.push(c); ui.need_redraw = true; }
+            _ => {}
+        }
+        return;
+    }
+    if ui.input_mode == InputMode::Chat {
+        match code {
+            KeyCode::Esc => { ui.input_mode = InputMode::None; ui.need_redraw = true; }
+            KeyCode::Enter if mods.contains(KeyModifiers::SHIFT) => { ui.chat_text.push('\n'); ui.need_redraw = true; }
+            KeyCode::Enter => send_chat(ui),
+            KeyCode::Backspace => { ui.chat_text.pop(); ui.need_redraw = true; }
+            KeyCode::Tab => { /* 保留 */ }
+            KeyCode::Char(c) => { ui.chat_text.push(c); ui.need_redraw = true; }
+            _ => {}
+        }
+        return;
+    }
+    match code {
+        KeyCode::Char('q') => detach_or_quit(ui),
+        KeyCode::Char('?') => { ui.overlay = Overlay::Help; ui.need_redraw = true; }
+        KeyCode::Tab => switch_tab(ui, 1),
+        KeyCode::BackTab => switch_tab(ui, -1),
+        KeyCode::Char('j') | KeyCode::Down => move_sel(ui, 1),
+        KeyCode::Char('k') | KeyCode::Up => move_sel(ui, -1),
+        KeyCode::Char('/') => { ui.input_mode = InputMode::Search; ui.filter.clear(); ui.need_redraw = true; }
+        KeyCode::Char('[') => { ui.left = !ui.left; ui.need_redraw = true; }
+        KeyCode::Char(']') => { ui.right = !ui.right; ui.need_redraw = true; }
+        KeyCode::Char('a') => open_approval(ui),
+        KeyCode::Char('s') => stop_selected(ui),
+        KeyCode::Char('r') => start_selected(ui),
+        KeyCode::Char('n') if ui.tab == Tab::Tasks => {
+            ui.overlay = Overlay::NewTask;
+            ui.overlay_input.clear();
+            ui.need_redraw = true;
+        }
+        KeyCode::Char('n') if ui.tab == Tab::Bots => {
+            ui.overlay = Overlay::NewBot;
+            ui.overlay_input.clear();
+            ui.need_redraw = true;
+        }
+        KeyCode::Char('p') => open_project_picker(ui),
+        KeyCode::Char('e') if ui.tab == Tab::Tasks => open_agent_picker(ui),
+        KeyCode::Char('d') if ui.tab == Tab::Tasks => toggle_confirmed(ui),
+        KeyCode::Char('x') if ui.tab == Tab::Tasks => { if ui.selected_todo().is_some() { ui.overlay = Overlay::ConfirmCancel; ui.need_redraw = true; } }
+        KeyCode::Char('X') if ui.tab == Tab::Tasks => { if ui.selected_todo().is_some() { ui.overlay = Overlay::ConfirmDelete; ui.need_redraw = true; } }
+        KeyCode::Char('x') if ui.tab == Tab::Tasks && mods.contains(KeyModifiers::SHIFT) => { if ui.selected_todo().is_some() { ui.overlay = Overlay::ConfirmDelete; ui.need_redraw = true; } }
+        KeyCode::Char('b') if ui.tab == Tab::Bots => toggle_bot_paused(ui),
+        KeyCode::Char('t') if ui.tab == Tab::Bots => tick_selected_bot(ui),
+        KeyCode::Char('c') if ui.tab == Tab::Feishu => {
+            ui.overlay = Overlay::FeishuSetup;
+            ui.overlay_input.clear();
+            ui.need_redraw = true;
+        }
+        KeyCode::Char('m') => {
+            if ui.tab == Tab::Feishu {
+                if let Some(a) = ui.snap.im.assistant.clone() {
+                    ui.chat_bot = Some(a.id);
+                    ui.tab = Tab::Chat;
+                    ui.input_mode = InputMode::Chat;
+                    ui.chat_text.clear();
+                    ui.need_redraw = true;
+                } else {
+                    ui.toast("还没有飞书助手：按 c 配置");
+                }
+            } else if ui.tab == Tab::Bots {
+                if let Some(b) = ui.selected_bot() {
+                    ui.chat_bot = Some(b.id.clone());
+                    ui.tab = Tab::Chat;
+                    ui.input_mode = InputMode::Chat;
+                    ui.chat_text.clear();
+                    ui.need_redraw = true;
+                } else {
+                    ui.toast("先选一个机器人");
+                }
+            } else if ui.tab == Tab::Chat {
+                ui.input_mode = InputMode::Chat;
+                ui.need_redraw = true;
+            } else if ui.selected_todo().is_none() {
+                ui.toast("先选一个任务");
+            } else {
+                ui.chat_bot = None;
+                ui.tab = Tab::Chat;
+                ui.input_mode = InputMode::Chat;
+                ui.chat_text.clear();
+                ui.need_redraw = true;
+            }
+        }
+        KeyCode::Esc => { ui.filter.clear(); ui.need_redraw = true; }
+        _ => {}
+    }
+}
+
+fn handle_paste(ui: &mut Ui, text: String) {
+    let clean = text.replace("\r\n", " ").replace('\r', " ").replace('\n', " ");
+    if ui.overlay == Overlay::FeishuSetup || ui.overlay == Overlay::NewTask || ui.overlay == Overlay::NewBot {
+        ui.overlay_input.push_str(&clean);
+        ui.need_redraw = true;
+        return;
+    }
+    if ui.input_mode == InputMode::Search {
+        ui.filter.push_str(&clean);
+        ui.need_redraw = true;
+        return;
+    }
+    if ui.input_mode == InputMode::Chat {
+        ui.chat_text.push_str(&clean);
+        ui.need_redraw = true;
+    }
+}
+
+// ────────────────────────────── 终端生命周期 ──────────────────────────────
+
+fn exit_clean() -> ! {
+    let _ = terminal::disable_raw_mode();
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste, LeaveAlternateScreen, crossterm::cursor::Show);
+    std::process::exit(0);
+}
+
+fn detach_or_quit(ui: &Ui) {
+    if env::var("TMUX").is_ok() {
+        // 只断客户端；本进程继续留在 tmux pane 里（保持 alt-screen/raw 状态），下次 attach 接着画
+        let _ = Command::new("tmux").arg("detach-client").stdout(Stdio::null()).stderr(Stdio::null()).status();
+        return;
+    }
+    let _ = terminal::disable_raw_mode();
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste, LeaveAlternateScreen, crossterm::cursor::Show);
+    let _ = std::io::stdout().flush();
+    if !ui.tmux_available {
+        eprintln!("{} 已退出；没有 tmux，会话已结束", RUST_LOG_PREFIX);
+    }
+    std::process::exit(0);
+}
+
+fn main() {
+    let raw: Vec<String> = env::args().skip(1).collect();
+    let args = parse_args(&raw);
+    if args.help { print_help(); return; }
+    if args.kill {
+        let status = Command::new("tmux").arg("kill-session").arg("-t").arg(&args.session).status();
+        std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(0));
+    }
+    let mut tmux_available = true;
+    wrap_tmux(&args, &mut tmux_available);
+    let socket = socket_path(&args);
+    if let Err(e) = ensure_core(&socket) {
+        eprintln!("{} {e}", RUST_LOG_PREFIX);
+        std::process::exit(1);
+    }
+    if let Err(e) = terminal::enable_raw_mode() {
+        eprintln!("{} 需要交互式终端：{e}", RUST_LOG_PREFIX);
+        std::process::exit(1);
+    }
+    let mut stdout = std::io::stdout();
+    let _ = execute!(stdout, EnterAlternateScreen, EnableBracketedPaste, crossterm::cursor::Hide);
+    let backend = CrosstermBackend::new(stdout);
+    let mut term = match Terminal::new(backend) {
+        Ok(t) => t,
+        Err(e) => { eprintln!("{} 初始化终端失败：{e}", RUST_LOG_PREFIX); exit_clean(); }
+    };
+    let _ = term.clear();
+    let mut ui = Ui::new(socket, args.session.clone(), env::var("TMUX").is_ok(), tmux_available);
+    ui.refresh();
+    let mut last_spin = Instant::now();
+    loop {
+        if ui.need_redraw || ui.toast_at.elapsed() < Duration::from_millis(2300) {
+            let _ = term.draw(|f| draw(f, &mut ui));
+            ui.need_redraw = false;
+        }
+        if last_spin.elapsed() >= Duration::from_millis(400) {
+            last_spin = Instant::now();
+            ui.spin = ui.spin.wrapping_add(1);
+            ui.need_redraw = true;
+        }
+        if ui.last_refresh.elapsed() >= Duration::from_secs(1) {
+            ui.refresh();
+        }
+        match event::poll(Duration::from_millis(120)) {
+            Ok(true) => match event::read() {
+                Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
+                    handle_key(&mut ui, k.code, k.modifiers);
+                }
+                Ok(Event::Paste(text)) => handle_paste(&mut ui, text),
+                Ok(Event::Resize(_, _)) => ui.need_redraw = true,
+                _ => {}
+            },
+            Ok(false) => {}
+            Err(_) => { exit_clean(); }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_args_and_session_sanitizes() {
+        let a = parse_args(&["--session".into(), "my work/1".into(), "--no-tmux".into()]);
+        assert_eq!(a.session, "my-work-1");
+        assert!(a.no_tmux);
+        assert!(parse_args(&["--in-tmux".into(), "--socket".into(), "/tmp/x.sock".into()]).in_tmux);
+    }
+
+    #[test]
+    fn parses_http_json_response() {
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
+        let (status, data) = parse_http_response(raw).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(data["ok"], true);
+    }
+
+    #[test]
+    fn wraps_and_truncates_wide_text() {
+        assert_eq!(trunc("abcdef", 4), "abc…");
+        let w = wrap("a\nbbb", 10);
+        assert_eq!(w, vec!["a".to_string(), "bbb".to_string()]);
+    }
+}

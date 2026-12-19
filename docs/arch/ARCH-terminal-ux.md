@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-11-24 · 覆盖：终端易用性 / pane 拆分 / 回放 / 两面切换
+> 层：架构 · 状态：已落地 · 核对：2026-12-19 · 覆盖：终端易用性 / pane 拆分 / 回放 / 两面切换
 
 # 终端易用性（Terminal UX）
 
@@ -254,3 +254,17 @@ node --check electron/preload.cjs
 
 1. `destroyPty(term)`：先 `removeAllListeners()`，再 `destroy()`（关读流 + SIGHUP）——只 `kill()` 不够；
 2. `before-quit` 跑两趟：第一趟只拆 pty 并 `event.preventDefault()`，200ms 后再 `app.quit()`，让 exit 回调在 JS 环境还在时落地；第二趟做原有结算（run 标 `interrupted` / 终端结算 / 关 store）。
+
+## 8. TUI 版本（cockpit-harness-tui，2026-12-19）
+
+除 Electron 窗口外，现在提供终端界面 `cockpit-harness-tui`：
+
+- **Rust 客户端**：`rust/crates/cockpit-harness-tui`（ratatui + crossterm），单文件二进制，构建产物 `resources/bin/<os>-<arch>/cockpit-harness-tui`（`npm run build:tui` / `pack` 自动构建）。
+- **协议**：`electron/tui-api.mjs` 在 `~/.cockpit-harness/core.sock`（可用 `COCKPIT_HARNESS_SOCKET` 覆盖）提供 JSON over HTTP：`GET /health`、`GET /snapshot`、`POST /action`（白名单：stop / run / approval / createTodo / send）。
+- **core**：`electron/main.mjs` 支持 `--headless`（或 `COCKPIT_HEADLESS=1`）无窗口运行同一套主进程；桌面 GUI 运行时也会开同一个 socket，TUI 直接连上。TUI 找不到 core 会自动拉起（优先 `~/.cockpit-harness/app/Cockpit Harness.app`，其次 `/Applications/Cockpit Harness.app`，开发态用仓库内 Electron）。
+- **tmux 托管**：不在 `$TMUX` 里且系统有 tmux 时自动 `tmux new-session -A -s <session> ... --in-tmux`；断线 / 关窗口后重跑 `cockpit-harness-tui` 自动 attach 回同一个 TUI；`q` 只 `tmux detach-client`，core 和 run 继续；`--kill` 结束会话；没有 tmux 时明确提示「本次会话断线后不可恢复」。
+- **界面**：左/右可收起侧栏（`[` / `]`），主区任务 / 运行 / 机器人 / **飞书** / 对话；`j/k` 选择，`Tab` 切页，`/` 搜索，`a` 审批，`s` 停止，`r` 启动，`n` 新建任务/机器人，`e` 指派执行体，`d` 完成/撤销确认，`x` 取消任务，`X` 删除任务（带确认），`p` 切换项目，`b` 暂停/恢复机器人，`t` 手动跑一次决策，`m` 任务 / 机器人对话，`c` 飞书配置，`?` 帮助，`q` 离开。
+- **飞书能力（2026-12-19 补全）**：快照带 `im` 状态（凭据 / 长连接 / 助手 / 绑定会话 / 最近事件）与 `botTurns`；飞书页可查看状态并用 `c` 粘贴 App ID+App Secret 完成配置（走 `imFeishuSetup`，自动建助手、启长连接）；`/action` 白名单增加 `botChat`、`imFeishuSetup`；Bots/飞书页按 `m` 进入对应机器人会话（`botChat`，飞书消息回复也会显示在该会话）。
+- **headless core 沿用主进程全部通道**：`--headless` 仍会启动 IM 网关、bot tick、webhook / GitHub / Linear 轮询，TUI 只读或通过受控 action 操作。
+- **安装**：`node scripts/install-mac.mjs --variant gui|tui|both`（或 `npm run install:tui`）：TUI 版只装 `~/.cockpit-harness` 下的二进制/启动命令与必要 core，不放 `/Applications` 图标；已装 GUI 时复用 `/Applications/Cockpit Harness.app` 作为 core（只保留一份 app）。断线恢复需要 tmux（`brew install tmux` 或安装脚本 `--install-tmux`）。
+

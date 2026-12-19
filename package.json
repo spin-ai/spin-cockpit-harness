@@ -38,9 +38,9 @@
     "build:sagd": "node scripts/build-sagd.mjs",
     "build:harness": "node scripts/build-harness-cli.mjs",
     "eval:knowledge": "node scripts/knowledge-sag2-eval.mjs --corpus arch",
-    "dist": "node scripts/bundle-pi.mjs && vite build && electron-builder --publish never && node scripts/install-mac.mjs",
-    "pack": "node scripts/bundle-pi.mjs && vite build && electron-builder --dir",
-    "dist:mac": "node scripts/bundle-pi.mjs && vite build && electron-builder --mac dmg --publish never && node scripts/install-mac.mjs",
+    "dist": "node scripts/bundle-pi.mjs && node scripts/build-tui.mjs && vite build && electron-builder --publish never && node scripts/install-mac.mjs",
+    "pack": "node scripts/bundle-pi.mjs && node scripts/build-tui.mjs && vite build && electron-builder --dir",
+    "dist:mac": "node scripts/bundle-pi.mjs && node scripts/build-tui.mjs && vite build && electron-builder --mac dmg --publish never && node scripts/install-mac.mjs",
     "dist:win": "node scripts/bundle-pi.mjs && vite build && electron-builder --win nsis --x64 --publish never",
     "dist:linux": "node scripts/bundle-pi.mjs && vite build && electron-builder --linux AppImage --publish never",
     "dist:linux:x64": "node scripts/bundle-pi.mjs && vite build && electron-builder --linux AppImage --x64 --publish never",
@@ -61,7 +61,11 @@
     "i18n:report": "node scripts/i18n-report.mjs",
     "plugin:pack": "node scripts/pack-plugin.mjs",
     "plugin:deckcraft": "node scripts/build-deckcraft-plugin.mjs",
-    "plugin:deckcraft-cli": "node scripts/build-deckcraft-cli-plugin.mjs"
+    "plugin:deckcraft-cli": "node scripts/build-deckcraft-cli-plugin.mjs",
+    "build:tui": "node scripts/build-tui.mjs",
+    "install:tui": "node scripts/install-tui.mjs",
+    "install:mac:tui": "node scripts/install-mac.mjs --variant tui",
+    "install:mac:both": "node scripts/install-mac.mjs --variant both"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
@@ -196,10 +200,12 @@
         "from": "resources/bin",
         "to": "bin",
         "filter": [
-          "**/sagd",
-          "**/sagd.exe",
+          "**/cockpit-harness-tui",
+          "**/cockpit-harness-tui.exe",
           "**/harness",
-          "**/harness.exe"
+          "**/harness.exe",
+          "**/sagd",
+          "**/sagd.exe"
         ]
       },
       {

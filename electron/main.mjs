@@ -51,6 +51,7 @@ import { agentCliBinName, agentCliBinaryShimContent, agentCliShimContent, clipAg
 import { agentCommandSpec, payloadField } from "./agent-commands.mjs";
 import { createAgentCommandRuntime } from "./agent-command-runtime.mjs";
 import { createPairing } from "./im/pairing.mjs";
+import { createTuiApiServer, tuiSocketPath } from "./tui-api.mjs";
 import { publicPairUrl, startLocalhostRunTunnel } from "./im/pair-tunnel.mjs";
 import { feishuAssistantPlan } from "./bot/onboard.mjs";
 import { createFeishu, createDedup, parseFeishuSetup } from "./im/feishu.mjs";
@@ -96,6 +97,8 @@ const legacyWorkspaceRoot = path.join(app.getPath("documents"), "YieldMind", "wo
 // 单实例：第二个实例立刻退出（只提示已运行），避免旧窗口残留显示旧界面、以及两个进程同时写同一个库。
 // userData 必须先定下来：锁是按 userData 目录区分的，否则 E2E 的临时目录会和已打开的应用抢同一把锁。
 const isolatedDataDir = process.env.COCKPIT_USER_DATA || process.env.YMH_USER_DATA; // 旧变量名保留兼容
+/** 无窗口 core：给 cockpit-harness-tui 用（同一套主进程 + 本地 socket API，不创建 BrowserWindow） */
+const HEADLESS = process.argv.includes("--headless") || process.env.COCKPIT_HEADLESS === "1";
 if (isolatedDataDir) app.setPath("userData", isolatedDataDir);
 if (!app.requestSingleInstanceLock()) {
   console.log("[app] 已有实例在运行，退出第二个实例");
@@ -12394,6 +12397,94 @@ async function createWindow() {
   else await win.loadFile(path.join(__dirname, "../dist/index.html"));
 }
 
+/** 给 TUI 的紧凑快照：只带终端里会展示/操作的字段，不把整库扔过去 */
+let tuiApi = null;
+function tuiSnapshot() {
+  const st = store?.state || {};
+  const sortedTodos = [...(st.todos || [])].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 160);
+  const sortedRuns = [...(st.runs || [])].sort((a, b) => (b.startedAt || b.createdAt || 0) - (a.startedAt || a.createdAt || 0)).slice(0, 140);
+  return {
+    time: Date.now(),
+    activeProjectId: st.activeProjectId || null,
+    projects: (st.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path || "", status: p.status || "" })),
+    agents: (st.agents || []).map((a) => ({ id: a.id, name: a.name, alias: a.alias || "", cli: a.cli || "", hostId: a.hostId || null, role: a.role || "worker", projectId: a.projectId || null, cwd: a.cwd || "" })),
+    todos: sortedTodos.map((t) => ({
+      id: t.id, key: t.key || "", title: t.title || "", desc: String(t.desc || "").slice(0, 1200),
+      status: t.status || "todo", confirmed: Boolean(t.confirmed), agentId: t.agentId || null,
+      projectId: t.projectId || null, botId: t.botId || null, kind: t.kind || "task",
+      missionState: t.missionState || null, cwd: t.cwd || "", priority: t.priority || "P2",
+      lastRunFailed: Boolean(t.lastRunFailed), updatedAt: t.updatedAt || 0, createdAt: t.createdAt || 0,
+      acceptance: Array.isArray(t.acceptance) ? t.acceptance.slice(0, 8) : [],
+    })),
+    runs: sortedRuns.map((r) => ({
+      id: r.id, todoId: r.todoId || null, threadId: r.threadId || null, agentId: r.agentId || null,
+      status: r.status || "", trigger: r.trigger || "", startedAt: r.startedAt || null, endedAt: r.endedAt || null,
+      tokens: r.tokens ?? null, error: r.error ? String(r.error).slice(0, 500) : null,
+      result: r.result ? String(r.result).slice(-1200) : null, cwd: r.cwd || "", branch: r.branch || null,
+      hostId: r.hostId || null, runtime: r.runtime || null, kind: r.kind || "worker", createdAt: r.createdAt || 0,
+    })),
+    threads: (st.threads || []).slice(-200).map((t) => ({ id: t.id, title: t.title || "", todoId: t.todoId || null, kind: t.kind || "chat", botId: t.botId || null, projectId: t.projectId || null, updatedAt: t.updatedAt || 0 })),
+    messages: (st.messages || []).slice(-500).map((m) => ({
+      id: m.id, todoId: m.todoId || null, threadId: m.threadId || null, runId: m.runId || null,
+      role: m.role || "", kind: m.kind || "text", content: String(m.content || "").slice(0, 2000), createdAt: m.createdAt || 0,
+    })),
+    bots: (st.bots || []).map((b) => ({
+      id: b.id, name: b.name || "", role: b.role || "worker", capability: b.capability || "read",
+      status: b.status || "active", channels: b.channels || ["local"],
+      mission: String(b.persona?.mission || "").slice(0, 200), updatedAt: b.updatedAt || 0,
+      executorAgentId: b.executorAgentId || null,
+      feishu: { enabled: Boolean(b.policy?.feishu?.enabled), chatId: String(b.policy?.feishu?.chatId || "") },
+    })),
+    approvals: [...approvals.values()].map((a) => ({
+      id: a.id, runId: a.runId || null, todoId: a.todoId || null, title: a.title || "需要确认",
+      description: a.description || "", source: a.source || "",
+      options: (a.options || []).map((o) => ({ id: o.id, name: o.name || o.id, kind: o.kind || "" })),
+      createdAt: a.createdAt || 0,
+    })),
+    events: (st.events || []).slice(-60).map((e) => ({ id: e.id, ts: e.ts || 0, type: e.type || "", text: e.text || "" })),
+    botTurns: (st.botTurns || []).slice(-80).map((t) => ({
+      id: t.id, botId: t.botId || "", threadId: t.threadId || null, decision: t.decision || "",
+      trigger: t.trigger?.kind || "", reply: String(t.reply || "").slice(0, 400), input: String(t.input || "").slice(0, 200),
+      reason: String(t.reason || "").slice(0, 200), createdAt: t.createdAt || 0,
+    })),
+    im: (() => {
+      const settings = st.settings || {};
+      const assistant = (st.bots || []).find((b) => (b.channels || []).includes("feishu") && b.policy?.feishu?.enabled)
+        || (st.bots || []).find((b) => (b.channels || []).includes("feishu")) || null;
+      const status = imGateway?.status?.() || { enabled: false };
+      return {
+        enabled: Boolean(settings.imEnabled),
+        configured: Boolean(settings.imFeishuAppId),
+        appId: String(settings.imFeishuAppId || ""),
+        mode: String(settings.imFeishuMode || "ws"),
+        allowIds: String(settings.imAllowIds || ""),
+        assistant: assistant ? { id: assistant.id, name: assistant.name || assistant.id } : null,
+        status: {
+          enabled: Boolean(status.enabled), feishu: Boolean(status.feishu), webhook: Boolean(status.webhook),
+          ws: Boolean(status.ws), wsReady: Boolean(status.wsReady), wsError: String(status.wsError || ""),
+          inbound: Number(status.inbound) || 0,
+          recent: Array.isArray(status.recent) ? status.recent.slice(-8).map((r) => ({ at: r.at || 0, line: String(r.line || "").slice(0, 200) })) : [],
+        },
+      };
+    })(),
+    model: st.settings?.model || "",
+  };
+}
+
+async function startTuiApi() {
+  try {
+    tuiApi = createTuiApiServer({
+      socketPath: tuiSocketPath(),
+      snapshot: tuiSnapshot,
+      actions,
+      log: console,
+    });
+    await tuiApi.start();
+  } catch (err) {
+    console.warn(`[tui] api start failed: ${String(err?.message || err)}`);
+  }
+}
+
 app.whenReady().then(async () => {
   // dev 模式 Electron 默认用原子图标；把 Dock / About 面板换成应用图标
   if (process.platform === "darwin" && app.dock?.setIcon) {
@@ -12489,24 +12580,35 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.warn(`[plugins] plugin:// protocol failed: ${String(err?.message || err)}`);
   }
-  await createWindow();
+  if (HEADLESS) {
+    try { app.dock?.hide?.(); } catch { /* 没有 dock 的平台忽略 */ }
+    console.log("[tui] headless core started");
+  } else {
+    await createWindow();
+  }
   // 全局快速记录（app.quickCapture，见 src/shortcuts.ts）：不切主窗口，直接把剪贴板内容变成 Wiki draft。
   // 原来是 ⇧⌘K：既和终端「清屏」同名，又因为是系统级注册会把别的应用里的 ⇧⌘K 一起吞掉，所以挪到 ⌃⌥⌘K。
   // 这里是主进程，拿不到渲染层的绑定表，改键时两处都要改（verify:shortcuts 会核对这条注释）。
-  try {
-    globalShortcut.register(process.platform === "darwin" ? "Control+Alt+Command+K" : "Control+Alt+Shift+K", () => openQuickCapture());
-  } catch { /* 快捷键被占用时不影响启动 */ }
-  try {
-    const { PluginHost } = await import("./plugins/host.mjs");
-    pluginHost = new PluginHost({
-      app, getWin: () => win, store, actions, dialog,
-      onChange: () => broadcast(),
-      seal: encSecret, open: decSecret,
-    });
-    await pluginHost.start();
-  } catch (err) {
-    console.warn(`[plugins] host start failed: ${String(err?.message || err)}`);
-  } finally {
+  if (!HEADLESS) {
+    try {
+      globalShortcut.register(process.platform === "darwin" ? "Control+Alt+Command+K" : "Control+Alt+Shift+K", () => openQuickCapture());
+    } catch { /* 快捷键被占用时不影响启动 */ }
+  }
+  if (!HEADLESS) {
+    try {
+      const { PluginHost } = await import("./plugins/host.mjs");
+      pluginHost = new PluginHost({
+        app, getWin: () => win, store, actions, dialog,
+        onChange: () => broadcast(),
+        seal: encSecret, open: decSecret,
+      });
+      await pluginHost.start();
+    } catch (err) {
+      console.warn(`[plugins] host start failed: ${String(err?.message || err)}`);
+    } finally {
+      pluginHostReadyResolve?.();
+    }
+  } else {
     pluginHostReadyResolve?.();
   }
   try { startImGateway(); } catch (err) { console.warn(`[im] start failed: ${String(err?.message || err)}`); }
@@ -12539,11 +12641,12 @@ app.whenReady().then(async () => {
     startQueueTick();
     try { tick(); } catch (err) { console.warn("[queue] boot tick failed:", String(err?.message || err)); }
   }, 1500);
+  await startTuiApi();
   broadcast();
-  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  if (!HEADLESS) app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+app.on("window-all-closed", () => { if (!HEADLESS && process.platform !== "darwin") app.quit(); });
 /** before-quit 会跑两次：第一次只拆 pty，等一个 tick 再真退（pty 的 exit 回调要在环境还在时落地） */
 let ptyTeardownAt = 0;
 app.on("before-quit", (event) => {
@@ -12560,6 +12663,7 @@ app.on("before-quit", (event) => {
   for (const id of [...recordings.keys()]) stopRecording(id, "quit");
   try { closeAllTunnels(); } catch { /* ignore */ }
   try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
+  try { tuiApi?.stop(); } catch { /* ignore */ }
   try { captureWin?.close(); } catch { /* ignore */ }
   try { grapeProc?.kill(); } catch { /* ignore */ }
   try { mcpServer?.close(); } catch { /* ignore */ }
