@@ -52,7 +52,10 @@ export async function launchApp({ root, port, dataDir, extraEnv = {} }) {
   const log = fs.createWriteStream(logPath, { flags: "a" });
   const bin = electronBinary(root);
   if (!fs.existsSync(bin)) throw new Error(`找不到 Electron：${bin}`);
-  const args = [".", `--remote-debugging-port=${port}`];
+  // 容器 / CI 里通常以 root 跑：Chromium 的 setuid sandbox 在 root 下直接 FATAL
+  // （Running as root without --no-sandbox is not supported）。只在 root 时降级，不影响本机开发。
+  const rootUser = typeof process.getuid === "function" && process.getuid() === 0;
+  const args = [".", `--remote-debugging-port=${port}`, ...(rootUser ? ["--no-sandbox"] : [])];
   let command = bin;
   let argv = args;
   if (process.platform === "linux" && !process.env.DISPLAY) {

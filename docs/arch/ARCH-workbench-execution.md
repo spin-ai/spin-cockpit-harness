@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-11-24 · 覆盖：Project、Todo、Run、Thread、Terminal、Tab 的职责、执行归属、工作台界面与两面切换
+> 层：架构 · 状态：部分落地 · 核对：2026-12-08 · 覆盖：Project、Todo、Run、Thread、Terminal、Tab 的职责、执行归属、工作台界面与两面切换
 
 # 工作台任务与执行模型
 
@@ -208,17 +208,22 @@ Renderer 的 effect cleanup 只调用 `detachTerminal`。React StrictMode 的卸
 
 保留现有 composer 结构，但在发送箭头旁增加可见的上下文动作文本，不能只靠 `title` 猜：
 
+**2026-12-09 起，Chat 对标 ZCode：发送只对话，不再建任务 / Mission。** 任务与 Mission 是显式动作
+（任务列表、`/task`、`/mission`），不藏在「发一句话」里。
+
 | Thread 状态 | 可见动作 | 领域结果 |
 |---|---|---|
-| 草稿 + 任务模式 | 创建并派活 | 创建 Todo + Run，原话绑定首个 Run |
-| 草稿 + 纯聊天 | 发送 | 创建无 Todo 的 ACP Run，Thread 保留 |
+| 草稿（无 Todo） | 发送 / 纠偏 | 无 Todo 的 ACP Run（`trigger="chat"`），Thread 保留；不建 Todo、不建 Mission |
+| 草稿 + 终端 Agent（pi/opencode…） | 发送（会明确拒绝） | 写一条 system 错误：Chat 只和 ACP Agent 对话，要去任务里跑 |
 | Todo + active Run | 纠偏 | deliverSteer，真实回执 |
 | Todo + queued Run | 补充指令 | 加入 queued Run，不另建 Run |
 | Todo + 无 active Run | 继续并运行 | 新 Run，原话绑定它 |
 | Todo 已确认 | 仅记录 | Message，不建 Run |
-| Mission 草稿 | 开始规划 | Mission + Supervisor Run |
+| `/mission <目标>` | 建 Mission | Mission + Supervisor Run（显式命令，保留能力） |
 
-「只聊」是明确的会话模式，不再通过隐藏 Todo 实现。分配预览仍是发送前的可选检查，不改变最终领域动作。
+配套改动：`send` 的草稿分支改为 `startChatTurn`（`chat` 与 `send` 共用）；`startRun` 补齐「无 Todo」链路
+（`baseCwd` / `thread` / prompt 头 / 审批 todoId 全按 `todo?` 取，prompt 不再套「任务 / 验收」框架）——
+之前 `startRun(null todo)` 会直接 `todo.cwd` 抛错，纯聊天其实是断的。
 
 ## 5. 统一领域命令与授权
 
@@ -281,6 +286,29 @@ P0 不做大规模 Todo 状态机重写，但收敛写入边界：
 - 探索 Run 没有 Todo 时，结果写 Thread 或 Terminal；关联后按既有规则投影到 Todo，不重跑结果生成。
 - pty 的 `resultSource=pty_tail` 必须在 UI 标注「终端尾部摘要」；ACP 的 `acp_text` 才是对话正文。
 - `run.projectId` 与 `run.cwd` 分别服务归属和文件访问；Bot workspace 工具、Git、Diff、预览使用当前 Run 的 cwd。
+
+### 6.1 状态推送：全量快照 + 两条增量通道
+
+渲染层只有一份 `State`（`App.tsx` 的 `useState`），主进程改了状态就得推过去。三条通道，按成本从高到低：
+
+| 通道 | 时机 | 带什么 | 约束 |
+|---|---|---|---|
+| `harness:state` | 首帧、结构性变化、兜底 | 整份 `snapshot()`（深拷贝过 IPC） | 140ms 前导+尾随节流；**删行只能走这条** |
+| `harness:patch` | 流式 run 的每次 ACP update | 只带这次改了的行（messages / runs / todos / artifacts / threads + 新增 events），40ms（≈25Hz）合并一包 | 只做 upsert，不删行 |
+| `harness:bot-patch` | Bot 回合 | 该 bot 的切片，500ms 合并 | 同上 |
+
+为什么必须分：主进程 → 渲染进程只有结构化克隆一条路，一次推送的成本 = 会话长度。`handleUpdate` 早先每个 chunk 一次全量，一条 120 chunk 的回答在 8000 条消息的库里要付 ≈2.9s 的主进程 CPU、≈351MB IPC；换成 patch 后是 7ms / 234KB，新会话也有 227ms → 6ms（`npm run state:bench`）。同一个坑在落盘侧（`writeNow` 是整库 DELETE+INSERT）和索引侧（每个 delta 重建一次 FTS bigram），所以流式期间两者都降级：落盘走 1s 节流窗口（`persist(ms)`），索引延到回合结束由 `reindexMessage` 补建一次。
+
+合并窗口是量出来的，不是拍的：fake ACP（`scripts/e2e/fixtures/fake-dsh.mjs`，`FAKE_DSH_CHUNKS`）跑一条 240 段 / 60 段每秒的回答，容器里（Xvfb 软件渲染）——
+24ms 时每次 patch ≈9ms 脚本时间、6s 内 10 帧 >25ms、1 次 50ms 长任务；40ms 时脚本时间 −38%、>25ms 帧减半、0 长任务，
+稳态 p95 帧间隔 16.8ms。窗口再放大（56ms）能到 0 帧 >50ms，但 18Hz 的文本推进开始显得「一顿一顿」，所以停在 40ms。
+
+渲染层试过但**没留**的两件事（都有 A/B 实测，避免后人重踩）：
+
+- **行级 memo（ZCode 的 live-tail 同款）**：已落地在 `chat/transcript.tsx`（`ChatMessage` / `ToolGroup` / `ThoughtBlock` / `ApprovalRow` 各自带比较器，时间戳按 10s 分档）。但同场景 A/B（28 个工具 + 120 段流式）脚本时间 659ms → 638ms/6s，帧几乎不动——**这个场景的瓶颈不是 React 重渲染，而是 `(program)`（排版 + 绘制）**。留着是为「上百块 + 有 GPU」的环境兜底，别指望它救容器的帧。
+- **`content-visibility: auto` 做绘制窗口化**：重任务下确实有效（长任务 7 次 / 507ms → 3 次 / 169ms，脚本 −20%），但会把「发出去就贴底」的跟随打坏（`preview-bot` 的 gap 462）：估计行高在滚到底之后才收敛。**不留**，除非同时重写滚动锚定。
+
+不做：按字段订阅 / 外部 store（见 `ARCH-chat-thread.md` 的渲染层性能项）；渲染层仍然是「换一份 state 就重渲染整棵树」，patch 只是把「每 token 一份世界」降到「每 40ms 一行」。
 
 ## 7. 数据迁移与兼容
 
@@ -345,6 +373,8 @@ P0 不做大规模 Todo 状态机重写，但收敛写入边界：
 | 重启后 running 终端记录标 `detached`（pty 已随应用退出，不伪装续活）；attach missing 时明确提示 | `seed()` / `TermTab.attach` |
 | 左栏删除三处重复终端列表（「终端 Agent（未绑任务）」分组、平铺列表、项目树终端子列表）与相关视图开关 | `TaskPane.tsx` |
 | `Run.todoId` 类型放宽为可空；Chat 进展条兼容无任务的探索 run | `src/types.ts` / `TaskChat.tsx` |
+| **流式不推全量**：`handleUpdate` 每个 chunk 只推增量（`buildStatePatch` → 24ms 合包）；全量 `harness:state` 改 140ms 节流，首帧与删行仍走它 | `electron/state-patch.mjs` / `electron/main.mjs` / `preload.cjs` / `App.tsx` |
+| **流式不重建索引、不整库重写**：`updateMessage` 支持 `{ deferIndex, persistMs }`，FTS 在回合结束补建一次；`persist(ms)` 改成节流窗口（流式 1s 检查点） | `electron/db.mjs` / `tests/state-patch.test.mjs` / `scripts/state-bench.mjs` |
 
 未做（后续）：
 

@@ -1,5 +1,5 @@
 /**
- * 会话滚动：CHAT / BOT / 小龙共用一份。
+ * 会话滚动：CHAT / BOT / 小A同学共用一份。
  *
  * 对齐 ZCode 的 bottom-lock 契约（`third-part/ZCode/docs/ui/chat-scroll-bottom-pinning.md`）：
  *  - **跟随是用户意图，不是几何瞬时值**：只有真实用户滚动能改变 FOLLOWING / DETACHED；

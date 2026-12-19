@@ -1,5 +1,5 @@
 /**
- * Agent 侧的工具循环（BOT 回话 / 小龙共用）。
+ * Agent 侧的工具循环（BOT 回话 / 小A同学共用）。
  *
  * 一轮对话里模型可能要查几次再回答：这里负责「请求 → 并行工具 → 把结果拼回去」，
  * 并守着几条固定边界：
@@ -9,7 +9,7 @@
  *  - 入参与结果都过一遍脱敏（工具层出口，见 bot/tools.mjs）。
  *
  * 纯运行时依赖注入：chatStream / key / runTool 都由调用方给，所以 tests/bot 里
- * 可以不碰 Electron 就覆盖循环保护。小龙复用同一份实现 —— 不新增第二套循环。
+ * 可以不碰 Electron 就覆盖循环保护。小A同学复用同一份实现 —— 不新增第二套循环。
  */
 import { BOT_TOOL_META, parseToolArgs, redactToolArgs, redactToolResult } from "./bot/tools.mjs";
 import { normalizeToolStatus, toolFamily } from "./tool-format.mjs";

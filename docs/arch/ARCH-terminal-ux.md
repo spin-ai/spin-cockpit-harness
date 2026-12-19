@@ -158,6 +158,7 @@ npx tsc --noEmit
 npm run build
 node --check electron/main.mjs
 node --check electron/preload.cjs
+npm run test:e2e -- --suite=two-face   # 两面互相迁移（对话 ↔ 终端）6 项，真实窗口里点
 ```
 
 手工回归：
@@ -239,6 +240,8 @@ node --check electron/preload.cjs
 - 工具行：pi 的 `assistant.content[].toolCall` 先落一条 running 的 tool 消息，`toolResult` 回填输出与状态，meta 形状与 ACP 的 `toolRecord` 一致（transcript 直接渲染，没有第二套工具 UI）。
 - 边界：只支持 pi（claude / codex 的 session 文件与结构化输出各不一样，要各自接）；每轮起进程，**没有 RPC 那种 steer / 中途审批**；
   历史导入只导正文（工具行不回放历史，只回放本次续写产生的）；删除没有撤销。
+
+**自动化**：`npm run test:e2e -- --suite=two-face` 在真实窗口里点出四条迁移（进度条接管 pty / 切「对话」不新增标签 / 切「终端」回到同一条 / 产出卡「在终端里继续」），外加「两条 run 不绑同一条 pty」。
 
 **Agent 开启方式**：设置 → 执行 → 「Agent 开启方式」（对话 / 终端），落 `agent.chatRuntime`（`updateAgent` 接受该字段，主管强制 ACP）。这是「这条 Agent 的对话用哪种面」的默认值，改完对下一次派活生效。
 

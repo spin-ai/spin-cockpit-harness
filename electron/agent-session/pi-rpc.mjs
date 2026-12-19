@@ -41,6 +41,13 @@ export class PiRpc {
     this.child.stderr.on("data", (chunk) => { this.stderr = `${this.stderr || ""}${chunk}`.slice(-8000); });
     this.child.on("error", (err) => this._die(err));
     this.child.on("exit", (code, signal) => this._die(null, { code, signal }));
+    // 子进程在 request 写入前就退了 → stdin 会异步抛 EPIPE。没有这个监听，
+    // 未处理的 'error' 事件会直接把主进程带走（测试里 fake-pi 立刻 exit 就能复现）。
+    // 原因交给 exit 事件（退出码 + stderr 尾行）；万一来不及，下一拍自己收尾。
+    this.child.stdin.on("error", () => {
+      if (this.closed) return;
+      setImmediate(() => { if (!this.closed) this._die(null, {}); });
+    });
     return this;
   }
 
