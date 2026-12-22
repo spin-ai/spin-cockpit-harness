@@ -37,7 +37,7 @@ function rememberScroll(key: string, value: ScrollMemory) {
   }
 }
 
-export function useChatScroll({ count, contentKey, streamKey, resetKey, total }: {
+export function useChatScroll({ count, contentKey, streamKey, resetKey, total, windowed = true }: {
   /** 消息条数（变化即判定有没有新消息） */
   count: number;
   /** 最后一条消息的正文：同条数下内容变了（编辑重发）也要跟到底 */
@@ -48,6 +48,8 @@ export function useChatScroll({ count, contentKey, streamKey, resetKey, total }:
   resetKey?: string | null;
   /** 一共多少块（窗口化用）；不传则不窗口化 */
   total?: number;
+  /** false = 外部自己做虚拟化（不裁最近 40 块窗口，hidden 永远为 0） */
+  windowed?: boolean;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
@@ -62,9 +64,11 @@ export function useChatScroll({ count, contentKey, streamKey, resetKey, total }:
   const [unseen, setUnseen] = useState(0);
   const [windowCount, setWindowCount] = useState(CHAT_WINDOW);
   const totalRef = useRef(0);
-  totalRef.current = Math.max(0, Number(total ?? count) || 0);
+  const windowedRef = useRef(windowed);
+  windowedRef.current = windowed;
+  totalRef.current = windowed ? Math.max(0, Number(total ?? count) || 0) : 0;
   const hiddenRef = useRef(0);
-  hiddenRef.current = Math.max(0, totalRef.current - windowCount);
+  hiddenRef.current = windowed ? Math.max(0, totalRef.current - windowCount) : 0;
 
   const pinNow = useCallback(() => {
     const el = bodyRef.current;
@@ -93,7 +97,7 @@ export function useChatScroll({ count, contentKey, streamKey, resetKey, total }:
     setAtBottom((prev) => (prev === near ? prev : near));
     if (near) setUnseen((prev) => (prev ? 0 : prev));
     // 滚到顶部附近自动补更早一页（ZCode 的连续历史，不用点按钮；按钮仍在）
-    if (source === "user" && !near && hiddenRef.current > 0 && el.scrollTop < AUTO_EARLIER_PX && !autoloadRafRef.current) {
+    if (windowedRef.current && source === "user" && !near && hiddenRef.current > 0 && el.scrollTop < AUTO_EARLIER_PX && !autoloadRafRef.current) {
       autoloadRafRef.current = requestAnimationFrame(() => {
         autoloadRafRef.current = 0;
         loadEarlierRef.current?.();
@@ -145,6 +149,23 @@ export function useChatScroll({ count, contentKey, streamKey, resetKey, total }:
     pinNow();
   }, [streamKey, pinNow]);
 
+  // 内容布局变化（展开/收起工具与思考、Markdown 长高、宽度变化换行）也要跟随：
+  // 观察滚动容器和它的直接子块；只在 FOLLOWING 时贴底，用户已上翻时不抢阅读位置。
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { if (followRef.current) schedulePin(); });
+    const watchChildren = () => {
+      ro.disconnect();
+      ro.observe(el);
+      for (const child of Array.from(el.children)) ro.observe(child);
+    };
+    watchChildren();
+    const mo = new MutationObserver(watchChildren);
+    mo.observe(el, { childList: true });
+    return () => { ro.disconnect(); mo.disconnect(); };
+  }, [schedulePin]);
+
   // 切会话：先存旧会话的阅读位置，再恢复新会话的（贴底 → 贴底；离底 → 原像素位置）
   useLayoutEffect(() => {
     const key = resetKey ?? "";
@@ -193,13 +214,13 @@ export function useChatScroll({ count, contentKey, streamKey, resetKey, total }:
     if (event.deltaY < 0) followRef.current = false;
   }, []);
 
-  /** 窗口化：只画最近 N 块；追加一页时钉住阅读位置 */
-  const totalCount = Math.max(0, Number(total ?? count) || 0);
-  const hidden = Math.max(0, totalCount - windowCount);
+  /** 窗口化：只画最近 N 块；追加一页时钉住阅读位置（外部虚拟化时关闭） */
+  const totalCount = windowed ? Math.max(0, Number(total ?? count) || 0) : 0;
+  const hidden = windowed ? Math.max(0, totalCount - windowCount) : 0;
   const shownFrom = hidden;
   const loadEarlier = useCallback(() => {
     const el = bodyRef.current;
-    if (!el) return;
+    if (!el || !windowedRef.current) return;
     if (followRef.current) {
       setWindowCount((n) => n + CHAT_WINDOW);
       schedulePin();
@@ -222,9 +243,17 @@ export function useChatScroll({ count, contentKey, streamKey, resetKey, total }:
     if (autoloadRafRef.current) cancelAnimationFrame(autoloadRafRef.current);
   }, []);
 
+  /** 查找 / 定位到屏幕外消息：把窗口扩到包含该块（不影响后续窗口策略） */
+  const revealIndex = useCallback((index: number) => {
+    if (!windowedRef.current) return;
+    const totalNow = Math.max(0, Number(totalRef.current) || 0);
+    if (index < 0 || index >= totalNow) return;
+    setWindowCount((n) => Math.max(n, totalNow - index));
+  }, []);
+
   return {
     bodyRef, atBottom, unseen,
     measure, onScroll: measure, onWheel, jumpToBottom, stickToBottom, pauseStick,
-    hidden, shownFrom, loadEarlier, windowCount,
+    hidden, shownFrom, loadEarlier, revealIndex, windowCount,
   };
 }

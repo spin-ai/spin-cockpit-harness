@@ -118,3 +118,100 @@ await test("自动整理：到 80% 自动归档、留整理记录，可恢复；
   mem.close?.();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// P1-1：模型草稿 → 程序校验 → 写入（merge/retire/demote），受保护行不动，可撤销
+import { isProtectedEntry, parseTidyOpsDraft, validateTidyOps } from "../../electron/bot/tidy.mjs";
+
+const memEntry = (id, layer, title, body = "", extra = {}) => ({
+  id, layer, title, body, status: "active", invalidAt: 0, pinned: false, ...extra,
+});
+
+await test("tidy ops：解析脏 JSON，非数组 / 坏内容返回 null / 空数组", () => {
+  assert.deepEqual(parseTidyOpsDraft('```json\n[{"op":"retire","ids":["a"]}]\n```'), [{ op: "retire", ids: ["a"] }]);
+  assert.deepEqual(parseTidyOpsDraft('说明一下：[{"op":"retire","ids":["a"]}]'), [{ op: "retire", ids: ["a"] }]);
+  assert.deepEqual(parseTidyOpsDraft('{"ops":[{"op":"retire","ids":["a"]}]}'), [{ op: "retire", ids: ["a"] }]);
+  assert.equal(parseTidyOpsDraft("不是 JSON"), null);
+  assert.deepEqual(parseTidyOpsDraft("[]"), []);
+});
+
+await test("tidy ops 校验：受保护行不动 / 坏 op 跳过 / 硬上限 25% 与最多 20 条", () => {
+  const entries = [
+    memEntry("a", "L4", "重复项一", "同样的内容"),
+    memEntry("b", "L4", "重复项二", "同样的内容"),
+    memEntry("c", "L2", "琐碎 1"),
+    memEntry("d", "L2", "琐碎 2"),
+    memEntry("e", "L2", "琐碎 3"),
+    memEntry("f", "L4", "规则：永远不要 force push", ""),
+    memEntry("g", "L4", "置顶偏好", "", { pinned: true }),
+    memEntry("h", "L3", "项目事实"),
+  ];
+  assert.equal(isProtectedEntry(entries[5]), true);
+  assert.equal(isProtectedEntry(entries[6]), true);
+  assert.equal(isProtectedEntry({ title: "普通事实", body: "x" }), false);
+
+  const res = validateTidyOps([
+    { op: "merge", ids: ["a", "b"], title: "合并后的重复项", body: "内容", layer: "L4" },
+    { op: "retire", ids: ["f"], reason: "stale" }, // 受保护
+    { op: "retire", ids: ["c", "d", "e"], reason: "done" }, // 一次最多移出 2 条（8*25%）
+    { op: "demote", ids: ["h"], topic: "Project Notes" },
+    { op: "bogus", ids: ["c"] },
+  ], entries);
+  assert.equal(res.accepted.length, 2);
+  assert.equal(res.accepted[0].op, "merge");
+  assert.equal(res.accepted[1].op, "demote");
+  assert.equal(res.accepted[1].topic, "project-notes");
+  assert.ok(res.rejected.some((r) => /受保护/.test(r.reason)));
+  assert.ok(res.rejected.some((r) => /最多移出 2 条/.test(r.reason)));
+  assert.ok(res.rejected.some((r) => /只能是 merge/.test(r.reason)));
+  assert.equal(res.summary.removed, 2);
+  assert.equal(res.summary.demoted, 1);
+});
+
+await test("tidy ops 接线：草稿校验 → 应用归档 → 撤销恢复（逐条可查）", async () => {
+  const { createBots } = await import("../../electron/bot/index.mjs");
+  const { makeBot } = await import("./_harness.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-tidy-ops-"));
+  const mem = createMemory({ dir });
+  const a = mem.entryUpsert({ layer: "L4", title: "部署流程 A", body: "先跑 e2e 再发版" });
+  const b = mem.entryUpsert({ layer: "L4", title: "部署流程 B", body: "先跑 e2e 再发版" });
+  const c = mem.entryUpsert({ layer: "L2", title: "临时细节", body: "可以归档" });
+  const d = mem.entryUpsert({ layer: "L4", title: "规则：绝不 force push", body: "永远不要 force push" });
+  for (let i = 1; i <= 8; i += 1) mem.entryUpsert({ layer: "L3", title: `其它事实 ${i}`, body: `x${i}` });
+  const st = { state: { bots: [], botTurns: [], botTidyRuns: [] }, persist() {} };
+  const bots = createBots({
+    store: st, memory: () => mem, now: () => 1700000000000,
+    key: () => "k",
+    chat: async () => ({
+      text: JSON.stringify([
+        { op: "merge", ids: [a.id, b.id], title: "部署流程", body: "先跑 e2e 再发版", layer: "L4" },
+        { op: "retire", ids: [c.id], reason: "done" },
+        { op: "retire", ids: [d.id], reason: "stale" },
+      ]),
+      usage: { totalTokens: 10 },
+    }),
+  });
+  const bot = makeBot(bots);
+  const draft = await bots.tidyOpsDraft(bot.id);
+  assert.equal(draft.ok, true, JSON.stringify(draft));
+  assert.equal(draft.accepted.length, 2, JSON.stringify(draft.rejected));
+  const applied = bots.tidyOpsApply(bot.id, draft.accepted);
+  assert.equal(applied.ok, true, JSON.stringify(applied));
+  assert.equal(applied.applied, 2);
+  const activeTitles = mem.entryList({ status: "active" }).map((e) => e.title);
+  assert.ok(activeTitles.includes("部署流程"));
+  assert.equal(activeTitles.includes("部署流程 A"), false);
+  assert.equal(activeTitles.includes("临时细节"), false);
+  assert.ok(activeTitles.includes("规则：绝不 force push"), "受保护规则不能被归档");
+  const runs = bots.tidyRuns(bot.id);
+  assert.equal(runs[0].trigger, "ops");
+  assert.ok(runs[0].ops.length >= 2);
+  const undone = bots.tidyUndo(bot.id, runs[0].id);
+  assert.equal(undone.ok, true, JSON.stringify(undone));
+  const afterUndo = mem.entryList({ status: "active" }).map((e) => e.title);
+  assert.ok(afterUndo.includes("部署流程 A") && afterUndo.includes("部署流程 B") && afterUndo.includes("临时细节"));
+  assert.equal(afterUndo.includes("部署流程"), false, "合并出来的新条目被归档");
+  assert.equal(bots.tidyRuns(bot.id)[0].undoneAt > 0, true);
+  assert.equal(bots.tidyUndo(bot.id, runs[0].id).ok, false, "不能重复撤销");
+  mem.close?.();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

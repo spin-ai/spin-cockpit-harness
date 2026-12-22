@@ -26,7 +26,7 @@ import { AcpClient, dshPathEnv } from "./acp.mjs";
 import { createKnowledge } from "./knowledge/index.mjs";
 import { CHAT_MODEL_CATALOG, MODELS, chat as arkChat, chatStream as arkChatStream, resolveArkKey as resolveArkKeyFor } from "./knowledge/ark.mjs";
 import { BOT_INJECT_CHARS, createBots, soulMarkdown } from "./bot/index.mjs";
-import { crossTopicDigest, groupAudience, groupContextLines, groupMarkdown, replyMentions, settleGroupAsks } from "./bot/group.mjs";
+import { createTurnReservations, crossTopicDigest, groupAudience, groupContextLines, groupMarkdown, replyMentions, settleGroupAsks } from "./bot/group.mjs";
 import { isCrossContextMail, mailPrompt, pendingMailsFor } from "./bot/mail.mjs";
 import { handoffPrompt, peerMentionNote, resolveHandoffTarget } from "./bot/peer-note.mjs";
 import { runsToStopForCancel } from "./bot/hands.mjs";
@@ -35,10 +35,11 @@ import { notifyAllowed, notifyDecision } from "./bot/notify.mjs";
 import { TIDY_MAX_ARCHIVE, planTidy } from "./bot/tidy.mjs";
 import { LINEAR_QUERY, eventRowsFromLinear, parseLinearJson } from "./bot/linear.mjs";
 import { mergeMeeting, meetingFromProjects, normalizeMeeting, parseImport } from "./meeting.mjs";
-import { botTemplate, templateSummaries } from "./bot/templates.mjs";
+import { botTemplate, renderTemplateSkill, templateSummaries } from "./bot/templates.mjs";
 import { eventRowsFromGh, parseGhJson } from "./bot/github.mjs";
 import { newWebhookToken, webhookEvent } from "./bot/webhook.mjs";
-import { skillSummaries } from "./bot/skills.mjs";
+import { readOwnSkills, skillSummaries } from "./bot/skills.mjs";
+import { canBotReach } from "./bot/access.mjs";
 import { UNATTENDED_NEEDS_RELEASE, approvalTimeoutMs, approvalTimeoutNote, unattendedTodo } from "./bot/approval.mjs";
 import { describeRoutine, nextRunAt, normalizeRoutine } from "./bot/routine.mjs";
 import { BOT_TOOL_META, matchBotRef, redactToolArgs, redactToolResult } from "./bot/tools.mjs";
@@ -62,7 +63,7 @@ import { createMemory, parseDreamItems } from "./memory/index.mjs";
 import { createPersona } from "./persona/index.mjs";
 import { computeFeatures, computeMeasures, analyzePersonWithLLM, analysisCacheHash, evidenceMatches, looksLikeStat } from "./persona/model.mjs";
 import { createImGateway, formatImCard, formatApprovalCard } from "./im/gateway.mjs";
-import { listPiSessions, piSessionExists, readPiMessages } from "./agent-session/pi-sessions.mjs";
+import { forkPiSessionBefore, listPiSessions, piSessionExists, readPiMessages } from "./agent-session/pi-sessions.mjs";
 import { PiRpc, textOfPiContent as textOfRpcContent } from "./agent-session/pi-rpc.mjs";
 import { prepareWorktree, removeWorktree, removeStaleWorktrees, repoRoot, listWorktrees, pruneWorktrees, WORKTREE_ROOT, WORKTREE_ROOTS, underWorktreeRoot } from "./worktree.mjs";
 import { pickElement, cancelPick, detachPreview } from "./preview.mjs";
@@ -554,15 +555,18 @@ function piHandleEvent(thread, ev) {
   switch (ev.type) {
     case "message_start":
       if (ev.message?.role === "assistant") {
-        st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", "").id;
-        // 行要先出现在渲染层，后面的字走 delta 通道（否则第一段字要等下一次全量广播）
-        flushStream();
+        // 只在真正收到正文 / 思考增量时才落消息行；否则先建的正文占位会排在
+        // 思考与工具前面，等正文填进去后整段顺序就错了（先思考、再工具、最后回复）。
+        st.streamId = null;
+        st.thoughtId = null;
       }
       break;
     case "message_update": {
       const d = ev.assistantMessageEvent;
       if (d?.type === "thinking_delta" && d.delta) {
         // 思考流：和 ACP 的 agent_thought_chunk 一样落成 kind=thought，transcript 直接折叠显示
+        // 正文已经开始过就先结束当前正文块；同一消息里后到的思考另起一帧，按事件出现顺序排
+        if (st.streamId) st.streamId = null;
         if (!st.thoughtId) st.thoughtId = store.addMessage(thread.id, st.runId, "agent", "thought", "", {}, { defer: true }).id;
         const cur = store.state.messages.find((m) => m.id === st.thoughtId);
         const before = cur?.content || "";
@@ -572,6 +576,8 @@ function piHandleEvent(thread, ev) {
         break;
       }
       if (d?.type !== "text_delta" || !d.delta) break;
+      // 正文开始：当前思考块结束，之后再来的思考会另起一行（保证出现顺序）
+      st.thoughtId = null;
       const isNew = !st.streamId;
       if (isNew) st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", "", {}, { defer: true }).id;
       const current = store.state.messages.find((m) => m.id === st.streamId);
@@ -588,6 +594,7 @@ function piHandleEvent(thread, ev) {
         if (!st.streamId && text) st.streamId = store.addMessage(thread.id, st.runId, "agent", "text", text).id;
         else if (st.streamId) store.updateMessage(st.streamId, { content: text }, { index: "now" });
         st.streamId = null;
+        st.thoughtId = null;
         st.lastText = text || st.lastText || "";
         flushStream();
       } else if (msg?.role === "toolResult") {
@@ -1981,6 +1988,8 @@ function handleUpdate(run, todo, handle, u) {
     const text = u.content?.text;
     if (!text) return;
     if (!handle.streamId) {
+      // 正文开始：上一段思考收尾；之后再有思考会按出现顺序另起一行
+      handle.thoughtId = null;
       handle.streamId = store.addMessage(threadId, run.id, "agent", "text", text, {}, { defer: true }).id;
       sendChatDelta({ threadId, messageId: handle.streamId, kind: "text", from: 0, delta: text });
       // 新行先落地到渲染层，再走 delta
@@ -1999,6 +2008,8 @@ function handleUpdate(run, todo, handle, u) {
     const text = u.content?.text;
     if (!text) return;
     if (!handle.thoughtId) {
+      // 思考开始：上一段正文收尾；正文若在思考后才来会另起一行
+      handle.streamId = null;
       handle.thoughtId = store.addMessage(threadId, run.id, "agent", "thought", text, {}, { defer: true }).id;
       sendChatDelta({ threadId, messageId: handle.thoughtId, kind: "thought", from: 0, delta: text });
     } else {
@@ -2045,7 +2056,12 @@ function handleUpdate(run, todo, handle, u) {
     // agent 用 todo_write 维护自己的清单：同步到任务的 subtasks，TODO LIST 行内可见
     if (applyPlan(todo, planEntries(u, title))) store.addEvent("todo.plan", `todo.plan ${todo.key} ${todo.subtasks.length} steps`);
     if (existing) store.updateMessage(existing, { content, meta: toolRecord });
-    else handle.tools.set(key, store.addMessage(threadId, run.id, "tool", "tool", content, { meta: toolRecord }).id);
+    else {
+      // 新工具调用开始：本段思考 / 正文结束，后续内容按出现顺序落新行
+      handle.streamId = null;
+      handle.thoughtId = null;
+      handle.tools.set(key, store.addMessage(threadId, run.id, "tool", "tool", content, { meta: toolRecord }).id);
+    }
     store.addEvent("run.tool", `run.tool ${title} ${status}`);
     const raw = u.rawInput || {};
     const rawFile = raw.path || raw.file_path || raw.filePath;
@@ -4560,6 +4576,8 @@ function botWatchProbe(watch) {
 let botStore = null;
 let botTimer = null;
 const botAborts = new Map();
+/** 群聊成员同一轮预约（跨请求防双答；内存表，2 分钟自动过期） */
+const groupTurnReservations = createTurnReservations({ ttlMs: 120_000 });
 /**
  * 流式增量 / 工具事件：group 里带 groupId + name，前端才知道是哪条群消息在长。
  *
@@ -5437,7 +5455,8 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
       return { ok: true, id: target.id, body: String(target.body || "").slice(0, 120) };
     }
     case "ask_bot":
-    case "handoff_to_bot": {
+    case "handoff_to_bot":
+    case "bot_send": {
       const bot = ctx?.bot;
       const groupId = String(ctx?.groupId || "");
       const isAsk = name === "ask_bot";
@@ -5450,16 +5469,25 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
       const target = bots().list().find((b) => b.id === String(args.to || "")
         || String(b.name || "").toLowerCase() === raw
         || handleOf(b) === raw);
-      if (!target) return { error: `找不到机器人 ${args.to || "（空）"}` };
-      if (target.id === bot.id) return { error: isAsk ? "不能问自己" : "不能交给自己" };
-      const task = String((isAsk ? args.question : args.task) || "").trim().slice(0, 400);
-      if (!task) return { error: isAsk ? "question 不能为空：一句话说清要问什么" : "task 不能为空：说清要它接什么" };
+      if (!target) return { error: `找不到机器人 ${args.to || "（空）"}；可用：${bots().list().map((b) => b.name).join(" / ")}`, code: "bot_not_found" };
+      if (target.id === bot.id) return { error: isAsk ? "不能问自己" : "不能交给自己", code: "bot_self" };
+      const reach = canBotReach(target, { id: bot.id, name: bot.name });
+      if (!reach.ok) return { error: reach.error, code: reach.code };
+      const kind = name === "bot_send"
+        ? (["status", "question", "handoff"].includes(String(args.type || "").trim().toLowerCase()) ? String(args.type).trim().toLowerCase() : "status")
+        : (isAsk ? "question" : "handoff");
+      const subject = String(args.subject || "").trim().slice(0, 120);
+      const rawBody = name === "bot_send"
+        ? String(args.body ?? args.task ?? args.question ?? "").trim()
+        : String((isAsk ? args.question : args.task) || "").trim();
+      const task = (subject && !rawBody.startsWith(subject) ? `${subject}：${rawBody}` : rawBody).slice(0, 400);
+      if (!task) return { error: kind === "question" ? "question 不能为空：一句话说清要问什么" : (kind === "status" ? "body 不能为空：说清要告知什么" : "task 不能为空：说清要它接什么") };
       // 不同群 / 非本群成员也能问 / 交接：本轮结束后走跨群同事信箱（异步到达，答完回投到本群），不再报「不在这个群里」
       const outsideGroup = Boolean(group && !(group.memberIds || []).includes(target.id));
       return {
         ok: true,
         handoff: {
-          kind: isAsk ? "question" : "handoff",
+          kind,
           to: target.id, toName: target.name, task,
           reason: String(args.reason || "").trim().slice(0, 160),
           ...(outsideGroup ? { outsideGroup: true } : {}),
@@ -5606,6 +5634,10 @@ function bots() {
       chatStream: arkChatStream,
       key: () => arkKeyFromSettings(),
       runTool: botReadTool,
+      ownSkills: (id) => {
+        try { return readOwnSkills(path.join(app.getPath("userData"), "bots", String(id || ""))); }
+        catch { return []; }
+      },
       onChange: () => broadcast(),
       onTidy: (id) => syncBotFiles(id),
       log: console,
@@ -6811,7 +6843,7 @@ async function deliverCrossGroupHandoff({ fromBotId, fromName, handoff, target, 
   if (!target) return null;
   const mail = createPeerMail({
     fromBotId, toBotId: target.id, groupId: sourceGroupId, threadId: sourceThreadId || null,
-    kind: handoff.kind === "handoff" ? "handoff" : "question", body: String(handoff.task || ""),
+    kind: ["status", "handoff", "question"].includes(handoff.kind) ? handoff.kind : "question", body: String(handoff.task || ""),
   });
   try {
     const targetThreadId = bots().threadOf(target.id)?.id
@@ -6854,10 +6886,25 @@ async function deliverCrossGroupHandoff({ fromBotId, fromName, handoff, target, 
 async function deliverHandoffFromOneToOne({ from, handoff, turn, threadId = "", signal } = {}) {
   const target = resolveHandoffTarget(handoff, bots().list(), { selfId: from.id });
   if (!target) return null;
+  const reach = canBotReach(target, { id: from.id, name: from.name });
+  if (!reach.ok) {
+    try { bots().noted({ botId: from.id, threadId: String(threadId || ""), text: `没有送达：${reach.error}`, from: target.name, kind: "peer.rejected" }); } catch { /* 注记失败不影响 */ }
+    broadcastBot(from.id, ["turns", "chats"]);
+    store.persist();
+    return null;
+  }
+  const mailKind = ["status", "handoff", "question"].includes(handoff.kind) ? handoff.kind : "question";
   const mail = createPeerMail({
     fromBotId: from.id, toBotId: target.id, groupId: "", threadId: String(threadId || ""),
-    kind: handoff.kind === "handoff" ? "handoff" : "question", body: String(handoff.task || ""),
+    kind: mailKind, body: String(handoff.task || ""),
   });
+  // status 只告知：不等回执、不立即唤醒；对方下次开口时从收件箱看到
+  if (mailKind === "status") {
+    try { bots().noted({ botId: from.id, threadId: String(threadId || ""), text: `已告知 ${target.name}（下次开口会看到）`, from: target.name, kind: "peer.status" }); } catch { /* 注记失败不影响 */ }
+    broadcastBot(from.id, ["turns", "chats"]);
+    store.persist();
+    return mail;
+  }
   const sourceThreadId = String(threadId || "") || bots().threadOf(from.id)?.id || "";
   const note = (text, kind) => {
     try { bots().noted({ botId: from.id, threadId: sourceThreadId, text, from: target.name, kind }); } catch { /* 注记失败不影响主流程 */ }
@@ -7527,7 +7574,18 @@ const actions = {
     return bot;
   },
   botTemplates: async () => templateSummaries(),
-  botSkills: async () => skillSummaries(),
+  botSkills: async ({ botId } = {}) => {
+    let own = [];
+    try { own = readOwnSkills(path.join(app.getPath("userData"), "bots", String(botId || ""))); } catch { own = []; }
+    return skillSummaries(own);
+  },
+  /** 打开这个 bot 的技能目录（skills/<name>/SKILL.md；放进去下一轮生效，不做文件编辑器） */
+  botSkillsOpen: async ({ botId } = {}) => {
+    const dir = path.join(botHomeDir(String(botId || "")), "skills");
+    fs.mkdirSync(dir, { recursive: true });
+    const error = await shell.openPath(dir);
+    return { ok: !error, path: dir, error };
+  },
   /** 从模板新建：人格 / 职责 / 能力深拷贝；预置日程默认停用，等人打开 */
   botCreateFromTemplate: async ({ templateId } = {}) => {
     const tpl = botTemplate(templateId);
@@ -7539,9 +7597,19 @@ const actions = {
     });
     let routine = null;
     if (tpl.routine) routine = bots().saveRoutine({ botId: bot.id, ...tpl.routine, enabled: false });
+    // 模板自带的技能正文：只在创建时深拷贝到 bot home；之后模板更新不回头改已有 bot
+    try {
+      const skillsRoot = path.join(botHomeDir(bot.id), "skills");
+      for (const sk of tpl.ownSkills || []) {
+        const folder = String(sk.folder || sk.name || "").trim().replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "-") || "skill";
+        const dir = path.join(skillsRoot, folder);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "SKILL.md"), renderTemplateSkill(sk), "utf8");
+      }
+    } catch { /* 技能文件写失败不挡创建 */ }
     syncBotFiles(bot.id);
     broadcast();
-    return { bot, routine };
+    return { bot, routine, ownSkills: (tpl.ownSkills || []).map((x) => x.name) };
   },
   /** 人格 / 职责 / 配额的历史与恢复：每次实质修改都存上一版 */
   botRevisions: async ({ botId } = {}) => bots().revisions(String(botId || "")),
@@ -7610,8 +7678,34 @@ const actions = {
     broadcast();
     return { ok: true, archived: res.archived, freed: res.freed, runId: res.run?.id || null };
   },
-  /** 记忆整理记录（自动 + 手动），供记忆页审阅 / 恢复 */
+  /** 记忆整理记录（自动 + 手动 + 模型 ops），供记忆页审阅 / 恢复 / 撤销 */
   botTidyRuns: async ({ botId, limit } = {}) => bots().tidyRuns(String(botId || ""), Number(limit) || 20),
+  /** 让模型出整理草稿（merge/retire/demote）：只校验、不写库，等人确认 */
+  botMemoryTidyOpsDraft: async ({ botId } = {}) => bots().tidyOpsDraft(String(botId || "")),
+  /** 应用模型 / 人确认过的 ops；只归档不删除，留 ops 可撤销 */
+  botMemoryTidyOpsApply: async ({ botId, ops, draft } = {}) => {
+    const res = bots().tidyOpsApply(String(botId || ""), ops || [], { trigger: "ops", draft });
+    if (res?.ok) {
+      try { botMemoryFile(String(botId || "")); } catch { /* 镜像失败不影响归档 */ }
+      broadcast();
+    }
+    return res;
+  },
+  /** 撤销一次模型整理（恢复归档条目，归档 merge 新建条目） */
+  botMemoryTidyUndo: async ({ botId, runId } = {}) => {
+    const res = bots().tidyUndo(String(botId || ""), String(runId || ""));
+    if (res?.ok) {
+      try { botMemoryFile(String(botId || "")); } catch { /* 镜像失败不影响撤销 */ }
+      broadcast();
+    }
+    return res;
+  },
+  /** 只读自查的建议卡：Start / 忽略 */
+  botLookSuggestionSet: async ({ botId, key, status } = {}) => {
+    const res = bots().lookSuggestionSet(String(botId || ""), String(key || ""), String(status || "dismissed"));
+    if (res?.ok) broadcast();
+    return res;
+  },
   /** 自动整理（也供「现在整理一次」/ 测试调用；默认受 policy.tidyAuto 约束，force 可忽略开关） */
   botMemoryTidyAuto: async ({ botId, force } = {}) => bots().autoTidy(String(botId || ""), { trigger: "manual", force: Boolean(force) }),
   /** bot 对话可选模型（composer 右下角选择器） */
@@ -7876,6 +7970,17 @@ const actions = {
     /** 成员回复里 @ 到的人：与工具交接合并，本轮结束只唤醒一跳 */
     const mentionWakes = [];
     const respond = async (bot, { handoff = null, depth = 0 } = {}) => {
+      const turnToken = retryId
+        ? `retry:${retryId}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`
+        : String(ownerMsg.id || ownerMsg.seq || "");
+      const reserveKey = { groupId: gid, threadId: tid, botId: bot.id, turnId: turnToken };
+      const slot = groupTurnReservations.acquire(reserveKey);
+      if (!slot.ok) {
+        const line = push("system", null, `【跳过】${bot.name} 这一轮已经预约过了`, "routed");
+        store.saveGroupMessage?.(line);
+        sendGroupMessage(gid, line);
+        return;
+      }
       repliedIds.add(bot.id);
       const base = { botId: bot.id, groupId: gid, threadId: tid, name: bot.name };
       // 每个成员各自一个 abort：客户端「停止」能掐正在说话的那一个
@@ -7931,12 +8036,23 @@ const actions = {
           mentionWakes.push({ to, fromId: bot.id, fromName: bot.name, task: `@你：${String(turn?.reply || "").slice(0, 300)}`, reason: "群聊里 @ 到你" });
         }
         if (turn?.handoff?.to) {
-          const isAsk = turn.handoff.kind === "question";
-          const line = push("system", null, `${isAsk ? "【问】" : "【交接】"}${bot.name} → ${turn.handoff.toName}：${turn.handoff.task}${turn.handoff.reason ? `（${turn.handoff.reason}）` : ""}`, isAsk ? "question" : "handoff");
+          const hk = ["status", "question", "handoff"].includes(turn.handoff.kind) ? turn.handoff.kind : "question";
+          const tag = hk === "status" ? "【告知】" : hk === "question" ? "【问】" : "【交接】";
+          const line = push("system", null, `${tag}${bot.name} → ${turn.handoff.toName}：${turn.handoff.task}${turn.handoff.reason ? `（${turn.handoff.reason}）` : ""}`, hk === "status" ? "status" : hk);
           store.saveGroupMessage?.(line);
           sendGroupMessage(gid, line);
-          // 只跟一跳：被交接的人再交回去也不继续唤醒，避免两个 bot 来回踢皮球
-          if (depth === 0) handoffs.push({ ...turn.handoff, fromId: bot.id, fromName: bot.name });
+          if (hk === "status") {
+            // status 只告知：落成同事信箱等对方下次开口看到，不唤醒、不等回执
+            try {
+              createPeerMail({
+                fromBotId: bot.id, toBotId: turn.handoff.to, groupId: gid, threadId: tid,
+                kind: "status", body: turn.handoff.task,
+              });
+            } catch { /* 留信失败不挡这一轮 */ }
+          } else if (depth === 0) {
+            // 只跟一跳：被交接的人再交回去也不继续唤醒，避免两个 bot 来回踢皮球
+            handoffs.push({ ...turn.handoff, fromId: bot.id, fromName: bot.name });
+          }
         }
       } catch (err) {
         flushDelta(base);
@@ -7971,6 +8087,15 @@ const actions = {
     const wakeAll = [...handoffs.map((h) => ({ ...h, __kind: "handoff" })), ...mentionWakes.map((w) => ({ ...w, __kind: "mention" }))];
     for (const h of wakeAll.slice(0, 2)) {
       const target = all.find((b) => b.id === h.to);
+      if (target) {
+        const reach = canBotReach(target, { id: h.fromId, name: h.fromName });
+        if (!reach.ok) {
+          const line = push("system", null, `【拒绝】${h.fromName} → ${target.name}：${reach.error}`, "routed");
+          store.saveGroupMessage?.(line);
+          sendGroupMessage(gid, line);
+          continue;
+        }
+      }
       if (!target) {
         // 不是本群成员：跨群 / 外部同事走同事信箱（不占本轮群回复位；答完投回本群）
         if (h.__kind === "mention") continue;
@@ -8043,6 +8168,23 @@ const actions = {
    *   把目标的回答作为一条 `noted` 回合挂回这条会话，用户能直接看到“DE-A 回了什么”
    * 对齐 third-part/orca @ 59f3122bc（`bot-mention-context.ts` 的 `<orca_context>` + `orchestration send`）。
    */
+  /** 编辑 1:1 bot 对话里的某条用户消息：截断该消息之后的本话题回合，再用新文本重发 */
+  botEditTurn: async ({ turnId, text } = {}) => {
+    const turn = (store.state.botTurns || []).find((t) => t.id === String(turnId || ""));
+    if (!turn) throw new Error("这条消息不存在");
+    if (!String(turn.input || "").trim()) throw new Error("这条消息没有可编辑的内容");
+    if (turn.channel && turn.channel !== "local") throw new Error("只能编辑本机对话里的消息");
+    if (botAborts.has(turn.botId)) throw new Error("机器人还在回复，等它说完再编辑");
+    const next = String(text || "").trim();
+    if (!next) throw new Error("内容不能为空");
+    if (next === String(turn.input || "").trim()) return { mode: "noop" };
+    const sameThread = (t) => t.botId === turn.botId && (t.threadId || "") === (turn.threadId || "");
+    const cutoff = Number(turn.createdAt) || 0;
+    store.state.botTurns = (store.state.botTurns || []).filter((t) => !(sameThread(t) && (t.id === turn.id || (Number(t.createdAt) || 0) >= cutoff)));
+    store.persist();
+    broadcastBot(turn.botId, ["turns", "chats"]);
+    return actions.botChat({ botId: turn.botId, text: next, threadId: turn.threadId || "" });
+  },
   botChat: async ({ botId, text, threadId, mentions } = {}) => {
     const bot = bots().list().find((b) => b.id === String(botId || ""));
     if (!bot) throw new Error("bot 不存在");
@@ -9860,11 +10002,39 @@ const actions = {
   setThreadAgent: ({ threadId, agentId }) => {
     const thread = store.state.threads.find((t) => t.id === threadId);
     if (!thread) throw new Error("thread not found");
+    const busyChat = (store.state.runs || []).some((r) => r.threadId === thread.id
+      && ["queued", "running", "waiting_input", "waiting_plan", "waiting_children"].includes(r.status))
+      || piTurns.has(thread.id);
+    if (busyChat) throw new Error("当前还在运行，等结束后再切换 Agent");
+    // 内置 pi RPC（纯聊天专用）：切回来时新建一个 pi session；旧 session 在切走时已关闭
+    if (String(agentId || "") === "pi") {
+      if (thread.todoId) throw new Error("任务会话请选择已登记的 Agent");
+      if (!cliAvailable("pi")) throw new Error("未检测到可用的 pi（内置 pi 或 PATH 中的 pi）");
+      if (!thread.agentSession || thread.agentSession.agent !== "pi") {
+        const project = store.state.projects.find((p) => p.id === thread.projectId) || activeProject();
+        thread.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || thread.project || workspaceRoot, started: false };
+      }
+      thread.agentId = null;
+      thread.chatOnly = true;
+      thread.updatedAt = now();
+      store.addEvent("thread.agent", `thread.agent ${thread.id} → pi`);
+      return thread;
+    }
     const agent = store.state.agents.find((a) => a.id === agentId);
     if (!agent) throw new Error("agent not found");
     const todo = thread.todoId ? store.state.todos.find((t) => t.id === thread.todoId) : null;
+    if (!todo && agent.role === "supervisor") throw new Error("Supervisor 只能用于 Mission / 任务");
     if (todo && isMission(todo) && agent.role !== "supervisor") throw new Error("Mission 只能使用 supervisor Agent");
     if (todo && !isMission(todo) && agent.role === "supervisor") throw new Error("Supervisor 不能执行普通任务；请新建 Mission");
+    if (!todo) {
+      // 纯聊天切到其他 Agent：关掉 pi 常驻进程并丢掉旧 pi 会话，后续发送走这个 Agent
+      const old = piRpcClients.get(thread.id);
+      if (old) { try { old.close(); } catch { /* ignore */ } piRpcClients.delete(thread.id); }
+      piTurns.delete(thread.id);
+      piMetaCache.delete(thread.id);
+      if (thread.agentSession) thread.agentSession = null;
+      thread.chatOnly = true;
+    }
     thread.agentId = agent.id;
     thread.updatedAt = now();
     const busy = todo && store.state.runs.some((r) => r.todoId === todo.id && ["queued", "running", "waiting_input", "waiting_plan", "waiting_children"].includes(r.status));
@@ -10192,7 +10362,7 @@ const actions = {
     broadcast();
     return { threadId: thread.id, runId: run.id, adopted: true };
   },
-  chat: async ({ threadId, text, agentId, projectId, context = null }) => {
+  chat: async ({ threadId, text, agentId, projectId, context = null, editMessageId = null }) => {
     const value = String(text || "").trim();
     if (!value) throw new Error("内容不能为空");
     const thread = resolveThread({ threadId, projectId, agentId });
@@ -10229,7 +10399,8 @@ const actions = {
      * ACP 只留给「派活 / 任务 run」——它的结构化协议对聊天来说太重，起一轮的延迟也明显。
      * 接管来的 pi 会话（agentSession 已存在）走的是同一条路，只是 --session 指向磁盘上那段会话。
      */
-    if (!thread.todoId && cliAvailable("pi")) {
+    const selectedAgentId = agentId || thread.agentId || "";
+    if (!thread.todoId && cliAvailable("pi") && !selectedAgentId) {
       if (!thread.agentSession) {
         const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
         thread.agentSession = {
@@ -10279,18 +10450,32 @@ const actions = {
         ? `\n\n[界面上下文] ${context.selector}${context.source?.file ? ` (${context.source.file}${context.source.line ? `:${context.source.line}` : ""})` : ""}`
         : "";
       const promptText = `${value}${contextLine}`;
+      const editedMsg = editMessageId
+        ? store.state.messages.find((m) => m.id === editMessageId && m.threadId === thread.id)
+        : null;
+      if (editMessageId && !editedMsg) throw new Error("要编辑的消息不存在");
       const run = {
         id: store.nextId("r"), todoId: null, threadId: thread.id, agentId: null,
-        status: "running", trigger: "chat", kind: "worker", delegationId: null,
+        status: "running", trigger: editMessageId ? "edit" : "chat", kind: "worker", delegationId: null,
         startedAt: Date.now(), endedAt: null, cost: 0, tokens: null, error: null, parentRunId: null,
         cwd: thread.agentSession.cwd || workspaceRoot, branch: null, hostId: null, createdAt: now(),
         tokensIn: null, tokensOut: null, usageSource: "unknown", errorClass: null, exitCode: null,
         queueWaitMs: null, durationMs: null, queueReason: null, terminalId: null, runtime: "pi-rpc",
       };
       store.state.runs.push(run);
-      store.addMessage(thread.id, run.id, "user", "text", value);
+      if (editedMsg) {
+        // 编辑重发：复用原用户消息，把它之后的旧回答 / 工具 / 后续追问软隐藏，形成新分支
+        const cutoff = Number(editedMsg.createdAt) || 0;
+        for (const m of store.state.messages) {
+          if (m.threadId !== thread.id || m.id === editedMsg.id || m.supersededBy) continue;
+          if (m.createdAt > cutoff || (m.createdAt === cutoff && m.id > editedMsg.id)) m.supersededBy = run.id;
+        }
+        store.updateMessage(editedMsg.id, { content: value, runId: run.id, delivery: undefined, injected: false });
+      } else {
+        store.addMessage(thread.id, run.id, "user", "text", value);
+      }
       piTurns.set(thread.id, { runId: run.id, streamId: null, tools: new Map(), cancelled: false, lastText: "" });
-      store.addEvent("run.started", `run.started pi-rpc thread=${thread.id}`);
+      store.addEvent(editMessageId ? "run.edit" : "run.started", editMessageId ? `run.edit pi-rpc thread=${thread.id}` : `run.started pi-rpc thread=${thread.id}`);
       broadcast();
       void client.prompt(promptText).catch((err) => {
         piTurns.delete(thread.id);
@@ -10307,9 +10492,23 @@ const actions = {
     }
     const agent = store.state.agents.find((a) => a.id === (agentId || thread.agentId)) || sceneAgentFor(projectId) || defaultChatAgent(projectId);
     if (!agent) throw new Error("没有可用的 Agent");
-    if (chatRuntimeOf(agent) === "terminal") throw new Error("纯聊天目前只支持 ACP Agent；终端 Agent 请直接用 Chat 派活");
     const err = chatAgentError(agent);
     if (err) throw new Error(err);
+    if (chatRuntimeOf(agent) === "terminal") {
+      const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
+      const cwd = project?.path || thread.project || workspaceRoot;
+      store.addMessage(thread.id, null, "user", "text", value, context ? { context } : {});
+      thread.agentId = agent.id;
+      thread.chatOnly = true;
+      thread.updatedAt = now();
+      const prompt = context ? `${value}\n\n${formatContext(context, contextDetail())}` : value;
+      store.addEvent("chat.terminal", `chat.terminal agent=${agent.cli} thread=${thread.id}`);
+      return {
+        mode: "terminal", threadId: thread.id, cwd, command: agent.cli,
+        projectId: thread.projectId || projectId || null, agentId: agent.id,
+        title: thread.title || "Chat", prompt,
+      };
+    }
     thread.chatOnly = true;
     // 已有活跃的纯聊天 run：这句话作为纠偏投给同一个 run，不并行再开一个
     const activeChatRun = [...store.state.runs].reverse().find((r) => r.threadId === thread.id && !r.todoId && ["running", "waiting_input"].includes(r.status));
@@ -10484,7 +10683,7 @@ const actions = {
    * - 正在跑：更新内容并作为纠偏投递给当前 run
    * - 已结束：更新内容 + 绑定到新 run 重发（走同一套 prompt 组装）
    */
-  editMessage: ({ id, text } = {}) => {
+  editMessage: async ({ id, text } = {}) => {
     const msg = store.state.messages.find((m) => m.id === id);
     if (!msg || msg.role !== "user") throw new Error("只能编辑自己发出去的消息");
     const next = String(text || "").trim();
@@ -10492,16 +10691,44 @@ const actions = {
     const thread = store.state.threads.find((t) => t.id === msg.threadId);
     const todo = thread?.todoId ? store.state.todos.find((t) => t.id === thread.todoId) : null;
     if (!thread) throw new Error("这条消息不存在");
-    // 纯聊天：正在跑的对话 run 直接投纠偏；没在跑则提示不能重发（重新生成可用）
+    // 纯聊天：正在跑 → 投纠偏；已结束 → fork 当前 pi 会话到这条消息之前，复用消息重发
     if (!todo) {
-      const activeChat = store.state.runs.find((r) => r.threadId === thread.id && !r.todoId && ["running", "waiting_input"].includes(r.status));
+      const activeChat = store.state.runs.find((r) => r.threadId === thread.id && !r.todoId && ["queued", "running", "waiting_input"].includes(r.status));
       if (thread.chatOnly && activeChat) {
         store.updateMessage(msg.id, { content: next });
         const delivery = deliverSteer({ thread, todo: null, run: activeChat, messageId: msg.id, text: next });
         broadcast();
         return { mode: "steer", delivery };
       }
-      throw new Error("纯聊天消息不能重发；等本轮结束后可「重新生成」");
+      if (next === String(msg.content || "").trim()) return { mode: "noop" };
+      const oldContent = String(msg.content || "").trim();
+      if (!thread.chatOnly || !thread.agentSession || thread.agentSession.agent !== "pi") {
+        throw new Error("纯聊天消息不能重发；等本轮结束后可「重新生成」");
+      }
+      if (next.startsWith("/")) throw new Error("纯聊天编辑重发暂不支持改成 / 命令");
+      const sessionCwd = thread.agentSession.cwd || thread.project || workspaceRoot;
+      const prevSession = thread.agentSession;
+      const forked = forkPiSessionBefore({
+        cwd: sessionCwd, id: thread.agentSession.id, beforeText: oldContent, at: msg.createdAt,
+      });
+      const oldClient = piRpcClients.get(thread.id);
+      if (oldClient) { try { oldClient.close(); } catch { /* ignore */ } piRpcClients.delete(thread.id); }
+      thread.agentSession = { ...thread.agentSession, id: forked.id, file: forked.file, started: true };
+      thread.updatedAt = now();
+      store.addEvent("message.edit", `message.edit chat ${thread.id}`);
+      try {
+        const res = await actions.chat({
+          threadId: thread.id, text: next, context: msg.context || null, editMessageId: msg.id,
+        });
+        return { ...res, mode: res.mode === "pi-run" ? "run" : res.mode };
+      } catch (err) {
+        // 新会话起不来：回滚到旧会话（旧分支还在，原消息也还没被改写），别留下指向 fork 的坏状态
+        thread.agentSession = prevSession;
+        const failedClient = piRpcClients.get(thread.id);
+        if (failedClient) { try { failedClient.close(); } catch { /* ignore */ } piRpcClients.delete(thread.id); }
+        try { fs.rmSync(forked.file, { force: true }); } catch { /* ignore */ }
+        throw err;
+      }
     }
     if (next === String(msg.content || "").trim()) return { mode: "noop" };
     store.updateMessage(msg.id, { content: next });
@@ -12378,6 +12605,13 @@ function tuiSnapshot() {
     messages: (st.messages || []).slice(-500).map((m) => ({
       id: m.id, todoId: m.todoId || null, threadId: m.threadId || null, runId: m.runId || null,
       role: m.role || "", kind: m.kind || "text", content: String(m.content || "").slice(0, 2000), createdAt: m.createdAt || 0,
+      meta: m.meta && typeof m.meta === "object" ? {
+        title: String(m.meta.title || "").slice(0, 160),
+        kind: String(m.meta.kind || "").slice(0, 60),
+        status: String(m.meta.status || "").slice(0, 40),
+        input: String(m.meta.input || "").slice(0, 600),
+        output: String(m.meta.output || "").slice(0, 1200),
+      } : null,
     })),
     bots: (st.bots || []).map((b) => ({
       id: b.id, name: b.name || "", role: b.role || "worker", capability: b.capability || "read",
@@ -12422,12 +12656,83 @@ function tuiSnapshot() {
   };
 }
 
+function tuiHtmlToText(html) {
+  return String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, "")
+    .replace(/<svg[\s\S]*?<\/svg>/gi, "")
+    .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function tuiReadPreview(target) {
+  const raw = String(target || "").trim();
+  if (!raw) throw new Error("请输入 URL 或文件路径");
+  if (/^https?:\/\//i.test(raw)) {
+    const res = await fetch(raw, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(15000),
+      headers: { "user-agent": "Mozilla/5.0 (compatible; CockpitHarnessTUI/0.1)" },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${raw}`);
+    const contentType = String(res.headers.get("content-type") || "");
+    const rawBody = await res.text();
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(rawBody);
+    const title = (titleMatch ? tuiHtmlToText(titleMatch[1]) : "").trim() || raw;
+    const content = /html|xml/i.test(contentType) || /^\s*</.test(rawBody) ? tuiHtmlToText(rawBody) : rawBody.trim();
+    return { kind: "url", title: title.slice(0, 160), target: raw, url: raw, content: content.slice(0, 120000) };
+  }
+  const root = activeProject()?.path || store.state.projectPath || workspaceRoot;
+  const file = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
+  const st = fs.statSync(file);
+  if (!st.isFile()) throw new Error("不是文件：" + file);
+  if (st.size > 2 * 1024 * 1024) throw new Error("文件过大（>2MB），TUI 预览只支持 2MB 内文本");
+  const buf = fs.readFileSync(file);
+  if (buf.subarray(0, 8000).includes(0)) throw new Error("二进制文件不支持在 TUI 里预览");
+  let content = buf.toString("utf8");
+  if (/\.(html?|xhtml|xml|svg)$/i.test(file)) content = tuiHtmlToText(content);
+  return { kind: "file", title: path.basename(file), path: file, target: file, content: content.slice(0, 120000) };
+}
+
 async function startTuiApi() {
   try {
     tuiApi = createTuiApiServer({
       socketPath: tuiSocketPath(),
       snapshot: tuiSnapshot,
       actions,
+      openUrl: async (url) => {
+        const value = String(url || "").trim();
+        if (!/^(https?:\/\/|mailto:)/i.test(value)) throw new Error("只允许打开 http(s) / mailto 链接");
+        await shell.openExternal(value);
+        return { ok: true, url: value };
+      },
+      openPath: async (file) => {
+        const raw = String(file || "").trim();
+        if (!raw) throw new Error("路径不能为空");
+        const root = activeProject()?.path || store.state.projectPath || workspaceRoot;
+        const full = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
+        const err = await shell.openPath(full);
+        if (err) throw new Error(err);
+        return { ok: true, path: full };
+      },
+      copyText: async (text) => {
+        clipboard.writeText(String(text || ""));
+        return { ok: true, chars: String(text || "").length };
+      },
+      readPreview: tuiReadPreview,
       log: console,
     });
     await tuiApi.start();

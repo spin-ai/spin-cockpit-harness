@@ -1,4 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { confirmDialog } from "./ConfirmHost";
 import { createPortal } from "react-dom";
 import { EmptyState } from "./EmptyState";
@@ -22,13 +23,13 @@ import { TrajectoryView, type TrajectoryRecord } from "./TrajectoryView";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { useT } from "../i18n";
 import { MissionOverview } from "./TaskChat";
-import { RichText } from "./chat/transcript";
+import { ChatMessage, RichText, ThoughtBlock, coarseNow } from "./chat/transcript";
 import { InlinePreviewCard, useInlinePreview, type InlinePreviewTarget } from "./InlinePreview";
-import { relTime } from "../ui";
+import { relTime, timeAgo } from "../ui";
 import { assignmentsForBot } from "../selectors/assignments";
 import { requestTerminalAdopt, requestTerminalAt } from "../terminal-events";
 import { matchShortcut } from "../shortcuts";
-import type { BotGroupMessage, BotItemCounts, State } from "../types";
+import type { BotGroupMessage, BotItemCounts, Message, State } from "../types";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
@@ -51,7 +52,7 @@ type Routine = {
   lastFiredAt?: number; lastError?: string; when?: string; nextAt?: number | null;
   due?: boolean; why?: string; lastRun?: RoutineRun | null;
 };
-type Policy = { maxTurnsPerHour?: number; minGapMs?: number; quietHours?: [number, number]; escalate?: string; whoCanAsk?: "owner" | "group" | "anyone";
+type Policy = { maxTurnsPerHour?: number; minGapMs?: number; quietHours?: [number, number]; escalate?: string; whoCanAsk?: "owner" | "group" | "anyone" | { mode?: "owner" | "group" | "anyone"; members?: string[] };
   /** 到 80% 自动归档整理（默认开；false = 只手动） */
   tidyAuto?: boolean;
   /** 飞书 Bot 通道：启用 + 绑定会话（oc_ 群 / ou_ 单聊）；只回被 @ 的群消息 */
@@ -71,7 +72,10 @@ type Bot = {
   plan?: { goal?: string; steps?: { text: string; status: string }[]; updatedAt?: number } | null;
   policy?: Policy; budget?: { tokensPerTurn?: number; tokensPerHour?: number };
   /** 只读自查：定时扫工作区 / 台账 / 失败的运行，只在有异常时开口 */
-  lookAround?: { enabled?: boolean; everyMinutes?: number; maxPerDay?: number; lastAt?: number; dayKey?: string; countToday?: number; lastFound?: boolean };
+  lookAround?: {
+    enabled?: boolean; everyMinutes?: number; maxPerDay?: number; lastAt?: number; dayKey?: string; countToday?: number; lastFound?: boolean;
+    suggestions?: { key: string; title: string; why?: string; ask?: string; link?: string; createdAt?: number; status?: string }[];
+  };
   status?: "active" | "paused"; mutedUntil?: number;
   createdAt?: number; updatedAt?: number;
 };
@@ -112,16 +116,23 @@ type TidyPlan = {
   usage?: { entries?: number; notes?: number; dropped?: number };
 };
 type TidyRun = {
-  id: string; botId: string; at: number; trigger: "auto" | "manual" | string;
+  id: string; botId: string; at: number; trigger: "auto" | "manual" | "ops" | "undo" | string;
   archived: { id: string; layer: string; title: string; chars: number }[];
-  freed: number; usedBefore: number; budget: number;
+  ops?: { op: string; ids?: string[]; newId?: string; title?: string; topic?: string; reason?: string }[];
+  freed: number; usedBefore: number; budget: number; undoneAt?: number;
+};
+type TidyOpsDraft = {
+  ok?: boolean; error?: string; accepted?: { op: string; ids: string[]; title?: string; layer?: string; topic?: string; reason?: string }[];
+  rejected?: { op?: unknown; reason: string }[];
+  summary?: { total: number; removed: number; demoted: number; added: number; kept: number; maxRemoved: number };
+  entries?: number;
 };
 /** 一个 bot 的会话（照搬 ORCA 的 Chats）：标题 / 最后一句 / 条数 */
 type Chat = { id: string; title: string; createdAt: number; updatedAt: number; count: number; last: string; lastAt: number };
 type Ask = { turnId: string; botId: string; text: string; createdAt: number };
 
 type TraceEvent = {
-  kind: "request" | "tool";
+  kind: "request" | "thought" | "tool";
   round?: number;
   at?: number;
   ms?: number;
@@ -129,10 +140,15 @@ type TraceEvent = {
   ttft?: number;
   text?: string;
   name?: string;
+  args?: string;
   argsRaw?: string;
   result?: string;
   ok?: boolean;
   rejected?: boolean;
+  family?: string;
+  statusKind?: string;
+  durationMs?: number;
+  agentId?: string | null;
 };
 
 /** 一轮的完整轨迹：思考 / 工具调用 / 终端；run 的 messages 优先，其次 bot 只读工具 */
@@ -511,6 +527,42 @@ function traceStepsOf(turn: Turn, state?: State | null): TraceStep[] {
       agentId: m.meta?.agentId ?? null,
     };
   });
+  // 普通 bot 聊天没有 runId，但 trace 里完整记着 thought / tool（agent-loop 的 events + toolTrace）；
+  // 之前只读 messages/tools 会漏掉这些思考步骤，看起来像「没有过程」
+  if (!steps.length && turn.trace?.length) {
+    for (const [i, ev] of turn.trace.entries()) {
+      if (ev.kind === "thought" && String(ev.text || "").trim()) {
+        const text = String(ev.text || "").trim();
+        steps.push({
+          id: `${turn.id}-thought-${i}`,
+          kind: "thought",
+          family: "think",
+          status: "done",
+          title: "思考",
+          summary: text.split("\n")[0].slice(0, 120),
+          output: text,
+          at: ev.at,
+          durationMs: ev.ms,
+        });
+        continue;
+      }
+      if (ev.kind === "tool") {
+        steps.push({
+          id: `${turn.id}-tool-${i}`,
+          kind: "tool",
+          title: ev.name || "工具",
+          summary: ev.argsRaw || ev.args || "",
+          output: ev.result,
+          ok: ev.ok,
+          at: ev.at,
+          family: (ev.family as ToolFamily) || familyOf(null, { title: ev.name }),
+          status: (ev.statusKind as ToolStatus) || (ev.rejected ? "denied" : ev.ok === false ? "failed" : "done"),
+          durationMs: ev.durationMs ?? ev.ms,
+          agentId: ev.agentId ?? null,
+        });
+      }
+    }
+  }
   if (!steps.length && turn.tools?.length) {
     for (const [i, tool] of turn.tools.entries()) {
       steps.push({
@@ -688,84 +740,120 @@ function HandsRow({ turn, state, onOpenTodo, onOpenRun }: {
   );
 }
 
-function BotTrace({ turn, state, preview, previewRoot }: { turn: Turn; state?: State | null; preview?: BotPreviewApi; previewRoot?: string }) {
+function TraceThought({ step, turnCreatedAt, now }: { step: TraceStep; turnCreatedAt: number; now: number }) {
+  const text = String(step.output || step.summary || "").trim();
+  if (!text) return null;
+  const message: Message = {
+    id: step.id, threadId: "", todoId: null, runId: null,
+    role: "agent", kind: "thought", content: text, injected: false,
+    createdAt: step.at || turnCreatedAt,
+  };
+  return <ThoughtBlock message={message} now={now} />;
+}
+
+function TraceStepRun({ bundle, preview, previewRoot }: {
+  bundle: { family: ToolFamily; items: TraceStep[] };
+  preview?: BotPreviewApi; previewRoot?: string;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const fam = bundle.family;
+  const bad = bundle.items.some((step) => (step.status || "done") === "failed" || step.ok === false);
+  return (
+    <div className="ds-step-run">
+      <button
+        type="button"
+        className="ds-tool-main ds-step-run-head"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title={open ? t("chat.act.collapse", "收起") : t("chat.act.expandAll", "展开全部")}
+      >
+        <span className="ds-row-icon" aria-hidden><ToolFamilyIcon family={fam} /></span>
+        <span className="ds-tool-title">{FAMILY_VERB[fam]}</span>
+        <span className="ds-tool-summary">{bundle.items.length} {FAMILY_UNIT[fam] || t("chat.unit.steps", "步")}</span>
+        {bad && <span className="ds-tool-status failed">{t("chat.tool.hasFailure", "有失败")}</span>}
+        <ChevronDownIcon size={14} className="ds-tool-chev" />
+      </button>
+      {open && bundle.items.map((item) => (
+        <ToolCard step={item} key={item.id} child={false} preview={preview} previewRoot={previewRoot} />
+      ))}
+    </div>
+  );
+}
+
+function BotTrace({ turn, state, preview, previewRoot, now }: { turn: Turn; state?: State | null; preview?: BotPreviewApi; previewRoot?: string; now: number }) {
+  const t = useT();
   const [showAll, setShowAll] = useState(false);
   const steps = traceStepsOf(turn, state);
   const run = turn.runId ? state?.runs?.find((r) => r.id === turn.runId) : undefined;
-  // 这一轮干了什么：读 2 个文件 · 改 1 处 · 跑 1 条命令。
-  // 说话人 / 时间 / 状态 / 耗时统一在回合头（ds-bot-attr）：这里不再拼第二份，也不再用「已完成」顶替身份
-  const summary = summarizeFamilies(steps.map((step) => step.family || familyOf(null, { title: step.title })));
+  const toolSteps = steps.filter((step) => step.kind !== "thought");
+  const familySummary = summarizeFamilies(toolSteps.map((step) => step.family || familyOf(null, { title: step.title })));
+  const summary = familySummary || (steps.some((step) => step.kind === "thought") ? t("chat.process.thoughtOnly", "思考") : "");
   const traceState = turnStatusOf(steps.map((step) => step.status || (step.ok === false ? "failed" : "done")));
+  const active = Boolean(run && ACTIVE_RUN_STATUSES.includes(run.status));
+  const running = active || traceState === "running" || traceState === "waiting";
+  const failed = traceState === "failed" || traceState === "denied" || traceState === "stopped" || turn.decision === "failed" || turn.decision === "interrupted";
+  const defaultOpen = failed || running || !String(turn.reply || "").trim();
+  const [open, setOpen] = useState(defaultOpen);
+  const touched = useRef(false);
+  useEffect(() => { if (!touched.current) setOpen(defaultOpen); }, [defaultOpen]);
   if (!steps.length) return null;
-  const headLabel = summary;
   const visible = showAll || steps.length <= 20 ? steps : steps.slice(steps.length - 20);
   const hidden = steps.length - visible.length;
+  const label = failed ? t("chat.process.failed", "处理失败") : running ? t("chat.process.running", "正在处理") : t("chat.process.done", "已处理");
+  const durationMs = Math.max(0, ...steps.map((step) => Number(step.durationMs) || 0));
+  const durationLabel = formatDuration(durationMs);
   return (
-    <div className={`ds-steps k-${traceState}`}>
-      <div className="ds-steps-head">
-        <span className={`ds-steps-label k-${traceState}`}>{headLabel}</span>
-      </div>
-      {hidden > 0 && (
-        <button className="ds-steps-more" onClick={() => setShowAll(true)}>显示更早 {hidden} 步</button>
+    <div className={`ds-process k-${traceState}${open ? " open" : ""}`}>
+      <button
+        type="button"
+        className="ds-process-head"
+        onClick={() => { touched.current = true; setOpen((v) => !v); }}
+        aria-expanded={open}
+        title={open ? t("chat.process.hide", "收起处理过程") : t("chat.process.show", "展开处理过程")}
+      >
+        <ChevronDownIcon size={14} className="ds-process-chev" />
+        <span className="ds-process-label">{label}</span>
+        <span className="ds-sep" aria-hidden />
+        <span className="ds-process-summary">{`${steps.length} ${t("chat.unit.steps", "步")}${summary ? ` · ${summary}` : ""}`}</span>
+        {durationLabel && <span className="ds-steps-time mono">{durationLabel}</span>}
+      </button>
+      {open && (
+        <div className="ds-process-body">
+          {hidden > 0 && (
+            <button className="ds-steps-more" onClick={() => setShowAll(true)}>显示更早 {hidden} 步</button>
+          )}
+          {runsOfFamily(visible, (step) => step.family || familyOf(null, { title: step.title })).map((bundle) => {
+            if (bundle.items.length >= 3) {
+              return <TraceStepRun key={`run-${bundle.items[0].id}`} bundle={bundle} preview={preview} previewRoot={previewRoot} />;
+            }
+            const step = bundle.items[0];
+            const child = Boolean(step.parentToolId);
+            if (step.kind === "terminal") {
+              return (
+                <div className="ds-tool-row" key={step.id}>
+                  <span className="ds-row-icon" aria-hidden><TerminalIcon size={14} /></span>
+                  <span className="ds-tool-main-static">
+                    <span className="ds-tool-title">终端</span>
+                    <span className="ds-sep" aria-hidden />
+                    <span className="ds-tool-summary">{step.summary || "pty"}</span>
+                  </span>
+                  {run?.terminalId && (
+                    <button
+                      className="ds-action-text"
+                      onClick={() => requestTerminalAdopt({ terminalId: run.terminalId!, cwd: run.cwd || "", title: "Agent 终端" })}
+                    >
+                      打开终端
+                    </button>
+                  )}
+                </div>
+              );
+            }
+            if (step.kind === "thought") return <TraceThought key={step.id} step={step} turnCreatedAt={turn.createdAt} now={now} />;
+            return <ToolCard step={step} child={child} key={step.id} preview={preview} previewRoot={previewRoot} />;
+          })}
+        </div>
       )}
-      <div className="ds-process-body">
-        {runsOfFamily(visible, (step) => step.family || familyOf(null, { title: step.title })).map((bundle) => {
-          if (bundle.items.length >= 3) {
-            const fam = bundle.family;
-            const bad = bundle.items.some((step) => (step.status || "done") === "failed" || step.ok === false);
-            return (
-              <details className="ds-step-run" key={`run-${bundle.items[0].id}`}>
-                <summary className="ds-tool-main ds-step-run-head">
-                  <span className="ds-row-icon" aria-hidden><ToolFamilyIcon family={fam} /></span>
-                  <span className="ds-tool-title">{FAMILY_VERB[fam]}</span>
-                  <span className="ds-tool-summary">{bundle.items.length} {FAMILY_UNIT[fam] || "步"}</span>
-                  {bad && <span className="ds-tool-status failed">有失败</span>}
-                  <ChevronDownIcon size={14} className="ds-tool-chev" />
-                </summary>
-                {bundle.items.map((item) => (
-                  <ToolCard step={item} key={item.id} child={false} preview={preview} previewRoot={previewRoot} />
-                ))}
-              </details>
-            );
-          }
-          const step = bundle.items[0];
-          const child = Boolean(step.parentToolId);
-          if (step.kind === "terminal") {
-            return (
-              <div className="ds-tool-row" key={step.id}>
-                <span className="ds-row-icon" aria-hidden><TerminalIcon size={14} /></span>
-                <span className="ds-tool-main-static">
-                  <span className="ds-tool-title">终端</span>
-                  <span className="ds-sep" aria-hidden />
-                  <span className="ds-tool-summary">{step.summary || "pty"}</span>
-                </span>
-                {run?.terminalId && (
-                  <button
-                    className="ds-action-text"
-                    onClick={() => requestTerminalAdopt({ terminalId: run.terminalId!, cwd: run.cwd || "", title: "Agent 终端" })}
-                  >
-                    打开终端
-                  </button>
-                )}
-              </div>
-            );
-          }
-          if (step.kind === "thought") {
-            return (
-              <details className="ds-reason" key={step.id}>
-                <summary className="ds-reason-head">
-                  <span className="ds-row-icon"><SparkleIcon size={14} /></span>
-                  <span className="ds-reason-title">思考</span>
-                  {step.summary && <><span className="ds-sep" aria-hidden /><span className="ds-reason-summary">{step.summary}</span></>}
-                  <ChevronDownIcon size={14} className="ds-row-chev" />
-                </summary>
-                {step.output && <div className="ds-reason-body">{step.output}</div>}
-              </details>
-            );
-          }
-          return <ToolCard step={step} child={child} key={step.id} preview={preview} previewRoot={previewRoot} />;
-        })}
-      </div>
     </div>
   );
 }
@@ -975,7 +1063,36 @@ const GroupMessageRow = memo(function GroupMessageRow({ m, senderName, avatar, a
  *
  * P0 只读能力：tick 只回答与记录，不建 todo、不起 run；dispatch 见 ARCH-bot §9。
  */
-export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initialBotId = null, onBackToBots }: {
+/** 1:1 机器人流式思考：和 Chat 的 ThoughtBlock 同一套 .ds-reason 折叠行 */
+function LiveThought({ text, live }: { text: string; live: boolean }) {
+  const t = useT();
+  const [open, setOpen] = useState(live);
+  const touched = useRef(false);
+  useEffect(() => { if (!touched.current) setOpen(live); }, [live]);
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const summary = trimmed.split("\n")[0].slice(0, 120);
+  return (
+    <div className={`ds-reason${open ? " open" : ""}${live ? " live" : ""}`}>
+      <button
+        type="button"
+        className="ds-reason-head"
+        onClick={() => { touched.current = true; setOpen((v) => !v); }}
+        aria-expanded={open}
+        title={open ? t("chat.think.hide", "收起思考") : t("chat.think.show", "展开思考")}
+      >
+        <span className="ds-row-icon"><SparkleIcon size={14} /></span>
+        <span className="ds-reason-title">{live ? t("chat.think.live", "正在思考") : t("chat.think.deep", "已深度思考")}</span>
+        {!open && summary && <><span className="ds-sep" aria-hidden /><span className="ds-reason-summary">{summary}</span></>}
+        {!live && <span className="ds-reason-time">{text.length} {t("bot.think.chars", "字")}</span>}
+        <ChevronDownIcon size={14} className={`ds-row-chev${open ? " rot-180" : ""}`} />
+      </button>
+      {open && <div className="ds-reason-body">{text.length > 4000 ? `…${text.slice(-4000)}` : text}</div>}
+    </div>
+  );
+}
+
+export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initialBotId = null, onBackToBots, now = Date.now() }: {
   act: Act;
   notify: (message: string) => void;
   onOpenThread: (threadId: string) => void;
@@ -986,6 +1103,8 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   initialBotId?: string | null;
   /** 回机器人配置页 */
   onBackToBots?: () => void;
+  /** 相对时间（与 Chat 一样由 App 每秒推进） */
+  now?: number;
 }) {
   const t = useT();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -995,7 +1114,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     lines: string[]; total: number; loaded: number; dropped: number; cap: number; budget: number;
     sources: { bot?: number; human?: number; shared?: number };
   } | null>(null);
-  const [skillCatalog, setSkillCatalog] = useState<{ id: string; name: string; description: string }[]>([]);
+  const [skillCatalog, setSkillCatalog] = useState<{ id: string; name: string; description: string; own?: boolean }[]>([]);
   const [webhook, setWebhook] = useState<{ running?: boolean; port?: number } | null>(null);
   /** 人格 / 职责 / 配额的历史（改坏了可恢复） */
   const [revisions, setRevisions] = useState<{ id: string; at: number; by?: string; name?: string; mission?: string }[]>([]);
@@ -1004,6 +1123,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   /** 记忆整理计划：到 80% 才给候选，人点「归档」才动 */
   const [tidy, setTidy] = useState<TidyPlan | null>(null);
   const [tidyRuns, setTidyRuns] = useState<TidyRun[]>([]);
+  const [tidyOps, setTidyOps] = useState<TidyOpsDraft | null>(null);
   const [botId, setBotId] = useState("");
   /** 机器人列表搜索：按名字 / 职责 / 能力档 / 执行体过滤（群聊按名字） */
   const [botQuery, setBotQuery] = useState("");
@@ -1031,6 +1151,10 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     () => (state?.botPeerMails ?? []).filter((m) => m.status === "pending" && m.toBotId === (botEntity?.id ?? "")),
     [state?.botPeerMails, botEntity?.id],
   );
+  const lookSuggestions = useMemo(
+    () => (botEntity?.lookAround?.suggestions || []).filter((x) => x && x.status !== "dismissed" && x.status !== "started"),
+    [botEntity?.lookAround?.suggestions],
+  );
   const [draft, setDraft] = useState("");
   /** 会话（ORCA 的 Chats）：null = 看列表，有值 = 在那条会话里 */
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
@@ -1043,8 +1167,6 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const [chatQuery, setChatQuery] = useState("");
   const [chatHits, setChatHits] = useState<{ threadId: string; snippet: string }[]>([]);
   /** 行内重命名会话（Electron 不实现 window.prompt） */
-  /** 转录窗口：一次只画最近 N 个块（200 轮也不会堆出几千个节点） */
-  const [renderBlocks, setRenderBlocks] = useState(40);
   const [renamingChat, setRenamingChat] = useState<{ id: string; title: string } | null>(null);
   /** 删除机器人后的撤销条 */
   const [undo, setUndo] = useState<UndoAction | null>(null);
@@ -1149,11 +1271,19 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const streamRef = useRef<HTMLDivElement | null>(null);
   const stickRef = useRef(true);
   /** 跟随阈值 24px（dsh 同口径）；上翻多少就不跟随，由读者的手势说了算 */
-  const FOLLOW_PX = 24;
+  const FOLLOW_PX = 48;
   /** 不在贴底时累积的新块数，用来画「N 条新消息 ↓」 */
   const [pendingCount, setPendingCount] = useState(0);
   const pendingCountRef = useRef(0);
   const setPending = (n: number) => { pendingCountRef.current = n; setPendingCount(n); };
+  /** 程序化贴底 / 虚拟测高 / 切会话恢复带来的 scroll 事件不算用户意图 */
+  const programmaticUntilRef = useRef(0);
+  const pinBotBottom = useCallback(() => {
+    const el = streamRef.current;
+    if (!el) return;
+    programmaticUntilRef.current = performance.now() + 160;
+    el.scrollTop = el.scrollHeight;
+  }, []);
 
   const turnCount = Array.isArray(snapshot?.turns) ? snapshot.turns.length : 0;
   const streamText = streaming?.text?.length ?? 0;
@@ -1168,7 +1298,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   useEffect(() => {
     stickRef.current = true;
     setOpenThreadId(null); setRailTab("messages"); setChatQuery(""); setChatHits([]);
-    setGroupLive([]); setGroupPhases({}); setPendingUser(null); setRenderBlocks(40);
+    setGroupLive([]); setGroupPhases({}); setPendingUser(null);
   }, [botId]);
 
   /** 增量通知：这个 bot 有新切片就重读快照；别的 bot 变了不打扰这一栏 */
@@ -1430,9 +1560,32 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
       if (changed) setPending(pendingCountRef.current + 1);
       return;
     }
-    const raf = requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    const raf = requestAnimationFrame(() => { if (stickRef.current) pinBotBottom(); });
     return () => cancelAnimationFrame(raf);
-  }, [contentKey, botId, openThreadId, groupThreadId]);
+  }, [contentKey, botId, openThreadId, groupThreadId, pinBotBottom]);
+  // 布局变化（展开思考 / 工具详情 / 虚拟行测高 / 宽度换行）也保持贴底：只认 FOLLOWING，不抢离底阅读位置
+  useEffect(() => {
+    const el = streamRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      if (!stickRef.current) return;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (stickRef.current) pinBotBottom();
+      });
+    });
+    const watch = () => {
+      ro.disconnect();
+      ro.observe(el);
+      for (const child of Array.from(el.children)) ro.observe(child);
+    };
+    watch();
+    const mo = new MutationObserver(watch);
+    mo.observe(el, { childList: true });
+    return () => { if (raf) cancelAnimationFrame(raf); ro.disconnect(); mo.disconnect(); };
+  }, [chatView, botId, isGroup, openThreadId, groupThreadId, pinBotBottom]);
   const bot = useMemo(() => {
     const list = Array.isArray(snapshot?.bots) ? snapshot.bots : [];
     return isGroup ? null : list.find((b) => b.id === botId) ?? list[0] ?? null;
@@ -1448,7 +1601,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   }, [act, bot?.id, snapshot?.bots]);
 
   const refreshTidy = useCallback(async () => {
-    if (!bot?.id) { setTidy(null); setTidyRuns([]); return; }
+    if (!bot?.id) { setTidy(null); setTidyRuns([]); setTidyOps(null); return; }
     try {
       const [plan, runs] = await Promise.all([
         act("botMemoryTidyPlan", { botId: bot.id }),
@@ -1549,11 +1702,29 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     () => turns.find((t) => t.context?.digest)?.id || "",
     [turns],
   );
-  /** 窗口化：只渲染最后 renderBlocks 个块，上面留一个「加载更早的回合」 */
-  const hiddenRows = Math.max(0, rows.length - renderBlocks);
-  const visibleRows = hiddenRows ? rows.slice(hiddenRows) : rows;
-  const hiddenGroup = Math.max(0, groupMessages.length - renderBlocks);
-  const visibleGroup = hiddenGroup ? groupMessages.slice(hiddenGroup) : groupMessages;
+  /** 流式转录虚拟列表：1:1 按 rows（day/quiet/msg 块）、群聊按 groupMessages 条；只挂视口附近 */
+  type BotStreamRow = (typeof rows)[number];
+  const findTurnIndex = (id: string) => {
+    if (isGroup) return groupMessages.findIndex((m) => m.id === id);
+    return rows.findIndex((r) => (r.kind === "quiet" ? r.turns.some((t) => t.id === id) : r.kind === "msg" && r.turn.id === id));
+  };
+  const botVirtualizer = useVirtualizer({
+    count: isGroup ? groupMessages.length : rows.length,
+    getScrollElement: () => streamRef.current,
+    estimateSize: (index) => {
+      if (isGroup) return 112;
+      const row = rows[index];
+      if (!row) return 96;
+      if (row.kind === "day") return 36;
+      if (row.kind === "quiet") return 48;
+      const t = row.turn;
+      const withUser = ["replied", "interrupted", "failed"].includes(t.decision || "") && t.input;
+      return Math.max(96, (withUser ? 84 : 0) + 72 + Math.min(360, Math.ceil(String(t.reply || t.reason || "").length / 42) * 22));
+    },
+    getItemKey: (index) => (isGroup ? groupMessages[index]?.id : rows[index]?.key) ?? index,
+    overscan: 6,
+    measureElement: (el) => el.getBoundingClientRect().height,
+  });
   /** 悬停 / 聚焦回合轨的细线：就地预览这一轮说了什么（不占常驻位） */
   const [peek, setPeek] = useState<{ id: string; top: number } | null>(null);
   const showPeek = (id: string, el: HTMLElement) => {
@@ -1581,6 +1752,16 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     if (!root) return;
     setActiveTurnId(currentTurnIdOf(root));
   }, []);
+  const editBotTurn = useCallback((turnId: string, text: string) => {
+    if (busy) return;
+    void (async () => {
+      try {
+        await act("botEditTurn", { turnId, text });
+      } catch (err) {
+        notify(String((err as Error)?.message || err));
+      }
+    })();
+  }, [act, notify, busy]);
   useEffect(() => {
     if (chatView === "chat") syncActiveTurn();
   }, [turns.length, chatView, botId, openThreadId, syncActiveTurn]);
@@ -1588,9 +1769,15 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const jumpToTurn = (id: string) => {
     const root = streamRef.current;
     if (!root) return;
+    stickRef.current = false;
+    const idx = findTurnIndex(id);
+    if (idx >= 0) {
+      programmaticUntilRef.current = performance.now() + 240;
+      botVirtualizer.scrollToIndex(idx, { align: "start" });
+      return;
+    }
     const el = root.querySelector(`[data-turn-id="${id}"]`) as HTMLElement | null;
     if (!el) return;
-    stickRef.current = false;
     root.scrollTo({ top: el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - 8, behavior: "smooth" });
   };
   const botSearchHits = useMemo(() => {
@@ -1629,6 +1816,10 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const lastInjected = [...answered].reverse().find((t) => (t.injected || []).length)?.injected || [];
   const lastContext = [...turns].reverse().find((t) => t.context)?.context || null;
   const muted = Boolean(bot?.mutedUntil && bot.mutedUntil > Date.now());
+  const botWhoRaw = bot?.policy?.whoCanAsk;
+  const botWho = typeof botWhoRaw === "object" && botWhoRaw
+    ? { mode: botWhoRaw.mode || "group", members: Array.isArray(botWhoRaw.members) ? botWhoRaw.members : [] }
+    : { mode: (botWhoRaw as string) || "group", members: [] as string[] };
 
   const run = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label);
@@ -1802,14 +1993,24 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     const saved = snapshot?.botUi?.[draftKey]?.scroll;
     if (!saved?.turnId) return;
     stickRef.current = false;
-    requestAnimationFrame(() => {
+    const idx = findTurnIndex(saved.turnId);
+    if (idx >= 0) {
+      programmaticUntilRef.current = performance.now() + 240;
+      botVirtualizer.scrollToIndex(idx, { align: "start" });
+    }
+    const apply = (attempt = 0) => {
       const node = el.querySelector(`[data-turn-id="${saved.turnId}"]`) as HTMLElement | null;
-      if (!node) return;
+      if (!node) {
+        if (attempt < 6 && idx >= 0) requestAnimationFrame(() => apply(attempt + 1));
+        return;
+      }
       // 采样时 offset = 那一轮的视口内 y（相对容器顶）。内容坐标 - offset 才是「它落在原来的位置」；
       // 早先写成 contentTop + offset，会把落点整体推出去两倍，看起来像「切回来跑到别的地方」。
       const contentTop = node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      programmaticUntilRef.current = performance.now() + 160;
       el.scrollTop = Math.max(0, contentTop - (saved.offset || 0));
-    });
+    };
+    requestAnimationFrame(() => apply());
   }, [draftKey, snapshot]);
 
   // 切会话 / 切 bot：先把这一格的草稿取回来（只在 key 变时跑，不覆盖正在输入的内容）
@@ -1963,16 +2164,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     if (thread && onOpenThread) onOpenThread(thread.id);
     else notify("这条执行还没有会话：去任务面板看");
   };
-  const openChat = (id: string) => { setOpenThreadId(id); setRailTab("messages"); setChatView("chat"); setChatQuery(""); setChatHits([]); setRenderBlocks(40); };
-
-  /** 加载更早的回合：内容挂到顶上，用 scrollHeight 差值保持当前阅读位置 */
-  const loadEarlier = () => {
-    const el = streamRef.current;
-    const keep = el ? el.scrollHeight - el.scrollTop : 0;
-    stickRef.current = false;
-    setRenderBlocks((n) => n + 40);
-    requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - keep; });
-  };
+  const openChat = (id: string) => { setOpenThreadId(id); setRailTab("messages"); setChatView("chat"); setChatQuery(""); setChatHits([]); };
 
   // 搜索走会话内的消息（标题 + 正文），防抖 220ms，避免每敲一个字就翻库
   useEffect(() => {
@@ -2055,13 +2247,13 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     void (async () => {
       const list = await act("botModels") as { id: string; name: string; hint?: string }[] | null;
       if (alive && Array.isArray(list)) setModelCatalog(list);
-      const skills = await act("botSkills") as { id: string; name: string; description: string }[] | null;
+      const skills = await act("botSkills", { botId: bot?.id || "" }) as { id: string; name: string; description: string; own?: boolean }[] | null;
       if (alive && Array.isArray(skills)) setSkillCatalog(skills);
       const hook = await act("botWebhookInfo") as { running?: boolean; port?: number } | null;
       if (alive && hook) setWebhook(hook);
     })();
     return () => { alive = false; };
-  }, [act]);
+  }, [act, bot?.id]);
   useEffect(() => {
     if (!modelMenu) return;
     const close = () => setModelMenu(null);
@@ -2122,7 +2314,9 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     const asks = (snapshot?.asks || []).filter((a) => a.botId === id).length;
     const props = (snapshot?.turns || []).filter((t) => t.botId === id && t.proposal && !t.proposal.acceptedAt && !t.proposal.dismissed).length;
     const due = (snapshot?.routineStatus || []).filter((r) => r.botId === id && r.due).length;
-    return asks + props + due;
+    const botRow = (snapshot?.bots || []).find((b) => b.id === id);
+    const looks = (botRow?.lookAround?.suggestions || []).filter((x) => x && x.status !== "dismissed" && x.status !== "started").length;
+    return asks + props + due + looks;
   };
 
   const myRoutines = useMemo(
@@ -2355,6 +2549,32 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     await refreshTidy();
   });
 
+  const draftTidyOps = () => run("tidy", async () => {
+    const res = (await act("botMemoryTidyOpsDraft", { botId: bot?.id })) as TidyOpsDraft | null;
+    if (!res?.ok) { setTidyOps(null); notify(res?.error || "模型没给出可用的整理方案"); return; }
+    setTidyOps(res);
+    if (!res.accepted?.length) notify("没有需要整理的条目");
+  });
+
+  const applyTidyOps = () => run("tidy", async () => {
+    const ops = tidyOps?.accepted || [];
+    if (!ops.length) return;
+    const res = (await act("botMemoryTidyOpsApply", { botId: bot?.id, ops })) as { ok?: boolean; applied?: number; archived?: number; freed?: number; error?: string; run?: { id?: string } } | null;
+    if (!res?.ok) { notify(res?.error || "整理没有生效"); return; }
+    notify(`模型整理已应用：${res.applied || 0} 组 · 归档 ${res.archived || 0} 条（可撤销 / 恢复）`);
+    setTidyOps(null);
+    await load();
+    await refreshTidy();
+  });
+
+  const undoOpsRun = (runId: string) => run("tidy", async () => {
+    const res = (await act("botMemoryTidyUndo", { botId: bot?.id, runId })) as { ok?: boolean; restored?: number; error?: string } | null;
+    if (!res?.ok) { notify(res?.error || "撤销失败"); return; }
+    notify(`已撤销这次整理，恢复 ${res.restored || 0} 条`);
+    await load();
+    await refreshTidy();
+  });
+
   const tick = () => run("tick", async () => {
     const out = (await act("botTick", { botId: bot?.id, force: false })) as Turn[] | null;
     const created = out?.length ? out[out.length - 1] : null;
@@ -2583,16 +2803,51 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     （到 80% 才给候选；只归档，不删除）
                   </p>
                 )}
+                <div className="row gap8" style={{ marginTop: 8 }}>
+                  <button className="btn tiny" disabled={Boolean(busy)} onClick={() => void draftTidyOps()}>让模型整理</button>
+                  <span className="tiny faint">模型只出 merge / retire / demote 草稿，程序校验后写入；规则行不动</span>
+                </div>
+                {tidyOps && (
+                  <div className="bot-note">
+                    {tidyOps.accepted?.length ? (
+                      <>
+                        <div>
+                          草稿：合并 {tidyOps.summary?.added || 0} 组 · 移出 {tidyOps.summary?.removed || 0} 条 ·
+                          归档 {tidyOps.summary?.demoted || 0} 条 · 保留 {tidyOps.summary?.kept ?? "—"} 条
+                        </div>
+                        {tidyOps.accepted.slice(0, 6).map((o, i) => (
+                          <div className="bot-mem-row" key={`ops-${i}`}>
+                            <span className="mono">{o.op}</span>
+                            <span className="ellipsis" title={(o.ids || []).join(", ")}>
+                              {o.title || o.topic || o.reason || ""}{(o.ids || []).length ? ` · ${(o.ids || []).length} 条` : ""}
+                            </span>
+                          </div>
+                        ))}
+                        {(tidyOps.rejected || []).length > 0 && (
+                          <div className="tiny faint">跳过 {tidyOps.rejected!.length} 条不合规 op：{tidyOps.rejected![0]?.reason}</div>
+                        )}
+                        <div className="row gap8" style={{ marginTop: 6 }}>
+                          <button className="btn tiny primary" disabled={Boolean(busy)} onClick={() => void applyTidyOps()}>应用整理</button>
+                          <button className="btn tiny" onClick={() => setTidyOps(null)}>取消</button>
+                        </div>
+                      </>
+                    ) : <span>{tidyOps.error || "没有可整理的条目（或草稿被校验全部拦下）"}</span>}
+                  </div>
+                )}
                 {tidyRuns.length > 0 && (
                   <>
                     <div className="bot-label" style={{ marginTop: 10 }}>整理记录</div>
                     {tidyRuns.map((r) => (
                       <div className="bot-auto" key={r.id}>
                         <div className="bot-auto-main">
-                          <b className="ellipsis">{r.trigger === "auto" ? "自动整理" : "手动整理"} · {botTime(r.at)}</b>
+                          <b className="ellipsis">
+                            {{ auto: "自动整理", manual: "手动整理", ops: "模型整理", undo: "撤销记录" }[r.trigger] || "整理"} · {botTime(r.at)}
+                            {r.undoneAt ? " · 已撤销" : ""}
+                          </b>
                           <span className="tiny faint">
                             归档 {(r.archived || []).length} 条 · 释放 {r.freed} 字符
                             {r.budget ? `（整理前 ${r.usedBefore}/${r.budget}）` : ""}
+                            {Array.isArray(r.ops) && r.ops.length ? ` · ${r.ops.length} 组 ops` : ""}
                           </span>
                           {(r.archived || []).slice(0, 4).map((a) => (
                             <span className="tiny faint ellipsis" key={a.id} title={a.title}>
@@ -2600,6 +2855,9 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                               <button className="btn tiny" style={{ marginLeft: 6 }} onClick={() => void restoreTidy(a.id)}>恢复</button>
                             </span>
                           ))}
+                          {Array.isArray(r.ops) && r.ops.length > 0 && !r.undoneAt && (
+                            <button className="btn tiny" style={{ marginTop: 4 }} disabled={Boolean(busy)} onClick={() => void undoOpsRun(r.id)}>撤销这次整理</button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -2974,20 +3232,35 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   const on = (bot?.skills || []).includes(sk.id);
                   return (
                     <div className="bot-mem-row" key={sk.id}>
-                      <span className="mono">{sk.name}</span>
+                      <span className="mono">{sk.name}{sk.own ? <em className="faint"> · 自有</em> : null}</span>
                       <span className="ellipsis" title={sk.description}>{sk.description}</span>
-                      <button
-                        className={`btn tiny ${on ? "primary" : ""}`}
-                        role="switch"
-                        aria-checked={on}
-                        aria-label={`${sk.name}技能`}
-                        onClick={() => toggleSkill(sk.id)}
-                      >
-                        {on ? "开" : "关"}
-                      </button>
+                      {sk.own ? <span className="tag ok">目录</span> : (
+                        <button
+                          className={`btn tiny ${on ? "primary" : ""}`}
+                          role="switch"
+                          aria-checked={on}
+                          aria-label={`${sk.name}技能`}
+                          onClick={() => toggleSkill(sk.id)}
+                        >
+                          {on ? "开" : "关"}
+                        </button>
+                      )}
                     </div>
                   );
                 }) : <p className="bot-note">还没有内置技能。</p>}
+                <div className="row gap8" style={{ marginTop: 6 }}>
+                  <button
+                    className="btn tiny"
+                    disabled={Boolean(busy)}
+                    onClick={() => void run("botSkills", async () => {
+                      const res = (await act("botSkillsOpen", { botId: bot?.id })) as { ok?: boolean; path?: string; error?: string } | null;
+                      notify(res?.ok ? `已打开技能目录：${res.path}（放 <名字>/SKILL.md，下一轮生效）` : (res?.error || "打不开技能目录"));
+                    })}
+                  >
+                    技能目录
+                  </button>
+                  <span className="tiny faint">skills/&lt;名字&gt;/SKILL.md 自动生效，删掉即下线</span>
+                </div>
                 <p className="bot-note">技能会进 system prompt（最多 2400 字符）；连接器只说明「它能碰到什么」：写操作一律走「提议 → 人确认」。</p>
               </>
             )}
@@ -2998,23 +3271,52 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   {([["owner", "只有我"], ["group", "群里 @ 它"], ["anyone", "群里任何人"]] as const).map(([key, label]) => (
                     <button
                       key={key}
-                      className={(bot?.policy?.whoCanAsk || "group") === key ? "on" : ""}
+                      className={botWho.mode === key ? "on" : ""}
                       disabled={Boolean(busy)}
-                      onClick={() => void savePolicy({ whoCanAsk: key })}
+                      onClick={() => void savePolicy({ whoCanAsk: { mode: key, members: key === "owner" ? [] : botWho.members } })}
                     >
                       {label}
                     </button>
                   ))}
                 </div>
                 <p className="bot-note">
-                  {(bot?.policy?.whoCanAsk || "group") === "owner"
-                    ? "只在 1:1 里回应：群聊 @ 它也不回，适合私人助理。"
-                    : (bot?.policy?.whoCanAsk || "group") === "anyone"
+                  {botWho.mode === "owner"
+                    ? "只在 1:1 里回应：群聊 @ 它也不回，别的机器人也不能找它，适合私人助理。"
+                    : botWho.mode === "anyone"
                       ? "群里没 @ 也可能开口（仍受频控和静音约束）。"
                       : "群里只有被 @ 到才回；1:1 随时能聊。"}
                 </p>
+                {botWho.mode !== "owner" && (
+                  <>
+                    <div className="bot-label" style={{ marginTop: 10 }}>只接受这些机器人找它</div>
+                    <p className="bot-note">不勾选 = 不限；勾选后只允许名单里的机器人 ask / 交接 / 告知（主人不受限）。</p>
+                    <div className="row gap6 wrap">
+                      {(snapshot?.bots || []).filter((b) => b.id !== bot?.id).map((b) => {
+                        const on = botWho.members.includes(b.id);
+                        return (
+                          <button
+                            key={`who-${b.id}`}
+                            className={`btn tiny ${on ? "primary" : ""}`}
+                            role="switch"
+                            aria-checked={on}
+                            disabled={Boolean(busy)}
+                            onClick={() => void savePolicy({
+                              whoCanAsk: {
+                                mode: botWho.mode,
+                                members: on ? botWho.members.filter((id) => id !== b.id) : [...botWho.members, b.id],
+                              },
+                            })}
+                          >
+                            {b.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {!((snapshot?.bots || []).filter((b) => b.id !== bot?.id).length) && <p className="bot-note">还没有别的机器人。</p>}
+                  </>
+                )}
                 <div className="bot-kv">
-                  <span>群聊</span><b>{{ owner: "不参与", group: "只回 @", anyone: "按回复模式" }[bot?.policy?.whoCanAsk || "group"]}</b>
+                  <span>群聊</span><b>{{ owner: "不参与", group: "只回 @", anyone: "按回复模式" }[botWho.mode]}{botWho.members.length ? ` · ${botWho.members.length} 人` : ""}</b>
                   <span>每小时上限</span><b>{bot?.policy?.maxTurnsPerHour ?? 6}</b>
                   <span>最小间隔</span><b>{Math.round((bot?.policy?.minGapMs ?? 120000) / 1000)}s</b>
                   <span>静音时段</span><b>{bot?.policy?.quietHours?.join("–") || "23–8"}</b>
@@ -3138,6 +3440,240 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     </>
   );
 
+  const cn = coarseNow(now);
+  /** 1:1 回合流的一行（日期 / 沉默组 / 回合），供虚拟列表挂载后测量高度 */
+  const renderTurnRow = (row: BotStreamRow) => {
+              if (row.kind === "day") {
+                return (
+                  <div className="ds-divider" key={row.key}>
+                    <span className="ds-divider-line" aria-hidden />
+                    <span className="ds-divider-text">{row.label}</span>
+                    <span className="ds-divider-line" aria-hidden />
+                  </div>
+                );
+              }
+              if (row.kind === "quiet") {
+                const allSilent = row.turns.every((t) => ["silent", "quiet"].includes(t.decision || "silent"));
+                const noun = allSilent ? (row.turns.every((t) => t.decision === "quiet") ? "没说什么" : "沉默") : "没开口";
+                const label = row.turns.length === 1 ? noun : `${noun} ${row.turns.length} 次`;
+                const first = row.turns[0];
+                const last = row.turns[row.turns.length - 1];
+                const span = row.turns.length === 1 ? botTime(first.createdAt) : `${botTime(first.createdAt)}–${botTime(last.createdAt)}`;
+                return (
+                  <details className="ds-process ds-quiet" key={row.key}>
+                    <summary className="ds-process-head">
+                      <ChevronDownIcon size={14} className="ds-process-chev" />
+                      <span className="ds-process-label">{label}</span>
+                      <span className="ds-sep" aria-hidden />
+                      <span className="ds-process-summary mono">{span}</span>
+                    </summary>
+                    <div className="ds-process-body">
+                      {row.turns.map((t) => (
+                        <div className="ds-quiet-row" key={t.id}>
+                          <span className="ds-row-icon" aria-hidden><DecisionIcon decision={t.decision} /></span>
+                          <span className="ds-quiet-main">
+                            <b>{DECISION_LABEL[t.decision || "silent"] || t.decision}</b>
+                            <span>{t.reason || "—"}</span>
+                            {t.decision === "interrupted" && t.reply && <span className="ds-quiet-partial">「{t.reply}」</span>}
+                            {t.decision === "quiet" && t.reply && <span className="ds-quiet-partial">「{t.reply}」</span>}
+                            {t.decision === "noted" && t.reply && <span className="ds-quiet-partial">{t.from ? `${t.from}：` : ""}「{t.reply}」</span>}
+                            <details className="bot-why">
+                              <summary>为什么<ChevronDownIcon size={12} className="ds-why-chev" /></summary>
+                              <div className="bot-why-body">
+                                <div><span>触发源</span><b className="mono">{t.trigger?.kind || "tick"}{t.trigger?.ref ? ` · ${t.trigger.ref}` : ""}</b></div>
+                                <div><span>注入记忆</span><b>{t.injected?.length ? t.injected.map((m) => `[${m.layer}] ${m.title}`).join("；") : "没有注入（沉默/被拦不组装上下文）"}</b></div>
+                                <div><span>成本</span><b className="mono">{t.cost?.tokens ? `${t.cost.tokens} tokens` : "没调用模型"}</b></div>
+                              </div>
+                            </details>
+                          </span>
+                          <span className="ds-tool-time">{botTime(t.createdAt)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                );
+              }
+
+              const turn = row.turn;
+              // 说话人：这一轮真正开口的 bot（不是页面级 bot，也不是会话标题）
+              const turnBot = botOf(turn.botId) || bot;
+              const turnSteps = traceStepsOf(turn, state);
+              const turnTrace = turnStatusOf(turnSteps.map((s) => s.status || (s.ok === false ? "failed" : "done")));
+              // 回合头 = 人 + 时间 + 状态 + 耗时：不再用「已完成」顶替身份
+              const headLabel = turn.decision === "failed" ? t("bot.state.failed", "没回")
+                : turnTrace === "failed" ? t("bot.state.traceFailed", "失败")
+                  : turnTrace === "stopped" ? t("bot.state.stopped", "已停止")
+                    : turnTrace === "denied" ? t("bot.state.denied", "被拒")
+                      : turn.decision === "reported" ? t("bot.state.reported", "已汇报")
+                        : turn.decision === "asked" ? t("bot.state.asked", "已提问")
+                          : turn.decision === "interrupted" ? t("bot.state.interrupted", "已中断")
+                            : t("bot.state.done", "已完成");
+              const turnDur = formatDuration(turn.cost?.ms);
+              const bubble = (
+                <>
+                  {/* 压缩注记只在压缩边界说一次：之后的每一轮都带 digest，但那是会话状态，不是每轮发生的事 */}
+                  {turn.context?.digest && turn.id === firstDigestTurnId && (
+                    <div className="ds-digest" role="note" title={t("bot.digest.title", "更早的对话被折成一段背景摘要，不再逐条注入")}>
+                      <span className="ds-tag">{t("bot.digest.tag", "已压缩")}</span>
+                      <span>{t("bot.digest.text", "更早的对话折成摘要，只作背景")}</span>
+                    </div>
+                  )}
+                  <BotTrace turn={turn} state={state} preview={inlinePreview} previewRoot={previewRootForBot} now={cn} />
+                  {turn.decision === "failed" ? (
+                    /* 没回也要留痕：原因在转录里（刷新也还在），不用回到屏幕底部找报错卡 */
+                    <div className="ds-fail-row" role="alert">
+                      <div className="ds-fail-row-head">
+                        <span className="ds-fail-tag">{t("bot.state.failed", "没回")}</span>
+                        <span className="ds-fail-msg" title={turn.reason || t("bot.fail.empty", "模型没有返回内容")}>{turn.reason || t("bot.fail.empty", "模型没有返回内容")}</span>
+                        <span className="ds-spacer" />
+                        <button className="ds-action" title={t("bot.act.copyReason", "复制原因")} aria-label={t("bot.act.copyReason", "复制原因")} onClick={() => void window.harness.clipboardWrite(turn.reason || "")}><CopyIcon size={14} /></button>
+                      </div>
+                      <div className="ds-fail-actions">
+                        {turn.input && (
+                          <button className="btn tiny" disabled={Boolean(busy)} onClick={() => void retryTurn(turn.id)} title={t("bot.fail.retryTitle", "复用这句话再发一次")}>{t("bot.act.retryShort", "重试")}</button>
+                        )}
+                        <span className="ds-fail-hint">{t("bot.fail.hint", "草稿已保留；这一轮留在记录里，刷新也还在")}</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="ds-assistant-body"><RichText text={turn.reply || ""} /></div>
+                  )}
+                  <HandsRow
+                    turn={turn}
+                    state={state}
+                    onOpenTodo={(id) => onOpenTodo?.(id)}
+                    onOpenRun={() => { setTrajectoryTurn(turn.id); setChatView("trajectory"); }}
+                  />
+                  {turn.decision === "asked" && (
+                    <div className="ds-system-note">你回一句就会成为它的职责（人格卡 → 职责），以后随时能改。</div>
+                  )}
+                  {turn.proposal && !turn.proposal.dismissed && (bot?.capability === "dispatch" || bot?.capability === "work") && (
+                    turn.todoId
+                      ? <div className="ds-note-card">已建任务{snapshot.tasks?.find((t) => t.id === turn.todoId)?.key ? ` ${snapshot.tasks.find((t) => t.id === turn.todoId)!.key}` : ""} · 等你在桌面确认后才会起 run</div>
+                      : (
+                        <div className="ds-note-card">
+                          <b>{turn.proposal.title}</b>
+                          <p>{turn.proposal.desc.split("\n")[0]}</p>
+                          <div className="ds-note-actions">
+                            <button className="ds-action-text primary" disabled={Boolean(busy)} onClick={() => void acceptProposal(turn)}>{bot?.capability === "work" ? "开跑" : "起任务"}</button>
+                            <button className="ds-action-text" disabled={Boolean(busy)} onClick={() => void dismissProposal(turn)}>先别</button>
+                            <span>{bot?.capability === "work" ? "会立即起一次 run（点这个就是授权）" : "只建 todo，不起 run；审批仍在你手里"}</span>
+                          </div>
+                        </div>
+                      )
+                  )}
+                  {turn.proposal?.dismissed && <div className="ds-system-note">建议已忽略（留在回合记录里）</div>}
+                  {turn.routineProposal && !turn.routineProposal.dismissed && (
+                    turn.routineId
+                      ? <div className="ds-note-card">已建日程「{turn.routineProposal.name || "日程"}」· 到点只开口，不会自己起 Agent</div>
+                      : (
+                        <div className="ds-note-card">
+                          <b>{turn.routineProposal.name}</b>
+                          <p>{turn.routineProposal.when}{turn.routineProposal.prompt ? ` · ${turn.routineProposal.prompt}` : ""}</p>
+                          <div className="ds-note-actions">
+                            <button className="ds-action-text primary" disabled={Boolean(busy)} onClick={() => void acceptRoutine(turn)}>建日程</button>
+                            <button className="ds-action-text" disabled={Boolean(busy)} onClick={() => void dismissRoutine(turn)}>先别</button>
+                            <span>到点只开口；起任务仍要你确认</span>
+                          </div>
+                        </div>
+                      )
+                  )}
+                  {turn.routineProposal?.dismissed && <div className="ds-system-note">日程建议已忽略</div>}
+                  {turn.decision === "reported" && turn.runId && (state?.artifacts || []).filter((a) => a.runId === turn.runId).length > 0 && (
+                    <div className="ds-artifacts">
+                      {(state?.artifacts || []).filter((a) => a.runId === turn.runId).slice(0, 4).map((a) => (
+                        <div className="ds-artifact" key={a.id} title={a.ref || a.title}>
+                          <span className="ds-tag">{a.kind}</span>
+                          <span className="ellipsis">{a.title || a.ref}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="ds-actions">
+                    <button className="ds-action" title={t("bot.act.copyReply", "复制这条回复")} aria-label={t("bot.act.copyReply", "复制这条回复")} onClick={() => void window.harness.clipboardWrite(turn.reply || "")}><CopyIcon size={14} /></button>
+                    {turn.input && (
+                      <button className="ds-action" title={t("bot.act.retry", "重试这一轮（复用原话）")} aria-label={t("bot.act.retryAria", "重试这一轮")} disabled={Boolean(busy)} onClick={() => void retryTurn(turn.id)}><RefreshIcon size={14} /></button>
+                    )}
+                    <button className="ds-action" title={t("bot.act.quote", "引用这条继续问")} aria-label={t("bot.act.quote", "引用这条继续问")} onClick={() => quote(turn.reply || "")}><QuoteIcon size={14} /></button>
+                    {/* 一行只留 4 个：轨迹 / 分支 / 评价 / 用量都进菜单 */}
+                    <RowMenu title={t("bot.act.more", "更多（轨迹 / 分支 / 评价 / 用量）")}>
+                      <button onClick={() => { setTrajectoryTurn(turn.id); setChatView("trajectory"); }}>{t("bot.act.trace", "看这一轮的轨迹")}</button>
+                      {openThreadId && <button onClick={() => forkChat(openThreadId)} title={t("bot.act.branchHint", "复制到新会话，换个说法重开")}>{t("bot.act.branch", "复制到新会话")}</button>}
+                      {!isGroup && (
+                        <>
+                          <button onClick={() => void feedbackTurn(turn.id, "up")} title={t("bot.act.up", "赞")}>
+                            {turn.feedback === "up" ? t("bot.act.upOn", "已赞 · 再点取消") : t("bot.act.up", "赞")}
+                          </button>
+                          <button onClick={() => void feedbackTurn(turn.id, "down")} title={t("bot.act.down", "踩")}>
+                            {turn.feedback === "down" ? t("bot.act.downOn", "已踩 · 再点取消") : t("bot.act.down", "踩")}
+                          </button>
+                          <div className="row-menu-info">
+                            <div><span>用量</span><em className="mono">{turn.cost?.tokens ? `${turn.cost.tokens} tokens` : "未上报"}{turn.cost?.ms ? ` · ${(turn.cost.ms / 1000).toFixed(1)}s` : ""}</em></div>
+                            {turn.cost?.ttftMs ? <div><span>TTFT</span><em className="mono">{turn.cost.ttftMs}ms</em></div> : null}
+                            {turn.cost?.model ? <div><span>模型</span><em>{turn.cost.model}</em></div> : null}
+                          </div>
+                        </>
+                      )}
+                    </RowMenu>
+                    <span className="ds-time">{turnBot?.name || "机器人"} · {timeAgo(turn.createdAt, cn)}</span>
+                  </div>
+                  <details className="bot-why">
+                    <summary>{t("bot.why.long", "为什么说")}<ChevronDownIcon size={12} className="ds-why-chev" /></summary>
+                    <div className="bot-why-body">
+                      <div><span>状态</span><b>{headLabel}{turnDur ? ` · ${turnDur}` : ""}</b></div>
+                      <div><span>{t("bot.why.trigger", "触发源")}</span><b className="mono">{turn.trigger?.kind || "—"}{turn.trigger?.ref ? ` · ${turn.trigger.ref}` : ""}</b></div>
+                      <div>
+                        <span>{t("bot.why.injected", "注入记忆")}</span>
+                        <b>
+                          {(turn.injected || []).length
+                            ? (turn.injected || []).map((m) => <span className="bot-mem-chip" key={`${m.layer}-${m.id}`}><em>{m.layer}</em>{m.title}</span>)
+                            : t("bot.why.none", "这一轮没有注入")}
+                        </b>
+                      </div>
+                      <div><span>{t("bot.why.cost", "成本")}</span><b className="mono">{turn.cost?.tokens ? `${turn.cost.tokens} tokens` : "—"}{turn.cost?.ms ? ` · ${(turn.cost.ms / 1000).toFixed(1)}s` : ""}</b></div>
+                      {turn.stopReason && <div><span>{t("bot.why.stop", "停止")}</span><b>{turn.stopReason}</b></div>}
+                      {turn.context && (
+                        <div>
+                          <span>{t("bot.why.context", "上下文")}</span>
+                          <b className="mono">
+                            {turn.context.chars ?? 0} 字符 · 记忆 {turn.context.memory ?? 0}
+                            {turn.context.digest ? " · 含摘要" : ""}
+                            {turn.cost?.rounds ? ` · ${turn.cost.rounds} 轮` : ""}
+                          </b>
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                </>
+              );
+
+              // 带你那句话的回合：回答 / 被打断 / 没回——后两种以前只画半条，你说的那句会从转录里消失
+              if (["replied", "interrupted", "failed"].includes(turn.decision || "") && turn.input) {
+                return (
+                  <div className={`ds-turn${flashTurn === turn.id ? " chat-flash" : ""}`} role="article" aria-label={`${turnBot?.name || "机器人"} · ${botTime(turn.createdAt)}`} data-turn-id={turn.id} key={row.key}>
+                    <ChatMessage
+                      message={{ id: `${turn.id}-user`, threadId: turn.threadId || "", todoId: turn.todoId || null, runId: null, role: "user", kind: "text", content: String(turn.input || ""), injected: false, createdAt: turn.createdAt }}
+                      agentName=""
+                      now={cn}
+                      copied={false}
+                      onCopy={(m) => void window.harness.clipboardWrite(m.content)}
+                      onEdit={(_m, text) => editBotTurn(turn.id, text)}
+                      flash={false}
+                    />
+                    <div className="ds-assistant">
+                      {bubble}
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div className={`ds-assistant${flashTurn === turn.id ? " chat-flash" : ""}`} role="article" aria-label={`${turnBot?.name || "机器人"} · ${botTime(turn.createdAt)}`} data-turn-id={turn.id} key={row.key}>
+                  {bubble}
+                </div>
+              );
+  };
+
   return (
     <div className="page bot-page">
       <UndoBar action={undo} onDone={() => setUndo(null)} />
@@ -3222,6 +3758,16 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   <b>{bot?.name}</b>
                   <span>
                     {chats.length} 个会话
+                    {(() => {
+                      const id = bot?.id || "";
+                      const c: { open?: number; needsYou?: number } = (id && snapshot?.itemCounts?.[id]) || {};
+                      const open = Number(c.open) || 0;
+                      const needsYou = Number(c.needsYou) || 0;
+                      const bits = [];
+                      if (open) bits.push(`在办 ${open}`);
+                      if (needsYou) bits.push(`待你决定 ${needsYou}`);
+                      return bits.length ? ` · ${bits.join(" · ")}` : "";
+                    })()}
                     {needs.length ? ` · ${needs.length} 件待处理` : ""}
                     {muted ? " · 静音中" : bot?.status === "active" ? "" : " · 已暂停"}
                   </span>
@@ -3269,7 +3815,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
               )}
               <div className="bot-upnext">
                   <div className="bot-label">工作</div>
-                  {needs.length === 0 && !myRoutines.some((r) => r.due) && assigned.rows.length === 0 && pendingMails.length === 0 && (
+                  {needs.length === 0 && !myRoutines.some((r) => r.due) && assigned.rows.length === 0 && pendingMails.length === 0 && lookSuggestions.length === 0 && (
                     <p className="bot-note">没有需要你处理的。任务在任务面板，日程在「自动化」。</p>
                   )}
                   {needs.slice(0, 4).map((n) => (
@@ -3309,6 +3855,35 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                       </div>
                     );
                   })}
+                  {lookSuggestions.slice(0, 5).map((sg) => (
+                    <div className="bot-need" key={sg.key}>
+                      <span className="tag">建议</span>
+                      <span className="bot-need-main">
+                        <b className="ellipsis" title={sg.title}>{sg.title}</b>
+                        <span className="tiny faint ellipsis" title={sg.why || ""}>{sg.why || "只读自查发现"}</span>
+                      </span>
+                      {sg.link && (
+                        <button className="btn tiny" onClick={() => void window.harness.openExternal(sg.link!)} title={sg.link}>链接</button>
+                      )}
+                      <button
+                        className="btn tiny primary"
+                        onClick={() => {
+                          setDraft(String(sg.ask || sg.title || ""));
+                          composerRef.current?.focus();
+                          void act("botLookSuggestionSet", { botId: bot?.id, key: sg.key, status: "started" });
+                        }}
+                        title={sg.ask || sg.title}
+                      >
+                        Start
+                      </button>
+                      <button
+                        className="btn tiny"
+                        onClick={() => void run("look-sg", () => act("botLookSuggestionSet", { botId: bot?.id, key: sg.key, status: "dismissed" }))}
+                      >
+                        忽略
+                      </button>
+                    </div>
+                  ))}
                   {assigned.rows.slice(0, 3).map((a) => (
                     <button className="bot-upnext-row" key={a.todo.id} onClick={() => onOpenTodo?.(a.todo.id)} title={a.todo.title}>
                       <span className="tag">任务</span>
@@ -3635,7 +4210,8 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
             onScroll={(event) => {
               const el = event.currentTarget;
               const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-              stickRef.current = gap <= FOLLOW_PX;
+              // 程序化贴底 / 虚拟测高 / 切会话恢复出来的 scroll 不改用户意图
+              if (performance.now() >= programmaticUntilRef.current) stickRef.current = gap <= FOLLOW_PX;
               if (stickRef.current && pendingCountRef.current) setPending(0);
               syncActiveTurn();
               const now = Date.now();
@@ -3671,27 +4247,31 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 />
               </div>
             )}
-            {isGroup && hiddenGroup > 0 && (
-              <button className="ds-load-earlier" onClick={loadEarlier}>
-                加载更早的 {Math.min(40, hiddenGroup)} 条
-              </button>
+            {isGroup && groupMessages.length > 0 && (
+              <div className="bot-vlist" style={{ height: `${botVirtualizer.getTotalSize()}px` }}>
+                {botVirtualizer.getVirtualItems().map((vrow) => {
+                  const m = groupMessages[vrow.index];
+                  if (!m) return null;
+                  return (
+                    <div key={m.id} data-index={vrow.index} ref={botVirtualizer.measureElement} className="bot-vitem" style={{ transform: `translateY(${vrow.start}px)` }}>
+                      <GroupMessageRow
+                        m={m}
+                        senderName={botOf(m.botId ?? undefined)?.name}
+                        avatar={botOf(m.botId ?? undefined)?.avatar}
+                        avatarClass={botOf(m.botId ?? undefined)?.avatarClass}
+                        state={state}
+                        previewRoot={previewRootForBot}
+                        onQuote={quote}
+                        flash={flashTurn === m.id}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             )}
-            {isGroup && visibleGroup.map((m) => (
-              <GroupMessageRow
-                key={m.id}
-                m={m}
-                senderName={botOf(m.botId ?? undefined)?.name}
-                avatar={botOf(m.botId ?? undefined)?.avatar}
-                avatarClass={botOf(m.botId ?? undefined)?.avatarClass}
-                state={state}
-                previewRoot={previewRootForBot}
-                onQuote={quote}
-                flash={flashTurn === m.id}
-              />
-            ))}
             {/* 群聊：自己刚发的那句 + 每个正在回的成员一块（逐字长出来） */}
             {pendingCount > 0 && !stickRef.current && (
-              <button className="ds-new-msg" onClick={() => { stickRef.current = true; setPending(0); const el = streamRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: "instant" }); }}>
+              <button className="ds-new-msg" onClick={() => { stickRef.current = true; setPending(0); pinBotBottom(); }}>
                 {pendingCount} 条新消息 ↓
               </button>
             )}
@@ -3729,258 +4309,19 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 <span>{t("bot.group.waiting", "等成员回…")}</span>
               </div>
             )}
-            {!isGroup && hiddenRows > 0 && (
-              <button className="ds-load-earlier" onClick={loadEarlier}>
-                加载更早的 {Math.min(40, hiddenRows)} 个回合
-              </button>
+            {!isGroup && rows.length > 0 && (
+              <div className="bot-vlist" style={{ height: `${botVirtualizer.getTotalSize()}px` }}>
+                {botVirtualizer.getVirtualItems().map((vrow) => {
+                  const row = rows[vrow.index];
+                  if (!row) return null;
+                  return (
+                    <div key={row.key} data-index={vrow.index} ref={botVirtualizer.measureElement} className="bot-vitem" style={{ transform: `translateY(${vrow.start}px)` }}>
+                      {renderTurnRow(row)}
+                    </div>
+                  );
+                })}
+              </div>
             )}
-            {!isGroup && visibleRows.map((row) => {
-              if (row.kind === "day") {
-                return (
-                  <div className="ds-divider" key={row.key}>
-                    <span className="ds-divider-line" aria-hidden />
-                    <span className="ds-divider-text">{row.label}</span>
-                    <span className="ds-divider-line" aria-hidden />
-                  </div>
-                );
-              }
-              if (row.kind === "quiet") {
-                const allSilent = row.turns.every((t) => ["silent", "quiet"].includes(t.decision || "silent"));
-                const noun = allSilent ? (row.turns.every((t) => t.decision === "quiet") ? "没说什么" : "沉默") : "没开口";
-                const label = row.turns.length === 1 ? noun : `${noun} ${row.turns.length} 次`;
-                const first = row.turns[0];
-                const last = row.turns[row.turns.length - 1];
-                const span = row.turns.length === 1 ? botTime(first.createdAt) : `${botTime(first.createdAt)}–${botTime(last.createdAt)}`;
-                return (
-                  <details className="ds-process ds-quiet" key={row.key}>
-                    <summary className="ds-process-head">
-                      <ChevronDownIcon size={14} className="ds-process-chev" />
-                      <span className="ds-process-label">{label}</span>
-                      <span className="ds-sep" aria-hidden />
-                      <span className="ds-process-summary mono">{span}</span>
-                    </summary>
-                    <div className="ds-process-body">
-                      {row.turns.map((t) => (
-                        <div className="ds-quiet-row" key={t.id}>
-                          <span className="ds-row-icon" aria-hidden><DecisionIcon decision={t.decision} /></span>
-                          <span className="ds-quiet-main">
-                            <b>{DECISION_LABEL[t.decision || "silent"] || t.decision}</b>
-                            <span>{t.reason || "—"}</span>
-                            {t.decision === "interrupted" && t.reply && <span className="ds-quiet-partial">「{t.reply}」</span>}
-                            {t.decision === "quiet" && t.reply && <span className="ds-quiet-partial">「{t.reply}」</span>}
-                            {t.decision === "noted" && t.reply && <span className="ds-quiet-partial">{t.from ? `${t.from}：` : ""}「{t.reply}」</span>}
-                            <details className="bot-why">
-                              <summary>为什么<ChevronDownIcon size={12} className="ds-why-chev" /></summary>
-                              <div className="bot-why-body">
-                                <div><span>触发源</span><b className="mono">{t.trigger?.kind || "tick"}{t.trigger?.ref ? ` · ${t.trigger.ref}` : ""}</b></div>
-                                <div><span>注入记忆</span><b>{t.injected?.length ? t.injected.map((m) => `[${m.layer}] ${m.title}`).join("；") : "没有注入（沉默/被拦不组装上下文）"}</b></div>
-                                <div><span>成本</span><b className="mono">{t.cost?.tokens ? `${t.cost.tokens} tokens` : "没调用模型"}</b></div>
-                              </div>
-                            </details>
-                          </span>
-                          <span className="ds-tool-time">{botTime(t.createdAt)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                );
-              }
-
-              const turn = row.turn;
-              // 说话人：这一轮真正开口的 bot（不是页面级 bot，也不是会话标题）
-              const turnBot = botOf(turn.botId) || bot;
-              const turnSteps = traceStepsOf(turn, state);
-              const turnTrace = turnStatusOf(turnSteps.map((s) => s.status || (s.ok === false ? "failed" : "done")));
-              // 回合头 = 人 + 时间 + 状态 + 耗时：不再用「已完成」顶替身份
-              const headLabel = turn.decision === "failed" ? t("bot.state.failed", "没回")
-                : turnTrace === "failed" ? t("bot.state.traceFailed", "失败")
-                  : turnTrace === "stopped" ? t("bot.state.stopped", "已停止")
-                    : turnTrace === "denied" ? t("bot.state.denied", "被拒")
-                      : turn.decision === "reported" ? t("bot.state.reported", "已汇报")
-                        : turn.decision === "asked" ? t("bot.state.asked", "已提问")
-                          : turn.decision === "interrupted" ? t("bot.state.interrupted", "已中断")
-                            : t("bot.state.done", "已完成");
-              const turnDur = formatDuration(turn.cost?.ms);
-              const spoke = turn.decision === "replied" || turn.decision === "reported" || turn.decision === "asked";
-              const bubble = (
-                <>
-                  <div className="ds-bot-attr">
-                    {!row.cont && (
-                      <span className={`bot-avatar ${turnBot?.avatarClass || "a"}`} aria-hidden="true">
-                        {turnBot?.avatar || (turnBot?.name || "机").slice(0, 1)}
-                      </span>
-                    )}
-                    <b>{turnBot?.name || "机器人"}</b>
-                    <span className="ds-time">{botTime(turn.createdAt)}</span>
-                    <span className={`ds-tag ${spoke ? "ai" : turn.decision === "failed" ? "bad" : ""}`}>{headLabel}</span>
-                    {turnDur && <span className="ds-dur mono" title={t("bot.turnDuration", "这一轮从开始到结束")}>{turnDur}</span>}
-                  </div>
-                  {/* 压缩注记只在压缩边界说一次：之后的每一轮都带 digest，但那是会话状态，不是每轮发生的事 */}
-                  {turn.context?.digest && turn.id === firstDigestTurnId && (
-                    <div className="ds-digest" role="note" title={t("bot.digest.title", "更早的对话被折成一段背景摘要，不再逐条注入")}>
-                      <span className="ds-tag">{t("bot.digest.tag", "已压缩")}</span>
-                      <span>{t("bot.digest.text", "更早的对话折成摘要，只作背景")}</span>
-                    </div>
-                  )}
-                  <BotTrace turn={turn} state={state} preview={inlinePreview} previewRoot={previewRootForBot} />
-                  {turn.decision === "failed" ? (
-                    /* 没回也要留痕：原因在转录里（刷新也还在），不用回到屏幕底部找报错卡 */
-                    <div className="ds-fail-row" role="alert">
-                      <div className="ds-fail-row-head">
-                        <span className="ds-fail-tag">{t("bot.state.failed", "没回")}</span>
-                        <span className="ds-fail-msg" title={turn.reason || t("bot.fail.empty", "模型没有返回内容")}>{turn.reason || t("bot.fail.empty", "模型没有返回内容")}</span>
-                        <span className="ds-spacer" />
-                        <button className="ds-action" title={t("bot.act.copyReason", "复制原因")} aria-label={t("bot.act.copyReason", "复制原因")} onClick={() => void window.harness.clipboardWrite(turn.reason || "")}><CopyIcon size={14} /></button>
-                      </div>
-                      <div className="ds-fail-actions">
-                        {turn.input && (
-                          <button className="btn tiny" disabled={Boolean(busy)} onClick={() => void retryTurn(turn.id)} title={t("bot.fail.retryTitle", "复用这句话再发一次")}>{t("bot.act.retryShort", "重试")}</button>
-                        )}
-                        <span className="ds-fail-hint">{t("bot.fail.hint", "草稿已保留；这一轮留在记录里，刷新也还在")}</span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="ds-assistant-body"><RichText text={turn.reply || ""} /></div>
-                  )}
-                  <HandsRow
-                    turn={turn}
-                    state={state}
-                    onOpenTodo={(id) => onOpenTodo?.(id)}
-                    onOpenRun={() => { setTrajectoryTurn(turn.id); setChatView("trajectory"); }}
-                  />
-                  {turn.decision === "asked" && (
-                    <div className="ds-system-note">你回一句就会成为它的职责（人格卡 → 职责），以后随时能改。</div>
-                  )}
-                  {turn.proposal && !turn.proposal.dismissed && (bot?.capability === "dispatch" || bot?.capability === "work") && (
-                    turn.todoId
-                      ? <div className="ds-note-card">已建任务{snapshot.tasks?.find((t) => t.id === turn.todoId)?.key ? ` ${snapshot.tasks.find((t) => t.id === turn.todoId)!.key}` : ""} · 等你在桌面确认后才会起 run</div>
-                      : (
-                        <div className="ds-note-card">
-                          <b>{turn.proposal.title}</b>
-                          <p>{turn.proposal.desc.split("\n")[0]}</p>
-                          <div className="ds-note-actions">
-                            <button className="ds-action-text primary" disabled={Boolean(busy)} onClick={() => void acceptProposal(turn)}>{bot?.capability === "work" ? "开跑" : "起任务"}</button>
-                            <button className="ds-action-text" disabled={Boolean(busy)} onClick={() => void dismissProposal(turn)}>先别</button>
-                            <span>{bot?.capability === "work" ? "会立即起一次 run（点这个就是授权）" : "只建 todo，不起 run；审批仍在你手里"}</span>
-                          </div>
-                        </div>
-                      )
-                  )}
-                  {turn.proposal?.dismissed && <div className="ds-system-note">建议已忽略（留在回合记录里）</div>}
-                  {turn.routineProposal && !turn.routineProposal.dismissed && (
-                    turn.routineId
-                      ? <div className="ds-note-card">已建日程「{turn.routineProposal.name || "日程"}」· 到点只开口，不会自己起 Agent</div>
-                      : (
-                        <div className="ds-note-card">
-                          <b>{turn.routineProposal.name}</b>
-                          <p>{turn.routineProposal.when}{turn.routineProposal.prompt ? ` · ${turn.routineProposal.prompt}` : ""}</p>
-                          <div className="ds-note-actions">
-                            <button className="ds-action-text primary" disabled={Boolean(busy)} onClick={() => void acceptRoutine(turn)}>建日程</button>
-                            <button className="ds-action-text" disabled={Boolean(busy)} onClick={() => void dismissRoutine(turn)}>先别</button>
-                            <span>到点只开口；起任务仍要你确认</span>
-                          </div>
-                        </div>
-                      )
-                  )}
-                  {turn.routineProposal?.dismissed && <div className="ds-system-note">日程建议已忽略</div>}
-                  {turn.decision === "reported" && turn.runId && (state?.artifacts || []).filter((a) => a.runId === turn.runId).length > 0 && (
-                    <div className="ds-artifacts">
-                      {(state?.artifacts || []).filter((a) => a.runId === turn.runId).slice(0, 4).map((a) => (
-                        <div className="ds-artifact" key={a.id} title={a.ref || a.title}>
-                          <span className="ds-tag">{a.kind}</span>
-                          <span className="ellipsis">{a.title || a.ref}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <div className="ds-actions">
-                    <button className="ds-action" title={t("bot.act.copyReply", "复制这条回复")} aria-label={t("bot.act.copyReply", "复制这条回复")} onClick={() => void window.harness.clipboardWrite(turn.reply || "")}><CopyIcon size={14} /></button>
-                    {turn.input && (
-                      <button className="ds-action" title={t("bot.act.retry", "重试这一轮（复用原话）")} aria-label={t("bot.act.retryAria", "重试这一轮")} disabled={Boolean(busy)} onClick={() => void retryTurn(turn.id)}><RefreshIcon size={14} /></button>
-                    )}
-                    <button className="ds-action" title={t("bot.act.quote", "引用这条继续问")} aria-label={t("bot.act.quote", "引用这条继续问")} onClick={() => quote(turn.reply || "")}><QuoteIcon size={14} /></button>
-                    {/* 一行只留 4 个：轨迹 / 分支 / 评价 / 用量都进菜单 */}
-                    <RowMenu title={t("bot.act.more", "更多（轨迹 / 分支 / 评价 / 用量）")}>
-                      <button onClick={() => { setTrajectoryTurn(turn.id); setChatView("trajectory"); }}>{t("bot.act.trace", "看这一轮的轨迹")}</button>
-                      {openThreadId && <button onClick={() => forkChat(openThreadId)} title={t("bot.act.branchHint", "复制到新会话，换个说法重开")}>{t("bot.act.branch", "复制到新会话")}</button>}
-                      {!isGroup && (
-                        <>
-                          <button onClick={() => void feedbackTurn(turn.id, "up")} title={t("bot.act.up", "赞")}>
-                            {turn.feedback === "up" ? t("bot.act.upOn", "已赞 · 再点取消") : t("bot.act.up", "赞")}
-                          </button>
-                          <button onClick={() => void feedbackTurn(turn.id, "down")} title={t("bot.act.down", "踩")}>
-                            {turn.feedback === "down" ? t("bot.act.downOn", "已踩 · 再点取消") : t("bot.act.down", "踩")}
-                          </button>
-                          <div className="row-menu-info">
-                            <div><span>用量</span><em className="mono">{turn.cost?.tokens ? `${turn.cost.tokens} tokens` : "未上报"}{turn.cost?.ms ? ` · ${(turn.cost.ms / 1000).toFixed(1)}s` : ""}</em></div>
-                            {turn.cost?.ttftMs ? <div><span>TTFT</span><em className="mono">{turn.cost.ttftMs}ms</em></div> : null}
-                            {turn.cost?.model ? <div><span>模型</span><em>{turn.cost.model}</em></div> : null}
-                          </div>
-                        </>
-                      )}
-                    </RowMenu>
-                    {turn.feedback && <span className="ds-usage">{turn.feedback === "up" ? "已赞" : "已踩"}</span>}
-                    {turn.stopReason && <span className="ds-usage" title={`${t("bot.why.stop", "停止")}：${turn.stopReason}`}>{t("bot.stopShort", "停因")}：{turn.stopReason}</span>}
-                    {typeof turn.cost?.tokens === "number" && turn.cost.tokens > 0 && (
-                      <span className="ds-usage">
-                        {turn.cost.tokens >= 1000 ? `${(turn.cost.tokens / 1000).toFixed(1)}k` : turn.cost.tokens} tokens
-                        {typeof turn.cost.ttftMs === "number" && turn.cost.ttftMs > 0 ? ` · 首字 ${(turn.cost.ttftMs / 1000).toFixed(1)}s` : ""}
-                      </span>
-                    )}
-                  </div>
-                  <details className="bot-why">
-                    <summary>{t("bot.why.long", "为什么说")}<ChevronDownIcon size={12} className="ds-why-chev" /></summary>
-                    <div className="bot-why-body">
-                      <div><span>{t("bot.why.trigger", "触发源")}</span><b className="mono">{turn.trigger?.kind || "—"}{turn.trigger?.ref ? ` · ${turn.trigger.ref}` : ""}</b></div>
-                      <div>
-                        <span>{t("bot.why.injected", "注入记忆")}</span>
-                        <b>
-                          {(turn.injected || []).length
-                            ? (turn.injected || []).map((m) => <span className="bot-mem-chip" key={`${m.layer}-${m.id}`}><em>{m.layer}</em>{m.title}</span>)
-                            : t("bot.why.none", "这一轮没有注入")}
-                        </b>
-                      </div>
-                      <div><span>{t("bot.why.cost", "成本")}</span><b className="mono">{turn.cost?.tokens ? `${turn.cost.tokens} tokens` : "—"}{turn.cost?.ms ? ` · ${(turn.cost.ms / 1000).toFixed(1)}s` : ""}</b></div>
-                      {turn.stopReason && <div><span>{t("bot.why.stop", "停止")}</span><b>{turn.stopReason}</b></div>}
-                      {turn.context && (
-                        <div>
-                          <span>{t("bot.why.context", "上下文")}</span>
-                          <b className="mono">
-                            {turn.context.chars ?? 0} 字符 · 记忆 {turn.context.memory ?? 0}
-                            {turn.context.digest ? " · 含摘要" : ""}
-                            {turn.cost?.rounds ? ` · ${turn.cost.rounds} 轮` : ""}
-                          </b>
-                        </div>
-                      )}
-                    </div>
-                  </details>
-                </>
-              );
-
-              // 带你那句话的回合：回答 / 被打断 / 没回——后两种以前只画半条，你说的那句会从转录里消失
-              if (["replied", "interrupted", "failed"].includes(turn.decision || "") && turn.input) {
-                return (
-                  <div className={`ds-turn${flashTurn === turn.id ? " chat-flash" : ""}`} role="article" aria-label={`${turnBot?.name || "机器人"} · ${botTime(turn.createdAt)}`} data-turn-id={turn.id} key={row.key}>
-                    <div className="ds-user">
-                      <div className="ds-bubble">{turn.input}</div>
-                      <div className="ds-actions ds-actions-user">
-                        <span className="ds-time">{botTime(turn.createdAt)}</span>
-                        <button className="ds-action" title="复制这条消息" aria-label="复制这条消息" onClick={() => void window.harness.clipboardWrite(turn.input || "")}><CopyIcon size={14} /></button>
-                      </div>
-                    </div>
-                    <div className="ds-assistant">
-                      {bubble}
-                    </div>
-                  </div>
-                );
-              }
-
-              return (
-                <div className={`ds-assistant${flashTurn === turn.id ? " chat-flash" : ""}`} role="article" aria-label={`${turnBot?.name || "机器人"} · ${botTime(turn.createdAt)}`} data-turn-id={turn.id} key={row.key}>
-                  {bubble}
-                </div>
-              );
-            })}
             {!isGroup && awaitingUserEcho && (
               <div className="ds-user ds-pending">
                 <div className="ds-bubble">{pendingUser?.text}</div>
@@ -4000,21 +4341,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 </div>
                 {/* 推理模型的思考流：正文没出来之前直接摊开（这就是「它在想什么」），
                     正文开始后收成一行「思考 · N 字」，点开还能看 */}
-                {streaming.thought
-                  ? (streaming.text
-                    ? (
-                      <details className="ds-live-thought is-collapsed">
-                        <summary>{t("bot.think.live", "思考")} · {streaming.thought.length} {t("bot.think.chars", "字")}</summary>
-                        <div className="ds-live-thought-body">{streaming.thought}</div>
-                      </details>
-                    )
-                    : (
-                      <div className="ds-live-thought">
-                        <span className="ds-live-thought-head">{t("bot.think.live", "思考")}</span>
-                        <div className="ds-live-thought-body">{streaming.thought.length > 900 ? `…${streaming.thought.slice(-900)}` : streaming.thought}</div>
-                      </div>
-                    ))
-                  : null}
+                {streaming.thought ? <LiveThought text={streaming.thought} live={!streaming.text} /> : null}
                 <div className="ds-assistant-body">
                   {streaming.text
                     ? <>{streaming.text}<span className="ds-caret" /></>

@@ -1,9 +1,15 @@
 /**
- * 内置技能包：一段可复用的做事方法，跟着 bot 走（不是提示词模板，也不是插件）。
+ * 技能包：一段可复用的做事方法，跟着 bot 走（不是提示词模板，也不是插件）。
  *
- * 为什么先放代码里：技能的内容需要可审查、可测试；等数量多了再挪到 resources/skills/*.md。
- * bot 只存 `skills: ["status-brief", ...]`，迁到文件时数据不用改。
+ * 两类来源（P2-1，借 ORCA 的 `skills/<name>/SKILL.md`）：
+ *  - 内置：下面的 BOT_SKILLS，随仓库审查 / 测试；
+ *  - 自己的：`userData/bots/<id>/skills/<name>/SKILL.md`（或直接 `skills/<name>.md`）。
+ *    放进去下一轮生效，删掉下一轮不再出现；只读文件，不回写，不搬文件。
+ *
+ * bot 只存内置技能 id 数组 `skills: ["status-brief", ...]`；自有技能不看这个数组，始终生效。
  */
+import fs from "node:fs";
+import path from "node:path";
 
 export const BOT_SKILLS = [
   {
@@ -72,16 +78,123 @@ export const BOT_SKILLS = [
 
 const BY_ID = new Map(BOT_SKILLS.map((s) => [s.id, s]));
 
+export const OWN_SKILLS_FOLDER = "skills";
+export const OWN_SKILL_FILE = "SKILL.md";
+export const OWN_SKILL_MAX_COUNT = 20;
+export const OWN_SKILL_MAX_BYTES = 12000;
+export const OWN_SKILL_BODY_MAX = 4000;
+
 export function botSkill(id) {
   return BY_ID.get(String(id || "")) || null;
 }
 
-/** bot.skills → 技能对象（未知 id 静默丢弃，旧数据不会炸） */
-export function skillsFor(ids = []) {
-  return (Array.isArray(ids) ? ids : []).map((id) => BY_ID.get(String(id))).filter(Boolean);
+/** bot.skills → 技能对象（未知 id 静默丢弃，旧数据不会炸）；`own` 是目录里读出来的自有技能 */
+export function skillsFor(ids = [], own = []) {
+  const builtin = (Array.isArray(ids) ? ids : []).map((id) => BY_ID.get(String(id))).filter(Boolean);
+  const ownList = (Array.isArray(own) ? own : []).filter((s) => s && s.id && s.body);
+  const seen = new Set();
+  const out = [];
+  for (const s of [...builtin, ...ownList]) {
+    const id = String(s.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(s);
+  }
+  return out.slice(0, OWN_SKILL_MAX_COUNT + BOT_SKILLS.length);
 }
 
-/** UI 用：不带正文，避免列表变重 */
-export function skillSummaries() {
-  return BOT_SKILLS.map((s) => ({ id: s.id, name: s.name, description: s.description }));
+const clipText = (s, n) => {
+  const t = String(s ?? "").replace(/\r\n?/g, "\n").trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+/**
+ * 解析一份 SKILL.md：可选 YAML frontmatter（name / description），否则用一级标题 / 首行。
+ * 正文是去掉 frontmatter 与标题后的内容；限额统一在这里夹住。
+ */
+export function parseOwnSkill(text, { id = "", fallbackName = "" } = {}) {
+  const raw = String(text ?? "").replace(/\r\n?/g, "\n");
+  let rest = raw.trim();
+  let name = "";
+  let description = "";
+  const fm = rest.match(/^---\s*\n([\s\S]*?)\n---\s*(?:\n|$)/);
+  if (fm) {
+    rest = rest.slice(fm[0].length).trim();
+    for (const line of fm[1].split("\n")) {
+      const m = line.match(/^\s*(name|description)\s*:\s*(.+?)\s*$/i);
+      if (!m) continue;
+      const value = m[2].replace(/^["']|["']$/g, "").trim();
+      if (m[1].toLowerCase() === "name") name = value;
+      else description = value;
+    }
+  }
+  const heading = rest.match(/^#\s+(.+?)\s*\n?/);
+  if (heading) {
+    if (!name) name = heading[1].trim();
+    rest = rest.slice(heading[0].length).trim();
+  }
+  if (!rest) return null;
+  const firstLine = rest.split("\n").map((l) => l.trim()).find(Boolean) || "";
+  if (!name) name = fallbackName || id.replace(/^own:/, "") || "自有技能";
+  if (!description) description = clipText(firstLine.replace(/^[-*]\s+/, ""), 120);
+  return {
+    id: String(id || `own:${name}`),
+    name: clipText(name, 60),
+    description: clipText(description, 160),
+    body: clipText(rest, OWN_SKILL_BODY_MAX),
+    own: true,
+  };
+}
+
+/**
+ * 读一个 bot 主目录下的技能目录：`<botDir>/skills/<folder>/SKILL.md` 或 `<botDir>/skills/<name>.md`。
+ * 坏文件 / 符号链接逃逸 / 超大文件静默跳过，不因为一个坏技能挡住其它技能。
+ */
+export function readOwnSkills(botDir, { max = OWN_SKILL_MAX_COUNT } = {}) {
+  const dir = String(botDir || "");
+  if (!dir) return [];
+  const skillsDir = path.join(dir, OWN_SKILLS_FOLDER);
+  let entries = [];
+  try { entries = fs.readdirSync(skillsDir, { withFileTypes: true }); } catch { return []; }
+  let baseReal = "";
+  try { baseReal = fs.realpathSync(skillsDir); } catch { return []; }
+  const rows = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry || entry.name.startsWith(".")) continue;
+    const full = path.join(skillsDir, entry.name);
+    let file = "";
+    let key = entry.name;
+    try {
+      const stat = fs.lstatSync(full);
+      if (stat.isSymbolicLink()) continue; // 不跟链接：技能目录不能变成任意文件读取口
+      if (stat.isDirectory()) {
+        file = path.join(full, OWN_SKILL_FILE);
+        const fstat = fs.lstatSync(file);
+        if (fstat.isSymbolicLink() || !fstat.isFile() || fstat.size > OWN_SKILL_MAX_BYTES) continue;
+      } else if (stat.isFile() && /\.md$/i.test(entry.name)) {
+        file = full;
+        key = entry.name.replace(/\.md$/i, "");
+        if (stat.size > OWN_SKILL_MAX_BYTES) continue;
+      } else {
+        continue;
+      }
+      const real = fs.realpathSync(file);
+      if (!real.startsWith(baseReal + path.sep) && real !== baseReal) continue;
+      const skill = parseOwnSkill(fs.readFileSync(file, "utf8"), {
+        id: `own:${key}`, fallbackName: key,
+      });
+      if (skill && skill.body) rows.push(skill);
+    } catch { /* 坏文件跳过 */ }
+    if (rows.length >= Math.max(1, Number(max) || OWN_SKILL_MAX_COUNT)) break;
+  }
+  return rows;
+}
+
+/** UI 用：不带正文，避免列表变重；可附带自有技能摘要 */
+export function skillSummaries(own = []) {
+  const base = BOT_SKILLS.map((s) => ({ id: s.id, name: s.name, description: s.description }));
+  const extra = (Array.isArray(own) ? own : []).map((s) => ({
+    id: s.id, name: s.name, description: s.description, own: true,
+  }));
+  return [...base, ...extra];
 }

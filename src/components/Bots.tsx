@@ -20,6 +20,8 @@ type Sort = "recent" | "name" | "turns" | "team";
 type Template = {
   id: string; name: string; avatar?: string; avatarClass?: string; line: string; capability?: string;
   routine?: { kind: string; name?: string; atHour?: number; everyMs?: number } | null;
+  ownSkills?: { folder: string; name: string; description?: string }[];
+  eventSuggestions?: string[];
 };
 
 const HOUR = 3_600_000;
@@ -266,7 +268,7 @@ export function Bots({ state, act, notify, now, onOpenBot }: {
         <section className="panel list-panel" aria-label={t("bots.fromTemplate", "从模板新建")}>
           <div className="list-head">
             <div className="row gap8"><b>{t("bots.fromTemplate", "从模板新建")}</b></div>
-            <span className="tiny faint">{t("bots.templateNote", "只预置人格 / 职责 / 一条停用日程；创建后不跟随模板更新")}</span>
+            <span className="tiny faint">{t("bots.templateNote", "预置人格 / 职责 / 技能正文 / 一条停用日程 / 事件建议；创建后不跟随模板更新")}</span>
           </div>
           {templates.map((tpl) => (
             <div className="bot-auto" key={tpl.id}>
@@ -274,6 +276,8 @@ export function Bots({ state, act, notify, now, onOpenBot }: {
                 <b>{tpl.avatar || "🤖"} {tpl.name}</b>
                 <span className="tiny faint">{tpl.line}</span>
                 {tpl.routine && <span className="tiny faint">{t("bots.presetRoutine", "预置日程：{name}（默认停用）").replace("{name}", tpl.routine.name || tpl.routine.kind)}</span>}
+                {(tpl.ownSkills || []).length > 0 && <span className="tiny faint">预置技能：{(tpl.ownSkills || []).map((x) => x.name).join(" / ")}（创建时写入技能目录）</span>}
+                {(tpl.eventSuggestions || []).length > 0 && <span className="tiny faint">事件建议：{(tpl.eventSuggestions || []).join(" · ")}</span>}
               </div>
               <button className="btn tiny primary" disabled={Boolean(creating)} onClick={() => void create(tpl.id)}>{t("bots.useTemplate", "用这个")}</button>
             </div>

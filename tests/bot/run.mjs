@@ -34,11 +34,13 @@ const suites = [
   "./soul.test.mjs",      // SOUL.md 镜像：职责 / Never / 能力 / 空字段
   "./group.test.mjs",     // 群聊路由：@ 解析 / 投递 / 回复唤醒 / 共享上下文
   "./mail.test.mjs",      // 群内同事消息：待回复过滤 / prompt / 截断
+  "./access.test.mjs",    // 谁能找它：三档兼容 / 按人授权 / 拒绝码
   "./peer-note.test.mjs", // 1:1 里 @ 到别的机器人：地址上下文 / 交接目标 / 喂给目标的框法
   "./thinking.test.mjs",  // 推理模型思考流：回吐 / 落 trace / 截断 / 无思考不留空事件
   "./reasoning.test.mjs", // 思考档 → 各网关推理字段（thinking / reasoning_effort / 不给）
   "./hands.test.mjs",     // 「我的手」：停止连坐 run / 执行链取哪一条
   "./context.test.mjs",   // 上下文预算 / 长对话压缩 / 温度与工具签名
+  "./active.test.mjs",    // 本轮在办摘要：现算 / idle 点名 / 预算
   "./tidy.test.mjs",      // 记忆整理：80% 才给候选 / 只归档可恢复
   "./templates.test.mjs",  // 内置模板：人格 / 职责 / 日程成品可用
   "./skills.test.mjs",     // 技能包：id / 正文 / 注入上限 / 未知 id

@@ -110,3 +110,18 @@ await test("计划：进 system prompt，步骤状态可见", () => {
   assert.match(out.system, /2\. \[todo\] 改代码/);
   assert.ok(out.sectionChars.plan > 0);
 });
+
+await test("上下文：名字优先级 + 工具/记忆新鲜度规则进 prompt", () => {
+  const out = compileContext({ name: "小甲", capability: "read", persona: {} }, "", { proactive: false });
+  assert.match(out.system, /名字优先级：以这一轮的「小甲」为准/);
+  assert.match(out.system, /记忆和旧计划可能过期，引用前先查证/);
+});
+
+await test("上下文：只读自查模式允许只读工具，普通主动模式不调用工具", () => {
+  const look = compileContext({ name: "小甲", capability: "read", persona: {} }, "", { proactive: true, look: true });
+  assert.match(look.system, /定时只读自查/);
+  assert.match(look.system, /只读工具/);
+  assert.doesNotMatch(look.system, /不调用工具/);
+  const normal = compileContext({ name: "小甲", capability: "read", persona: {} }, "", { proactive: true });
+  assert.match(normal.system, /不调用工具/);
+});

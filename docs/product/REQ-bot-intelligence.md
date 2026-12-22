@@ -1,4 +1,4 @@
-> 层：需求 · 状态：提案 · 核对：2026-11-22 · 覆盖：机器人智能度差距（vs ORCA Bot / Rakazo Bot）的 12 条 User Story 与 IR/SR 规格
+> 层：需求 · 状态：部分落地 · 核对：2026-12-22 · 覆盖：机器人智能度差距（vs ORCA Bot / Rakazo Bot）的 12 条 User Story 与 IR/SR 规格
 
 # 需求 · 机器人智能度（US / IR / SR）
 
@@ -237,7 +237,7 @@
 
 **旧数据升级**：`ensureSeed()` 把仍是 700 token / 6000 的旧 bot 一次性迁到 2048 / 12000（加了 `budget.brain2` 标记，不重复迁；手动调过的不碰）。
 
-**还没补的 P0**：没有。2026-11-29 已补 IR-B03 记忆归属可见（含晋升保留 owner）、SR-B02 观察面跟 worktree、IR-B10 停因进页脚；2026-12-17 已补自动 Tidy-up 与审阅（SR-B07）、飞书 Bot 通道文本收发、跨群 / 离线同事信箱、`run.finished` / `memory.due` 触发源。剩下的主要是外部依赖与增强项：语义召回（US-B02）、邮件 / Slack 事件源（US-B10）、飞书卡片与离线补拉、跨机群成员 / 群 home 自动沉淀。**下一轮验收清单见**
+**还没补的 P0**：没有。2026-11-29 已补 IR-B03 记忆归属可见（含晋升保留 owner）、SR-B02 观察面跟 worktree、IR-B10 停因进页脚；2026-12-17 已补自动 Tidy-up 与审阅（SR-B07）、飞书 Bot 通道文本收发、跨群 / 离线同事信箱、`run.finished` / `memory.due` 触发源；2026-12-22 补本轮在办摘要（P1-2，`electron/bot/active.mjs`）、look 只读工具闸门 + 结构化建议卡 / Start 回填 / 失败自动关闭（P1-3）、同事消息 `status` 型 + 按人授权 `members[]` + 稳定拒绝码（P1-4）、自有技能目录（P2-1）、模型整理记忆 ops + 撤销（P1-1）、模板包技能正文与事件建议（P2-2）、群聊同轮预约（P2-4）。剩下的主要是外部依赖与增强项：语义召回（US-B02）、邮件 / Slack 事件源（US-B10）、飞书卡片与离线补拉、跨机群成员 / 群 home 自动沉淀。**下一轮验收清单见**
 [`VERIFY-bot-intelligence.md`](VERIFY-bot-intelligence.md) §2。
 
 ---

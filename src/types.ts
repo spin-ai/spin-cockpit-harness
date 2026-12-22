@@ -175,7 +175,7 @@ export interface Scene { projectId: string; text: string; config: SceneConfig; u
 export interface BotPersona { mission?: string; tone?: string; address?: string; length?: string; boundary?: string; habit?: string;
   duty?: { goal?: string; scope?: string; deliverable?: string; forbidden?: string; report?: string } }
 export interface BotPolicy { maxTurnsPerHour?: number; minGapMs?: number; quietHours?: [number, number]; escalate?: string;
-  whoCanAsk?: "owner" | "group" | "anyone"; sensitiveBlocklist?: string[];
+  whoCanAsk?: "owner" | "group" | "anyone" | { mode?: "owner" | "group" | "anyone"; members?: string[] }; sensitiveBlocklist?: string[];
   notify?: { proactive?: boolean; needPermission?: boolean; taskDone?: boolean; failed?: boolean };
   standing?: { enabled?: boolean; maxRunsPerHour?: number };
   github?: { enabled?: boolean };

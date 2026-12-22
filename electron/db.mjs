@@ -246,6 +246,9 @@ export async function openDb(dir, { onTranscript } = {}) {
     "ALTER TABLE bot_groups ADD COLUMN reads TEXT",
     // 每个「群 + 话题」里，各成员用哪条 bot thread（群会话与 1:1 分开）
     "ALTER TABLE bot_groups ADD COLUMN sessions TEXT",
+    // 记忆整理（P1-1）：模型草稿 ops（merge/retire/demote）与撤销时间；老库自动加列
+    "ALTER TABLE bot_tidy_runs ADD COLUMN ops TEXT",
+    "ALTER TABLE bot_tidy_runs ADD COLUMN undone_at INTEGER",
     // 终端归属主机：远端 shell / 远端 agent 终端重启后仍回到同一台
     "ALTER TABLE terminals ADD COLUMN host_id TEXT",
     // 主机：能力矩阵 / 探测时间 / 负载上限 / 默认远端目录（见 docs/arch/ARCH-hosts-stats.md）
@@ -493,7 +496,8 @@ export async function openDb(dir, { onTranscript } = {}) {
   })).reverse();
   state.botTidyRuns = rows("SELECT * FROM bot_tidy_runs ORDER BY at DESC, rowid DESC LIMIT 1000").map((r) => ({
     id: r.id, botId: r.bot_id || "", at: r.at || 0, trigger: r.trigger || "auto",
-    archived: J(r.archived, []), freed: r.freed || 0, usedBefore: r.used_before || 0, budget: r.budget || 0,
+    archived: J(r.archived, []), ops: J(r.ops, []), freed: r.freed || 0,
+    usedBefore: r.used_before || 0, budget: r.budget || 0, undoneAt: r.undone_at || 0,
   })).reverse();
   state.scenes = rows("SELECT * FROM scenes").map((r) => ({
     projectId: r.project_id, text: r.text || "", config: J(r.config, {}), updatedAt: r.updated_at || 0,
@@ -521,6 +525,7 @@ export async function openDb(dir, { onTranscript } = {}) {
   state.projectId = rows("SELECT v FROM meta WHERE k='projectId'")[0]?.v || "";
   state.activeProjectId = rows("SELECT v FROM meta WHERE k='activeProjectId'")[0]?.v || null;
   state.chatScopeMigrated = rows("SELECT v FROM meta WHERE k='chatScopeMigrated'")[0]?.v === "1";
+  state.piOrderRepaired = rows("SELECT v FROM meta WHERE k='piOrderRepaired'")[0]?.v === "1";
   if (!state.projects.length && state.projectPath) {
     state.projects.push({ id: "p-local", name: state.projectPath.split("/").filter(Boolean).slice(-1)[0] || "project", path: state.projectPath, desc: "", color: "teal", status: "in_progress", createdAt: Date.now(), lastOpenedAt: Date.now() });
     state.projectId = "p-local";
@@ -551,6 +556,31 @@ export async function openDb(dir, { onTranscript } = {}) {
     if (thread) { msg.threadId = thread.id; migrated = true; }
   }
   state.messages = state.messages.filter((m) => m.threadId);
+
+  // 修复历史 pi-rpc 消息顺序：旧版在 message_start 就建了空的正文占位，导致
+  // 正文排在它自己的思考前面（用户看到「回复 → 已深度思考」）或留下空 agent 气泡。
+  // 只在首次升级时整理一次，之后按新的事件顺序落库。
+  if (!state.piOrderRepaired) {
+    const piRunIds = new Set(state.runs.filter((r) => r.runtime === "pi-rpc").map((r) => r.id));
+    const isPi = (m) => Boolean(m.runId && piRunIds.has(m.runId));
+    const cleaned = state.messages.filter((m) => !(isPi(m) && m.role === "agent" && m.kind === "text" && !String(m.content || "").trim()));
+    const ordered = [];
+    for (let i = 0; i < cleaned.length; i++) {
+      const m = cleaned[i];
+      const next = cleaned[i + 1];
+      if (isPi(m) && m.role === "agent" && m.kind === "text" && next && next.runId === m.runId && next.role === "agent" && next.kind === "thought") {
+        // 旧占位正文应排在思考之后；同步校正 createdAt，TUI 这类按时间排序的视图也跟着一致
+        if ((m.createdAt || 0) <= (next.createdAt || 0)) m.createdAt = (next.createdAt || 0) + 1;
+        ordered.push(next, m);
+        i += 1;
+        continue;
+      }
+      ordered.push(m);
+    }
+    state.messages = ordered;
+    state.piOrderRepaired = true;
+    migrated = true;
+  }
 
   let timer = null;
   let closed = false;
@@ -657,8 +687,8 @@ export async function openDb(dir, { onTranscript } = {}) {
       [rr.id, rr.routineId || "", rr.botId || "", rr.outcome || "fired", rr.reason || "", rr.turnId || null, rr.at || Date.now()],
     );
     for (const tr of state.botTidyRuns || []) run(
-      "INSERT INTO bot_tidy_runs (id,bot_id,at,trigger,archived,freed,used_before,budget) VALUES (?,?,?,?,?,?,?,?)",
-      [tr.id, tr.botId || "", tr.at || Date.now(), tr.trigger || "auto", JSON.stringify(tr.archived || []), tr.freed || 0, tr.usedBefore || 0, tr.budget || 0],
+      "INSERT INTO bot_tidy_runs (id,bot_id,at,trigger,archived,ops,freed,used_before,budget,undone_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+      [tr.id, tr.botId || "", tr.at || Date.now(), tr.trigger || "auto", JSON.stringify(tr.archived || []), JSON.stringify(tr.ops || []), tr.freed || 0, tr.usedBefore || 0, tr.budget || 0, tr.undoneAt || 0],
     );
     // 显式列名：todo_id / proposal 是后加的列，物理上在 cost / created_at 之后；
     // 以前按位置写会把 cost/created_at/todo_id/proposal 整个错位（todo_id 变成 cost 的 JSON）
@@ -692,6 +722,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     run("INSERT INTO meta VALUES ('projectId', ?)", [state.projectId || ""]);
     run("INSERT INTO meta VALUES ('activeProjectId', ?)", [state.activeProjectId || ""]);
     run("INSERT INTO meta VALUES ('chatScopeMigrated', ?)", [state.chatScopeMigrated ? "1" : "0"]);
+    run("INSERT INTO meta VALUES ('piOrderRepaired', ?)", [state.piOrderRepaired ? "1" : "0"]);
     run("INSERT INTO meta VALUES ('cliCapabilities', ?)", [JSON.stringify(state.cliCapabilities || [])]);
     db.exec("COMMIT");
     } catch (err) {

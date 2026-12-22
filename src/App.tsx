@@ -870,6 +870,7 @@ export default function App() {
               act={act}
               notify={notify}
               state={state}
+              now={now}
               initialBotId={inspectorBotId}
               onOpenThread={openSession}
               onOpenTodo={(id) => void openTodoFromPalette(id)}
@@ -913,7 +914,7 @@ export default function App() {
         {view === "memory" && <div className="wide"><Memory act={act} /></div>}
         {view === "persona" && <div className="wide"><Persona act={act} /></div>}
         {view === "bots" && <div className="wide"><Bots state={state} act={act} notify={notify} now={now} onOpenBot={(id) => { setActiveBotId(id); setView("bot"); }} /></div>}
-        {view === "bot" && <div className="wide bot-workspace"><BotConsole act={act} notify={notify} state={state} initialBotId={activeBotId} onBackToBots={() => setView("bots")} onOpenThread={(id) => void openThreadFromPalette(id)} onOpenTodo={(id) => void openTodoFromPalette(id)} /></div>}
+        {view === "bot" && <div className="wide bot-workspace"><BotConsole act={act} notify={notify} state={state} now={now} initialBotId={activeBotId} onBackToBots={() => setView("bots")} onOpenThread={(id) => void openThreadFromPalette(id)} onOpenTodo={(id) => void openTodoFromPalette(id)} /></div>}
         {view === "plugins" && <div className="wide"><PluginMarket state={state} onOpenView={(target) => setView(target)} onOpenPanel={openPluginView} onInstallCommunity={(entry) => entry.source === "file" || !entry.url ? act("pluginInstall") : act("pluginInstallUrl", { url: entry.url, sha256: entry.sha256 })} onInstallFile={() => act("pluginInstall")} onTogglePlugin={(id, enabled) => act(enabled ? "pluginEnable" : "pluginDisable", { id })} onOpenSettings={() => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins" } }))} /></div>}
         {view === "zhulong" && <div className="wide"><Zhulong state={state} act={act} notify={notify} onBack={() => setView("plugins")} onOpenSettings={() => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins" } }))} /></div>}
       </div>

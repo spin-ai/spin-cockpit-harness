@@ -583,6 +583,8 @@ button{cursor:pointer}
 
 /* chat usability:mode hint, jump-to-bottom, message actions, rich text */
 .chat-body-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.chat-vlist,.bot-vlist{position:relative;width:100%;flex:none;min-width:0}
+.chat-vitem,.bot-vitem{position:absolute;top:0;left:0;width:100%;display:flow-root;min-width:0}
 
 /* 长会话窗口化：更早的块按需放进来（不占正文，只是一行入口） */
 .ds-earlier{flex:none;align-self:center;height:24px;padding:0 8px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--muted);font-size:11px;cursor:pointer;margin:0 auto 4px}
@@ -4549,6 +4551,8 @@ button.zh-check{grid-template-columns:6px minmax(0,1fr) auto 10px}
 .ds-step-run{display:flex;flex-direction:column;min-width:0}
 .ds-step-run-head{color:var(--muted);cursor:pointer}
 .ds-step-run-head .ds-row-icon{margin:6px 6px 0 0}
+.ds-step-run-head .ds-tool-chev{opacity:1}
+.ds-step-run-head[aria-expanded="true"] .ds-tool-chev{transform:rotate(180deg)}
 .ds-step-run .ds-tool-row{padding-left:var(--chat-indent)}
 /* 文件 chip：图标 + 文件名，点击开预览 */
 .ds-file-chip{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;height:18px;padding:0 6px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-hover);color:var(--muted);flex:none}
@@ -4590,6 +4594,7 @@ button.zh-check{grid-template-columns:6px minmax(0,1fr) auto 10px}
   color:var(--faint);white-space:pre-wrap;overflow-wrap:anywhere;
 }
 .ds-reason.open .ds-reason-body{color:var(--muted)}
+.ds-reason.live .ds-reason-title{color:var(--blue)}
 
 /* 工具行：一步一行（24px），图标 14px，标题 + 圆点 + 摘要 */
 .ds-tool-row{display:flex;align-items:flex-start;min-width:0;min-height:var(--chat-step);position:relative}
@@ -4637,6 +4642,9 @@ button.zh-check{grid-template-columns:6px minmax(0,1fr) auto 10px}
 /* 过程行头的状态色调：失败 / 停止 / 运行中 */
 .ds-process.k-failed .ds-process-label{color:var(--red)}
 .ds-process.k-stopped .ds-process-label,.ds-process.k-denied .ds-process-label{color:var(--amber)}
+.ds-process.k-running .ds-process-label{color:var(--blue)}
+.ds-process-body > .ds-reason:first-child{margin-top:0}
+.ds-process-body > .ds-process-body{margin-top:0}
 /* 审批留痕行：模态关掉后仍在流里 */
 .ds-approval{display:flex;align-items:center;gap:0;min-width:0;min-height:26px;margin:2px 0;padding:0 8px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-hover);color:var(--muted);font-size:13px}
 .ds-approval.ok .ds-row-icon{color:var(--green)}

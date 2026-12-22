@@ -1,4 +1,4 @@
-> 层：架构 · 状态：提案 · 核对：2026-11-27 · 覆盖：ORCA Bot 实现盘点、8e0c267e→59f3122bc→14c614651 的 Bot 变更、按 P0/P1/P2 的可借鉴清单与第一批改动范围
+> 层：架构 · 状态：部分落地 · 核对：2026-12-22 · 覆盖：ORCA Bot 实现盘点、8e0c267e→59f3122bc→14c614651 的 Bot 变更、按 P0/P1/P2 的可借鉴清单、第一批改动范围与 2026-12-22 落地进度
 
 # Arch · 从 ORCA 借 Bot 能力
 
@@ -22,6 +22,26 @@
 
 **收录判据**：一条要同时满足 ① ORCA 有可指的文件与做法 ② 我们能落到具体文件 ③ 有可测判据。
 只写读过源码能确认的事；「推断」一律在句中标注。没读透的进 §6，不进清单。
+
+### 0.1 落地进度（2026-12-22）
+
+| 项 | 状态 | 落点 / 说明 |
+|---|---|---|
+| P0-1 静默标记 | ✅ | `electron/bot/quiet.mjs` + `notifyDecision` 放行 `quiet=不通知`；`**NO_REPLY**` / `NO_REPLY.` / `> NO_REPLY` 全中 |
+| P0-2 密钥封口 | ✅ | `electron/redact.mjs` 的 `containsSecretLike` / `redactDeep` / `linkCarriesCredential` / `safeLink`；工具入参 / 结果 / 链接三处统一出口 |
+| P0-3 Items 台账 | ✅ | `electron/bot/items.mjs` + `bot_items` / `bot_item_links` / `bot_item_events`；状态机 / ask / snooze / stale / 分页 / Bot 页「待办」与行尾计数 |
+| P0-4 作用域增量 | ✅ | `electron/bot/patch.mjs` + `broadcastBot` 500ms 合并；全量 `harness:state` 兜底 |
+| P0-5 记忆行模型 | ✅ | `electron/memory/lines.mjs` + `botMarkdown()`；一行一条、`from:`、200 行上限与「未载入 N 行」 |
+| P1-1 Tidy-up | ✅ | 80% 确定性归档以外，新增模型草稿三段式：`parseTidyOpsDraft` / `validateTidyOps`（`merge / retire / demote`，受保护规则行不动，≤6 新增、merge+retire ≤25% 且 ≤20 条、demote ≤20 条）→ `tidyOpsApply` 只归档 → `tidyUndo` 撤销；`bot_tidy_runs` 增 `ops / undone_at`；Bot 记忆页「让模型整理」预览后应用、可撤销。未接夜间自动模型调度（仍靠人点 / 确定性自动归档兜底） |
+| P1-2 在办摘要 | ✅ | 新 `electron/bot/active.mjs`（纯函数）：needs_you / 在跑 worker / 在办（idle 点名）/ 已完成 PR 未合；≤12 行 / ≤1500 字符 + 稳定 `activeKey`；进 `compileContext()` 与 `bot_turns.context`，Bot 消息头显示「在办 · 待你决定」 |
+| P1-3 只读自查 | ✅ | look 走只读工具循环（只下发 `BOT_READ_TOOLS`，`task_create` 等表外工具被拒）；结构化建议 `{key,title,why,ask,link}` 最多 5 条、干净链接去重 7 天、凭据链接拒收；连续 3 次失败自动关闭并留原因；Up next 建议卡 + Start 填入输入框 / 忽略；按文档约定不抄 12 小时时段矩阵 |
+| P1-4 请求三型 | ✅ | 新增 `bot_send({to,type,subject,body})`：`status` 只落同事信箱、不唤醒不等回执；`question` / `handoff` 沿用 peer mail 与一跳唤醒；`policy.whoCanAsk` 扩成 `{mode,members[]}`（兼容旧三档），Bot 规则页可勾选指定成员；稳定拒绝码 `bot_not_found / bot_self / bot_paused / bot_owner_only / bot_not_member` |
+| P1-5 日程运行历史 | ✅ | `routine_runs` + Bot 页「运行历史」 |
+| P1-6 前导分区 | ◐ | 名字优先级、工具/记忆新鲜度规则进 system；启动即重建 system 所以改人格 / 技能下一轮自动生效；不抄长驻会话 rules-update 消息与手改 SOUL.md 事实源（镜像只读是既定边界） |
+| P2-1 自有技能目录 | ✅ | `electron/bot/skills.mjs` 的 `parseOwnSkill` / `readOwnSkills`：`userData/bots/<id>/skills/<name>/SKILL.md`（或 `<name>.md`），下一轮生效、删掉即下线、只补不写；Bot 能力页「技能目录」入口 |
+| P2-2 模板包 | ✅ | 6 个模板都带 `ownSkills`（创建时写入 `skills/<folder>/SKILL.md`，之后不跟随模板更新）与 `eventSuggestions`；新建面板展示「预置技能 / 事件建议」；创建时深拷贝人格 / 职责 / 技能 / 日程草稿 |
+| P2-3 工具凭据信封 | ✗ | 失败 code 形状仍散在各 handler 的中文 error 里；无密封 / 健康检查（不抄远程中继） |
+| P2-4 群聊投递语义 | ◐ | 同轮 `repliedIds` / `woken` 去重、跨群 peer mail、新增 `createTurnReservations` 跨请求成员同一轮预约（2 分钟 TTL，重试用独立 token）；仍缺群级 Items / 群 home 自动沉淀 / 跨机成员 |
 
 ---
 
@@ -269,6 +289,8 @@
 **顺序理由**：1 与 4 是纯函数 + 收口，半天到一天，能立刻减少打扰与泄露面；2 是数据语义，越晚做迁移越贵；3 依赖 1/2 产生的数据量才有性价比；5 与 2 无依赖，可并行。
 
 **不要放进第一批**：Tidy-up 自动整理（要先有历史与 Undo 表，P1-1）、Look around（要先有只读闸门与建议存储，P1-3）、请求三型（要先有按人授权的数据形状，P1-4）。
+
+> 2026-12-22：上表 1–5 与 P1-2 / P1-3 / P1-4 / P2-1 已落地，细节与仍缺项见 §0.1。
 
 ---
 

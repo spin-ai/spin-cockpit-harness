@@ -459,17 +459,17 @@ function ApprovalRowImpl({ message, now }: { message: Message; now: number }) {
 
 export const ApprovalRow = memo(ApprovalRowImpl, (a, b) => sameMessage(a.message, b.message) && a.now === b.now);
 
-function ThoughtBlockImpl({ message, now }: { message: Message; now: number }) {
+function ThoughtBlockImpl({ message, now, live = false }: { message: Message; now: number; live?: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const text = message.content.trim();
   if (!text) return null;
   const summary = firstLine(text);
   return (
-    <div className={`ds-reason ${open ? "open" : ""}`}>
+    <div className={`ds-reason ${open ? "open" : ""}${live ? " live" : ""}`}>
       <button className="ds-reason-head" onClick={() => setOpen((v) => !v)} aria-expanded={open} title={open ? t("chat.think.hide", "收起思考") : t("chat.think.show", "展开思考")}>
         <span className="ds-row-icon"><SparkleIcon size={14} /></span>
-        <span className="ds-reason-title">{t("chat.think.deep", "已深度思考")}</span>
+        <span className="ds-reason-title">{live ? t("chat.think.live", "正在思考") : t("chat.think.deep", "已深度思考")}</span>
         {!open && summary && (
           <>
             <span className="ds-sep" aria-hidden />
@@ -484,7 +484,7 @@ function ThoughtBlockImpl({ message, now }: { message: Message; now: number }) {
   );
 }
 
-export const ThoughtBlock = memo(ThoughtBlockImpl, (a, b) => sameMessage(a.message, b.message) && a.now === b.now);
+export const ThoughtBlock = memo(ThoughtBlockImpl, (a, b) => sameMessage(a.message, b.message) && a.now === b.now && Boolean(a.live) === Boolean(b.live));
 
 /** 连续的工具 / 思考步骤收成「已处理」一行，展开是一行一步 */
 /** 一行摘要 + 步骤常驻（ZCode 的做法：过程是日志，不是要展开的盒子） */
@@ -495,10 +495,12 @@ export type PreviewApi = {
   close: () => void;
 };
 
-function ToolGroupImpl({ messages, now, copiedId, onCopy, onRetry, preview, previewRoot }: {
+function ToolGroupImpl({ messages, now, copiedId, onCopy, onRetry, preview, previewRoot, headless = false }: {
   messages: Message[]; now: number; copiedId: string | null;
   onCopy: (m: Message) => void; onRetry: (m: Message) => void;
   preview: PreviewApi; previewRoot?: string;
+  /** 外层（整轮过程折叠）已有摘要头：只渲染步骤，不重复「已完成 · 摘要 · 5s」 */
+  headless?: boolean;
 }) {
   const t = useT();
   const [showAll, setShowAll] = useState(false);
@@ -515,12 +517,14 @@ function ToolGroupImpl({ messages, now, copiedId, onCopy, onRetry, preview, prev
   const visible = showAll || messages.length <= 20 ? messages : messages.slice(messages.length - 20);
   const hidden = messages.length - visible.length;
   return (
-    <div className={`ds-steps k-${state}`}>
-      <div className="ds-steps-head">
-        <span className="ds-steps-label">{prefix}</span>
-        {summary && <><span className="ds-sep" aria-hidden /><span className="ds-steps-summary">{summary}</span></>}
-        <span className="ds-steps-time mono">{secs}s</span>
-      </div>
+    <div className={headless ? undefined : `ds-steps k-${state}`}>
+      {!headless && (
+        <div className="ds-steps-head">
+          <span className="ds-steps-label">{prefix}</span>
+          {summary && <><span className="ds-sep" aria-hidden /><span className="ds-steps-summary">{summary}</span></>}
+          <span className="ds-steps-time mono">{secs}s</span>
+        </div>
+      )}
       {hidden > 0 && (
         <button className="ds-steps-more" onClick={() => setShowAll(true)}>显示更早 {hidden} 步</button>
       )}
@@ -561,6 +565,7 @@ export const ToolGroup = memo(ToolGroupImpl, (a, b) => (
   && a.onRetry === b.onRetry
   && a.preview === b.preview
   && a.previewRoot === b.previewRoot
+  && a.headless === b.headless
   && a.messages.length === b.messages.length
   && a.messages.every((m, i) => sameMessage(m, b.messages[i]))
 ));

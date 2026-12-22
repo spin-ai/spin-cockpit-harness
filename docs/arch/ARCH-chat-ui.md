@@ -1,4 +1,4 @@
-> 层：架构 · 状态：已落地 · 核对：2026-12-15 · 覆盖：Chat 窗口视觉结构（transcript + composer）、对话内预览 / 轨迹细节 / 长会话窗口化与查找，BOT / CHAT 共用
+> 层：架构 · 状态：已落地 · 核对：2026-12-23 · 覆盖：Chat 窗口视觉结构（transcript + composer）、对话投影 / 过程折叠 / 对话内预览 / 轨迹细节 / 轮次级虚拟滚动与查找，BOT / CHAT 共用
 
 # Chat UI（会话界面）
 
@@ -101,7 +101,7 @@
 
 | 项 | 规格 |
 |---|---|
-| 窗口化 | 转录先渲染**最近 40 块**；顶部一行「加载更早 · 还有 N 块」，加载时用 `scrollHeight - scrollTop` 保持当前阅读位置（BOT 与 CHAT 同一口径） |
+| 虚拟滚动 | TaskChat 与 BOT 会话（1:1 回合块 + 群聊消息）都用 `@tanstack/react-virtual`（overscan 6，Dynamic measurement）；小A同学侧栏仍保留最近 40 块窗口化 +「加载更早」 |
 | 跟随阈值 | 距底 **≤48px** 视为贴底；跟随是**用户意图**（只有真实用户滚动能改），上翻即停止跟随，出现「N 条新消息 ↓」；滚到顶部附近自动补一页（见 §3.11） |
 | 会话内查找 | `⌘F` 打开一条浮动查找条（1:1 / 群聊 / CHAT 同一套）：1:1 按回合、群聊按群消息（含系统行）匹配，最多 12 条按时间倒序，Enter 跳第一条、点击跳到对应位置；命中块闪一下 8% fg（0.9s 淡出），不做整段高亮 |
 | 回合轨 | 1:1 一条回复一个刻度；**群聊一轮 = 你发的那一句**（不按每条消息画，否则几十条就成了一把尺子）。两种面都靠行上的 `data-turn-id` 定位，阅读位置 / 查找跳转 / 当前轮高亮共用同一套 |
@@ -110,7 +110,7 @@
 | 附件 | composer 左侧 `＋` 选文本文件（≤3 个、每个 4000 字），正文后附「附件 …（path）```内容```」；发送成功即清空 |
 | 判据 | 200 轮会话 DOM 不爆；加载更早不跳位；查找命中能定位；附件只在发送时进上下文 |
 
-**不做**：虚拟化（先窗口化）、跨会话搜索结果（用 ⌘K / Chats 搜索）。
+**不做**：跨会话搜索结果（用 ⌘K / Chats 搜索）；非 TaskChat 的会话面暂不接虚拟滚动。
 
 ## 3.11 流式顺滑：对齐 ZCode（2026-12-11）
 
@@ -122,14 +122,29 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 正文流式（主进程） | 每个 `text_delta` → `store.updateMessage` + `broadcast()`：整份 snapshot 序列化过 IPC、整库 `persist()`、FTS 整段重分词 | 增量走 `harness:chat-delta`（`electron/chat-stream.mjs` 合帧 16ms，带 `from` 偏移）；state 广播降到 400ms 一次且不写盘，persist 800ms；收尾 `flushStream()` 立刻广播 + 落盘；FTS 索引 300ms 尾随写（退出前 flushIndexes） |
 | 正文流式（渲染层） | 每次广播换一整套 message 对象 → 全量重渲染 + 整段 Markdown 重量解析 | `useChatDelta` 按 messageId 叠增量，rAF 一帧一次；`RichText` 对已闭合围栏前缀只解析一次；`ChatMessage` / `ThoughtBlock` / `ApprovalRow` / `ToolGroup` / `RichText` 全部 `memo` |
 | 行是否变了 | 深比 content / 每行 inline 闭包抵消 memo | `Message.rev`（`updateMessage` 自增）O(1) 比较；回调稳定（`onCopy(m)` 之类的签名 + `useCallback`）；时间传 `coarseNow(now)`（10s 粒度，不随秒 tick 重渲染） |
-| 每帧派生成本 | 整个转录重新分组 | 冻结历史 + 尾段：只重建最后一条 agent 正文之后的块（历史 items 按 key 缓存复用） |
+| 每帧派生成本 | 整个转录重新分组 | 冻结历史 + 尾段：只重建最后一条 agent 正文之后的块（历史 items 按 key 缓存复用）；TaskChat 用 `@tanstack/react-virtual` 按块虚拟滚动，DOM 只挂载视口附近（overscan 6），历史长度不再线性增加 DOM |
 | 跟随（scroll） | `scrollTop = scrollHeight` 在 effect、24px、scroll 事件直接改跟随 | 状态机在 `scrollAnchor.ts`：48px 贴底；`source=user/programmatic` 裁决（自己贴底、补历史锚定、测高不改意图）；layout effect 里 instant 写入（绘制前贴底，不先闪一帧再弹回） |
 | 切会话 | 一律回到底部 | 阅读位置记忆（renderer 内存，LRU 200）：原来贴底的回来还贴底，离底的恢复像素位置；`scrollbar-gutter: stable` |
 | 输入响应 | 全量 state 同步 setState 会卡住输入 | `onState` / `onBotPatch` 走 `startTransition` |
 
 判据：`tests/chat-smooth.test.mjs`（增量合并 / 跟随裁决 / 合帧器）。
 
-**不做**：虚拟列表（ZCode 用 `@tanstack/react-virtual`；我们用「窗口 40 块 + 冻结历史」先达到同样的 DOM 上界）。
+**虚拟列表**：TaskChat 与 BOT 会话面（1:1 `rows` / 群聊 `groupMessages`）都已接 `@tanstack/react-virtual`（`useVirtualizer` + 动态高度回写）；小A同学侧栏仍保留「最近 40 块」窗口化（`useChatScroll` 的 `windowed` 默认开启）。
+
+## 3.12 对话投影与整轮过程折叠（对齐 ZCode，2026-12-22）
+
+对照 `third-part/ZCode @ fec97590`（`packages/shared/src/conversation-message-projection-policy.ts`、`packages/ui/src/v4/ConversationTurnGroup.tsx`）：
+
+- **可见性投影**（`src/components/chat/projection.ts`）：正文 / 搜索 / 复制只消费 `isVisibleTranscriptMessage` 过滤后的消息；`run … started`、`run 结束 · …`、`自动批准 N 次` 这类内部流水不再混进对话，空占位（旧 pi `message_start` 气泡、空 system 通知）不占行。真实用户输入、助手正文、审批留痕、失败/中断提示和工具行保留；轨迹视图仍保留全量消息。
+- **整轮过程折叠**（`TaskChat.tsx` 的 `WorkFold`）：连续的 `thought` / `tool` 步骤收成一个过程块，头行是「已处理 / 正在处理 / 处理失败 · N 步 · 摘要 · 耗时」，沿用 `.ds-process-head`（`button` + `aria-expanded` + `ChevronDownIcon`，不用 `details`）。
+  - 终态历史默认收起，展开后按「思考行 + 工具组（不再重复组头）」看原步骤；用户手动展开/收起后保持自己的选择，不被流式更新覆盖。
+  - 运行中、失败/被拒/停止、以及这段过程后面还没有结论时默认展开；运行结束自动收起。
+  - 顺序与 pi / ACP 事件到达顺序一致：`用户 → 思考 → 工具 → 回复`；旧 pi 占位数据在 `electron/db.mjs` 的 `piOrderRepaired` 一次性迁移里清空占位并重排。
+- **布局变化也跟随**：`useChatScroll` 用 `ResizeObserver` 观察滚动容器和子块；展开 / 收起过程、工具输出或 Markdown 长高时只在 FOLLOWING 状态贴底，用户已上翻时保持阅读位置。
+- **流式思考状态**：当前仍在输出的 `thought` 行标题显示「正在思考」（`ThoughtBlock.live`），正文开始后切回「已深度思考」；TUI 对话页也套用同一套可见性过滤（`tui_visible_message`），隐藏 run 生命周期与空占位。
+- **查找定位拿到虚拟窗口**：会话内查找命中不在当前挂载窗口时，`TaskChat` 用 `useVirtualizer().scrollToIndex(idx, { align: "center" })` 把目标块滚进视口，等挂载后再高亮闪烁；不会出现「搜索有结果但点了没反应」。
+- **编辑重发交接**：`TaskChat` 点击保存后先冻结旧转录（编辑行显示「投递中…」），不立即撤掉旧回答造成高度塌陷；等新 run 出现第一条可见输出，或新 run 到达终态 / 动作直接返回 `steer` / `noop` / 报错时，再一次替换为当前状态。`projection.ts` 同时隐藏「编辑后重发 / 重新生成」这类系统提示。
+- **纯聊天编辑重发（pi session fork）**：已结束的纯聊天会话编辑某条用户消息时，`forkPiSessionBefore`（`electron/agent-session/pi-sessions.mjs`）复制该消息之前的 pi 会话树前缀到新的 fork `.jsonl`（原文件不动），切换 `thread.agentSession` 到新 id 后复用原消息重发；旧回答 / 工具 / 后续追问软置为 `supersededBy`，UI 只显示新分支。正在运行的纯聊天仍按纠偏 steer 投递。
 
 ## 3.6 对话内预览（2026-11-24）
 
@@ -226,6 +241,8 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 |---|---|
 | Chat 窗口（项目 / 任务会话） | `src/components/TaskChat.tsx`（转录编排 / `LiveStatus` / 运行分隔 / Mission 面板） |
 | 转录公共件（CHAT / BOT / 配置助手共用） | `src/components/chat/transcript.tsx`（`ChatMessage` / `RichText` / `ThoughtBlock` / `ToolGroup` / `ToolRow` / `ApprovalRow`） |
+| 对话可见性投影 | `src/components/chat/projection.ts`（`isVisibleTranscriptMessage`） |
+| 整轮过程折叠 | `src/components/TaskChat.tsx`（`WorkFold` / `buildChatItems`） |
 | composer 外壳（CHAT / 配置助手共用） | `src/components/chat/ChatComposer.tsx`（输入 / IME / Enter 发送 / 34px 圆形发送） |
 | 滚动与流式（CHAT / 配置助手共用） | `src/components/chat/useChatScroll.ts`、`src/components/chat/useChatStream.ts`、`src/components/chat/useChatDelta.ts`、`src/components/chat/scrollAnchor.ts`；主进程合帧 `electron/chat-stream.mjs` |
 | Chat 的挂载位置 | 工作台里它是**终端窗格的一「面」**（`TerminalPanel` 的 `face`，内容由 `src/App.tsx` 传 `chat` 节点）：跟当前选中的任务走，⌘J 在 对话 / 终端 之间切；左栏只剩任务 / 项目两段 |
@@ -245,13 +262,13 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 能力 | 说明 |
 |---|---|
 | token 级流式动画 | 消息按 run 落库，靠「正在深入处理」提示 |
-| 消息虚拟化 | 长会话仍一次性渲染 |
+| 消息虚拟化 | TaskChat 与 BOT（1:1 / 群聊）已做虚拟滚动；小A同学侧栏仍按窗口化走 |
 | 附件图片 / 拖拽上传 | 只有文本文件附件（BOT 页最多 3 个） |
 | 会话内搜索 | 未做；用 ⌘K 或左侧 Chats 搜索 |
 | 聊天内嵌网页预览 / 图片预览 | 未做：网页与图片仍走预览标签（不引入第二个 webview 生命周期） |
 | 图片附件 / 拖拽上传 | 未做：目前只收文本文件（`docsPick`） |
 | ~~消息反馈（赞 / 踩）~~ | 2026-11-24 已做：`bot_turns.feedback` + `botFeedback`，只改一列、可撤销 |
 | 隐藏 surface 收敛 | 未做：工作台始终挂载（pty 需要），Bot 页上仍挂着一份 `TaskChat`；查找 / 附件/快捷键都按「可见」判定 |
-| 虚拟化 | 未做：窗口化后先观察 200+ 轮的实际节点数，再决定要不要上 virtualizer |
+| 虚拟化 | TaskChat 与 BOT 会话面已接入 `@tanstack/react-virtual`；小A同学侧栏仍保留 40 块窗口化 |
 | 行内按行号高亮定位 | 未做：文件卡只按行号开窗，不跳转到那一行并高亮 |
 | Turn 折叠的动画差分 | 只保留基础 100–160ms 过渡，不做 DeepSeek 的布局动画编排 |

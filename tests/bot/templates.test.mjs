@@ -27,3 +27,30 @@ await test("模板：每个都有职责与一句话说明，日程可规范化",
   assert.equal(botTemplate("nope"), null);
   assert.equal(templateSummaries().length, BOT_TEMPLATES.length);
 });
+
+import { renderTemplateSkill } from "../../electron/bot/templates.mjs";
+import { parseOwnSkill, readOwnSkills } from "../../electron/bot/skills.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+await test("模板包：摘要带自有技能与事件建议，SKILL.md 渲染后可被技能目录读回", () => {
+  const rows = templateSummaries();
+  assert.ok(rows.length >= 6);
+  for (const row of rows) {
+    assert.ok(Array.isArray(row.ownSkills) && row.ownSkills.length > 0, `${row.id} 缺模板自带技能`);
+    assert.ok(Array.isArray(row.eventSuggestions) && row.eventSuggestions.length > 0, `${row.id} 缺事件建议`);
+  }
+  const tpl = rows.find((x) => x.id === "briefing");
+  const md = renderTemplateSkill({ name: "每日值守", description: "先结论", body: "1. 看失败运行" });
+  assert.match(md, /^---\nname: 每日值守/);
+  const parsed = parseOwnSkill(md, { id: "own:daily-brief" });
+  assert.equal(parsed.name, "每日值守");
+  assert.match(parsed.body, /看失败运行/);
+  // 模拟创建时深拷贝：写进 bot home 后下一轮读得到
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-tpl-skill-"));
+  fs.mkdirSync(path.join(dir, "skills", "daily-brief"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "skills", "daily-brief", "SKILL.md"), md, "utf8");
+  assert.equal(readOwnSkills(dir)[0].name, "每日值守");
+  fs.rmSync(dir, { recursive: true, force: true });
+});

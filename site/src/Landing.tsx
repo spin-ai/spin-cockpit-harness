@@ -110,7 +110,7 @@ export function Landing({ dark, onToggleTheme }: { dark: boolean; onToggleTheme:
     <div className="landing">
       <header className="landing-nav">
         <a className="landing-brand" href="#/">
-          <span className="landing-mark">C</span>
+          <img className="landing-mark" src="./icon.png" alt="" />
           <b>Cockpit Harness</b>
         </a>
         <nav>
@@ -254,7 +254,7 @@ export function Landing({ dark, onToggleTheme }: { dark: boolean; onToggleTheme:
       </main>
 
       <footer className="landing-footer">
-        <div className="landing-brand"><span className="landing-mark">C</span><b>Cockpit Harness</b></div>
+        <div className="landing-brand"><img className="landing-mark" src="./icon.png" alt="" /><b>Cockpit Harness</b></div>
         <div className="landing-footer-links">
           <a href="#/wiki/home">文档</a>
           <a href="#/wiki/gallery">界面与流程</a>

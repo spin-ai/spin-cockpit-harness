@@ -7,7 +7,7 @@
  * 只用 Node 标准库：TUI 客户端（bin/cockpit-harness-tui.mjs）也直接复用同一路径约定。
  *  - GET  /health    → { ok, time }
  *  - GET  /snapshot  → 当前状态快照（任务 / 运行 / 审批 / 消息 / 机器人 / 事件）
- *  - POST /action    → { type, payload } 白名单动作（任务 / 运行 / 审批 / 项目 / 机器人 / 飞书）
+ *  - POST /action    → { type, payload } 白名单动作（任务 / 运行 / 审批 / 项目 / 机器人 / 飞书 / 打开链接·路径 / 复制 / 预览）
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -42,7 +42,7 @@ async function readBody(req, limit = 1024 * 1024) {
   return JSON.parse(raw);
 }
 
-export function createTuiApiServer({ socketPath = tuiSocketPath(), snapshot, actions, log = console } = {}) {
+export function createTuiApiServer({ socketPath = tuiSocketPath(), snapshot, actions, openUrl, openPath, copyText, readPreview, log = console } = {}) {
   let server = null;
   const socket = String(socketPath || "");
 
@@ -90,6 +90,10 @@ export function createTuiApiServer({ socketPath = tuiSocketPath(), snapshot, act
         else if (type === "botSave") result = await actions.botSave({ id: payload.id ? String(payload.id) : undefined, name: String(payload.name || "") });
         else if (type === "botStatus") result = actions.botStatus({ id: String(payload.id || ""), status: payload.status === "paused" ? "paused" : "active", mutedUntil: payload.mutedUntil });
         else if (type === "botTick") result = await actions.botTick({ botId: String(payload.botId || ""), force: Boolean(payload.force) });
+        else if (type === "openUrl") result = await openUrl?.(String(payload.url || ""));
+        else if (type === "openPath") result = await openPath?.(String(payload.path || ""));
+        else if (type === "copyText") result = await copyText?.(String(payload.text || ""));
+        else if (type === "preview") result = await readPreview?.(String(payload.target || ""));
         else return sendJson(res, 400, { ok: false, error: `未知动作：${type}` });
         sendJson(res, 200, { ok: true, result: result === undefined ? null : result });
         return;

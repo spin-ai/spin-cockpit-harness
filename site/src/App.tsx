@@ -61,6 +61,7 @@ export function App() {
     <div className="docs-shell">
       <header className="docs-top">
         <a className="docs-brand" href="#/">
+          <img className="docs-mark" src="./icon.png" alt="" />
           <b>Cockpit Harness</b>
           <span>Docs</span>
         </a>

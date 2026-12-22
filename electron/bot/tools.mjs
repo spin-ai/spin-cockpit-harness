@@ -124,6 +124,13 @@ export const BOT_SELF_TOOLS = [
     question: str("要问什么，一句话；越具体越好"),
     reason: str("为什么问它（可选）"),
   }, ["to", "question"]),
+  fn("bot_send", "给另一个机器人发一条消息，三型：status 只告知（不等回执、不唤醒对方立即回答）、question 问一句、handoff 交接工作。不确定选哪个就用 status 或 ask_bot。", {
+    to: str("目标机器人的名字或 id"),
+    type: str("status（默认）/ question / handoff"),
+    subject: str("可选：一句话主题"),
+    body: str("正文；status 说清告知什么，question 说清问什么，handoff 说清接什么"),
+    reason: str("可选：为什么找它"),
+  }, ["to", "body"]),
   fn("plan_set", "把当前任务拆成一个可续的计划（目标 + 步骤）。重开应用后它还在，下一步从这里接着做。", {
     goal: str("这次要完成什么，一句话"),
     steps: { type: "array", items: { type: "string" }, description: "3–8 步，按顺序" },
@@ -241,6 +248,7 @@ export const BOT_TOOL_META = Object.freeze({
   memory_forget: { risk: "self", label: "忘一条", timeoutMs: 3000, maxResultChars: 2000 },
   handoff_to_bot: { risk: "self", label: "交给同事", timeoutMs: 3000, maxResultChars: 2000 },
   ask_bot: { risk: "self", label: "问同事", timeoutMs: 3000, maxResultChars: 2000 },
+  bot_send: { risk: "self", label: "给同事发消息", timeoutMs: 3000, maxResultChars: 2000 },
   plan_set: { risk: "self", label: "写计划", timeoutMs: 3000, maxResultChars: 4000 },
   plan_update: { risk: "self", label: "更新计划", timeoutMs: 3000, maxResultChars: 2000 },
   routine_propose: { risk: "self", label: "提日程", timeoutMs: 3000, maxResultChars: 4000 },

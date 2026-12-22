@@ -37,7 +37,7 @@ body {
 }
 .docs-brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   color: oklch(0.20 0.012 50);
   text-decoration: none;
@@ -45,6 +45,7 @@ body {
   font-size: 20px;
   letter-spacing: -.02em;
 }
+.docs-mark { width: 24px; height: 24px; border-radius: 7px; display: block; flex: none; }
 .docs-brand b { font-weight: 600; }
 .docs-brand span {
   font: 10px var(--mono);
@@ -151,16 +152,11 @@ body {
 .landing-mark {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  background: var(--landing-ink);
-  color: oklch(0.986 0.002 85);
-  font-family: var(--font-serif);
-  font-size: 15px;
-  font-weight: 600;
+  border-radius: 7px;
+  display: block;
+  flex: none;
+  object-fit: cover;
 }
-:root[data-mode="dark"] .landing-mark { color: oklch(0.17 0.008 50); }
 .landing-nav nav {
   display: flex;
   align-items: center;

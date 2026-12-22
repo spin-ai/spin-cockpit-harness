@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { confirmDialog } from "./ConfirmHost";
 import type { Delegation, ElementContext, Message, MissionPlanRecord, Run, State, Thread, Todo } from "../types";
 import { RUN_STATUS, STATUS, agentOf, duration, lastRun, timeAgo } from "../ui";
@@ -8,10 +9,11 @@ import { requestTerminalAdopt } from "../terminal-events";
 import { RowMenu } from "./RowMenu";
 import { templateOf } from "../office/templates";
 import { XIcon } from "./Icons";
-import { FAMILY_LABEL, familyOf, statusOf, type ToolFamily, type ToolStatus } from "../tool-family";
+import { FAMILY_LABEL, familyOf, formatDuration, statusOf, summarizeFamilies, turnStatusOf, type ToolFamily, type ToolStatus } from "../tool-family";
 import { useInlinePreview } from "./InlinePreview";
 import { TrajectoryView, type TrajectoryRecord } from "./TrajectoryView";
-import { ApprovalRow, ChatMessage, RichText, ThoughtBlock, ToolGroup, coarseNow, copyText, familyLabelOfTool, firstLine, normalizeToolContent } from "./chat/transcript";
+import { ApprovalRow, ChatMessage, RichText, ThoughtBlock, ToolGroup, coarseNow, copyText, familyLabelOfTool, firstLine, normalizeToolContent, type PreviewApi } from "./chat/transcript";
+import { isVisibleTranscriptMessage } from "./chat/projection";
 import { useChatScroll } from "./chat/useChatScroll";
 import { useChatDelta } from "./chat/useChatDelta";
 import { useChatStream } from "./chat/useChatStream";
@@ -168,6 +170,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const workerRunnable = runnableAgents.filter((a) => a.role !== "supervisor");
   const agentRunnable = isRunnable(agent);
   const dshAvailable = state.executors?.find((e) => e.id === "dsh")?.available ?? (state.cliCapabilities ?? []).includes("dsh");
+  const piAvailable = state.executors?.find((e) => e.id === "pi")?.available ?? (state.cliCapabilities ?? []).includes("pi");
   const agentHost = agent ? state.hosts.find((h) => h.id === agent.hostId) ?? null : null;
   const localHost = state.hosts.find((h) => h.kind === "local") ?? null;
   const hostOffline = Boolean(agent && agentHost && agentHost.status === "offline");
@@ -180,10 +183,44 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     const tid = thread?.id;
     if (!tid) return [];
     const out: Message[] = [];
-    for (const m of state.messages) if (m.threadId === tid && !m.supersededBy) out.push(chatDelta.apply(m));
+    for (const m of state.messages) {
+      if (m.threadId !== tid || m.supersededBy || !isVisibleTranscriptMessage(m)) continue;
+      out.push(chatDelta.apply(m));
+    }
     return out;
   }, [state.messages, thread?.id, chatDelta.version, chatDelta.apply]);
+  // 编辑重发交接：点击保存后先冻结当前转录（编辑行显示「投递中…」），
+  // 避免旧回答立刻消失造成高度塌陷 / 跳动；新 run 有可见输出或到终态时一次替换。
+  const msgsRef = useRef<Message[]>(msgs);
+  msgsRef.current = msgs;
+  const [editHold, setEditHold] = useState<EditHold | null>(null);
+  const editHoldRef = useRef<EditHold | null>(null);
+  const releaseEditHold = useCallback(() => {
+    editHoldRef.current = null;
+    setEditHold(null);
+  }, []);
+  const displayMsgs = editHold && editHold.threadId === thread?.id ? editHold.msgs : msgs;
+  useEffect(() => {
+    const hold = editHoldRef.current;
+    if (!hold) return;
+    if (hold.threadId !== thread?.id) { releaseEditHold(); return; }
+    const edited = msgs.find((m) => m.id === hold.editedId);
+    if (!edited) { releaseEditHold(); return; }
+    const rebound = edited.runId !== hold.prevRunId;
+    const run = rebound && edited.runId ? state.runs.find((r) => r.id === edited.runId) : null;
+    const hasNewVisible = msgs.some((m) => !hold.ids.has(m.id) && m.id !== edited.id);
+    const terminal = Boolean(run && !["queued", "running", "waiting_input", "waiting_plan", "waiting_children"].includes(run.status));
+    if (hasNewVisible || terminal) releaseEditHold();
+  }, [msgs, state.runs, thread?.id, editHold, releaseEditHold]);
   const lastAgentId = useMemo(() => [...msgs].reverse().find((m) => m.role === "agent")?.id ?? null, [msgs]);
+  const liveThoughtId = useMemo(() => {
+    if (!active) return null;
+    const own = msgs.filter((m) => m.runId === active.id);
+    const thought = [...own].reverse().find((m) => m.kind === "thought");
+    if (!thought) return null;
+    const text = [...own].reverse().find((m) => m.role === "agent" && m.kind !== "thought" && String(m.content || "").trim());
+    return !text || thought.createdAt >= text.createdAt ? thought.id : null;
+  }, [msgs, active]);
   const userInputHistory = useMemo(() => msgs.filter((m) => m.role === "user").map((m) => m.content), [msgs]);
   // 运行中的「正在处理」需要细节：第几步、刚做了什么、跑了多久
   const liveSteps = useMemo(() => {
@@ -304,11 +341,12 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const textRef = useRef<HTMLTextAreaElement>(null);
   const drafts = useRef<Record<string, string>>({});
 
-  const agentId = thread?.agentId ?? runnableAgents[0]?.id ?? state.agents[0]?.id ?? "";
+  const agentId = thread?.agentId
+    ?? (thread?.agentSession?.agent === "pi" || (!todo && piAvailable) ? "" : (workerRunnable[0]?.id ?? runnableAgents[0]?.id ?? state.agents[0]?.id ?? ""));
   // 作用域：空 = 全局对话；非空 = 绑定项目。主动派活时全局会话用 Agent 所在项目兜底。
   const scopeProjectId = thread?.projectId ?? "";
   const projectId = scopeProjectId || state.activeProjectId || "";
-  const lastContent = msgs.length ? msgs[msgs.length - 1].content : "";
+  const lastContent = displayMsgs.length ? displayMsgs[displayMsgs.length - 1].content : "";
 
   // 模型目录：ACP session/new 的 configOptions（模型 / reasoning effort）
   useEffect(() => {
@@ -565,14 +603,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
       .reverse()
       .map((m) => ({ id: m.id, role: m.role, at: m.createdAt, text: String(m.content || "").replace(/\s+/g, " ").slice(0, 120) }));
   }, [msgs, searchQ]);
-  const jumpToMessage = (id: string) => {
-    const el = bodyRef.current?.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
-    if (!el) return;
-    pauseStick();
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
-    setFlashId(id);
-    window.setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 900);
-  };
   /** 复制整段对话为 Markdown：贴到 issue / 文档里不用再一条条点复制 */
   const copyTranscript = async () => {
     if (!msgs.length) return;
@@ -593,7 +623,22 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   /* 行组件都 memo 了：传进去的回调必须引用稳定，否则 map 里 inline 闭包会把 memo 抵消 */
   const onCopyMessage = useCallback((m: Message) => void copy(m.id, m.content), [copy]);
   const onRetryMessage = useCallback((m: Message) => void act("retryMessage", { id: m.id }), [act]);
-  const onEditMessage = useCallback((m: Message, text: string) => void act("editMessage", { id: m.id, text }), [act]);
+  const onEditMessage = useCallback((m: Message, text: string) => {
+    const snapshot = msgsRef.current;
+    const hold: EditHold = {
+      threadId: m.threadId,
+      editedId: m.id,
+      prevRunId: m.runId,
+      ids: new Set(snapshot.map((x) => x.id)),
+      at: Date.now(),
+      msgs: snapshot.map((x) => (x.id === m.id ? { ...x, content: text, delivery: "pending" } : x)),
+    };
+    editHoldRef.current = hold;
+    setEditHold(hold);
+    void act("editMessage", { id: m.id, text }).then((res) => {
+      if (!res || res.mode === "noop" || res.mode === "steer" || res.mode === "note") releaseEditHold();
+    }).catch(() => releaseEditHold());
+  }, [act, releaseEditHold]);
   const regenerateRef = useRef(regenerate);
   regenerateRef.current = regenerate;
   const onRegenerateMessage = useCallback((_m: Message) => void regenerateRef.current(), []);
@@ -721,9 +766,11 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     : context
     ? t("chat.ph.context", "描述改动…")
     : !todo
-      ? (thread?.agentSession
+      ? (thread?.agentSession?.agent === "pi"
         ? t("chat.ph.pi", "向 pi 提问 · Enter 发送 / Shift+Enter 换行")
-        : t("chat.ph.input", "和 Agent 聊点什么…（Chat 只对话，不建任务）"))
+        : agent
+          ? t("chat.ph.agent", "向 {name} 提问 · Enter 发送 / Shift+Enter 换行").replace("{name}", agent.alias || agent.name)
+          : t("chat.ph.input", "和 Agent 聊点什么…（Chat 只对话，不建任务）"))
       : todo.confirmed
         ? t("chat.ph.note", "仅记录…")
         : active
@@ -762,37 +809,100 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   };
   // 把连续的 tool / thought 收成一组，避免一屏都是工具气泡
   const chatItems = useMemo(() => {
-    if (!msgs.length) return [];
+    if (!displayMsgs.length) return [];
     // 冻结历史 + 尾段：流式只改最后一条 agent 正文，历史块不该每帧重建（ZCode 那份 spec 的「每帧派生成本」）
     let cut = 0;
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i];
+    for (let i = displayMsgs.length - 1; i >= 0; i--) {
+      const m = displayMsgs[i];
       if (m.role !== "tool" && m.kind !== "thought" && m.kind !== "approval") { cut = i; break; }
     }
-    const history = msgs.slice(0, cut);
-    const tail = msgs.slice(cut);
+    const history = displayMsgs.slice(0, cut);
+    const tail = displayMsgs.slice(cut);
     const histLast = history[history.length - 1];
-    const key = `${showTool ? 1 : 0}|${history.length}|${histLast?.id || ""}:${histLast?.rev ?? ""}`;
+    const activeRunId = active?.id || "";
+    // 历史段里某轮的过程组后面可能紧跟着尾段里的最终回复：把「尾段已有正文」的 run 传进去，
+    // 否则历史缓存会把已完成的过程组误判为「后面没有结论」而默认展开。
+    const tailRunHasAgentText = new Set(
+      tail
+        .filter((m) => m.runId && m.role === "agent" && m.kind !== "thought" && String(m.content || "").trim())
+        .map((m) => m.runId as string),
+    );
+    const tailTextKey = [...tailRunHasAgentText].sort().join(",");
+    const key = `${showTool ? 1 : 0}|${activeRunId}|${tailTextKey}|${history.length}|${histLast?.id || ""}:${histLast?.rev ?? ""}`;
     const cache = itemsCacheRef.current;
     let historyItems: ChatItem[];
     if (cache.key === key) historyItems = cache.items;
     else {
-      historyItems = buildChatItems(history, showTool, "").items;
+      historyItems = buildChatItems(history, showTool, "", activeRunId, tailRunHasAgentText).items;
       itemsCacheRef.current = { key, items: historyItems };
     }
-    return historyItems.concat(buildChatItems(tail, showTool, histLast?.runId || "").items);
-  }, [msgs, showTool]);
+    return historyItems.concat(buildChatItems(tail, showTool, histLast?.runId || "", activeRunId).items);
+  }, [displayMsgs, showTool, active?.id]);
   const cn = coarseNow(now);
 
-  // 跟随底部 / 未读计数 / 长会话窗口化：与小龙共用同一份实现
+  // 跟随底部 / 未读计数 / 滚动记忆：与小龙共用同一份实现；TaskChat 自己用虚拟列表做 DOM 上界
   const chatScroll = useChatScroll({
-    count: msgs.length, contentKey: lastContent, streamKey: botDelta + (botBusy ? "1" : "0") + ":" + chatDelta.version,
-    resetKey: thread?.id, total: chatItems.length,
+    count: displayMsgs.length, contentKey: lastContent, streamKey: botDelta + (botBusy ? "1" : "0") + ":" + chatDelta.version,
+    resetKey: thread?.id, windowed: false,
   });
-  const { bodyRef, atBottom, unseen, onWheel: onChatWheel, jumpToBottom, stickToBottom, pauseStick, measure, loadEarlier } = chatScroll;
-  /** 长会话窗口化：先画最近 40 块，点「加载更早」再往前放一页（Bot 会话同一口径） */
-  const shownItems = chatItems.length > chatScroll.hidden ? chatItems.slice(chatScroll.hidden) : chatItems;
-  const hiddenItems = chatScroll.hidden;
+  const { bodyRef, atBottom, unseen, onWheel: onChatWheel, jumpToBottom, stickToBottom, pauseStick, measure } = chatScroll;
+  // 轮次级虚拟滚动：只挂载视口附近（overscan 6 块），测量真实高度回写；DOM 数量与历史长度无关
+  const chatVirtualizer = useVirtualizer({
+    count: chatItems.length,
+    getScrollElement: () => bodyRef.current,
+    estimateSize: (index) => estimateChatItemHeight(chatItems[index]),
+    getItemKey: (index) => chatItems[index]?.key ?? index,
+    overscan: 6,
+    measureElement: (el) => el.getBoundingClientRect().height,
+  });
+  const jumpToMessage = (id: string) => {
+    const idx = chatItems.findIndex((it) => it.key === id || (it.kind === "msg" && it.msg.id === id));
+    pauseStick();
+    if (idx >= 0) chatVirtualizer.scrollToIndex(idx, { align: "center" });
+    const locate = (attempt = 0) => {
+      const el = bodyRef.current?.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
+      if (!el) {
+        if (attempt < 6) requestAnimationFrame(() => locate(attempt + 1));
+        return;
+      }
+      setFlashId(id);
+      window.setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 900);
+    };
+    requestAnimationFrame(() => locate());
+  };
+  const renderChatItem = (item: ChatItem) => {
+    if (item.kind === "run") return <RunDivider state={state} runId={item.runId} now={now} />;
+    if (item.kind === "approval") return <ApprovalRow message={item.msg} now={cn} />;
+    if (item.kind === "work") {
+      return (
+        <WorkFold
+          item={item}
+          now={cn}
+          copiedId={copiedId}
+          onCopy={onCopyMessage}
+          onRetry={onRetryMessage}
+          preview={preview}
+          previewRoot={previewRoot}
+          liveThoughtId={liveThoughtId}
+        />
+      );
+    }
+    const m = item.msg;
+    return (
+      <ChatMessage
+        message={m}
+        agentName={roleLabel(t, m.role, bot?.name || agent?.name)}
+        now={cn}
+        copied={copiedId === m.id}
+        onCopy={onCopyMessage}
+        onRetry={onRetryMessage}
+        canRegenerate={!botThread && m.role === "agent" && m.id === lastAgentId && !active && !todo?.confirmed}
+        onRegenerate={onRegenerateMessage}
+        onEdit={botThread ? undefined : onEditMessage}
+        flash={flashId === m.id}
+      />
+    );
+  };
 
   /** 直接跳到该 Mission 的航母舞台；没有航母场景时按 Mission 角色建一个再跳 */
   const openCarrier = async () => {
@@ -830,6 +940,17 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     if (existing) { await act("setThreadAgent", { threadId: thread.id, agentId: existing.id }); return; }
     const created = await act("createAgent", { cli: "dsh", role: "worker", projectId }) as { id?: string } | null;
     if (created?.id) await act("setThreadAgent", { threadId: thread.id, agentId: created.id });
+  };
+  /** composer Agent 选择：pi = 内置 pi RPC；__new:<cli> = 先建 worker Agent 再切过去 */
+  const switchAgent = async (value: string) => {
+    if (!thread || !value) return;
+    if (value.startsWith("__new:")) {
+      const cli = value.slice(6);
+      const created = await act("createAgent", { cli, role: "worker", projectId }) as { id?: string } | null;
+      if (created?.id) await act("setThreadAgent", { threadId: thread.id, agentId: created.id });
+      return;
+    }
+    await act("setThreadAgent", { threadId: thread.id, agentId: value });
   };
   const useSupervisor = async () => {
     if (!thread) return;
@@ -1045,9 +1166,9 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
           {chatTab === "chat" && (() => {
             // 「看起来是空的」有三种：真没聊过 / 只有系统事件 / 全被「隐藏工具与思考」收起来了。
             // 第三种最坑：会话有 100 多步工具调用，界面上却只剩两条分隔线。
-            const talk = msgs.some((m) => (m.role === "user" || m.role === "agent") && m.kind !== "thought" && String(m.content || "").trim());
+            const talk = displayMsgs.some((m) => (m.role === "user" || m.role === "agent") && m.kind !== "thought" && String(m.content || "").trim());
             if (talk) return null;
-            const steps = msgs.filter((m) => m.role === "tool" || m.kind === "thought").length;
+            const steps = displayMsgs.filter((m) => m.role === "tool" || m.kind === "thought").length;
             if (steps > 0 && !showTool) {
               return (
                 <div className="chat-empty-hint">
@@ -1119,50 +1240,25 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
               onWheel={onChatWheel}
               onKeyDown={onChatKeyDown}
             >
-              {hiddenItems > 0 && (
-                <button className="ds-earlier" onClick={loadEarlier} title={t("chat.earlier.hint", "把更早的回合放进来（不影响当前阅读位置）")}>
-                  {t("chat.earlier.load", "加载更早")} · {t("chat.earlier.more", "还有")} {hiddenItems} {t("chat.unit.blocks", "块")}
-                </button>
+              {chatItems.length > 0 && (
+                <div className="chat-vlist" style={{ height: `${chatVirtualizer.getTotalSize()}px` }}>
+                  {chatVirtualizer.getVirtualItems().map((vrow) => {
+                    const item = chatItems[vrow.index];
+                    if (!item) return null;
+                    return (
+                      <div
+                        key={item.key}
+                        data-index={vrow.index}
+                        ref={chatVirtualizer.measureElement}
+                        className="chat-vitem"
+                        style={{ transform: `translateY(${vrow.start}px)` }}
+                      >
+                        {renderChatItem(item)}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-              {shownItems.map((item) => {
-                if (item.kind === "run") return <RunDivider key={item.key} state={state} runId={item.runId} now={now} />;
-                if (item.kind === "thought") {
-                  return <ThoughtBlock key={item.key} message={item.msg} now={cn} />;
-                }
-                if (item.kind === "approval") {
-                  return <ApprovalRow key={item.key} message={item.msg} now={cn} />;
-                }
-                if (item.kind === "tools") {
-                  return (
-                    <ToolGroup
-                      key={item.key}
-                      messages={item.msgs}
-                      now={cn}
-                      copiedId={copiedId}
-                      onCopy={onCopyMessage}
-                      onRetry={onRetryMessage}
-                      preview={preview}
-                      previewRoot={previewRoot}
-                    />
-                  );
-                }
-                const m = item.msg;
-                return (
-                  <ChatMessage
-                    key={m.id}
-                    message={m}
-                    agentName={roleLabel(t, m.role, bot?.name || agent?.name)}
-                    now={cn}
-                    copied={copiedId === m.id}
-                    onCopy={onCopyMessage}
-                    onRetry={onRetryMessage}
-                    canRegenerate={!botThread && m.role === "agent" && m.id === lastAgentId && !active && !todo?.confirmed}
-                    onRegenerate={onRegenerateMessage}
-                    onEdit={botThread ? undefined : onEditMessage}
-                    flash={flashId === m.id}
-                  />
-                );
-              })}
               {active && ["running", "waiting_input", "waiting_plan", "waiting_children"].includes(active.status) && chatItems.length > 0 && (
                 <LiveStatus
                   run={active}
@@ -1313,6 +1409,13 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                 <button className="link" onClick={() => void useDshAgent()}>{t("chat.act.switchDsh", "换用 dsh")}</button>
               </div>
             )}
+            {!todo && agent && agent.chatRuntime === "terminal" && (
+              <div className="composer-warn">
+                <span className="dot amber" />
+                <span className="ellipsis">{agent.alias || agent.name} · {t("chat.warn.terminalAgent", "终端 Agent，发送后会在终端里打开")}</span>
+                {piAvailable && <button className="link" onClick={() => void switchAgent("pi")}>{t("chat.act.switchPi", "切换 pi")}</button>}
+              </div>
+            )}
             {hostOffline && (
               <div className="composer-warn">
                 <span className="dot red" />
@@ -1330,12 +1433,30 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                   </>
                 ) : (
                 <>
-                {thread.agentSession ? (
+                {!todo ? (
                   <>
-                    <span className="ds-tag" title={`pi 会话 · ${thread.agentSession.id}`}>pi</span>
+                    <select
+                      className="composer-select agent-select"
+                      value={thread.agentId || (thread.agentSession?.agent === "pi" ? "pi" : "")}
+                      disabled={Boolean(active) || sending}
+                      title={t("chat.pick.agent", "选择 Agent")}
+                      onChange={(e) => void switchAgent(e.target.value)}
+                    >
+                      {piAvailable && <option value="pi">pi · RPC</option>}
+                      {workerRunnable.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.alias || a.name} · {a.cli}{a.chatRuntime === "terminal" ? t("chat.tag.terminal", "（终端）") : ""}
+                        </option>
+                      ))}
+                      {(state.executors || [])
+                        .filter((e) => e.available && e.id !== "pi" && !workerRunnable.some((a) => String(a.cli || "").toLowerCase() === e.id))
+                        .map((e) => (
+                          <option key={`new-${e.id}`} value={`__new:${e.id}`}>＋ {e.id}</option>
+                        ))}
+                    </select>
                     {project && <span className="ds-tag" title={project.path}>{project.name}</span>}
                   </>
-                ) : todo && state.agents.length > 0 ? (
+                ) : state.agents.length > 0 ? (
                   <select
                     className="composer-select"
                     value={agentId}
@@ -1353,8 +1474,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                       </option>
                     ))}
                   </select>
-                ) : !todo ? (
-                  <span className="ds-tag" title={t("chat.pi.lazy", "发送后会创建一段 pi 会话（不用选角色）")}>pi · {t("chat.pi.auto", "默认模型")}</span>
                 ) : dshAvailable ? (
                   <button className="composer-link" onClick={() => void useDshAgent()} title={t("chat.act.createDshHint", "创建 dsh Agent 并用于当前会话")}>{t("chat.noAgent", "未检测到 Agent")} · dsh</button>
                 ) : (
@@ -1363,7 +1482,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                 {!thread.agentSession && state.agents.length > 0 && workerRunnable.length === 0 && dshAvailable && (
                   <button className="composer-link" onClick={() => void useDshAgent()} title={t("chat.act.createWorkerHint", "创建 worker Agent 并用于当前会话")}><PlusIcon size={12} /> dsh</button>
                 )}
-                {!todo && !chatFace && !thread.agentSession && dshAvailable && !state.agents.some((a) => a.role === "supervisor") && (
+                {!todo && !chatFace && !thread.agentSession && !thread.agentId && dshAvailable && !state.agents.some((a) => a.role === "supervisor") && (
                   <button className="composer-link" onClick={() => void useSupervisor()} title={t("chat.act.createSupervisorHint", "创建一个 Mission 主管")}><PlusIcon size={12} /> {t("chat.role.supervisor", "主管")}</button>
                 )}
                 {!chatFace && !thread.agentSession && (
@@ -1744,6 +1863,85 @@ function LiveStatus({ run, steps, now }: {
   );
 }
 
+/** 一整段连续过程（思考 + 工具）：已结束时折成「已处理 · N 步 · 5s」，运行中 / 失败 / 没结论时默认展开。 */
+function WorkFold({ item, now, copiedId, onCopy, onRetry, preview, previewRoot, liveThoughtId }: {
+  item: Extract<ChatItem, { kind: "work" }>;
+  now: number; copiedId: string | null;
+  onCopy: (m: Message) => void; onRetry: (m: Message) => void;
+  preview: PreviewApi; previewRoot?: string;
+  liveThoughtId?: string | null;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(item.defaultOpen);
+  const touched = useRef(false);
+  useEffect(() => {
+    // 运行结束自动收起；用户手动点过就保持用户选择
+    if (!touched.current) setOpen(item.defaultOpen);
+  }, [item.defaultOpen]);
+  const toolMsgs = item.msgs.filter((m) => m.role === "tool");
+  const state = turnStatusOf(toolMsgs.map((m) => statusOf(m.meta)));
+  const visualState = item.failed ? (state === "failed" || state === "denied" || state === "stopped" ? state : "failed") : item.running ? "running" : state;
+  const durationMs = Math.max(
+    (item.msgs[item.msgs.length - 1]?.createdAt || 0) - (item.msgs[0]?.createdAt || 0),
+    ...item.msgs.map((m) => Number(m.meta?.durationMs) || 0),
+    0,
+  );
+  const durationLabel = formatDuration(durationMs);
+  const summary = toolMsgs.length
+    ? summarizeFamilies(toolMsgs.map((m) => familyOf(m.meta, { title: m.meta?.title, content: normalizeToolContent(t, m.content).head })))
+    : t("chat.process.thoughtOnly", "思考");
+  const label = visualState === "running" || visualState === "waiting"
+    ? t("chat.process.running", "正在处理")
+    : visualState === "failed" || visualState === "denied" || visualState === "stopped"
+      ? t("chat.process.failed", "处理失败")
+      : t("chat.process.done", "已处理");
+  const rows: ReactNode[] = [];
+  let tools: Message[] = [];
+  const flushTools = () => {
+    if (!tools.length) return;
+    const group = tools;
+    tools = [];
+    rows.push(
+      <ToolGroup
+        key={`tg-${group[0].id}`}
+        messages={group}
+        now={now}
+        copiedId={copiedId}
+        onCopy={onCopy}
+        onRetry={onRetry}
+        preview={preview}
+        previewRoot={previewRoot}
+        headless
+      />,
+    );
+  };
+  for (const m of item.msgs) {
+    if (m.role === "tool") { tools.push(m); continue; }
+    flushTools();
+    if (m.kind === "thought") rows.push(<ThoughtBlock key={m.id} message={m} now={now} live={m.id === liveThoughtId} />);
+    else if (m.kind === "approval") rows.push(<ApprovalRow key={m.id} message={m} now={now} />);
+  }
+  flushTools();
+  return (
+    <div className={`ds-process k-${visualState}${open ? " open" : ""}`}>
+      <button
+        type="button"
+        className="ds-process-head"
+        onClick={() => { touched.current = true; setOpen((v) => !v); }}
+        aria-expanded={open}
+        title={open ? t("chat.process.hide", "收起处理过程") : t("chat.process.show", "展开处理过程")}
+      >
+        <ChevronDownIcon size={14} className="ds-process-chev" />
+        <span className="ds-process-label">{label}</span>
+        <span className="ds-sep" aria-hidden />
+        <span className="ds-process-summary">{`${item.msgs.length} ${t("chat.unit.steps", "步")}${summary ? ` · ${summary}` : ""}`}</span>
+        {durationLabel && <span className="ds-steps-time mono">{durationLabel}</span>}
+      </button>
+      {open && <div className="ds-process-body">{rows}</div>}
+    </div>
+  );
+}
+
 function RunDivider({ state, runId, now }: { state: State; runId: string; now: number }) {
   const t = useT();
   const run = state.runs.find((r) => r.id === runId);
@@ -1771,38 +1969,70 @@ function roleLabel(t: (k: string, f?: string) => string, role: string, agentName
 
 
 
-/** 把连续的 tool / thought 收成一组，避免一屏都是工具气泡（供「冻结历史 + 尾段」缓存复用） */
+/** 把连续的 tool / thought 收成一个过程块（供「冻结历史 + 尾段」缓存复用） */
 type ChatItem =
   | { kind: "run"; key: string; runId: string }
   | { kind: "msg"; key: string; msg: Message }
-  | { kind: "tools"; key: string; msgs: Message[] }
-  | { kind: "approval"; key: string; msg: Message }
-  | { kind: "thought"; key: string; msg: Message };
+  | { kind: "work"; key: string; msgs: Message[]; runId: string; defaultOpen: boolean; running: boolean; failed: boolean }
+  | { kind: "approval"; key: string; msg: Message };
 
-function buildChatItems(msgs: Message[], showTool: boolean, startPrevRun = ""): { items: ChatItem[]; lastRun: string } {
+/** 编辑重发的显示冻结：旧转录先保留，等新 run 的第一条可见输出 / 终态再原子替换 */
+type EditHold = { threadId: string; editedId: string; prevRunId: string | null; ids: Set<string>; at: number; msgs: Message[] };
+
+/** 虚拟列表的初始高度估计（真实高度由 measureElement 回写；只影响首屏前占位） */
+function estimateChatItemHeight(item: ChatItem | undefined): number {
+  if (!item) return 96;
+  if (item.kind === "run") return 44;
+  if (item.kind === "work") return item.defaultOpen ? 132 : 40;
+  if (item.kind === "approval") return 44;
+  const len = String(item.msg.content || "").length;
+  if (item.msg.role === "user") return Math.max(64, Math.min(280, 48 + Math.ceil(len / 42) * 22));
+  if (item.msg.role === "agent") return Math.max(96, Math.min(640, 72 + Math.ceil(len / 42) * 22));
+  return 80;
+}
+
+function isWorkMessage(m: Message) {
+  return m.role === "tool" || m.kind === "thought";
+}
+
+function buildChatItems(msgs: Message[], showTool: boolean, startPrevRun = "", activeRunId = "", tailRunHasAgentText?: Set<string>): { items: ChatItem[]; lastRun: string } {
   const items: ChatItem[] = [];
   let group: Message[] = [];
+  let groupLastIndex = -1;
   let prevRun = startPrevRun;
+  // 同一 run 里最后一句话正文的位置：用来判断这段过程后面还有没有结论
+  const lastTextIndexByRun = new Map<string, number>();
+  msgs.forEach((m, i) => {
+    if (m.runId && m.role === "agent" && m.kind !== "thought" && String(m.content || "").trim()) lastTextIndexByRun.set(m.runId, i);
+  });
   const flush = () => {
     if (!group.length) return;
-    items.push({ kind: "tools", key: `tools-${group[0].id}`, msgs: group });
+    const runId = group[0].runId || "";
+    const hasFinalAfter = Boolean(runId) && ((lastTextIndexByRun.get(runId) ?? -1) > groupLastIndex || Boolean(tailRunHasAgentText?.has(runId)));
+    const failed = group.some((m) => m.role === "tool" && ["failed", "denied", "stopped"].includes(statusOf(m.meta)));
+    const running = Boolean(activeRunId && runId && runId === activeRunId && !hasFinalAfter);
+    items.push({
+      kind: "work", key: `work-${group[0].id}`, msgs: group, runId,
+      defaultOpen: failed || running || !hasFinalAfter, running, failed,
+    });
     group = [];
+    groupLastIndex = -1;
   };
-  for (const m of msgs) {
+  msgs.forEach((m, idx) => {
     if (m.runId && m.runId !== prevRun) {
       flush();
       items.push({ kind: "run", key: `run-${m.runId}-${items.length}`, runId: m.runId });
       prevRun = m.runId;
     }
-    const hidden = !showTool && (m.role === "tool" || m.kind === "thought");
-    if (hidden) continue;
-    // 思考过程单独成块：默认就露一行，不用先展开工具组才看得到
-    if (m.kind === "thought") { flush(); items.push({ kind: "thought", key: `thought-${m.id}`, msg: m }); continue; }
+    if (isWorkMessage(m)) {
+      if (showTool) { group.push(m); groupLastIndex = idx; }
+      return;
+    }
+    flush();
     // 审批在流里留痕：模态关掉后还能回看批了什么
-    if (m.kind === "approval") { flush(); items.push({ kind: "approval", key: `approval-${m.id}`, msg: m }); continue; }
-    if (m.role === "tool") group.push(m);
-    else { flush(); items.push({ kind: "msg", key: m.id, msg: m }); }
-  }
+    if (m.kind === "approval") { items.push({ kind: "approval", key: `approval-${m.id}`, msg: m }); return; }
+    items.push({ kind: "msg", key: m.id, msg: m });
+  });
   flush();
   return { items, lastRun: prevRun };
 }

@@ -1,8 +1,10 @@
 /**
- * 内置机器人模板：新建时选一个，预置职责 / 语气 / 能力 / 一条默认停用的日程。
- *
- * 和 Orca 的模板不同，我们不复制技能包，也不自动建群；模板只是一份**人格 + 职责 + 日程草稿**，
- * 创建后深拷贝到 bot 档案，模板以后改了不回头改已有 bot。
+ * 内置机器人模板（P2-2，借 ORCA 的 bot package 口径）：
+ *  - 人格 / 职责 / 能力（SOUL 种子）；
+ *  - 内置技能 id + 模板自带技能正文（创建时写入 bot home 的 skills/<name>/SKILL.md）；
+ *  - 一条默认停用的日程；
+ *  - 事件自动化建议（第一轮可提议，不自动创建）。
+ * 创建时深拷贝一次，模板以后改了不回头改已有 bot；不自动建群。
  */
 
 export const BOT_TEMPLATES = [
@@ -152,6 +154,111 @@ export const BOT_TEMPLATES = [
   },
 ];
 
+/** 模板自带技能正文：创建时写到 bot home 的 skills/<folder>/SKILL.md（之后不跟随模板更新） */
+const TEMPLATE_OWN_SKILLS = {
+  briefing: {
+    folder: "daily-brief",
+    name: "每日值守",
+    description: "按顺序扫待确认 / 失败运行 / 到点日程，先结论再风险",
+    body: [
+      "做每日汇总时：",
+      "1. 先看有没有失败运行；有就先报阻塞，贴运行 id。",
+      "2. 再看等你确认 / 等你决定的任务与台账。",
+      "3. 最后列今天到点的日程；没有异常就只说一句“今天没有异常”。",
+      "不要复述时间线，不要编造没查到的数字。",
+    ].join("\n"),
+  },
+  release: {
+    folder: "release-guard",
+    name: "发布闸门",
+    description: "CI / 未审 PR / 阻塞任务 / 回滚 / 监控逐项打勾",
+    body: [
+      "发布前逐项确认：",
+      "1. CI 全绿（贴 run id 或失败项）。",
+      "2. 未审 PR 为 0。",
+      "3. 阻塞任务为 0（列编号）。",
+      "4. 回滚方案与监控已就位。",
+      "任何一项不满足，第一句先说“阻塞：X”；不要用“基本可以发”。",
+    ].join("\n"),
+  },
+  support: {
+    folder: "answer-from-kb",
+    name: "知识库答疑",
+    description: "先给答案，再列依据；查不到就转人",
+    body: [
+      "回答问题时：",
+      "1. 先用 knowledge_search 查资料，回答带文档标题或行号。",
+      "2. 先给答案，再列依据；没有依据就明说“知识库里没有”。",
+      "3. 不确定或涉及承诺时，请人接管，不要猜。",
+    ].join("\n"),
+  },
+  ops: {
+    folder: "run-watch",
+    name: "运行巡检",
+    description: "只看失败 / 卡住 / 排队异常，正常就闭嘴",
+    body: [
+      "巡检运行时：",
+      "1. 用 run_status 看失败、卡住超过 30 分钟、排队异常。",
+      "2. 有异常才开口：任务名 + 状态 + 可能原因 + 建议动作。",
+      "3. 没有异常输出 NO_REPLY，不列正常清单。",
+    ].join("\n"),
+  },
+  "code-review": {
+    folder: "review-checklist",
+    name: "审查清单",
+    description: "行为变化 / 边界 / 测试缺口 / 风险，每条带 file:line",
+    body: [
+      "审查改动时按顺序：",
+      "1. 行为变化：这段改动让什么行为不一样？",
+      "2. 边界条件：空值、并发、失败重试、权限。",
+      "3. 测试缺口：哪条路径没覆盖。",
+      "4. 风险：迁移、兼容、回滚。",
+      "每条带 file:line；纯风格问题不评论。",
+    ].join("\n"),
+  },
+  incident: {
+    folder: "incident-timeline",
+    name: "事故时间线",
+    description: "时间 + 事实 + 影响 + 动作，一行一条，结束时 blameless",
+    body: [
+      "记录事故时：",
+      "1. 一行一条：时间 / 事实 / 影响 / 动作。",
+      "2. 只写看到的事实；不确定标“未确认”。",
+      "3. 结束时给 blameless 总结：发生了什么、为什么、下次怎么防。",
+    ].join("\n"),
+  },
+};
+
+const TEMPLATE_EVENT_SUGGESTIONS = {
+  briefing: ["每天 09:00 早报（预置，默认停用）", "run.failed → 汇总失败运行"],
+  release: ["每天 18:00 发布检查（预置，默认停用）", "github.ci_failed → 报阻塞"],
+  support: ["群聊 @ 它 → 查知识库回答", "无法回答 → 请人接管"],
+  ops: ["每 60 分钟运行巡检（预置，默认停用）", "run.failed → 立即报异常"],
+  "code-review": ["github.pr_review_requested → 按清单审 PR"],
+  incident: ["每 30 分钟事故巡检（预置，默认停用）", "run.failed → 记时间线"],
+};
+
+for (const tpl of BOT_TEMPLATES) {
+  if (!tpl.ownSkills && TEMPLATE_OWN_SKILLS[tpl.id]) tpl.ownSkills = [TEMPLATE_OWN_SKILLS[tpl.id]];
+  if (!tpl.eventSuggestions) tpl.eventSuggestions = TEMPLATE_EVENT_SUGGESTIONS[tpl.id] || [];
+}
+
+/** 把模板自带技能渲染成 SKILL.md（写入 bot home 时用；frontmatter + 正文） */
+export function renderTemplateSkill(skill = {}) {
+  const name = String(skill.name || skill.folder || "技能").trim();
+  const description = String(skill.description || "").trim();
+  const body = String(skill.body || "").trim();
+  return [
+    "---",
+    `name: ${name}`,
+    ...(description ? [`description: ${description}`] : []),
+    "---",
+    "",
+    body,
+    "",
+  ].join("\n");
+}
+
 export function botTemplate(id) {
   return BOT_TEMPLATES.find((t) => t.id === String(id || "")) || null;
 }
@@ -166,6 +273,8 @@ export function templateSummaries() {
     line: t.line,
     capability: t.capability,
     skills: t.skills || [],
+    ownSkills: (t.ownSkills || []).map((x) => ({ folder: x.folder, name: x.name, description: x.description || "" })),
+    eventSuggestions: t.eventSuggestions || [],
     routine: t.routine ? { kind: t.routine.kind, name: t.routine.name, atHour: t.routine.atHour, everyMs: t.routine.everyMs } : null,
   }));
 }

@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-12-17 · 覆盖：多个人格 bot 的身份、记忆、主动开口、起任务边界与双向通信
+> 层：架构 · 状态：部分落地 · 核对：2026-12-23 · 覆盖：多个人格 bot 的身份、记忆、主动开口、起任务边界、双向通信与长会话滚动
 
 # Arch · Bot（人格 bot）
 
@@ -73,6 +73,8 @@
 | **群聊路由（2026-11-23）**：@ 解析忽略代码 / 引用 / 引号 / 路径并按最长名字匹配；`mentions` 没 @ = 0 人回（不再「主管+第一个」双答）；成员回复里的 @ 唤醒对方（一跳、去重、最多 2 个）；每轮注入上一轮与前面的共享上下文；左栏群未读点按 `last_read_at` | `electron/bot/group.mjs` / `botGroupSend` / `bot_groups.last_read_at` / `Bot.tsx` |
 | **头像**：人格卡里选 emoji（不存图片），带底色档位 | `Bot.tsx` §persona |
 | **会话正文**：agent 回复走 `RichText`（与 Chat 窗口同一套 Markdown / 代码卡 / 列表），用户消息保留纯文本气泡；视觉规范见 `ARCH-chat-ui` | `RichText` / `src/components/TaskChat.tsx` |
+| **长会话与滚动（2026-12-23）**：1:1 回合块与群聊消息接入 `@tanstack/react-virtual`（只挂视口附近，DOM 不随历史增长）；FOLLOWING/DETACHED 粘底拆成用户意图（程序化贴底 / 虚拟测高 / 恢复位置不抢滚）；ResizeObserver 覆盖展开思考 / 工具详情的布局长高；回合搜索命中 window 外消息时 `scrollToIndex` 自动滚入并高亮；`botUi` 的 `turnId + offset` 记忆继续保留 | `Bot.tsx` / `@tanstack/react-virtual` |
+| **过程折叠与思考行对齐 Chat（2026-12-23）**：`BotTrace` 改成 `.ds-process` 折叠行（已处理 / 正在处理 / 处理失败 · N 步 · 家族摘要 · 耗时，运行中 / 失败 / 无结论默认展开，用户点过后不自动改）；思考行改用 `.ds-reason` 按钮折叠（`TraceThought`），流式思考用 `LiveThought`（正文未出前「正在思考」展开，正文开始后收成「已深度思考 · N 字」），不再用 `<details>` 思考块 | `Bot.tsx` / `.ds-process` / `.ds-reason` |
 | **回合可恢复（bot 侧）**：被动回复先落一条 `decision: "streaming"`，增量每 800ms 节流刷新；成功后同一条改成 `replied`，取消 / 报错则删掉；**应用被杀**留下的 `streaming` 在下次 `ensureSeed()` 收成 `interrupted` 并保留半截正文 | `reply()` / `ensureSeed()` / Bot 页「被打断」行 |
 | **只读工具（function calling）**：`read` 档也下发只读工具（记忆 / 资料 / 任务 / 运行 / 同僚 / 工作区 / git / run_log）**+ 只写自己的记忆**；`dispatch` / `work` 再加 `task_create` / `todo_update` / `task_say`（在对话里署名说一句）；`work` 再加 `terminal_write`（往交到手上的终端敲一行），打开无人值守时再加 `run_start`。工具最多 8 轮、单轮默认 2048 token、工具轮温度 0.3；同一工具同参数 3 次或总调用 24 次强制停，停因落 `bot_turns.stop_reason`。模型自己编一个没注册的工具会被回一条 tool 错误让它改口，不会执行；网关不支持 tools 时自动退回纯对话。用过的工具留痕在 `bot_turns.tools` | `electron/bot/tools.mjs` / `chatStreamWithTools()` / `botReadTool()` |
 | **观察面（2026-11-22；2026-11-29 跟 worktree）**：`workspace_list` / `workspace_read` / `workspace_grep` / `git_status` / `git_log` / `git_diff` / `run_log` 七个只读工具；路径锁在根内（含 realpath 防符号链接逃逸），拒绝 `.env` / 密钥 / 二进制 / 超大文件，搜索跳过 `.git`、`node_modules`、`dist` 等；**传 `run=<id>` 或 `todo=<编号>` 时观察根切到那次运行的 worktree / cwd**（跨项目任务 / 别人的 run 被拒；显式交接 `workspace` 优先），`run_status` / `todo_get` / `run_log` 回传 `cwd` 让模型能找到 | `electron/bot/workspace.mjs` / `electron/bot/worktree.mjs` / `botReadTool()` |
@@ -112,6 +114,18 @@
 | **跨群 / 离线同事信箱（2026-12-17）**：`ask_bot` / `handoff_to_bot` 不再拒绝非本群成员：跨群 / 非成员走 peer mail（`botPeerMail` 保留来源群 / 话题），立即叫目标一跳，答完把答案回投到源群消息（或 1:1 的 noted 回合）；叫不动留 pending，目标下次在任何上下文（群 / 1:1 / 飞书）开口都带上（独立收件箱 `anyContext`），答完销账；1:1 回复也会吸收并回投 pending mail | `electron/bot/mail.mjs` / `electron/main.mjs` 的 `deliverCrossGroupHandoff` / `peerMailContextFor` / `settlePeerMailsAfterReply` / `botGroupSend` / `botChat` |
 | **工作区交接（2026-11-23）**：项目右键 / 终端右键「交给机器人」写一条 `bot_workspaces`（path / branch / terminalId / goal），项目根交接同时绑 `bots.project_id`；`work_list` 看工作区、git 分支 / 脏文件、终端尾部与 run；`workspace_*` / `git_*` 接受 `workspace=<id>`，`task_create` 在那里原地起活（`worktree skipped: handed-workspace`），`worker_send` 可给活着的 worker 发话；带新目标交接会自动开一轮；交回只标 `released` 并解绑项目，历史可展开 / 再交 | `electron/bot/index.mjs` 的 `handOff` / `releaseWorkspace` / `soulMarkdown`、`electron/main.mjs`、`src/components/Bot.tsx` 工作区栏、`docs/arch/ARCH-bot-workspace.md` |
 | **SOUL.md 镜像（2026-11-23）**：`userData/bots/<id>/SOUL.md` 由档案生成（职责卡 / 语气 / Never / 能力），与 MEMORY.md 同一口径（只读、手改不回写）；bot 保存 / 模板 / 恢复 / 交接后刷新 | `soulMarkdown()` / `syncBotFiles()` / `botHomeOpen` / Bot 页「主目录」 |
+
+| **本轮在办摘要（2026-12-22）**：`activeWorkFor()` 每次现算（不落库）：等你决定的 item（snooze 到点前不算）、在跑的 worker、在办 / 等外部、**在办但没东西在跑**点名、已完成但 PR 没合；≤12 行 / ≤1500 字符、稳定 `activeKey` 记进 `bot_turns.context`，进 system 与 Bot 消息头「在办 · 待你决定」 | `electron/bot/active.mjs` / `compileContext()` / `Bot.tsx` |
+| **只读自查补硬闸（2026-12-22）**：look 走只读工具循环（只下发 `BOT_READ_TOOLS`，`task_create` / 写工具在表外被拒）；建议 ≤5 条、干净链接去重 7 天、带凭据链接整行拒收；连续 3 次失败自动关闭并留原因 | `electron/bot/look.mjs` / `speak()` / `Bot.tsx` |
+| **自有技能目录（2026-12-22）**：`userData/bots/<id>/skills/<name>/SKILL.md`（或 `<name>.md`）自动进 system，下一轮生效、删掉即下线；符号链接 / 超大 / 坏文件跳过；Bot 能力页「技能目录」入口；只读不出编辑器 | `electron/bot/skills.mjs` 的 `readOwnSkills` / `electron/main.mjs` 的 `botSkillsOpen` / `Bot.tsx` |
+| **同事消息三型（2026-12-22）**：`bot_send({to,type,subject,body})` 支持 `status`（只告知：落同事信箱、不唤醒不等回执）/ `question` / `handoff`；后台仍走 peer mail 与一跳唤醒 | `electron/bot/tools.mjs` / `electron/main.mjs` 的 `botReadToolNow` / `deliverHandoffFromOneToOne` / `botGroupSend` |
+| **前导分区补新鲜度（2026-12-22）**：system 明说名字以本轮为准、记忆与旧计划可能过期（查证 workspace / git / run_log）；每轮重建 system，改人格 / 技能下一轮自动生效 | `compileContext()` |
+
+| **模型整理记忆（2026-12-22，P1-1）**：模型只回 `merge / retire / demote` 草稿（JSON），程序 `validateTidyOps` 逐条校验：置顶与规则/偏好/决定类受保护行不动、merge ≤6 组、merge+retire 移出 ≤25% 且 ≤20 条、demote ≤20 条；坏 op 跳过。`tidyOpsApply` 只归档不删除，`bot_tidy_runs.ops` 留痕，`tidyUndo` 恢复原条目并归档合并新条目；Bot 记忆页「让模型整理」预览后应用 | `electron/bot/tidy.mjs` / `electron/bot/index.mjs` 的 `tidyOpsDraft / tidyOpsApply / tidyUndo` / `bot_tidy_runs` 的 `ops / undone_at` / `Bot.tsx` |
+| **只读自查建议卡（2026-12-22，P1-3）**：建议结构化 `{key,title,why,ask,link}`，最多 5 条、干净链接去重 7 天、凭据链接拒收；存进 `bot.lookAround.suggestions`，Up next 显示「建议」卡，点 Start 把 `ask` 填进输入框并标记 started，忽略则 dismissed | `electron/bot/look.mjs` 的 `suggestionsFromText` / `electron/bot/index.mjs` 的 `lookSuggestionSet` / `Bot.tsx` |
+| **按人授权（2026-12-22，P1-4）**：`policy.whoCanAsk` 兼容三档并扩成 `{mode, members[]}`；`canBotReach` 统一判定 owner-only / paused / 名单外 / 自己，返回稳定 code；群聊唤醒、1:1 交接、`ask_bot` / `handoff_to_bot` / `bot_send` 全走同一判定；Bot 规则页可勾选指定成员 | `electron/bot/access.mjs` / `electron/bot/group.mjs` / `electron/main.mjs` / `Bot.tsx` |
+| **模板包（2026-12-22，P2-2）**：每个模板带 `ownSkills` 正文与 `eventSuggestions`；创建时把技能写入 bot home 的 `skills/<folder>/SKILL.md`（深拷贝，之后不跟随模板更新），新建面板预览预置技能与事件建议 | `electron/bot/templates.mjs` / `electron/main.mjs` 的 `botCreateFromTemplate` / `Bots.tsx` |
+| **群聊同轮预约（2026-12-22，P2-4）**：`createTurnReservations` 内存表，按 `(群, 话题, 成员, 本轮 owner 消息)` 2 分钟 TTL 预约，跨请求防止同一成员同一轮双答；`botGroupRetry` 用独立 token 不受影响 | `electron/bot/group.mjs` / `electron/main.mjs` 的 `botGroupSend` |
 
 **人格为什么留在 `bots.persona`**：这是**多 bot** 产品，人格属于「这个 bot」，不属于「我」。`persona` 模块建模的是"人"（含别人的双时态证据链），和 bot 人格不是一张表；两者只在"结构化字段"这一层同构。真要复用画像，也应该是「从某个画像复制一份人格卡」，不是共享一行记录。
 

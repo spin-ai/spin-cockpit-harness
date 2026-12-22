@@ -9,6 +9,8 @@
  * 纯函数，单测见 tests/bot/group.test.mjs。
  */
 
+import { canEnterGroup } from "./access.mjs";
+
 const EVERYONE = "@everyone";
 // @ 前必须是开头或非单词字符；避免 `foo@bar` / 邮箱被当成地址
 const MENTION_START = /(^|[^\p{L}\p{N}_.@])@/gu;
@@ -110,7 +112,7 @@ export function replyMentions(text = "", members = [], speakerId = "") {
  */
 export function groupAudience({ text = "", members = [], mode = { kind: "mentions" } } = {}) {
   const parsed = parseGroupMentions(text, members);
-  const eligible = members.filter((m) => (m.whoCanAsk ?? "group") !== "owner");
+  const eligible = members.filter((m) => canEnterGroup({ policy: { whoCanAsk: m.whoCanAsk ?? "group" } }));
   const unknown = parsed.mentions.filter((m) => m.match === "none" && m.leading).map((m) => m.word);
   if (parsed.ambiguous) return { ids: [], addressed: true, unknown, ambiguous: true, noOne: true };
   if (parsed.everyones) return { ids: eligible.map((m) => m.id), addressed: true, unknown, ambiguous: false, noOne: eligible.length === 0 };
@@ -235,4 +237,39 @@ export function groupMarkdown(group = {}, members = []) {
   lines.push(`- 节奏：${group.replyMode?.pace === "serial" ? "依次" : "并行"}`);
   lines.push("", "## 说明", "", "这个文件由 Cockpit Harness 从群档案生成，是只读镜像；手改不回写。");
   return `${lines.join("\n")}\n`;
+}
+/**
+ * 群成员同一轮预约（P2-4，借 ORCA 的 turn reservation）：
+ * 同一个 `(群, 话题, 成员, 本轮 owner 消息)` 在 TTL 内只允许一次开口，防止并发请求 / 重复投递双答。
+ * 纯内存，不落库；`acquire` 返回是否拿到，`release` 释放（失败也要 finally 释放）。
+ */
+export function createTurnReservations({ ttlMs = 120_000, now = () => Date.now() } = {}) {
+  const held = new Map();
+  const keyOf = ({ groupId = "", threadId = "", botId = "", turnId = "" } = {}) =>
+    `${String(groupId)}:${String(threadId || "main")}:${String(botId)}:${String(turnId)}`;
+  const prune = (at) => {
+    for (const [k, at0] of held) if (at - at0 > ttlMs) held.delete(k);
+  };
+  return {
+    acquire(parts = {}) {
+      const key = keyOf(parts);
+      const at = now();
+      prune(at);
+      if (held.has(key)) return { ok: false, key };
+      held.set(key, at);
+      return { ok: true, key };
+    },
+    release(parts = {}) {
+      const key = keyOf(parts);
+      return held.delete(key);
+    },
+    has(parts = {}) {
+      const key = keyOf(parts);
+      const at = now();
+      prune(at);
+      return held.has(key);
+    },
+    size() { prune(now()); return held.size; },
+    clear() { held.clear(); },
+  };
 }

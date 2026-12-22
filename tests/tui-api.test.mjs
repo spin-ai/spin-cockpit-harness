@@ -50,6 +50,10 @@ const api = createTuiApiServer({
   socketPath,
   snapshot: () => ({ time: 123, todos: [{ id: "t1", title: "测试" }], approvals: [] }),
   actions,
+  openUrl: async (url) => { calls.push(["openUrl", url]); return { ok: true, url }; },
+  openPath: async (p) => { calls.push(["openPath", p]); return { ok: true, path: p }; },
+  copyText: async (text) => { calls.push(["copyText", text]); return { ok: true, chars: text.length }; },
+  readPreview: async (target) => { calls.push(["preview", target]); return { kind: "url", title: "Example", target, content: "文字" }; },
   log: { info() {} },
 });
 
@@ -84,6 +88,17 @@ await test("action 白名单转发到 actions；未知动作 400", async () => {
   assert.deepEqual(calls.at(-1), ["cancelTodo", "t2"]);
   await req(socketPath, "POST", "/action", { type: "botStatus", payload: { id: "b1", status: "paused" } });
   assert.deepEqual(calls.at(-1), ["botStatus", "b1", "paused"]);
+  const open = await req(socketPath, "POST", "/action", { type: "openUrl", payload: { url: "https://example.com" } });
+  assert.equal(open.status, 200);
+  assert.deepEqual(calls.at(-1), ["openUrl", "https://example.com"]);
+  await req(socketPath, "POST", "/action", { type: "openPath", payload: { path: "/tmp/a.txt" } });
+  assert.deepEqual(calls.at(-1), ["openPath", "/tmp/a.txt"]);
+  await req(socketPath, "POST", "/action", { type: "copyText", payload: { text: "复制我" } });
+  assert.deepEqual(calls.at(-1), ["copyText", "复制我"]);
+  const preview = await req(socketPath, "POST", "/action", { type: "preview", payload: { target: "https://example.com" } });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.result.content, "文字");
+  assert.deepEqual(calls.at(-1), ["preview", "https://example.com"]);
   const bad = await req(socketPath, "POST", "/action", { type: "rm -rf", payload: {} });
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /未知动作/);

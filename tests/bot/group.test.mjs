@@ -188,3 +188,29 @@ await test("群提问卡：开着的才列出来 / 人一说话结掉这个话�
   assert.equal(msgs[3].meta.ask.status, "expired", "超期的标 expired，不算被答掉（和 1:1 askOpen 同口径）");
   assert.equal(settleGroupAsks(msgs, { groupId: "grp", threadId: "", now: now + 3000 }), 0, "已经是 answered / expired 的不重复计数");
 });
+
+import { createTurnReservations } from "../../electron/bot/group.mjs";
+import { canBotReach } from "../../electron/bot/access.mjs";
+
+await test("群预约：同一轮同一成员只拿一次，过期释放；不同成员 / 不同轮互不影响", () => {
+  let clock = 1000;
+  const res = createTurnReservations({ ttlMs: 100, now: () => clock });
+  const k = { groupId: "g", threadId: "", botId: "b1", turnId: "m1" };
+  assert.equal(res.acquire(k).ok, true);
+  assert.equal(res.acquire(k).ok, false);
+  assert.equal(res.acquire({ ...k, botId: "b2" }).ok, true);
+  assert.equal(res.acquire({ ...k, turnId: "m2" }).ok, true);
+  clock += 101;
+  assert.equal(res.acquire(k).ok, true, "过期后允许重试");
+});
+
+await test("群路由：whoCanAsk 对象（mode=owner）不进群；成员名单走访问控制", () => {
+  const members = [
+    { id: "a", name: "A", whoCanAsk: { mode: "owner", members: [] } },
+    { id: "b", name: "B", whoCanAsk: { mode: "group", members: ["a"] } },
+  ];
+  const out = groupAudience({ text: "@B 在吗", members });
+  assert.deepEqual(out.ids, ["b"]);
+  assert.equal(canBotReach({ id: "b", status: "active", policy: { whoCanAsk: { mode: "group", members: ["a"] } } }, { id: "a" }).ok, true);
+  assert.equal(canBotReach({ id: "b", status: "active", policy: { whoCanAsk: { mode: "group", members: ["a"] } } }, { id: "c" }).ok, false);
+});
