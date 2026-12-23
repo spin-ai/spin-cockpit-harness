@@ -5,8 +5,8 @@
  * 消息列表 / 气泡 / 排版，两套必然漂移。现在抽到这里：用户气泡、agent 正文、
  * 思考行、工具行、审批行都只有一份实现，谁要显示回合就 import 这里。
  */
-import { Fragment, memo, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Message } from "../../types";
+import { Fragment, Suspense, lazy, memo, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Artifact, ElementContext, Message } from "../../types";
 import { missingKeyInfo, timeAgo } from "../../ui";
 import { CheckSquareIcon, ChevronDownIcon, CopyCheckIcon, CopyIcon, PencilIcon, RefreshIcon, SparkleIcon, XIcon } from "../Icons";
 import { FileChip } from "../FileChip";
@@ -14,6 +14,9 @@ import { InlinePreviewCard, type InlinePreviewTarget } from "../InlinePreview";
 import { ToolFamilyIcon } from "../ToolFamilyIcon";
 import { FAMILY_UNIT, FAMILY_VERB, STATUS_LABEL, familyOf, formatDuration, isFileLike, objectOf, runsOfFamily, statusOf, summarizeFamilies, turnStatusOf, type ToolFamily } from "../../tool-family";
 import { useT } from "../../i18n";
+import { parseFileRef, imageRefsIn, openFileRef, ymfigRefsIn, type FileLinkCtx } from "./fileLinks";
+import { ToolOutput } from "./ToolOutput";
+import { ChatArtifacts } from "../ChatArtifacts";
 
 function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const t = useT();
@@ -77,8 +80,12 @@ function useParsedBlocks(text: string): Block[] {
   }, [text]);
 }
 
-export const RichText = memo(function RichText({ text }: { text: string }) {
+const YmfigChatChart = lazy(() => import("../YmfigChatChart").then((m) => ({ default: m.YmfigChatChart })));
+const ChatImagePreview = lazy(() => import("../ChatImagePreview").then((m) => ({ default: m.ChatImagePreview })));
+
+export const RichText = memo(function RichText({ text, fileRoot, threadId }: { text: string; fileRoot?: string; threadId?: string }) {
   const blocks = useParsedBlocks(text);
+  const ctx: FileLinkCtx = { root: fileRoot, threadId };
   return (
     <>
       {blocks.map((b, i) => {
@@ -89,29 +96,29 @@ export const RichText = memo(function RichText({ text }: { text: string }) {
           return (
             <div className="md-table-wrap" key={`tbl${i}`}>
               <table className="md-table">
-                <thead><tr>{b.header.map((cell, ci) => <th key={ci}>{inlineNodes(cell, `th${i}-${ci}`)}</th>)}</tr></thead>
-                <tbody>{b.rows.map((row, ri) => <tr key={ri}>{row.map((cell, ci) => <td key={ci}>{inlineNodes(cell, `td${i}-${ri}-${ci}`)}</td>)}</tr>)}</tbody>
+                <thead><tr>{b.header.map((cell, ci) => <th key={ci}>{inlineNodes(cell, `th${i}-${ci}`, ctx)}</th>)}</tr></thead>
+                <tbody>{b.rows.map((row, ri) => <tr key={ri}>{row.map((cell, ci) => <td key={ci}>{inlineNodes(cell, `td${i}-${ri}-${ci}`, ctx)}</td>)}</tr>)}</tbody>
               </table>
             </div>
           );
         }
         if (b.type === "heading") {
           const Tag = (`h${Math.min(6, Math.max(1, b.level))}`) as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
-          return <Tag className={`md-heading md-h${b.level}`} key={`h${i}`}>{inlineNodes(b.text, `h${i}`)}</Tag>;
+          return <Tag className={`md-heading md-h${b.level}`} key={`h${i}`}>{inlineNodes(b.text, `h${i}`, ctx)}</Tag>;
         }
         if (b.type === "list") {
           const List = b.ordered ? "ol" : "ul";
           return (
             <List className={`md-list ${b.ordered ? "ordered" : ""}`} key={`l${i}`}>
-              {b.items.map((item, li) => <li key={li} style={{ marginLeft: item.depth * 14 }}>{inlineNodes(item.text, `li${i}-${li}`)}</li>)}
+              {b.items.map((item, li) => <li key={li} style={{ marginLeft: item.depth * 14 }}>{inlineNodes(item.text, `li${i}-${li}`, ctx)}</li>)}
             </List>
           );
         }
         if (b.type === "quote") {
-          return <blockquote className="md-quote" key={`q${i}`}>{inlineNodes(b.text, `q${i}`)}</blockquote>;
+          return <blockquote className="md-quote" key={`q${i}`}>{inlineNodes(b.text, `q${i}`, ctx)}</blockquote>;
         }
         if (b.type === "hr") return <hr className="md-hr" key={`hr${i}`} />;
-        return <Fragment key={`t${i}`}>{inlineNodes(b.text, `t${i}`)}</Fragment>;
+        return <Fragment key={`t${i}`}>{inlineNodes(b.text, `t${i}`, ctx)}</Fragment>;
       })}
     </>
   );
@@ -226,7 +233,7 @@ function parseBlocks(text: string): Block[] {
   return blocks;
 }
 
-function inlineNodes(text: string, keyPrefix: string): ReactNode[] {
+function inlineNodes(text: string, keyPrefix: string, ctx: FileLinkCtx = {}): ReactNode[] {
   const re = /(\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|`[^`\n]+`|@[a-zA-Z0-9_.-]+|https?:\/\/[^\s<>()]+)/g;
   const nodes: ReactNode[] = [];
   let last = 0;
@@ -239,7 +246,23 @@ function inlineNodes(text: string, keyPrefix: string): ReactNode[] {
     if (token.startsWith("**") || token.startsWith("__")) nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
     else if (token.startsWith("~~")) nodes.push(<del key={key}>{token.slice(2, -2)}</del>);
     else if (token.startsWith("*")) nodes.push(<em key={key}>{token.slice(1, -1)}</em>);
-    else if (token.startsWith("`")) nodes.push(<code className="md-inline" key={key}>{token.slice(1, -1)}</code>);
+    else if (token.startsWith("`")) {
+      const inner = token.slice(1, -1);
+      const file = parseFileRef(inner);
+      if (file) {
+        nodes.push(
+          <button
+            type="button"
+            key={key}
+            className="md-inline md-file-link"
+            title={file.line ? `打开 ${file.path} · 第 ${file.line} 行` : `打开 ${file.path}`}
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); void openFileRef(file, ctx); }}
+          >{inner}</button>,
+        );
+      } else {
+        nodes.push(<code className="md-inline" key={key}>{inner}</code>);
+      }
+    }
     else if (token.startsWith("@")) nodes.push(<span className="md-mention" key={key}>{token}</span>);
     else nodes.push(
       <a
@@ -286,13 +309,50 @@ export function sameMessage(a: Message, b: Message): boolean {
   return a.content === b.content;
 }
 
-function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, canRegenerate, onRegenerate, onEdit, flash }: {
+function UserContextChip({ ctx }: { ctx: ElementContext }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const payload = ctx.payload ? JSON.stringify(ctx.payload, null, 2).slice(0, 1600) : "";
+  const hasDetail = Boolean(ctx.text || ctx.component || ctx.source?.file || payload || ctx.screenshot || ctx.label);
+  return (
+    <div className="ds-user-ctx-wrap">
+      <button
+        type="button"
+        className="ds-user-ctx"
+        aria-expanded={hasDetail ? open : undefined}
+        title={`${ctx.selector}${ctx.source?.file ? ` · ${ctx.source.file}` : ""}`}
+        onClick={() => { if (hasDetail) setOpen((v) => !v); }}
+      >
+        <span className="ds-tag">{ctx.pluginId ? t("chat.tag.pluginElement", "插件元素") : t("chat.tag.element", "元素")}</span>
+        <span className="mono ellipsis">{ctx.label || ctx.selector}</span>
+        {hasDetail && <ChevronDownIcon size={12} className={open ? "rot-180" : ""} />}
+      </button>
+      {open && (
+        <div className="ds-user-ctx-panel">
+          {ctx.text && <div><span>{t("chat.ctx.text", "内容")}</span><em>{ctx.text}</em></div>}
+          {ctx.component && <div><span>{t("chat.ctx.component", "组件")}</span><em>{ctx.component}</em></div>}
+          {ctx.source?.file && <div><span>{t("chat.ctx.source", "来源")}</span><em className="mono">{ctx.source.file}{ctx.source.line ? `:${ctx.source.line}` : ""}</em></div>}
+          {ctx.screenshot && <div><span>{t("chat.ctx.screenshot", "截图")}</span><em className="mono">{ctx.screenshot}</em></div>}
+          {payload && <pre className="ds-user-ctx-payload">{payload}</pre>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, canRegenerate, onRegenerate, onEdit, flash, fileRoot, threadId, artifacts, ymfigPaths }: {
   message: Message; agentName: string; now: number; copied: boolean;
   onCopy?: (message: Message) => void; onRetry?: (message: Message) => void;
   /** 会话内搜索命中：滚到这一条时闪一下（8% fg，0.8s 淡出） */
   flash?: boolean;
   canRegenerate?: boolean; onRegenerate?: (message: Message) => void;
   onEdit?: (message: Message, text: string) => void;
+  /** 消息里的文件链接按这个工作目录 / 会话解析 */
+  fileRoot?: string; threadId?: string;
+  /** 这条消息运行产出的文件卡（普通 Chat 也能看到） */
+  artifacts?: Artifact[];
+  /** 父级过滤后的 .ymfig 路径（同路径只保留最新一条消息的图；不传则自动从正文识别） */
+  ymfigPaths?: string[];
 }) {
   const t = useT();
   const collapsible = (m.role === "tool" || m.kind === "thought" || m.kind === "system") && m.content.length > 220;
@@ -301,6 +361,15 @@ function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.content);
   const shown = collapsible && !expanded ? `${m.content.slice(0, 220).trimEnd()}…` : m.content;
+  const detectedYmfigs = m.role !== "system" && m.kind !== "system" && !collapsible ? ymfigRefsIn(m.content) : [];
+  const ymfigs = ymfigPaths
+    ? ymfigPaths.map((p) => ({ path: p, name: p.split("/").filter(Boolean).pop() || p }))
+    : detectedYmfigs;
+  // 同一张图同时给了 .ymfig 和 .png 时只渲染 ymfig 图，避免重复两张一样的图
+  const ymfigStems = new Set(detectedYmfigs.map((f) => f.name.replace(/\.ymfig$/i, "")));
+  const images = m.role !== "system" && m.kind !== "system" && !collapsible
+    ? imageRefsIn(m.content).filter((f) => !ymfigStems.has(f.name.replace(/\.[a-z0-9]+$/i, "")))
+    : [];
   const isUser = m.role === "user";
   const canEdit = isUser && Boolean(onEdit) && m.delivery !== "pending";
   const isSystem = m.role === "system" || m.kind === "system";
@@ -318,12 +387,7 @@ function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, 
   if (isUser) {
     return (
       <div className={`ds-user${flash ? " chat-flash" : ""}`} data-msg-id={m.id}>
-        {m.context && (
-          <div className="ds-user-ctx" title={`${m.context.selector}${m.context.source?.file ? ` · ${m.context.source.file}` : ""}`}>
-            <span className="ds-tag">{t("chat.tag.element", "元素")}</span>
-            <span className="mono ellipsis">{m.context.selector}</span>
-          </div>
-        )}
+        {m.context && <UserContextChip ctx={m.context} />}
         {editing ? (
           <div className="ds-edit">
             <textarea
@@ -348,7 +412,7 @@ function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, 
             </div>
           </div>
         ) : (
-          <div className="ds-bubble"><RichText text={m.content} /></div>
+          <div className="ds-bubble"><RichText text={m.content} fileRoot={fileRoot} threadId={threadId} /></div>
         )}
         <div className="ds-actions ds-actions-user">
           {m.delivery === "pending" && <span className="ds-delivery">{t("chat.delivery.pending", "投递中…")}</span>}
@@ -370,12 +434,7 @@ function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, 
 
   return (
     <div className={`ds-assistant ${m.kind === "error" ? "is-error" : ""}${flash ? " chat-flash" : ""}`} data-msg-id={m.id}>
-      {m.context && (
-        <div className="ds-user-ctx" title={`${m.context.selector}${m.context.source?.file ? ` · ${m.context.source.file}` : ""}`}>
-          <span className="ds-tag">{t("chat.tag.element", "元素")}</span>
-          <span className="mono ellipsis">{m.context.selector}</span>
-        </div>
-      )}
+      {m.context && <UserContextChip ctx={m.context} />}
       {m.kind === "error" && missingKeyInfo(m.content) && (() => {
         const info = missingKeyInfo(m.content)!;
         const env = info.envVars[0];
@@ -396,7 +455,20 @@ function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, 
           </div>
         );
       })()}
-      <div className="ds-assistant-body"><RichText text={shown} /></div>
+      <div className="ds-assistant-body">
+        <RichText text={shown} fileRoot={fileRoot} threadId={threadId} />
+        {ymfigs.map((f) => (
+          <Suspense key={f.path} fallback={<div className="ds-ip-empty">正在加载图表预览…</div>}>
+            <YmfigChatChart path={f.path} root={fileRoot} />
+          </Suspense>
+        ))}
+        {images.map((f) => (
+          <Suspense key={f.path} fallback={<div className="ds-ip-empty">正在加载图片…</div>}>
+            <ChatImagePreview path={f.path} root={fileRoot} />
+          </Suspense>
+        ))}
+        {artifacts && artifacts.length > 0 && <ChatArtifacts artifacts={artifacts} root={fileRoot} threadId={threadId} />}
+      </div>
       {collapsible && (
         <button className="ds-more" aria-expanded={expanded} title={expanded ? t("chat.act.collapse", "收起") : t("chat.act.expandAll", "展开全部")} aria-label={expanded ? t("chat.act.collapse", "收起") : t("chat.act.expandAll", "展开全部")} onClick={() => setExpanded((v) => !v)}>
           <ChevronDownIcon size={14} className={expanded ? "rot-180" : ""} />
@@ -417,6 +489,12 @@ function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, 
   );
 }
 
+function sameStringList(a?: string[], b?: string[]) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((v, i) => v === b[i]);
+}
+
 export const ChatMessage = memo(ChatMessageImpl, (a, b) => (
   sameMessage(a.message, b.message)
   && a.agentName === b.agentName
@@ -428,6 +506,10 @@ export const ChatMessage = memo(ChatMessageImpl, (a, b) => (
   && a.onRetry === b.onRetry
   && a.onRegenerate === b.onRegenerate
   && a.onEdit === b.onEdit
+  && a.fileRoot === b.fileRoot
+  && a.threadId === b.threadId
+  && a.artifacts === b.artifacts
+  && sameStringList(a.ymfigPaths, b.ymfigPaths)
 ));
 
 /** 思考过程：DeepSeek 式折叠行 —— 24px 一行，展开后正文缩进 */
@@ -444,15 +526,30 @@ export function familyLabelOfTool(t: (k: string, f?: string) => string, name: st
 function ApprovalRowImpl({ message, now }: { message: Message; now: number }) {
   const t = useT();
   const meta = message.meta || {};
+  const [open, setOpen] = useState(false);
   const allowed = meta.allow !== false;
   const decision = meta.decision || (allowed ? t("chat.act.allow", "允许") : t("chat.act.deny", "拒绝"));
+  const desc = String(meta.description || "");
+  const long = desc.length > 80 || desc.includes("\n");
   return (
-    <div className={`ds-approval ${allowed ? "ok" : "deny"}`} role="note">
-      <span className="ds-row-icon" aria-hidden>{allowed ? <CheckSquareIcon size={14} /> : <XIcon size={14} />}</span>
-      <span className="ds-approval-title">{t("chat.approval.title", "审批")} · {decision}</span>
-      {meta.title && <><span className="ds-sep" aria-hidden /><span className="ds-approval-what">{meta.title}</span></>}
-      {meta.description && <span className="ds-approval-cmd mono" title={meta.description}>{firstLine(meta.description)}</span>}
-      <span className="ds-tool-time">{timeAgo(message.createdAt, coarseNow(now))}</span>
+    <div className="ds-approval-wrap">
+      <div className={`ds-approval ${allowed ? "ok" : "deny"}`} role="note">
+        <span className="ds-row-icon" aria-hidden>{allowed ? <CheckSquareIcon size={14} /> : <XIcon size={14} />}</span>
+        <span className="ds-approval-title">{t("chat.approval.title", "审批")} · {decision}</span>
+        {meta.title && <><span className="ds-sep" aria-hidden /><span className="ds-approval-what">{meta.title}</span></>}
+        {desc && <span className="ds-approval-cmd mono" title={desc}>{firstLine(desc)}</span>}
+        {long && (
+          <button
+            className="icon-btn"
+            title={open ? t("chat.act.collapse", "收起") : t("chat.act.expandAll", "展开全部")}
+            aria-label={open ? t("chat.act.collapse", "收起") : t("chat.act.expandAll", "展开全部")}
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          ><ChevronDownIcon size={14} className={open ? "rot-180" : ""} /></button>
+        )}
+        <span className="ds-tool-time">{timeAgo(message.createdAt, coarseNow(now))}</span>
+      </div>
+      {open && desc && <pre className="ds-approval-detail">{desc}</pre>}
     </div>
   );
 }
@@ -646,7 +743,7 @@ function ToolRow({ message: m, now, copied, onCopy, onRetry, preview, previewRoo
           {args && (
             <div className="ds-tool-field">
               <div className="ds-tool-field-head"><span>{t("chat.tool.args", "参数")}</span></div>
-              <pre className="ds-tool-field-body">{args}</pre>
+              <ToolOutput text={args} family="args" ctx={{ root: previewRoot }} />
             </div>
           )}
           {result && (
@@ -658,7 +755,7 @@ function ToolRow({ message: m, now, copied, onCopy, onRetry, preview, previewRoo
                     <span key={i} className={line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : ""}>{line}{"\n"}</span>
                   ))}</pre>
                 )
-                : <pre className="ds-tool-field-body">{result || t("chat.tool.noOutput", "（没有输出）")}</pre>}
+                : <ToolOutput text={result || t("chat.tool.noOutput", "（没有输出）")} family={family} ctx={{ root: previewRoot }} />}
             </div>
           )}
           {!args && !result && <pre className="ds-tool-field-body">{head}</pre>}

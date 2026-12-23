@@ -80,7 +80,7 @@ export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, 
               <div className="plugin-workbench-native">
                 <Suspense fallback={<div className="plugin-frame-empty">正在加载插件面板…</div>}>
                   {active.id === "stdf"
-                    ? <Stdf act={act} onContext={onContext} context={context} />
+                    ? <Stdf act={act} onContext={onContext} context={context} openRequest={openRequest && openRequest.id === active.id ? openRequest : null} />
                     : <Analytics act={act} onContext={onContext} context={context} openRequest={openRequest && openRequest.id === active.id ? openRequest : null} />}
                 </Suspense>
               </div>

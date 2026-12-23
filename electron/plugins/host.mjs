@@ -590,9 +590,47 @@ export class PluginHost {
           payload: a.openView.payload ?? undefined,
         };
       }
-      if (!out.command && !out.openView) return null;
+      if (a.pickFile && typeof a.pickFile === "object" && (a.pickFile.commandId || a.pickFile.viewId)) {
+        out.pickFile = {
+          accept: a.pickFile.accept ? String(a.pickFile.accept).slice(0, 200) : undefined,
+          pluginId: a.pickFile.pluginId ? String(a.pickFile.pluginId).slice(0, 120) : undefined,
+          commandId: a.pickFile.commandId ? String(a.pickFile.commandId).slice(0, 120) : undefined,
+          viewId: a.pickFile.viewId ? String(a.pickFile.viewId).slice(0, 120) : undefined,
+          field: ["path", "image", "text"].includes(a.pickFile.field) ? a.pickFile.field : undefined,
+          args: a.pickFile.args && typeof a.pickFile.args === "object" ? a.pickFile.args : undefined,
+        };
+      }
+      if (a.paste && typeof a.paste === "object" && a.paste.commandId && ["image", "path", "text"].includes(a.paste.kind)) {
+        out.paste = {
+          kind: a.paste.kind,
+          pluginId: a.paste.pluginId ? String(a.paste.pluginId).slice(0, 120) : undefined,
+          commandId: String(a.paste.commandId).slice(0, 120),
+          args: a.paste.args && typeof a.paste.args === "object" ? a.paste.args : undefined,
+        };
+      }
+      if (a.openSettings && typeof a.openSettings === "object") {
+        out.openSettings = {
+          section: a.openSettings.section ? String(a.openSettings.section).slice(0, 60) : "plugins",
+          pluginId: a.openSettings.pluginId ? String(a.openSettings.pluginId).slice(0, 120) : undefined,
+          key: a.openSettings.key ? String(a.openSettings.key).slice(0, 120) : undefined,
+        };
+      }
+      if (!out.command && !out.openView && !out.pickFile && !out.paste && !out.openSettings) return null;
       return out;
     }).filter(Boolean) : undefined;
+    const filesRaw = Array.isArray(src.files) ? src.files : (base ? prev.files : undefined);
+    const files = Array.isArray(filesRaw) ? filesRaw.slice(0, 6).map((f) => {
+      if (!f || typeof f !== "object" || !f.path) return null;
+      return {
+        path: String(f.path).slice(0, 600),
+        name: f.name ? String(f.name).slice(0, 200) : undefined,
+        title: f.title ? String(f.title).slice(0, 200) : undefined,
+      };
+    }).filter(Boolean) : undefined;
+    const previewRaw = src.preview !== undefined ? src.preview : (base ? prev.preview : undefined);
+    const preview = previewRaw && typeof previewRaw === "object" && !Array.isArray(previewRaw) && String(previewRaw.kind || "").trim()
+      ? (() => { try { return JSON.stringify(previewRaw).length <= 240000 ? previewRaw : undefined; } catch { return undefined; } })()
+      : undefined;
     const progressRaw = src.progress && typeof src.progress === "object" ? src.progress : (base ? prev.progress : null);
     const progress = progressRaw ? {
       done: Math.max(0, Number(progressRaw.done) || 0),
@@ -607,6 +645,8 @@ export class PluginHost {
       summary: str(src.summary ?? prev.summary, 400),
       body: str(src.body ?? prev.body, 8000),
       data: src.data !== undefined ? src.data : (base ? prev.data : undefined),
+      preview,
+      files: files && files.length ? files : undefined,
       status: ["info", "running", "done", "failed"].includes(src.status) ? src.status : (base ? prev.status : undefined),
       progress,
       actions: actions && actions.length ? actions : undefined,

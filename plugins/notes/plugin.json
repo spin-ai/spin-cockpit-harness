@@ -59,6 +59,16 @@
     ],
     "events": [
       "mission.finished"
+    ],
+    "extensions": [
+      {
+        "path": "extensions/wiki-tools.ts"
+      }
+    ],
+    "skills": [
+      {
+        "path": "skills/wiki"
+      }
     ]
   },
   "slug": "cockpit-wiki",

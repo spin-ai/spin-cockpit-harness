@@ -419,6 +419,28 @@ export async function activate(ctx) {
 
   ctx.commands.register("pptx.plan", (args) => startRun(args || {}, { forceMode: "precise" }));
   ctx.commands.register("pptx.quick", (args) => startRun(args || {}, { forceMode: "quick" }));
+  ctx.commands.register("pptx.setup", async () => {
+    const config = await readConfig();
+    const llm = makeLlm(config);
+    const configured = llm.available;
+    return {
+      card: configured
+        ? {
+            title: "演示文稿 · 开始制作",
+            summary: "模型已配置：告诉我主题即可先出大纲（精细模式）或直接极速出稿。",
+            status: "info",
+            actions: [{ id: "probe", label: "再探测一次", command: { commandId: "pptx.probe" } }],
+          }
+        : {
+            title: "演示文稿 · 需要配置模型",
+            summary: "还没有可用的演示文稿模型：在设置里填写模型地址 / 模型名 / API Key。",
+            body: "在「设置 → 插件 → 演示文稿」配置 OpenAI 兼容接口；没有模型时只会退回本地模板，无法用模型写大纲与设计页面。",
+            status: "failed",
+            actions: [{ id: "settings", label: "去配置演示文稿模型", kind: "primary", openSettings: { section: "plugins", pluginId: "ai.cockpit.pptx" } }],
+          },
+      toast: configured ? "演示文稿模型已配置" : "请先配置演示文稿模型",
+    };
+  });
   ctx.commands.register("pptx.probe", async () => {
     const config = await readConfig();
     const llm = makeLlm(config);

@@ -530,13 +530,14 @@ function piEnsureClient(thread) {
   const exists = session.started ? piSessionExists(cwd, session.id) : false;
   const pathEnv = dshPathEnv();
   const bundled = bundledPiRuntime();
+  const piEnv = { ...pathEnv, COCKPIT_THREAD_ID: String(thread.id || "") };
   const client = new PiRpc({
     cwd, sessionId: session.id, create: !session.started || !exists, extraArgs,
     ...(bundled
       // 内置 pi：Electron 自己当 Node 跑 Resources/pi/dist/bundle/cli.js（不依赖 PATH 里的 pi / Node）
-      ? { bin: process.execPath, binArgs: [bundled.entry], env: { ...pathEnv, ELECTRON_RUN_AS_NODE: "1" } }
+      ? { bin: process.execPath, binArgs: [bundled.entry], env: { ...piEnv, ELECTRON_RUN_AS_NODE: "1" } }
       // 回退系统 pi：必须带补过 PATH 的 env（GUI 启动的 PATH 只有 /usr/bin:/bin）
-      : { env: pathEnv }),
+      : { env: piEnv }),
     onEvent: (ev) => piHandleEvent(thread, ev),
     onExit: () => { piRpcClients.delete(thread.id); },
   });
@@ -9241,8 +9242,22 @@ const actions = {
     }
     return pluginHost.invoke(String(pluginId || ""), String(method || ""), args || {});
   },
+  pluginOpenFile: async ({ path: file, pluginId, viewId, root, noCard = true } = {}) => openPluginFileForUI({
+    pluginId: pluginId || "ai.cockpit.analytics",
+    viewId: viewId || "analytics",
+    path: file,
+    root,
+    noCard,
+  }),
   pluginRunCommand: async ({ pluginId, commandId, args } = {}) => {
     if (!pluginHost) throw new Error("插件宿主未启动");
+    // 斜杠命令：先把用户敲的命令回显到对话里，再执行插件命令并落结果卡
+    if (args?.echoCommand && args?.threadId) {
+      const thread = store.state.threads.find((t) => t.id === String(args.threadId));
+      if (thread) {
+        store.addMessage(thread.id, null, "user", "text", String(args.echoCommand).slice(0, 4000), args.context ? { context: args.context } : {});
+      }
+    }
     const result = await pluginHost.executeCommand(String(pluginId || ""), String(commandId || ""), args || {});
     const outcome = await applyPluginChatOutcome(String(pluginId || ""), String(commandId || ""), result, args || {});
     return outcome ? { ...((result && typeof result === "object") ? result : { value: result }), chatOutcome: outcome } : result;
@@ -11932,6 +11947,29 @@ ipcMain.handle("files:pageImage", async (_e, { rel, root, page = 1, scale = 1.6 
   return res;
 });
 
+const CHAT_IMAGE_MIME = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
+  gif: "image/gif", svg: "image/svg+xml", bmp: "image/bmp",
+};
+ipcMain.handle("files:image", (_e, { rel, root } = {}) => {
+  try {
+    const base = rootOf(root);
+    const full = filesInside(base, rel || "");
+    const stat = fs.statSync(full);
+    if (!stat.isFile()) return { error: "不是文件" };
+    const ext = path.extname(full).toLowerCase().replace(/^\./, "");
+    const mime = CHAT_IMAGE_MIME[ext];
+    if (!mime) return { error: "不支持的图片格式" };
+    if (stat.size > 20 * 1024 * 1024) return { error: "图片超过 20MB，已跳过内嵌预览" };
+    return {
+      path: full, name: path.basename(full), size: stat.size, mime,
+      dataUrl: `data:${mime};base64,${fs.readFileSync(full).toString("base64")}`,
+    };
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+
 ipcMain.handle("files:reveal", (_e, { rel, root } = {}) => {
   const base = rootOf(root);
   const full = filesInside(base, rel);
@@ -12940,7 +12978,7 @@ function openPluginFileForUI(payload = {}) {
   if (!raw) throw new Error("缺少文件路径");
   const rec = pluginHost?.record?.(pluginId);
   if (!rec || !rec.enabled) throw new Error(`插件未启用：${pluginId}`);
-  const root = activeProject()?.path || store.state.projectPath || workspaceRoot;
+  const root = String(payload.root || "").trim() || activeProject()?.path || store.state.projectPath || workspaceRoot;
   const abs = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
   const st = fs.statSync(abs);
   if (!st.isFile()) throw new Error(`不是文件：${abs}`);
@@ -12948,11 +12986,34 @@ function openPluginFileForUI(payload = {}) {
     || (store.state.pluginViews || []).find((v) => `${v.pluginId}:${v.id}` === `${pluginId}:${viewId}`);
   if (!view) throw new Error(`插件面板未注册：${pluginId}/${viewId}`);
   if (!win || win.isDestroyed()) throw new Error("Cockpit 窗口未打开");
+  const openFile = { path: abs, name: path.basename(abs), size: st.size };
   win.webContents.send("harness:plugin-open-view", {
     id: viewId,
     pluginId,
-    payload: { openFile: { path: abs, name: path.basename(abs), size: st.size } },
+    payload: { openFile },
   });
+  // 助手发起的打开：同时在 Chat 里落一张可点击卡片，面板关掉后还能从对话重开
+  const threadId = String(payload.threadId || "").trim();
+  if (threadId && !payload.noCard && pluginId === "ai.cockpit.analytics") {
+    try {
+      const rel = path.relative(root, abs);
+      const shown = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : abs;
+      insertPluginChatCardMessage(pluginId, threadId, {
+        title: "已在图表分析中打开",
+        summary: path.basename(abs),
+        body: `\`${shown}\`\n\n右侧已切到图表视图；需要再看时可点下方按钮重新打开。`,
+        status: "done",
+        actions: [{
+          id: "open",
+          label: "在图表分析中查看",
+          kind: "primary",
+          openView: { viewId, payload: { openFile } },
+        }],
+      });
+    } catch (err) {
+      console.warn(`[plugin] insert chat card failed: ${String(err?.message || err)}`);
+    }
+  }
   if (win.isMinimized()) win.restore();
   win.show();
   return { ok: true, path: abs, name: path.basename(abs), viewId, pluginId };
@@ -12985,6 +13046,22 @@ async function startTuiApi() {
       },
       readPreview: tuiReadPreview,
       openPluginFile: openPluginFileForUI,
+      pluginCommand: async (payload = {}) => {
+        const args = {
+          ...(payload.args && typeof payload.args === "object" ? payload.args : {}),
+          ...(payload.threadId ? { threadId: String(payload.threadId) } : {}),
+        };
+        return actions.pluginRunCommand({
+          pluginId: String(payload.pluginId || ""),
+          commandId: String(payload.commandId || ""),
+          args,
+        });
+      },
+      pluginInvoke: async (payload = {}) => actions.pluginInvoke({
+        pluginId: String(payload.pluginId || ""),
+        method: String(payload.method || ""),
+        args: payload.args && typeof payload.args === "object" ? payload.args : {},
+      }),
       log: console,
     });
     await tuiApi.start();

@@ -63,10 +63,12 @@ function base64Of(file: File): Promise<string> {
   });
 }
 
-export function Stdf({ act, onContext }: {
+export function Stdf({ act, onContext, openRequest }: {
   act: (type: string, payload?: unknown) => Promise<any>;
   onContext: (ctx: ElementContext) => void;
   context?: ElementContext | null;
+  /** 助手 / 插件发出的一次性打开请求（openFile.path） */
+  openRequest?: { id?: string; payload?: unknown; n?: number } | null;
 }) {
   const invoke = useCallback(
     (method: string, args: Record<string, unknown> = {}) => act("pluginInvoke", { pluginId: PLUGIN_ID, method, args }),
@@ -174,6 +176,33 @@ export function Stdf({ act, onContext }: {
     });
   };
   const loadDemo = () => void runAnalyze(() => invoke("stdf.demo"));
+  /** 助手工具 / 插件命令：把 .stdf 文件送进面板，或重新载入最近一次结果 */
+  const openedRequestRef = useRef(0);
+  useEffect(() => {
+    const req = openRequest;
+    const payload = req?.payload && typeof req.payload === "object"
+      ? (req.payload as { openFile?: { path?: string; name?: string }; loadLast?: boolean })
+      : null;
+    if (!req?.n || openedRequestRef.current === req.n) return;
+    if (payload?.loadLast) {
+      openedRequestRef.current = req.n;
+      void runAnalyze(async () => {
+        const last = await invoke("stdf.last");
+        if (!last) throw new Error("还没有 STDF 结果：先打开 .stdf 文件或加载示例");
+        return last;
+      });
+      return;
+    }
+    const file = payload?.openFile;
+    if (!file?.path) return;
+    openedRequestRef.current = req.n;
+    void runAnalyze(async () => {
+      const res = await act("stdfOpen", { path: String(file.path), name: file.name });
+      if (!res) throw new Error("解析失败：文件不是完整 STDF V4 或 >256MB");
+      return res;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
 
   const test = useMemo(() => analysis?.tests.find((t) => t.testNum === testNum) || analysis?.tests[0] || null, [analysis, testNum]);
   const wafer = useMemo(() => analysis?.wafers.find((w) => w.waferId === waferId) || analysis?.wafers[0] || null, [analysis, waferId]);

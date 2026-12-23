@@ -42,7 +42,7 @@ async function readBody(req, limit = 1024 * 1024) {
   return JSON.parse(raw);
 }
 
-export function createTuiApiServer({ socketPath = tuiSocketPath(), snapshot, actions, openUrl, openPath, copyText, readPreview, openPluginFile, log = console } = {}) {
+export function createTuiApiServer({ socketPath = tuiSocketPath(), snapshot, actions, openUrl, openPath, copyText, readPreview, openPluginFile, pluginCommand, pluginInvoke, log = console } = {}) {
   let server = null;
   const socket = String(socketPath || "");
 
@@ -95,6 +95,8 @@ export function createTuiApiServer({ socketPath = tuiSocketPath(), snapshot, act
         else if (type === "copyText") result = await copyText?.(String(payload.text || ""));
         else if (type === "preview") result = await readPreview?.(String(payload.target || ""));
         else if (type === "pluginOpenFile") result = await openPluginFile?.(payload);
+        else if (type === "pluginCommand") result = await pluginCommand?.(payload);
+        else if (type === "pluginInvoke") result = await pluginInvoke?.(payload);
         else return sendJson(res, 400, { ok: false, error: `未知动作：${type}` });
         sendJson(res, 200, { ok: true, result: result === undefined ? null : result });
         return;

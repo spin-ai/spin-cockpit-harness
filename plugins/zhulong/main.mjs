@@ -574,6 +574,43 @@ export async function activate(ctx) {
     finally { currentAbort = null; }
   });
   ctx.commands.register("zhulong.probe", () => probe());
+  ctx.commands.register("zhulong.guide", async (args = {}) => {
+    const scene = SCENES[String(args.scene || "arch")] ? String(args.scene || "arch") : "arch";
+    return {
+      card: {
+        title: `视觉解析 · ${SCENES[scene].label}`,
+        summary: "选择本地图片，或直接粘贴剪贴板截图，解析成 blocks + relations。",
+        status: "info",
+        actions: [
+          {
+            id: "pick", label: "选择图片…", kind: "primary",
+            pickFile: {
+              accept: "image/png,image/jpeg,image/webp,image/gif,image/bmp",
+              pluginId: "ai.cockpit.zhulong", commandId: "zhulong.parse", field: "image",
+              args: { scene },
+            },
+          },
+          {
+            id: "paste", label: "粘贴截图",
+            paste: { kind: "image", pluginId: "ai.cockpit.zhulong", commandId: "zhulong.parse", args: { scene } },
+          },
+        ],
+      },
+      toast: "选择图片或粘贴截图开始解析",
+    };
+  });
+  ctx.commands.register("zhulong.config", async () => ({
+    card: {
+      title: "视觉解析 · 需要配置",
+      summary: "后端不可用：请先配置视觉解析服务地址 / 模型。",
+      body: "在「设置 → 插件 → 视觉解析」选择后端（zhulong-vl / 外部 API / 自定义），填好服务地址与模型；保存后再选择图片或粘贴截图。",
+      status: "failed",
+      actions: [
+        { id: "settings", label: "去配置视觉解析", kind: "primary", openSettings: { section: "plugins", pluginId: "ai.cockpit.zhulong" } },
+      ],
+    },
+    toast: "请先配置视觉解析后端",
+  }));
   ctx.cancel?.register(() => currentAbort?.abort());
   ctx.api.handle("zhulong.scenes", () => SCENES);
   ctx.api.handle("zhulong.brief", ({ result }) => ({ text: buildBrief(result) }));

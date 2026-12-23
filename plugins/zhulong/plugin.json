@@ -125,6 +125,16 @@
         "description": "单次解析请求的超时；CPU 推理建议不低于 60000",
         "default": 60000
       }
+    ],
+    "extensions": [
+      {
+        "path": "extensions/zhulong-tools.ts"
+      }
+    ],
+    "skills": [
+      {
+        "path": "skills/zhulong"
+      }
     ]
   },
   "slug": "cockpit-vision",

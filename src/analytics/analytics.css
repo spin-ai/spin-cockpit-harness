@@ -349,6 +349,8 @@
 
 .wafer-card { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .wafer-card > .wafer-legend { min-width: 112px; flex: 0 0 auto; }
+.wafer-chart-area { flex: 1 1 240px; min-width: 0; }
+.wafer-chart-area > .skia-chart { width: 100% !important; }
 .wafer-card > .skia-chart { width: auto !important; flex: 1 1 240px; min-width: 0; }
 [data-theme="dark"] .analytics svg ellipse[fill="#FFFFFF"] { fill: var(--surface-2); }
 .an-card-empty { padding: 24px 4px; text-align: center; font-size: 11px; color: var(--faint); }

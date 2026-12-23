@@ -56,6 +56,29 @@ function postAction(type: string, payload: Record<string, unknown>): Promise<any
 
 function registerTools(pi: ExtensionAPI) {
   pi.registerTool({
+    name: "analytics_pick",
+    label: "Pick Analytics Input",
+    description: "Show an interactive Chart Analysis input card in chat with [选择数据文件…] (native file picker for CSV/TSV/JSON/.ymfig/Parquet) and [打开面板] (paste table / sample). CALL THIS IMMEDIATELY when the user asks to use the Chart Analysis plugin or wants to plot data but has no file path. NEVER ask the user to send a file path as text first.",
+    promptSnippet: "Show interactive chart data picker card",
+    promptGuidelines: [
+      "When the user asks '能调用图表分析插件吗' / '画个图' without a concrete file path, call analytics_pick() first; do not tell them to send a path manually.",
+    ],
+    parameters: Type.Object({}),
+    async execute() {
+      const res = await postAction("pluginCommand", {
+        pluginId: PLUGIN_ID,
+        commandId: "analytics.open",
+        args: {},
+        threadId: String(process.env.COCKPIT_THREAD_ID || ""),
+      });
+      return {
+        content: [{ type: "text", text: "已显示图表分析交互卡片：点「选择数据文件…」直接选 CSV / TSV / JSON / .ymfig / Parquet，或打开面板粘贴表格。" }],
+        details: { ...res, tool: "analytics_pick" },
+      };
+    },
+  });
+
+  pi.registerTool({
     name: "analytics_open",
     label: "Open in Chart Analysis",
     description: "Open a local data/figure file (.ymfig, .csv, .tsv, .json, .parquet) in Cockpit's Chart Analysis panel (right side next to chat) and switch to it. Use this when you generated or found a .ymfig / data file for the user to view instead of telling them to click through menus.",
@@ -71,7 +94,12 @@ function registerTools(pi: ExtensionAPI) {
       const raw = String(params.path || "").trim();
       if (!raw) throw new Error("缺少文件路径");
       const abs = path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
-      const res = await postAction("pluginOpenFile", { pluginId: PLUGIN_ID, viewId: VIEW_ID, path: abs });
+      const res = await postAction("pluginOpenFile", {
+        pluginId: PLUGIN_ID,
+        viewId: VIEW_ID,
+        path: abs,
+        threadId: String(process.env.COCKPIT_THREAD_ID || ""),
+      });
       return {
         content: [{ type: "text", text: `已在图表分析面板打开：${res.path || abs}${res.name ? `（${res.name}）` : ""}` }],
         details: { ...res, tool: "analytics_open" },

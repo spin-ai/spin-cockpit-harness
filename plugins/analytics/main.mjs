@@ -134,7 +134,23 @@ export function activate(ctx) {
 
   ctx.commands.register("analytics.open", () => ({
     openView: "analytics",
-    toast: "图表分析已打开",
+    card: {
+      title: "图表分析 · 选择数据",
+      summary: "选择本地数据文件，或在右侧面板粘贴表格 / 使用示例数据。",
+      body: "支持 CSV / TSV / JSON / `.ymfig` / Parquet；也可以直接把 Excel / Sheets 复制进面板。",
+      status: "info",
+      actions: [
+        {
+          id: "pick", label: "选择数据文件…", kind: "primary",
+          pickFile: {
+            accept: ".csv,.tsv,.txt,.json,.ndjson,.jsonl,.parquet,.pq,.ymfig",
+            pluginId: "ai.cockpit.analytics", viewId: "analytics",
+          },
+        },
+        { id: "open", label: "打开面板", openView: { viewId: "analytics" } },
+      ],
+    },
+    toast: "图表分析已打开：选择数据文件，或在面板粘贴表格",
   }));
 }
 

@@ -76,6 +76,61 @@ function describeAxis(recipe: ChartRecipe): string {
   return parts.join(' · ')
 }
 
+/** 晶圆图：画布宽度按图例之外的实际区域测，避免外层总宽被压扁成椭圆 */
+function WaferMapView({
+  data, recipe, width, height, maxRows, selected, onPick, hidden, onToggleLegend, onHover,
+}: {
+  data: Extract<RecipeChartData, { kind: 'wafermap' }>
+  recipe: ChartRecipe
+  width: number
+  height: number
+  maxRows: number
+  selected?: string | null
+  onPick?: (v: string) => void
+  hidden?: Set<string>
+  onToggleLegend?: (key: string) => void
+  onHover?: (info: unknown) => void
+}) {
+  const fallback = Math.max(220, width - 132)
+  const { ref, width: areaWidth } = useChartWidth<HTMLDivElement>(fallback)
+  const drawWidth = Math.max(1, areaWidth || fallback)
+  const drawHeight = Math.min(height, Math.max(220, drawWidth - 124))
+  const vals = data.cells.map((c) => c.value).filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+  const scale = recipe.scaleMin != null && recipe.scaleMax != null
+    ? { min: recipe.scaleMin, max: recipe.scaleMax }
+    : vals.length ? { min: Math.min(...vals), max: Math.max(...vals) } : { min: 0, max: 1 }
+  const counts = new Map<number, number>()
+  for (const c of data.cells) counts.set(c.bin, (counts.get(c.bin) ?? 0) + 1)
+  const bins = [...counts.entries()].map(([bin, count]) => ({ bin, count })).sort((a, b) => a.bin - b.bin)
+  return (
+    <div className="wafer-card">
+      <div className="wafer-chart-area" ref={ref}>
+        <RecipeCanvas
+          data={data}
+          recipe={recipe}
+          width={drawWidth}
+          height={drawHeight}
+          maxRows={maxRows}
+          ariaLabel="晶圆图"
+          selected={selected}
+          hidden={hidden}
+          onPick={onPick}
+          onHover={onHover ? (v) => onHover(v) : undefined}
+        />
+      </div>
+      <WaferLegend
+        mode={data.colorMode}
+        bins={bins}
+        hidden={hidden}
+        onToggleBin={onToggleLegend ? (bin) => onToggleLegend(`Bin${bin}`) : undefined}
+        scale={scale}
+        lsl={recipe.lsl}
+        usl={recipe.usl}
+      />
+    </div>
+  )
+}
+
 function renderSkia(
   data: RecipeChartData,
   recipe: ChartRecipe,
@@ -90,37 +145,19 @@ function renderSkia(
 ) {
   // 图例仍由 HTML 承担（可点击隐显）；绘图本体走 Skia canvas
   if (data.kind === 'wafermap') {
-    const vals = data.cells.map((c) => c.value).filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
-    const scale = recipe.scaleMin != null && recipe.scaleMax != null
-      ? { min: recipe.scaleMin, max: recipe.scaleMax }
-      : vals.length ? { min: Math.min(...vals), max: Math.max(...vals) } : { min: 0, max: 1 }
-    const counts = new Map<number, number>()
-    for (const c of data.cells) counts.set(c.bin, (counts.get(c.bin) ?? 0) + 1)
-    const bins = [...counts.entries()].map(([bin, count]) => ({ bin, count })).sort((a, b) => a.bin - b.bin)
     return (
-      <div className="wafer-card">
-        <RecipeCanvas
-          data={data}
-          recipe={recipe}
-          width={width}
-          height={Math.min(height, Math.max(220, width - 124))}
-          maxRows={maxRows}
-          ariaLabel="晶圆图"
-          selected={selected}
-          hidden={hidden}
-          onPick={onPick}
-          onHover={onHover ? (v) => onHover(v) : undefined}
-        />
-        <WaferLegend
-          mode={data.colorMode}
-          bins={bins}
-          hidden={hidden}
-          onToggleBin={onToggleLegend ? (bin) => onToggleLegend(`Bin${bin}`) : undefined}
-          scale={scale}
-          lsl={recipe.lsl}
-          usl={recipe.usl}
-        />
-      </div>
+      <WaferMapView
+        data={data}
+        recipe={recipe}
+        width={width}
+        height={height}
+        maxRows={maxRows}
+        selected={selected}
+        onPick={onPick}
+        hidden={hidden}
+        onToggleLegend={onToggleLegend}
+        onHover={onHover}
+      />
     )
   }
   const legend: { key: string; label: string; color: string }[] = data.kind === 'line'

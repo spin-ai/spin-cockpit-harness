@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { confirmDialog } from "./ConfirmHost";
-import type { Delegation, ElementContext, Message, MissionPlanRecord, Run, State, Thread, Todo } from "../types";
+import type { Artifact, Delegation, ElementContext, Message, MissionPlanRecord, Run, State, Thread, Todo } from "../types";
 import { RUN_STATUS, STATUS, agentOf, duration, lastRun, timeAgo } from "../ui";
 import { ChevronDownIcon, PanelExpandIcon, PanelRestoreIcon, PlusIcon, SparkleIcon, WrenchIcon } from "./Icons";
 import { BotIcon } from "./Icons";
@@ -13,7 +13,10 @@ import { FAMILY_LABEL, familyOf, formatDuration, statusOf, summarizeFamilies, tu
 import { useInlinePreview } from "./InlinePreview";
 import { TrajectoryView, type TrajectoryRecord } from "./TrajectoryView";
 import { ApprovalRow, ChatMessage, RichText, ThoughtBlock, ToolGroup, coarseNow, copyText, familyLabelOfTool, firstLine, normalizeToolContent, type PreviewApi } from "./chat/transcript";
+import { ToolOutput } from "./chat/ToolOutput";
 import { isVisibleTranscriptMessage } from "./chat/projection";
+import { ymfigRefsIn } from "./chat/fileLinks";
+import { ChatArtifacts } from "./ChatArtifacts";
 import { PluginChatCardView } from "./PluginChatCard";
 import { useChatScroll } from "./chat/useChatScroll";
 import { useChatDelta } from "./chat/useChatDelta";
@@ -113,7 +116,7 @@ function RunFocusCard({ run, todo, onOpenTerminal, onClose, onRetry }: {
       </div>
       {open && (
         <div className={`run-focus-body${run.resultSource === "pty_tail" ? " is-mono" : ""}`}>
-          {run.resultSource === "pty_tail" ? <pre>{text}</pre> : <RichText text={text} />}
+          {run.resultSource === "pty_tail" ? <ToolOutput text={text} ctx={{ root: todo?.cwd || undefined }} /> : <RichText text={text} />}
         </div>
       )}
       {run.status === "failed" && (
@@ -241,6 +244,37 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     if (hasNewVisible || terminal) releaseEditHold();
   }, [msgs, state.runs, thread?.id, editHold, releaseEditHold]);
   const lastAgentId = useMemo(() => [...msgs].reverse().find((m) => m.role === "agent")?.id ?? null, [msgs]);
+  /** 同一 .ymfig 在连续多条消息里重复出现时，只在最新一条消息里内嵌图（旧消息保留可点路径） */
+  const ymfigOwnerByPath = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of msgs) {
+      if (m.role !== "agent") continue;
+      for (const f of ymfigRefsIn(m.content)) map.set(f.path, m.id);
+    }
+    return map;
+  }, [msgs]);
+  /** 产物按 run 挂到该 run 的最后一条正文消息上（普通 Chat 也能看到产物卡） */
+  const artifactsByMessage = useMemo(() => {
+    const map = new Map<string, Artifact[]>();
+    const artifacts = state.artifacts || [];
+    if (!artifacts.length) return map;
+    const lastAgentByRun = new Map<string, string>();
+    let lastAgent = "";
+    for (const m of msgs) {
+      if (m.role === "agent" && (m.kind || "text") === "text" && String(m.content || "").trim()) {
+        if (m.runId) lastAgentByRun.set(m.runId, m.id);
+        lastAgent = m.id;
+      }
+    }
+    for (const a of artifacts) {
+      const target = (a.runId && lastAgentByRun.get(a.runId)) || (todo && (a.todoId === todo.id || !a.runId) ? lastAgent : "");
+      if (!target) continue;
+      const list = map.get(target) || [];
+      list.push(a);
+      map.set(target, list);
+    }
+    return map;
+  }, [msgs, state.artifacts, todo]);
   const liveThoughtId = useMemo(() => {
     if (!active) return null;
     const own = msgs.filter((m) => m.runId === active.id);
@@ -586,6 +620,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
             text: (slashCmd?.[2] || "").trim(),
             context: context ?? null,
             chatCommand: true,
+            echoCommand: value,
           },
         });
         if (res !== null) {
@@ -992,20 +1027,29 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     if (item.kind === "run") return <RunDivider state={state} runId={item.runId} now={now} />;
     if (item.kind === "approval") return <ApprovalRow message={item.msg} now={cn} />;
     if (item.kind === "msg" && (item.msg.role === "plugin" || item.msg.kind === "plugin-card")) {
-      const card = item.msg.meta?.pluginCard;
-      if (card) {
-        const pluginName = (state.plugins || []).find((p) => p.id === card.pluginId)?.manifest?.name || card.pluginId || "插件";
-        return (
-          <PluginChatCardView
-            card={card}
-            pluginName={pluginName}
-            act={act}
-            threadId={thread?.id}
-            todoId={thread?.todoId ?? null}
-            projectId={scopeProjectId || projectId || null}
-          />
-        );
-      }
+      const stored = item.msg.meta?.pluginCard;
+      const card = stored || {
+        id: item.msg.id,
+        pluginId: String(item.msg.meta?.pluginId || ""),
+        title: "插件消息",
+        body: item.msg.content,
+      };
+      const plugin = (state.plugins || []).find((p) => p.id === card.pluginId);
+      const pluginName = plugin?.manifest?.name || card.pluginId || "插件";
+      return (
+        <PluginChatCardView
+          card={card}
+          pluginName={pluginName}
+          pluginSlug={plugin?.manifest?.slug || plugin?.manifest?.slug || ""}
+          pluginIcon={plugin?.manifest?.icon || ""}
+          installed={plugin ? plugin.enabled : true}
+          act={act}
+          threadId={thread?.id}
+          todoId={thread?.todoId ?? null}
+          projectId={scopeProjectId || projectId || null}
+          root={previewRoot}
+        />
+      );
     }
     if (item.kind === "work") {
       return (
@@ -1034,6 +1078,10 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
         onRegenerate={onRegenerateMessage}
         onEdit={botThread ? undefined : onEditMessage}
         flash={flashId === m.id}
+        fileRoot={previewRoot}
+        threadId={thread?.id}
+        artifacts={artifactsByMessage.get(m.id)}
+        ymfigPaths={m.role === "agent" ? [...ymfigOwnerByPath.entries()].filter(([, id]) => id === m.id).map(([p]) => p) : []}
       />
     );
   };
@@ -1852,6 +1900,17 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   );
 }
 
+function missionStepState(delegations: Delegation[], stepKey: string): { label: string; cls: string } {
+  const list = delegations.filter((d) => d.planStepKey === stepKey);
+  if (!list.length) return { label: "待派发", cls: "" };
+  const d = list[list.length - 1];
+  const running = ["queued", "running", "waiting_input", "rework"].includes(d.status);
+  const failed = d.status === "failed" || d.status === "cancelled";
+  const done = d.status === "completed" || d.status === "accepted";
+  const label = failed ? (d.status === "cancelled" ? "已取消" : "失败") : done ? "完成" : running ? (d.status === "waiting_input" ? "等输入" : "执行中") : "待执行";
+  return { label, cls: failed ? "failed" : done ? "done" : running ? "running" : "" };
+}
+
 function missionStateLabel(t: (k: string, f?: string) => string, value?: string | null) {
   const map: Record<string, [string, string]> = {
     planning: ["chat.ms.planning", "规划中"], plan_review: ["chat.ms.planReview", "计划待审批"],
@@ -1907,28 +1966,74 @@ export function MissionOverview({ mission, plan, delegations, state, act, onOpen
           <div className="mission-plan-head">
             <b>{t("chat.ms.planReview", "计划待审批")}</b>
             <span className="tiny muted">rev {draft.revision}</span>
+            {draft.plan.budget?.maxChildren || draft.plan.budget?.maxMinutes ? (
+              <span className="tiny faint">
+                {draft.plan.budget.maxChildren ? `并行 ≤ ${draft.plan.budget.maxChildren}` : ""}
+                {draft.plan.budget.maxChildren && draft.plan.budget.maxMinutes ? " · " : ""}
+                {draft.plan.budget.maxMinutes ? `预算 ≤ ${draft.plan.budget.maxMinutes} 分钟` : ""}
+              </span>
+            ) : null}
             <span className="spacer" />
             <span className="tiny faint">{t("chat.ms.approveHint", "批准在终端（可对着代码看依赖与 worktree）")}</span>
             <button className="btn tiny primary" onClick={() => window.dispatchEvent(new CustomEvent("harness:view", { detail: "terminal" }))}>{t("chat.ms.goApprove", "去终端批准")}</button>
           </div>
           {draft.plan.summary && <p className="mission-summary">{draft.plan.summary}</p>}
           <ol className="mission-steps">
-            {draft.plan.steps.map((step) => (
-              <li key={step.key}>
-                <span className="mission-step-key mono">{step.key}</span>
-                <span className="mission-step-title">{step.title}</span>
-                <span className="tiny muted">{step.agent || t("chat.ms.defaultWorker", "默认 worker")}</span>
-                {step.dependsOn?.length ? <span className="tiny faint">{t("chat.ms.depends", "依赖")} {step.dependsOn.join(", ")}</span> : null}
-                {step.acceptance?.length ? <span className="mission-step-accept tiny muted">{step.acceptance.join(" · ")}</span> : null}
-              </li>
-            ))}
+            {draft.plan.steps.map((step) => {
+              const st = missionStepState(delegations, step.key);
+              const d = delegations.filter((x) => x.planStepKey === step.key).slice(-1)[0];
+              const thread = d ? state.threads.find((x) => x.todoId === d.childTodoId) : null;
+              return (
+                <li key={step.key}>
+                  <span className={`mission-step-state ${st.cls}`}>{st.label}</span>
+                  <span className="mission-step-key mono">{step.key}</span>
+                  <span className="mission-step-title">{step.title}</span>
+                  <span className="tiny muted">{step.agent || t("chat.ms.defaultWorker", "默认 worker")}</span>
+                  {step.dependsOn?.length ? <span className="tiny faint">{t("chat.ms.depends", "依赖")} {step.dependsOn.join(", ")}</span> : null}
+                  {thread && onOpenThread && <button className="link tiny" onClick={() => onOpenThread(thread.id)}>{t("chat.act.viewThread", "查看会话")}</button>}
+                  {step.acceptance?.length ? <span className="mission-step-accept tiny muted">{step.acceptance.join(" · ")}</span> : null}
+                </li>
+              );
+            })}
           </ol>
           {draft.plan.risks?.length ? <div className="mission-risks"><b>{t("chat.ms.risks", "风险")}</b>{draft.plan.risks.map((r, i) => <span key={i}>{r}</span>)}</div> : null}
         </div>
       )}
       {open && plan && plan.status === "approved" && !draft && (
-        <div className="mission-approved-note">{t("chat.ms.approved", "计划已批准")} · {delegations.length} {t("chat.ms.subtasks", "子任务")}</div>
+        <>
+          <div className="mission-approved-note">{t("chat.ms.approved", "计划已批准")} · {delegations.length} {t("chat.ms.subtasks", "子任务")}</div>
+          {plan.plan?.steps?.length ? (
+            <div className="mission-plan mission-plan-approved">
+              <ol className="mission-steps">
+                {plan.plan.steps.map((step) => {
+                  const st = missionStepState(delegations, step.key);
+                  const d = delegations.filter((x) => x.planStepKey === step.key).slice(-1)[0];
+                  const thread = d ? state.threads.find((x) => x.todoId === d.childTodoId) : null;
+                  return (
+                    <li key={step.key}>
+                      <span className={`mission-step-state ${st.cls}`}>{st.label}</span>
+                      <span className="mission-step-key mono">{step.key}</span>
+                      <span className="mission-step-title">{step.title}</span>
+                      {thread && onOpenThread && <button className="link tiny" onClick={() => onOpenThread(thread.id)}>{t("chat.act.viewThread", "查看会话")}</button>}
+                      {step.dependsOn?.length ? <span className="tiny faint">{t("chat.ms.depends", "依赖")} {step.dependsOn.join(", ")}</span> : null}
+                    </li>
+                  );
+                })}
+              </ol>
+              {plan.plan.risks?.length ? <div className="mission-risks"><b>{t("chat.ms.risks", "风险")}</b>{plan.plan.risks.map((r, i) => <span key={i}>{r}</span>)}</div> : null}
+            </div>
+          ) : null}
+        </>
       )}
+      {open && (() => {
+        const missionArtifacts = (state.artifacts || []).filter((a) => a.todoId === mission.id);
+        return missionArtifacts.length ? (
+          <div className="mission-artifacts">
+            <div className="mission-artifacts-head">{t("chat.ms.artifacts", "产物")} · {missionArtifacts.length}</div>
+            <ChatArtifacts artifacts={missionArtifacts.slice(0, 8)} root={mission.cwd || state.projectPath} />
+          </div>
+        ) : null;
+      })()}
       {open && delegations.length > 0 && (
         <div className="delegation-list">
           {delegations.map((d) => {
@@ -1950,6 +2055,10 @@ export function MissionOverview({ mission, plan, delegations, state, act, onOpen
                   {["failed", "cancelled"].includes(d.status) && child && <button className="link" onClick={() => void act("retry", { id: child.id })}>{t("chat.act.retryShort", "重试")}</button>}
                 </div>
                 {d.resultSummary && <div className="delegation-result">{d.resultSummary.slice(0, 360)}</div>}
+                {(() => {
+                  const arts = (state.artifacts || []).filter((a) => a.todoId === d.childTodoId || (d.childRunId && a.runId === d.childRunId));
+                  return arts.length ? <ChatArtifacts artifacts={arts.slice(0, 4)} root={child?.cwd || mission.cwd || state.projectPath} /> : null;
+                })()}
               </div>
             );
           })}

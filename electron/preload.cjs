@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld("harness", {
   filesList: (rel, root) => ipcRenderer.invoke("files:list", { rel, root }),
   filesIndex: (root) => ipcRenderer.invoke("files:index", { root }),
   filesRead: (rel, root) => ipcRenderer.invoke("files:read", { rel, root }),
+  filesImage: (rel, root) => ipcRenderer.invoke("files:image", { rel, root }),
   filesCreate: (rel, kind, name, root) => ipcRenderer.invoke("files:create", { rel, kind, name, root }),
   filesRename: (rel, name, root) => ipcRenderer.invoke("files:rename", { rel, name, root }),
   filesMove: (rel, targetDir, root) => ipcRenderer.invoke("files:move", { rel, targetDir, root }),

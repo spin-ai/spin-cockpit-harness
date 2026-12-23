@@ -175,6 +175,16 @@
         "description": "可选，例如「极简、黑白、大量留白」，会随每页提示词发给模型",
         "placeholder": "克制的瑞士网格，少量强调色"
       }
+    ],
+    "extensions": [
+      {
+        "path": "extensions/pptx-tools.ts"
+      }
+    ],
+    "skills": [
+      {
+        "path": "skills/pptx"
+      }
     ]
   },
   "slug": "cockpit-pptx",

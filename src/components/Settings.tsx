@@ -139,6 +139,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
     if (initialSection) bodyRef.current?.scrollTo({ top: 0 });
   }, [initialSection]);
   const [query, setQuery] = useState("");
+  const [focusPluginId, setFocusPluginId] = useState("");
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -168,8 +169,9 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
   // 从错误卡片 / 命令面板跳进来：定位分区并聚焦某个设置项
   useEffect(() => {
     const onJump = (e: Event) => {
-      const detail = (e as CustomEvent<{ section?: Section; focus?: string }>).detail || {};
+      const detail = (e as CustomEvent<{ section?: Section; focus?: string; pluginId?: string }>).detail || {};
       if (detail.section) setSection(detail.section);
+      if (detail.pluginId) { setFocusPluginId(String(detail.pluginId)); setSection("plugins"); }
       // 分区切换要等 React 提交，再重试几次直到输入框就位（聚焦不能只赌一次）
       let tries = 0;
       const focusTarget = () => {
@@ -873,7 +875,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                     </div>
                     <div className="settings-plugin-meta">{plugin.id} · {(plugin.permissions || []).join(" · ") || "无权限"}</div>
                     {plugin.lastError && <div className="settings-plugin-error">{plugin.lastError}</div>}
-                    <PluginSettings act={act} plugin={plugin} />
+                    <PluginSettings act={act} plugin={plugin} autoOpen={focusPluginId === plugin.id} />
                   </div>
                   <div className="settings-plugin-actions">
                     <button className="btn tiny" onClick={() => void act(plugin.enabled ? "pluginDisable" : "pluginEnable", { id: plugin.id })}>{plugin.enabled ? "禁用" : "启用"}</button>
@@ -1050,10 +1052,11 @@ function NumberSetting({ value, min, max, step = 1, onCommit }: { value: number;
 }
 
 /** 插件设置：渲染 manifest 里 contributes.settings 声明的项；值存在 plugin kv，secret 不回读 */
-function PluginSettings({ act, plugin }: { act: Act; plugin: PluginRecord }) {
+function PluginSettings({ act, plugin, autoOpen = false }: { act: Act; plugin: PluginRecord; autoOpen?: boolean }) {
   const specs = plugin.manifest?.contributes?.settings || [];
   const probeCommand = (plugin.manifest?.contributes?.commands || []).find((c) => c.id.endsWith(".probe"));
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (autoOpen && plugin.enabled) setOpen(true); }, [autoOpen, plugin.enabled]);
   const [rows, setRows] = useState<SettingRow[] | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);

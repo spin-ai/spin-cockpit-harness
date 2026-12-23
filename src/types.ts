@@ -436,9 +436,33 @@ export interface PluginChatCardAction {
   confirm?: string;
   command?: { pluginId?: string; commandId: string; args?: unknown };
   openView?: { pluginId?: string; viewId: string; payload?: unknown };
+  /** 引导动作：选择本地文件，按 field 传给插件命令（默认 path；image 传 dataURL；text 传文本） */
+  pickFile?: {
+    accept?: string;
+    pluginId?: string;
+    commandId?: string;
+    viewId?: string;
+    field?: "path" | "image" | "text";
+    args?: Record<string, unknown>;
+  };
+  /** 引导动作：粘贴剪贴板内容（图片 / 路径 / 文本）交给插件命令 */
+  paste?: {
+    kind: "image" | "path" | "text";
+    pluginId?: string;
+    commandId?: string;
+    args?: Record<string, unknown>;
+  };
+  /** 引导动作：打开插件配置（设置 → 插件） */
+  openSettings?: { section?: string; pluginId?: string; key?: string };
 }
 
 /** 插件往 Chat 里落的标准卡片（P1 框架）：持久化在 messages.meta.pluginCard */
+export interface PluginChatCardFile {
+  path: string;
+  name?: string;
+  title?: string;
+}
+
 export interface PluginChatCard {
   id: string;
   pluginId?: string;
@@ -447,6 +471,10 @@ export interface PluginChatCard {
   summary?: string;
   body?: string;
   data?: unknown;
+  /** 插件提供的结构化可交互预览（如 STDF 的晶圆图 / Bin / 测试项） */
+  preview?: { kind: string; [key: string]: unknown };
+  /** 卡片附带的文件（图片 / .ymfig / CSV / 普通文件），渲染层按类型内嵌预览 */
+  files?: PluginChatCardFile[];
   status?: "info" | "running" | "done" | "failed";
   progress?: { done: number; total: number; text?: string };
   actions?: PluginChatCardAction[];

@@ -41,22 +41,27 @@
       {
         "id": "stdf.open",
         "title": "打开 STDF 分析",
-        "description": "打开 STDF 分析面板（选择 .stdf 文件 / 查看示例）"
+        "description": "打开 STDF 分析面板（可自动载入最近一次结果；选择 .stdf 文件 / 查看示例）"
       },
       {
         "id": "stdf.demo",
         "title": "用示例 STDF 打开 STDF 分析",
-        "description": "加载内置合成样例 LOT-A7K24，并在对话里给出可交互结果卡"
+        "description": "加载内置合成样例 LOT-A7K24，并直接在 STDF 面板中打开（同时给结果卡）"
       },
       {
         "id": "stdf.last",
-        "title": "查看最近一次 STDF 分析",
-        "description": "在对话里显示最近一次 STDF 结果的摘要卡"
+        "title": "打开最近一次 STDF 分析",
+        "description": "直接把最近一次 STDF 结果载入面板继续分析（同时给摘要卡）"
       },
       {
         "id": "stdf.context",
         "title": "把最近一次 STDF 结果带入输入框",
-        "description": "把 Lot / 良率 / 失效 Bin 概要作为上下文挂到 Chat 输入框"
+        "description": "把 Lot / 良率 / 失效 Bin 概要作为上下文挂到 Chat 输入框，方便接着问"
+      }
+    ],
+    "extensions": [
+      {
+        "path": "extensions/stdf-tools.ts"
       }
     ]
   },

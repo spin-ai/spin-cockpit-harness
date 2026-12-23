@@ -50,47 +50,69 @@ function topTestLines(analysis, limit = 5) {
   return tests.map((t) => `${t.testNum} ${t.testTxt}${t.units ? ` (${t.units})` : ""}`).join(" / ");
 }
 
+/** 对话里的 STDF 结果卡预览数据：只带卡片交互需要的轻量字段（首个/全部 wafer 的 die 坐标封顶） */
+function buildPreview(analysis) {
+  const s = analysis?.summary || {};
+  const meta = analysis?.meta || {};
+  return {
+    kind: "stdf",
+    file: analysis?.file?.name || "",
+    lotId: meta.lotId || "",
+    partTyp: meta.partTyp || "",
+    summary: {
+      total: s.total || 0, pass: s.pass || 0, fail: s.fail || 0, yieldPct: s.yieldPct ?? null,
+      wafers: s.wafers || 0, tests: s.tests || 0, measurements: s.measurements || 0,
+    },
+    wafers: (analysis?.wafers || []).slice(0, 12).map((w) => ({
+      waferId: w.waferId || "",
+      total: w.total || 0, pass: w.pass || 0, fail: w.fail || 0, yieldPct: w.yieldPct ?? null,
+      dies: (w.dies || []).slice(0, 600).map((d) => [d.x, d.y, d.soft, d.pass ? 1 : 0]),
+    })),
+    bins: (analysis?.bins?.soft || []).filter((b) => Number(b.count) > 0).slice(0, 10).map((b) => ({
+      bin: b.bin, name: b.name || "", count: b.count, pct: b.pct ?? null,
+    })),
+    tests: (analysis?.tests || []).slice(0, 10).map((t) => ({
+      testNum: t.testNum, testTxt: t.testTxt || "", units: t.units || "",
+      mean: t.mean ?? null, cpk: t.cpk ?? null, fails: t.fails || 0, n: t.n || 0,
+      loLimit: t.loLimit ?? null, hiLimit: t.hiLimit ?? null,
+    })),
+  };
+}
+
 /** 对话里的 STDF 结果卡：正文用 Markdown 表格，按钮走 command / openView 白名单。 */
-function buildCard(analysis, { title = "STDF 分析", cache = null, guide = false } = {}) {
+function buildCard(analysis, { title = "STDF 分析", cache = null, guide = false, openViewPayload = null } = {}) {
   const s = analysis?.summary || {};
   const meta = analysis?.meta || {};
   const file = analysis?.file || {};
   const summary = `Lot ${meta.lotId || "—"} · 良率 ${fmtPct(s.yieldPct)} · ${Number(s.total || 0).toLocaleString()} DUT（PASS ${Number(s.pass || 0).toLocaleString()} / FAIL ${Number(s.fail || 0).toLocaleString()}）`;
   const cacheLine = cache?.cached ? "DuckDB 缓存命中" : cache?.sha256 ? "已写入 DuckDB 缓存" : "示例 / 临时解析";
   const body = guide
-    ? [
-      `打开 **STDF 分析** 面板选择本地 \`.stdf\` / \`.std\` 文件（≤1GB，Rust WASM 本地解析，不上传），或先加载内置示例。`,
-      "",
-      "面板支持：左侧 Test Selection / Site Selection，右侧 详细信息 · 趋势图 · 直方图 · Bin 汇总 · 晶圆图 · DUT · GDR/DTR；选中 DUT / 测试项 / 晶圆可「带入对话」。",
-      "",
-      `内置示例文件：\`sample.stdf\`（LOT-A7K24，8 片 / 2496 DUT）。`,
-    ].join("\n")
+    ? ""
     : [
-      `| 指标 | 值 |`,
-      `|---|---|`,
-      `| 文件 | ${file.name || "—"}（${Math.round((Number(file.bytes) || 0) / 1024)} KB · ${file.records || 0} records · ${file.endian === "little" ? "LE" : "BE"}） |`,
-      `| Lot / Product | ${meta.lotId || "—"} · ${meta.partTyp || "—"} |`,
-      `| 良率 | ${fmtPct(s.yieldPct)} |`,
-      `| DUT | ${Number(s.total || 0).toLocaleString()}（PASS ${Number(s.pass || 0).toLocaleString()} / FAIL ${Number(s.fail || 0).toLocaleString()} / Superseded ${Number(s.superseded || 0).toLocaleString()}） |`,
-      `| Wafer / Tests / 测量 | ${s.wafers || 0} 片 · ${s.tests || 0} 个测试项 · ${Number(s.measurements || 0).toLocaleString()} 次测量 |`,
-      `| 失效 Bin Top | ${topBinLines(analysis)} |`,
-      `| 测试项 | ${topTestLines(analysis)} |`,
-      `| 解析 / 缓存 | ${cacheLine} |`,
+      `Product ${meta.partTyp || "—"} · ${s.wafers || 0} 片 · ${s.tests || 0} 个测试项 · ${Number(s.measurements || 0).toLocaleString()} 次测量 · ${cacheLine}`,
     ].join("\n");
-  const actions = [
-    { id: "open", label: "打开 STDF 面板", kind: "primary", openView: { viewId: "stdf" } },
-  ];
-  if (!guide) {
-    actions.push({ id: "context", label: "带入对话", command: { commandId: "stdf.context" } });
-    actions.push({ id: "demo", label: "加载示例", command: { commandId: "stdf.demo" } });
-  } else {
-    actions.push({ id: "demo", label: "加载示例", command: { commandId: "stdf.demo" } });
-  }
+  const actions = guide
+    ? [
+        {
+          id: "pick", label: "选择文件…", kind: "primary",
+          pickFile: { accept: ".stdf,.std", pluginId: "ai.cockpit.stdf", commandId: "stdf.open", field: "path" },
+        },
+        {
+          id: "paste", label: "粘贴路径",
+          paste: { kind: "path", pluginId: "ai.cockpit.stdf", commandId: "stdf.open" },
+        },
+        { id: "demo", label: "加载示例", command: { commandId: "stdf.demo" } },
+      ]
+    : [
+        { id: "open", label: "在 STDF 面板中使用", kind: "primary", openView: { viewId: "stdf", ...(openViewPayload ? { payload: openViewPayload } : {}) } },
+        { id: "context", label: "带入对话", command: { commandId: "stdf.context" } },
+      ];
   return {
-    title,
-    summary: guide ? "选择 .stdf 文件，或先用内置示例 LOT-A7K24" : summary,
+    title: guide ? "STDF 分析" : title,
+    summary: guide ? "选择 .stdf / .std 文件开始分析，或先用内置示例 LOT-A7K24" : summary,
     body,
-    status: "done",
+    ...(guide || !analysis ? {} : { preview: buildPreview(analysis) }),
+    ...(guide ? {} : { status: "done" }),
     actions,
   };
 }
@@ -155,11 +177,31 @@ export function activate(ctx) {
     return { ok: true };
   });
 
-  ctx.commands.register("stdf.open", () => ({
-    openView: "stdf",
-    card: buildCard(null, { title: "STDF 分析 · 怎么用", guide: true }),
-    toast: "STDF 分析已打开：选 .stdf 文件或点「示例」",
-  }));
+  ctx.commands.register("stdf.open", async (args = {}) => {
+    const raw = String(args?.path || "").trim();
+    if (!raw) {
+      return {
+        openView: "stdf",
+        card: buildCard(null, { guide: true }),
+        toast: "STDF 分析已打开：选 .stdf 文件或点「示例」",
+      };
+    }
+    const stat = await fs.stat(raw);
+    if (!stat.isFile()) throw new Error(`不是文件：${raw}`);
+    if (stat.size > MAX_BYTES) throw new Error(`文件过大：${(stat.size / 1024 / 1024).toFixed(1)}MB > 256MB`);
+    const name = path.basename(raw);
+    const bytes = await fs.readFile(raw);
+    const analysis = await analyzeStdf(new Uint8Array(bytes), { name });
+    await saveLast(analysis);
+    return {
+      openView: { viewId: "stdf", payload: { openFile: { path: raw, name, size: stat.size } } },
+      card: buildCard(analysis, {
+        title: `STDF · ${analysis.meta?.lotId || name}`,
+        openViewPayload: { openFile: { path: raw, name, size: stat.size } },
+      }),
+      toast: `已在 STDF 面板打开 ${name}`,
+    };
+  });
 
   ctx.commands.register("stdf.demo", async () => {
     const file = new URL("./sample.stdf", import.meta.url);
@@ -167,8 +209,8 @@ export function activate(ctx) {
     const analysis = await analyzeStdf(new Uint8Array(bytes), { name: "LOT-A7K24_CP1.stdf" });
     await saveLast(analysis, null);
     return {
-      openView: "stdf",
-      card: buildCard(analysis, { title: "STDF 示例 · LOT-A7K24", cache: null }),
+      openView: { viewId: "stdf", payload: { loadLast: true } },
+      card: buildCard(analysis, { title: "STDF 示例 · LOT-A7K24", cache: null, openViewPayload: { loadLast: true } }),
       toast: "已打开 STDF 示例（LOT-A7K24）",
     };
   });
@@ -178,12 +220,19 @@ export function activate(ctx) {
     const analysis = lastAnalysisFrom(stored);
     if (!analysis) {
       return {
-        card: buildCard(null, { title: "STDF 分析 · 还没有结果", guide: true }),
-        toast: "还没有 STDF 结果：先加载示例或打开文件",
+        openView: "stdf",
+        card: buildCard(null, { guide: true }),
+        toast: "还没有 STDF 结果：先在面板里打开文件或加载示例",
       };
     }
     return {
-      card: buildCard(analysis, { title: `最近一次 STDF · ${analysis.meta?.lotId || analysis.file?.name || "未命名"}`, cache: stored?.cache || null }),
+      openView: { viewId: "stdf", payload: { loadLast: true } },
+      card: buildCard(analysis, {
+        title: `最近一次 STDF · ${analysis.meta?.lotId || analysis.file?.name || "未命名"}`,
+        cache: stored?.cache || null,
+        openViewPayload: { loadLast: true },
+      }),
+      toast: "已打开最近一次 STDF 结果，继续在面板里分析",
     };
   });
 
