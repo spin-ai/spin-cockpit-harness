@@ -42,7 +42,9 @@ iframe 插件（DeckCraft / GridCraft）继续走 `PluginPanel`；原生面板�
 - **看大图**（点缩略图）：把该图型设为当前配方并切到「图表」视图，可继续调字段 / 选项；
 - **带入对话**：`svgToPngDataUrl`（`src/analytics/chartImage.ts`：计算样式内联 → 2× 白底 PNG）→ `analytics.chartImage.save` 落盘到插件 `dataDir/charts/<ts>-<type>-overview.png`（只留最近 30 张）→ 以 `plugin-element` 上下文回传，`screenshot` 带 PNG 绝对路径；`formatContext` 渲染成 `截图（绝对路径）：…`，pi 的 `read` 工具能直接把图读成 image block 给模型看。
 
-**数据筛选（Filter）**：工具栏「筛选」打开筛选面板——每个可筛字段（取值 2–30 个，如 lot / wafer / step / bin / die_x / die_y）列出值清单，多选即生效；筛选同时作用于概览、图表、表格和带入对话的 payload（`payload.filters`）。footer 显示 `筛选后 / 原始 行数` + 可点击清除的筛选 chip；换数据集 / 清空时自动清空筛选（筛选不写入快照，重开面板不保留）。筛出单片的 lot+wafer 后晶圆图就是单片的真实分布（示例：L2401·W01 → 91.7% Pass）。
+**数据筛选（Filter）**：工具栏「筛选」打开筛选面板——分类字段列出（全量取值前 100 个，可找值）多选、数值字段给最小/最大值区间、每个字段都可按内容包含筛选；筛选同时作用于概览、图表、表格和带入对话的 payload（`payload.filters` 现在是可读摘要）。DuckDB 的取值枚举从全量 `src` 查并排除自身字段筛选（级联，缓存）；footer 显示筛选后 / 原始行数与可点掉的筛选 chip；筛选随快照保存（`analytics.state.save`，脏值在插件侧清洗）并在重开面板时恢复。筛出单片的 lot+wafer 后晶圆图就是单片的真实分布（示例：L2401·W01 → 91.7% Pass）。
+
+**Marking（标记）**：图表点类目 / 表格点行 / 行勾选共用一份标记（`clauses` 字段值约束 + 加载行的 `keys`）；表格行高亮（`DataTable` 的 `marks` / `markKey`）与图表 `selectedValue` 对齐；footer 显示标记标签，可「仅看已标记」（内存表按行号过滤，DuckDB 把 `clauses` 下推成筛选）或「清除标记」。
 
 **字段绑定与 Color By**：图表视图工具栏「字段」/「选项」；概览卡片第三颗按钮「配置」直接进图表视图并展开字段面板。字段标签带英文对照（横轴 X / 纵轴 Y / 颜色分组（Color By）/ 分面（Facet By）/ 气泡大小（Size By）/ 误差范围（Error ±））。折线图本轮支持 Color By：按类别拆多条折线，缺失点留空不画 0，图例可点隐显。
 
@@ -132,7 +134,8 @@ plugins/analytics/
   - 正式图表把 recipe 下推成 SQL：分组聚合 `GROUP BY` / `AVG|SUM|COUNT|MIN|MAX` / `QUANTILE_CONT`（箱线）/ `CORR`（相关矩阵）/ `histogram` 桶 / 晶圆按 `(die_x, die_y)` Fail-first `MODE()` 聚合 / 帕累托排序等；只返回 `RecipeChartData`（类目 / 桶 / 矩阵 / TopN），IPC 负载与总行数无关；
   - 筛选条件变成 SQL `WHERE CAST(col AS VARCHAR) IN (...)` 下推到 `src` / `sample`；
   - 最多同时保留 3 个数据集实例，切换 / 清空 / 关面板时释放；主进程在打包时把 `@duckdb/**` 放进 `asarUnpack`（原生 `.node` + `libduckdb` 不能在 asar 内加载）。
-- 渲染层：`Analytics` 只存 `{ backend:"duckdb", path, columns, rowCount }` 元数据（插件 storage 不写行）；图表视图请求 `analyticsDuckChart` 返回聚合结果并交给 Skia 渲染；概览请求 `analyticsDuckOverview` 只查 `sample`；表格视图显示前 1000 行样本（`analyticsDuckRows`），底部显示总行数 `DuckDB` 标记；
+- 渲染层：`Analytics` 只存 `{ backend:"duckdb", path, columns, rowCount }` 元数据（插件 storage 不写行）；图表视图请求 `analyticsDuckChart` 返回聚合结果并交给 Skia 渲染；概览请求 `analyticsDuckOverview` 只查 `sample`；**表格视图走 server 分页**：`SheetTable` / `DataTable` `mode="server"` + `pageSize=200`，由 `analyticsDuckRows` 透传 `offset / sorts / query` 下推，`analyticsDuckCount` 返回筛选后的精确总数（缓存）；底部显示总行数 `DuckDB · 分页`；
+- 抽样口径显式化：散点 / 分布 / 谱系与概览缩略图读 `sample`，footer 标「抽样预览 N 行」；柱 / 线 / 热图等聚合仍查完整 `src`；
 - 抽样边界（明确记录）：`scatter` / `distribution_alt` / `genealogy` 和 `更多组件` 读 `sample`（最多 5000 / 1000 行）做形状预览；`bar / line / pareto / rank / heatmap / scorecard / box / histogram / capability / control / combination / corrmatrix / radar / wafermap / trellis / xbar_r / imr` 的分组聚合在完整 `src` 上计算；CSV 导出用 DuckDB `COPY` 全量落盘；`.ymfig` 在 DuckDB 数据集上导出抽样 1000 行的 inline 规格（标题/文件名标注 sample）。
 - 渲染层：大于 8MB 的本地文件 / Parquet / NDJSON 经由文件路径自动切 DuckDB（`webUtils.getPathForFile`）；普通表格视图启用 DataTable 虚拟滚动（>120 行只渲染视口附近行）；Skia 悬停命中用空间网格 + rAF 合并，滚出视口不重绘、滚回数据没变直接复用 canvas。
 - 验证：`node tests/analytics-duckdb.test.mjs`（列识别 / 行数 / 过滤下推 / 柱/热图/直方图/晶圆/散点 / facet / sample 概览）；`ELECTRON_RUN_AS_NODE=1` 实测打包后的 Electron 主进程能加载 asar.unpacked 的原生 `duckdb.node` 并查询；本机 4 线程对 `range(200_000_000)` 做 `GROUP BY` 聚合约 4.2s、直方图分桶约 1.7s（内存中合成基准，不含磁盘 IO）。

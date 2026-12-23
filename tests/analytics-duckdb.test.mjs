@@ -32,9 +32,25 @@ try {
   const rows = await duckRows({ id: meta.id, limit: 5 });
   assert.equal(rows.rows.length, 5);
   assert.equal(rows.head.length, 9);
+  assert.equal(rows.offset, 0);
+
+  const page = await duckRows({ id: meta.id, limit: 3, offset: 6, sorts: [{ key: "wafer", dir: "asc" }] });
+  assert.equal(page.rows.length, 3);
+  assert.equal(page.offset, 6);
+  const searchRows = await duckRows({ id: meta.id, limit: 10, query: "L2" });
+  assert.ok(searchRows.rows.length > 0 && searchRows.rows.every((r) => String(r[0]).includes("L2")));
 
   const distinct = await duckDistinct({ id: meta.id, field: "lot", limit: 31 });
   assert.equal(distinct.length, 4);
+  const distinctFiltered = await duckDistinct({ id: meta.id, field: "lot", limit: 31, filters: { wafer: ["W1"] } });
+  assert.equal(distinctFiltered.length, 4);
+  const textFiltered = await duckChart({ id: meta.id, recipe: { type: "bar", x: "lot", y: "temp", agg: "sum", topN: 20 }, filters: { lot: { kind: "text", text: "L2" } } });
+  assert.equal(textFiltered.data.rows.length, 1);
+  assert.equal(textFiltered.data.rows[0].label, "L2");
+  const rangeFiltered = await duckRows({ id: meta.id, limit: 5, filters: { temp: { kind: "range", min: 180, max: 180 } } });
+  assert.ok(rangeFiltered.rows.length > 0 && rangeFiltered.rows.every((r) => Number(r[3]) === 180));
+  const filteredCount = await duckCount({ id: meta.id, filters: { lot: { kind: "text", text: "L2" } } });
+  assert.equal(filteredCount, 600);
 
   const bar = await duckChart({ id: meta.id, recipe: { type: "bar", x: "lot", y: "temp", agg: "avg", topN: 20 }, filters: {} });
   assert.equal(bar.data.kind, "bar");

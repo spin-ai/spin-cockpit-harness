@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added（图表分析：Marking / 筛选升级 / DuckDB 表格分页）
+- **统一 Marking（Spotfire 式标记）**：图表点类目、表格点行 / 勾选行共用一份标记状态；表格行高亮、图表高亮同一选区；footer 显示标记标签，支持「仅看已标记」（内存表按行号、DuckDB 按字段值下推筛选）与「清除标记」
+- **筛选升级**：分类字段支持全取值多选 + 找值 + 按内容包含；数值字段支持最小值 / 最大值区间；DuckDB 取值枚举改从全量 `src` 查并排除自身字段筛选（级联），但重查询走主进程缓存；筛选状态随快照保存并在重开面板时恢复
+- **DuckDB 表格 server 分页**：表格视图不再只显示前 1000 行样本，改为 `analyticsDuckRows` 按页下推（排序 / 全列搜索 / LIMIT-OFFSET + 精确 `duckCount`），`SheetTable` / `DataTable` 走 server 模式；筛选后的行数显示在 footer
+- **抽样口径显式化**：DuckDB 散点 / 分布 / 谱系与概览缩略图在 footer 标出「抽样预览 N 行」，聚合图仍扫全量 `src`
+- 后端 `filtersSql` 支持 `string[]` / `{ kind:"range", min?, max? }` / `{ kind:"text", text }`，并新增 `query` 全列包含搜索与 `sorts` 排序下推；主进程 `analyticsDuckCount` / `analyticsDuckDistinct` / `analyticsDuckRows` 透传新参数
+- 测试补充：筛选下推（区间 / 文本）、全量 distinct、分页 offset + sort + search、filtered count、筛选快照往返/脏值过滤
+
 ### Added（图表分析：表格 Excel 式编辑体验）
 - 新增独立组件 `chartkit/SheetTable.tsx`（外层编辑层，内部复用 `DataTable` 展示能力）：单选/拖拽/Shift 框选多格、方向键与 Tab 移动、Enter/F2/直接键入开始编辑、Delete 清空、⌘/Ctrl+C / V 整片复制粘贴（TSV，Excel / Sheets 直接互贴）、撤销/重做（⌘Z / ⇧⌘Z）
 - `DataTable` 只加展示扩展点（`renderCell` / `getCellProps` / `onViewChange` / `rowMenuExtra`），编辑状态、选区、撤销栈都在 `SheetTable` 里，不污染普通表格

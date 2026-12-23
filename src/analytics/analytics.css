@@ -95,6 +95,31 @@
 .analytics-filter-head .btn { flex: none; }
 .analytics-filters { display: flex; flex-direction: column; gap: 4px; max-height: 120px; overflow: auto; padding-right: 2px; }
 .analytics-filters label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--fg-2); }
+.analytics-filter-range { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.analytics-filter-range input { flex: 1 1 0; min-width: 0; }
+.analytics-filter-range span { flex: none; color: var(--faint); font-size: 11px; }
+.analytics-filter-search {
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.analytics-filter-search:focus { outline: none; border-color: var(--border-strong); }
+.an-sample-note {
+  flex: none;
+  color: var(--faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.an-mark-chip {
+  cursor: default;
+  background: var(--surface-hover);
+  color: var(--fg-2);
+}
 .an-fchip {
   display: inline-flex;
   flex: none;

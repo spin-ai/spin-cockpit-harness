@@ -18,7 +18,32 @@ let ctxRef = null;
 
 const bytes = (value) => Buffer.byteLength(JSON.stringify(value ?? null), "utf8");
 
-/** 只留列名 + 行数据 + 配方；appliedFilters 之类的 UI 细节留在 iframe 内存里 */
+function sanitizeFilters(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const out = {};
+  for (const [key, spec] of Object.entries(input).slice(0, 40)) {
+    const field = String(key).slice(0, 120);
+    if (!field) continue;
+    if (Array.isArray(spec)) {
+      const values = spec.slice(0, 200).map((v) => String(v).slice(0, 200));
+      if (values.length) out[field] = values;
+      continue;
+    }
+    if (!spec || typeof spec !== "object") continue;
+    if (spec.kind === "range") {
+      const next = { kind: "range" };
+      if (Number.isFinite(Number(spec.min)) && spec.min !== "" && spec.min != null) next.min = Number(spec.min);
+      if (Number.isFinite(Number(spec.max)) && spec.max !== "" && spec.max != null) next.max = Number(spec.max);
+      if (next.min != null || next.max != null) out[field] = next;
+    } else if (spec.kind === "text") {
+      const text = String(spec.text || "").trim().slice(0, 200);
+      if (text) out[field] = { kind: "text", text };
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** 只留列名 + 行数据 + 配方 + 筛选；其余 UI 细节留在内存里 */
 function sanitizeState(input) {
   if (!input || typeof input !== "object") return null;
   const dataset = input.dataset && typeof input.dataset === "object" ? input.dataset : null;
@@ -42,6 +67,7 @@ function sanitizeState(input) {
       source: ["file", "paste", "sample"].includes(dataset.source) ? dataset.source : "file",
     } : null,
     recipe: input.recipe && typeof input.recipe === "object" ? input.recipe : null,
+    ...(sanitizeFilters(input.filters) ? { filters: sanitizeFilters(input.filters) } : {}),
     updatedAt: Date.now(),
   };
   if (bytes(next) > MAX_STATE_BYTES) {

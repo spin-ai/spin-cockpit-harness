@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ElementContext } from "../types";
 import { SheetTable, type TableColumn, type TableRow } from "../analytics/chartkit/SheetTable";
+import type { SortSpec } from "../analytics/chartkit/tableModel";
 import { RecipeChart } from "../analytics/chartkit/RecipeChart";
 import { normalizeRecipeTable, suggestRecipe, type ChartRecipe, type RecipeChartData, type RecipeChartType, type RecipeField, type RecipeTable } from "../analytics/chartkit/recipe";
 import { RECIPE_SCHEMAS, RECIPE_TYPES, channelOptions, makeRecipe, type OptionSpec } from "../analytics/chartkit/recipeSchema";
@@ -45,6 +46,58 @@ const TYPES = RECIPE_TYPES.filter((type) => !HIDDEN_TYPES.has(type.value));
 
 const AGG_LABEL: Record<string, string> = { sum: "求和", avg: "平均", count: "计数", min: "最小", max: "最大" };
 
+/** 字段筛选：分类多选值 / 数值区间 / 文本包含（后端 DuckDB 与前端内存同一套语义） */
+type FilterSpec =
+  | string[]
+  | { kind: "range"; min?: number; max?: number }
+  | { kind: "text"; text: string };
+
+interface FilterChoice {
+  field: RecipeField;
+  values: string[];
+  total: number;
+  truncated: boolean;
+}
+
+interface MarkState {
+  clauses: Record<string, string[]>;
+  keys: string[];
+  label: string;
+}
+
+const TABLE_PAGE_SIZE = 200;
+
+function filterSpecActive(spec: FilterSpec | undefined): boolean {
+  if (!spec) return false;
+  if (Array.isArray(spec)) return spec.length > 0;
+  if (spec.kind === "range") return spec.min != null || spec.max != null;
+  return Boolean(spec.text.trim());
+}
+
+function filterSpecSummary(spec: FilterSpec): string {
+  if (Array.isArray(spec)) {
+    return spec.length <= 2 ? spec.join(" / ") : `${spec.slice(0, 2).join(" / ")} +${spec.length - 2}`;
+  }
+  if (spec.kind === "range") {
+    const lo = spec.min != null ? String(spec.min) : "-∞";
+    const hi = spec.max != null ? String(spec.max) : "∞";
+    return `${lo} ~ ${hi}`;
+  }
+  return `包含 “${spec.text.trim()}”`;
+}
+
+function rowMatchesSpec(value: string | number | null | undefined, spec: FilterSpec): boolean {
+  if (Array.isArray(spec)) return spec.includes(String(value ?? "（空）"));
+  if (spec.kind === "range") {
+    const n = typeof value === "number" ? value : Number(String(value ?? "").replace(/[%,\s]/g, ""));
+    if (!Number.isFinite(n)) return false;
+    if (spec.min != null && n < spec.min) return false;
+    if (spec.max != null && n > spec.max) return false;
+    return true;
+  }
+  return String(value ?? "").toLowerCase().includes(spec.text.trim().toLowerCase());
+}
+
 /**
  * 图表分析：挂在插件工作台右栏（Chat 在左、分析面板在右），跟对话联动。
  *
@@ -67,8 +120,12 @@ export function Analytics({ act, onContext, context }: {
   /** 概览里按类别看（全部 / 基础图 / 统计图 / 领域图 / 专用图 / 更多组件） */
   const [category, setCategory] = useState("全部");
   const [sheet, setSheet] = useState<"fields" | "options" | "filters" | null>(null);
-  /** 数据筛选：字段 key → 选中的值（空 = 不过滤）；概览 / 图表 / 表格一起生效 */
-  const [filters, setFilters] = useState<Record<string, string[]>>({});
+  /** 数据筛选：字段 key → 多选值 / 数值区间 / 文本包含；概览 / 图表 / 表格一起生效 */
+  const [filters, setFilters] = useState<Record<string, FilterSpec>>({});
+  const [filterQuery, setFilterQuery] = useState<Record<string, string>>({});
+  /** 标记（Spotfire marking）：图表点击 / 表格行点击 / 勾选共用；可仅看已标记 */
+  const [mark, setMark] = useState<MarkState | null>(null);
+  const [markOnly, setMarkOnly] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
   const [error, setError] = useState("");
@@ -80,7 +137,14 @@ export function Analytics({ act, onContext, context }: {
   const [duckSample, setDuckSample] = useState<RecipeTable | null>(null);
   const [duckChart, setDuckChart] = useState<{ data: RecipeChartData | null; facets: { label: string; data: RecipeChartData }[] } | null>(null);
   const [duckOverview, setDuckOverview] = useState<Record<string, RecipeChartData | null>>({});
-  const [duckFilterChoices, setDuckFilterChoices] = useState<{ field: RecipeField; values: string[] }[]>([]);
+  const [duckFilterChoices, setDuckFilterChoices] = useState<FilterChoice[]>([]);
+  const [duckFilteredTotal, setDuckFilteredTotal] = useState<number | null>(null);
+  const [duckTableData, setDuckTableData] = useState<RecipeTable | null>(null);
+  const [duckTableTotal, setDuckTableTotal] = useState<number | null>(null);
+  const [duckTableBusy, setDuckTableBusy] = useState(false);
+  const [tableQueryState, setTableQueryState] = useState<{ sorts: SortSpec[]; query: string; page: number; pageSize: number }>({
+    sorts: [], query: "", page: 0, pageSize: TABLE_PAGE_SIZE,
+  });
   const [duckBusy, setDuckBusy] = useState(false);
   const [duckError, setDuckError] = useState("");
   const [notice, setNotice] = useState("");
@@ -110,68 +174,93 @@ export function Analytics({ act, onContext, context }: {
   const normalizedAll = useMemo(() => normalizeRecipeTable(rawTable), [rawTable]);
   const fields: RecipeField[] = isDuck && dataset?.columns?.length ? dataset.columns : normalizedAll.fields;
   const filterKey = JSON.stringify(filters);
-  const filterParam = useMemo(
-    () => Object.fromEntries(Object.entries(filters).filter(([, values]) => Array.isArray(values) && values.length)),
-    [filterKey],
-  );
+  const filterParam = useMemo(() => {
+    const out: Record<string, FilterSpec> = {};
+    for (const [key, spec] of Object.entries(filters)) {
+      if (Array.isArray(spec)) {
+        if (spec.length) out[key] = spec;
+      } else if (spec?.kind === "range") {
+        if (spec.min != null || spec.max != null) out[key] = { kind: "range", min: spec.min, max: spec.max };
+      } else if (spec?.kind === "text") {
+        const text = spec.text.trim();
+        if (text) out[key] = { kind: "text", text };
+      }
+    }
+    return out;
+  }, [filterKey]);
 
   const overviewCards = useMemo<OverviewCardData[]>(() => (
     TYPES
       .map((t): OverviewCardData => ({ type: t.value, label: t.label, group: t.group, recipe: makeRecipe(t.value, fields) }))
       .filter((card) => Boolean(card.recipe))
   ), [fields]);
-  /* 筛选后的行：字段表仍来自原始表（字段不因筛选消失） */
+  /* 筛选后的行：字段表仍来自原始表（字段不因筛选消失）；markOnly 只在前端内存表按行号筛 */
   const normalized = useMemo(() => {
-    const entries = Object.entries(filters).filter(([, vals]) => Array.isArray(vals) && vals.length);
-    if (!entries.length) {
+    const entries = Object.entries(filters).filter(([, spec]) => filterSpecActive(spec));
+    const markKeys = markOnly && !isDuck && mark?.keys?.length ? new Set(mark.keys.map(String)) : null;
+    if (!entries.length && !markKeys) {
       return { ...normalizedAll, rowIds: normalizedAll.rows.map((_, idx) => idx) };
     }
     const colIndex = new Map(fields.map((f, i) => [f.key, i]));
     const preds = entries
-      .map(([key, vals]) => ({ i: colIndex.get(key) ?? -1, set: new Set(vals.map(String)) }))
+      .map(([key, spec]) => ({ i: colIndex.get(key) ?? -1, spec }))
       .filter((p) => p.i >= 0);
-    if (!preds.length) return { ...normalizedAll, rowIds: normalizedAll.rows.map((_, idx) => idx) };
+    if (!preds.length && !markKeys) return { ...normalizedAll, rowIds: normalizedAll.rows.map((_, idx) => idx) };
     const rowIds: number[] = [];
     const rows = normalizedAll.rows.filter((row, idx) => {
-      if (!preds.every((p) => p.set.has(String(row[p.i] ?? "（空）")))) return false;
+      if (markKeys && !markKeys.has(String(idx))) return false;
+      if (!preds.every((p) => rowMatchesSpec(row[p.i], p.spec))) return false;
       rowIds.push(idx);
       return true;
     });
     return { fields: normalizedAll.fields, labels: normalizedAll.labels, rows, rowIds };
-  }, [normalizedAll, filterKey]);
+  }, [normalizedAll, filterKey, markOnly, isDuck, mark]);
   const table = useMemo<RecipeTable | null>(() => {
     if (!dataset) return null;
     const rows = isDuck ? (duckSample?.rows ?? []) : normalized.rows;
     return { head: fields.map((f) => f.label), keys: fields.map((f) => f.key), rows };
   }, [dataset, fields, normalized, isDuck, duckSample]);
-  const countPending = isDuck && dataset?.rowCount == null;
-  const rowCount = isDuck ? Number(dataset?.rowCount ?? 0) : normalized.rows.length;
+  const countPending = isDuck && (dataset?.rowCount == null || (Object.keys(filterParam).length > 0 && duckFilteredTotal == null));
+  const rowCount = isDuck
+    ? (Object.keys(filterParam).length > 0 ? Number(duckFilteredTotal ?? 0) : Number(dataset?.rowCount ?? 0))
+    : normalized.rows.length;
   const labelOfField = useCallback((key: string) => fields.find((f) => f.key === key)?.label || key, [fields]);
   const activeFilters = useMemo(
     () => Object.entries(filters)
-      .filter(([, vals]) => vals.length > 0)
-      .map(([key, values]) => ({ key, label: labelOfField(key), values })),
+      .filter(([, spec]) => filterSpecActive(spec))
+      .map(([key, spec]) => ({ key, label: labelOfField(key), summary: filterSpecSummary(spec) })),
     [filters, labelOfField],
   );
   const filterCount = activeFilters.length;
   const memoryFilterChoices = useMemo(() => (
     normalizedAll.fields.map((field, idx) => {
+      if (field.type !== "category") return null;
       const counts = new Map<string, number>();
       for (const row of normalizedAll.rows) {
         const v = String(row[idx] ?? "（空）");
         counts.set(v, (counts.get(v) ?? 0) + 1);
       }
-      const values = [...counts.keys()].sort((a, b) => {
+      const all = [...counts.keys()].sort((a, b) => {
         const na = Number(a), nb = Number(b);
         return Number.isFinite(na) && Number.isFinite(nb) ? na - nb : a.localeCompare(b, "zh-CN");
       });
-      return { field, values };
-    }).filter((item) => item.values.length > 1 && item.values.length <= 30)
+      const values = all.slice(0, 200);
+      return { field, values, total: all.length, truncated: all.length > values.length };
+    }).filter((item) => item !== null) as FilterChoice[]
   ), [normalizedAll]);
   const filterChoices = isDuck ? duckFilterChoices : memoryFilterChoices;
+  const setFieldFilter = useCallback((key: string, spec: FilterSpec | null) => {
+    setFilters((prev) => {
+      const out = { ...prev };
+      if (!spec || !filterSpecActive(spec)) delete out[key];
+      else out[key] = spec;
+      return out;
+    });
+    setPicked(null);
+  }, []);
   const toggleFilter = useCallback((key: string, value: string) => {
     setFilters((prev) => {
-      const cur = prev[key] || [];
+      const cur = Array.isArray(prev[key]) ? (prev[key] as string[]) : [];
       const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value];
       const out = { ...prev };
       if (next.length) out[key] = next; else delete out[key];
@@ -179,17 +268,19 @@ export function Analytics({ act, onContext, context }: {
     });
     setPicked(null);
   }, []);
-  const clearFilters = useCallback(() => { setFilters({}); setPicked(null); }, []);
+  const clearFilters = useCallback(() => { setFilters({}); setFilterQuery({}); setMarkOnly(false); setPicked(null); }, []);
   const clearFieldFilter = useCallback((key: string) => {
     setFilters((prev) => { const out = { ...prev }; delete out[key]; return out; });
+    setFilterQuery((prev) => { const out = { ...prev }; delete out[key]; return out; });
     setPicked(null);
   }, []);
 
-  /* 恢复上次的数据集与配方：面板关掉再打开接着看，不用再导入一次 */
+  /* 恢复上次的数据集、配方与筛选：面板关掉再打开接着看，不用再导入一次 */
   useEffect(() => {
     void (async () => {
+      let saved: any = null;
       try {
-        const saved = await invoke("analytics.state.load");
+        saved = await invoke("analytics.state.load");
         if (saved?.dataset?.backend === "duckdb" && saved.dataset.path) {
           try {
             const meta = await act("analyticsDuckOpen", { path: saved.dataset.path, name: saved.dataset.name });
@@ -218,6 +309,7 @@ export function Analytics({ act, onContext, context }: {
           setRecipe(saved.recipe);
         }
       } catch { /* 插件被禁用时照常能导入用 */ }
+      if (saved?.filters && typeof saved.filters === "object" && !Array.isArray(saved.filters)) setFilters(saved.filters);
       setRestored(true);
     })();
   }, [invoke, act]);
@@ -250,14 +342,14 @@ export function Analytics({ act, onContext, context }: {
   }, [isDuck, dataset?.duckId, dataset?.rowCount, act]);
 
   /* DuckDB 样本预览（过滤后；概览特殊图 / 表格前 1000 行）。
-     主图视图不拉样本（图数据由 DuckDB 聚合下推，省一次查询）。 */
+     表格视图改走 server 分页（duckTableData），不再只拉 1000 行。 */
   useEffect(() => {
     if (!isDuck || !dataset?.duckId) { setDuckSample(null); return; }
+    if (view === "table") return;
     if (view === "chart" && !special) return;
     let cancelled = false;
-    const preview = view !== "table";
     const timer = window.setTimeout(() => {
-      act("analyticsDuckRows", { id: dataset.duckId, filters: filterParam, limit: 1000, preview })
+      act("analyticsDuckRows", { id: dataset.duckId, filters: filterParam, limit: 1000, preview: true })
         .then((res: { head: string[]; keys: string[]; rows: (string | number | null)[][] }) => {
           if (!cancelled) setDuckSample({ head: res.head, keys: res.keys, rows: res.rows });
         })
@@ -266,25 +358,77 @@ export function Analytics({ act, onContext, context }: {
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [isDuck, dataset?.duckId, filterKey, view, special, act]);
 
-  /* DuckDB 筛选取值：从 sample 表枚举（最多 8 个字段） */
+  /* DuckDB 筛选取值：打开筛选面板时才从全量 src 枚举（过滤掉当前字段自身的筛选，做到级联） */
   useEffect(() => {
     if (!isDuck || !dataset?.duckId || !dataset.columns?.length) { setDuckFilterChoices([]); return; }
+    if (sheet !== "filters") return;
     let cancelled = false;
-    const candidates = dataset.columns.slice(0, 10);
-    Promise.all(candidates.map((field) =>
-      act("analyticsDuckDistinct", { id: dataset.duckId, field: field.key, limit: 31 })
-        .then((rows: { value: string; count: number }[]) => ({
-          field,
-          values: (rows || []).filter((r) => r.value !== "").map((r) => r.value),
-        }))
-        .catch(() => null),
-    )).then((list) => {
+    const candidates = dataset.columns.filter((c) => c.type === "category").slice(0, 12);
+    Promise.all(candidates.map((field) => {
+      const others = Object.fromEntries(Object.entries(filterParam).filter(([k]) => k !== field.key));
+      return act("analyticsDuckDistinct", { id: dataset.duckId, field: field.key, limit: 100, filters: others })
+        .then((rows: { value: string; count: number }[]) => {
+          const all = (rows || []).filter((r) => r.value !== "").map((r) => r.value);
+          const values = all.slice(0, 100);
+          return { field, values, total: all.length, truncated: all.length > 100 };
+        })
+        .catch(() => null);
+    })).then((list) => {
       if (cancelled) return;
-      setDuckFilterChoices(list.filter((item): item is { field: RecipeField; values: string[] } =>
-        Boolean(item && item.values.length > 1 && item.values.length <= 30)));
+      setDuckFilterChoices(list.filter((item) => item !== null && item.values.length > 1) as FilterChoice[]);
     });
     return () => { cancelled = true; };
-  }, [isDuck, dataset?.duckId, act]);
+  }, [isDuck, dataset?.duckId, filterKey, sheet, act]);
+
+  /* DuckDB 筛选后的精确行数（给 footer / 上下文用；与表格计数共用主进程缓存） */
+  useEffect(() => {
+    if (!isDuck || !dataset?.duckId) { setDuckFilteredTotal(null); return; }
+    if (!Object.keys(filterParam).length) { setDuckFilteredTotal(null); return; }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      act("analyticsDuckCount", { id: dataset.duckId, filters: filterParam })
+        .then((n: number) => { if (!cancelled) setDuckFilteredTotal(Number(n) || 0); })
+        .catch(() => undefined);
+    }, 100);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [isDuck, dataset?.duckId, filterKey, act]);
+
+  const handleTableQuery = useCallback((q: { sorts: SortSpec[]; query: string; page: number; pageSize: number }) => {
+    setTableQueryState({
+      sorts: Array.isArray(q.sorts) ? q.sorts : [],
+      query: String(q.query || ""),
+      page: Math.max(0, Number(q.page) || 0),
+      pageSize: Math.max(1, Number(q.pageSize) || TABLE_PAGE_SIZE),
+    });
+  }, []);
+
+  /* DuckDB 表格 server 分页：排序 / 搜索 / 翻页都下推；大表不再只显示前 1000 行 */
+  useEffect(() => {
+    if (!isDuck || !dataset?.duckId || view !== "table") return;
+    let cancelled = false;
+    setDuckTableBusy(true);
+    const limit = tableQueryState.pageSize || TABLE_PAGE_SIZE;
+    const offset = (tableQueryState.page || 0) * limit;
+    const timer = window.setTimeout(() => {
+      Promise.all([
+        act("analyticsDuckRows", {
+          id: dataset.duckId, filters: filterParam, limit, offset, preview: false,
+          sorts: tableQueryState.sorts, query: tableQueryState.query,
+        }),
+        act("analyticsDuckCount", { id: dataset.duckId, filters: filterParam, query: tableQueryState.query }).catch(() => null),
+      ]).then(([res, total]: [{ head: string[]; keys: string[]; rows: (string | number | null)[][] }, number | null]) => {
+        if (cancelled) return;
+        setDuckTableData({ head: res.head, keys: res.keys, rows: res.rows });
+        setDuckTableTotal(total == null ? null : Number(total) || 0);
+        setDuckTableBusy(false);
+      }).catch((err: Error) => {
+        if (cancelled) return;
+        setDuckError(`DuckDB 表格查询失败：${String(err?.message || err)}`);
+        setDuckTableBusy(false);
+      });
+    }, 80);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [isDuck, dataset?.duckId, view, filterKey, tableQueryState, act]);
 
   const recipeKey = useMemo(() => (recipe ? JSON.stringify(recipe) : ""), [recipe]);
 
@@ -346,10 +490,10 @@ export function Analytics({ act, onContext, context }: {
   useEffect(() => {
     if (!restored) return;
     const timer = window.setTimeout(() => {
-      void invoke("analytics.state.save", { dataset, recipe }).catch(() => undefined);
+      void invoke("analytics.state.save", { dataset, recipe, filters }).catch(() => undefined);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [dataset, recipe, restored, invoke]);
+  }, [dataset, recipe, filterKey, restored, invoke]);
 
   /* 图跟着面板高度走：量主区（flex:1 的确定高度），减掉底部那行数据源 / 联动提示 */
   useEffect(() => {
@@ -378,6 +522,11 @@ export function Analytics({ act, onContext, context }: {
     setDuckChart(null);
     setDuckOverview({});
     setDuckFilterChoices([]);
+    setDuckFilteredTotal(null);
+    setDuckTableData(null);
+    setDuckTableTotal(null);
+    setDuckTableBusy(false);
+    setTableQueryState({ sorts: [], query: "", page: 0, pageSize: TABLE_PAGE_SIZE });
     setDuckError("");
     setDataset(next);
     setRecipe((prev) => (prev ? makeRecipe(prev.type, normalizeRecipeTable(parse).fields) ?? suggestRecipe(parse) : suggestRecipe(parse)));
@@ -387,6 +536,9 @@ export function Analytics({ act, onContext, context }: {
     setSpecial(null);
     setHidden(new Set());
     setFilters({});
+    setFilterQuery({});
+    setMark(null);
+    setMarkOnly(false);
   };
 
   const loadText = (text: string, name: string, source: Dataset["source"]) => {
@@ -445,7 +597,15 @@ export function Analytics({ act, onContext, context }: {
       setDuckChart(null);
       setDuckOverview({});
       setDuckFilterChoices([]);
+      setDuckFilteredTotal(null);
+      setDuckTableData(null);
+      setDuckTableTotal(null);
+      setDuckTableBusy(false);
+      setTableQueryState({ sorts: [], query: "", page: 0, pageSize: TABLE_PAGE_SIZE });
       setFilters({});
+      setFilterQuery({});
+      setMark(null);
+      setMarkOnly(false);
       setHidden(new Set());
       setPicked(null);
       setSpecial(null);
@@ -499,6 +659,11 @@ export function Analytics({ act, onContext, context }: {
       setRecipe(merged as unknown as ChartRecipe);
       setError("");
       setFilters({});
+      setFilterQuery({});
+      setMark(null);
+      setMarkOnly(false);
+      setDuckTableData(null);
+      setDuckTableTotal(null);
       setHidden(new Set());
       setPicked(null);
       setSpecial(null);
@@ -633,11 +798,18 @@ export function Analytics({ act, onContext, context }: {
     setPicked(null);
     setSpecial(null);
     setFilters({});
+    setFilterQuery({});
+    setMark(null);
+    setMarkOnly(false);
     setHidden(new Set());
     setDuckSample(null);
     setDuckChart(null);
     setDuckOverview({});
     setDuckFilterChoices([]);
+    setDuckFilteredTotal(null);
+    setDuckTableData(null);
+    setDuckTableTotal(null);
+    setDuckTableBusy(false);
     setDuckError("");
     void invoke("analytics.state.clear").catch(() => undefined);
   };
@@ -656,6 +828,12 @@ export function Analytics({ act, onContext, context }: {
   /** 点图上的类目 / 点：把这一点的口径 + 字段 + 值做成 plugin-element 上下文交给 Chat */
   const pickChartValue = (value: string) => {
     setPicked(value);
+    if (recipe) {
+      const fieldKey = recipe.type === "heatmap" || recipe.type === "scorecard"
+        ? (recipe.value || recipe.x)
+        : (recipe.x || recipe.y);
+      markValue(fieldKey, value);
+    }
     if (!dataset || !recipe || !onContext) return;
     const labelOf = (key?: string | null) => fields.find((f) => f.key === key)?.label || key || "—";
     const spec = RECIPE_SCHEMAS[recipe.type];
@@ -665,7 +843,7 @@ export function Analytics({ act, onContext, context }: {
     const payload = {
       dataset: dataset.name,
       rows: rowCount,
-      filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.values])) : undefined,
+      filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.summary])) : undefined,
       chart: recipe.type,
       chartLabel: spec?.label || recipe.type,
       x: { field: xLabel, value },
@@ -699,13 +877,16 @@ export function Analytics({ act, onContext, context }: {
       values[field.label] = cell as string | number;
     }
     const summary = Object.entries(values).slice(0, 6).map(([k, v]) => `${k} ${v}`).join(" · ");
-    setPicked(`第 ${index + 1} 行`);
+    markRows([String(row.__src ?? "")]);
+    const xKey = recipe?.x;
+    const xVal = xKey ? row[xKey] : null;
+    setPicked(xVal != null && String(xVal) !== "" ? String(xVal) : `第 ${index + 1} 行`);
     onContext({
       kind: "plugin-element",
       pluginId: PLUGIN_ID,
       viewId: VIEW_ID,
       label: `第 ${index + 1} 行`,
-      payload: { dataset: dataset.name, row: index + 1, values, filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.values])) : undefined },
+      payload: { dataset: dataset.name, row: index + 1, values, filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.summary])) : undefined },
       url: "",
       selector: `图表分析 · 表格 · 第 ${index + 1} 行`,
       tag: "plugin",
@@ -773,7 +954,7 @@ export function Analytics({ act, onContext, context }: {
       payload: {
         dataset: dataset.name,
         rows: rowCount,
-        filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.values])) : undefined,
+        filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.summary])) : undefined,
         component: card.kind,
         chartLabel: card.label,
         fields: fields.map((f) => f.label),
@@ -816,7 +997,7 @@ export function Analytics({ act, onContext, context }: {
       payload: {
         dataset: dataset.name,
         rows: rowCount,
-        filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.values])) : undefined,
+        filters: filterCount ? Object.fromEntries(activeFilters.map((f) => [f.label, f.summary])) : undefined,
         chart: card.recipe.type,
         chartLabel,
         x: { field: xLabel },
@@ -835,14 +1016,17 @@ export function Analytics({ act, onContext, context }: {
       screenshot: imagePath,
     });
   };
-  const tableRows = useMemo(
-    () => ((isDuck ? (duckSample?.rows ?? []) : normalized.rows) as (string | number | null)[][]).map((row, idx) => ({
+  const tableOffset = (tableQueryState.page || 0) * (tableQueryState.pageSize || TABLE_PAGE_SIZE);
+  const tableRows = useMemo(() => {
+    const source = isDuck
+      ? (view === "table" ? (duckTableData?.rows ?? []) : (duckSample?.rows ?? []))
+      : normalized.rows;
+    return (source as (string | number | null)[][]).map((row, idx): TableRow => ({
       ...Object.fromEntries(fields.map((field, index) => [field.key, row[index] as string | number | null])),
       // 编辑回写用原始行序号（筛选后 normalized.rows 是子集，不能用显示序号）
-      __src: isDuck ? idx : (normalized.rowIds?.[idx] ?? idx),
-    })),
-    [normalized, fields, isDuck, duckSample],
-  );
+      __src: isDuck ? (view === "table" ? tableOffset + idx : idx) : (normalized.rowIds?.[idx] ?? idx),
+    }));
+  }, [normalized, fields, isDuck, duckSample, duckTableData, view, tableOffset]);
 
   const tableColumns = useMemo<TableColumn[]>(
     () => fields.map((field) => ({
@@ -860,15 +1044,67 @@ export function Analytics({ act, onContext, context }: {
     const src = Number(row.__src);
     const fieldIndex = fields.findIndex((f) => f.key === column.key);
     if (!Number.isFinite(src) || fieldIndex < 0) return;
-    const replace = (rows: (string | number | null)[][]) => rows.map((r, i) => (
-      i === src ? r.map((cell, j) => (j === fieldIndex ? value : cell)) : r
+    const replace = (rows: (string | number | null)[][], target: number) => rows.map((r, i) => (
+      i === target ? r.map((cell, j) => (j === fieldIndex ? value : cell)) : r
     ));
     if (isDuck) {
-      setDuckSample((prev) => (prev ? { ...prev, rows: replace(prev.rows as (string | number | null)[][]) } : prev));
+      if (view === "table") {
+        const local = src - tableOffset;
+        setDuckTableData((prev) => (prev ? { ...prev, rows: replace(prev.rows as (string | number | null)[][], local) } : prev));
+      } else {
+        setDuckSample((prev) => (prev ? { ...prev, rows: replace(prev.rows as (string | number | null)[][], src) } : prev));
+      }
     } else {
-      setDataset((prev) => (prev ? { ...prev, rows: replace(prev.rows) } : prev));
+      setDataset((prev) => (prev ? { ...prev, rows: replace(prev.rows, src) } : prev));
     }
-  }, [fields, isDuck]);
+  }, [fields, isDuck, view, tableOffset]);
+
+  const markValue = useCallback((fieldKey: string, value: string) => {
+    if (!fieldKey) return;
+    const strVal = String(value);
+    setMark({
+      clauses: { [fieldKey]: [strVal] },
+      keys: tableRows
+        .filter((r) => String(r[fieldKey] ?? "") === strVal)
+        .map((r) => String(r.__src)),
+      label: `${labelOfField(fieldKey)} = ${strVal}`,
+    });
+  }, [tableRows, labelOfField]);
+  const markRows = useCallback((keys: string[]) => {
+    setMark(keys.length ? { clauses: {}, keys, label: `已标记 ${keys.length} 行` } : null);
+    if (!keys.length) setMarkOnly(false);
+  }, []);
+  const clearMark = useCallback(() => { setMark(null); setMarkOnly(false); setPicked(null); }, []);
+  const filterToMarked = useCallback(() => {
+    if (!mark) return;
+    if (!isDuck && mark.keys.length) {
+      setMarkOnly(true);
+      setPicked(null);
+      return;
+    }
+    if (Object.keys(mark.clauses).length) {
+      setMarkOnly(false);
+      setFilters((prev) => ({ ...prev, ...mark.clauses }));
+      setPicked(null);
+      return;
+    }
+    notify(isDuck ? "DuckDB 大表请按类目 / 字段值标记后再仅看" : "当前标记没有可按字段筛选的值");
+  }, [mark, isDuck, notify]);
+
+  const markedRowKeys = useMemo(() => {
+    const keys = new Set(mark?.keys ?? []);
+    if (mark && Object.keys(mark.clauses).length) {
+      for (const row of tableRows) {
+        if (Object.entries(mark.clauses).every(([field, vals]) => vals.includes(String(row[field] ?? "")))) {
+          keys.add(String(row.__src));
+        }
+      }
+    }
+    return [...keys];
+  }, [mark, tableRows]);
+  const markActive = markedRowKeys.length > 0 || (!!mark && Object.keys(mark.clauses).length > 0);
+  const duckSampledView = isDuck && view !== "table"
+    && (view === "overview" || Boolean(special) || (recipe != null && ["scatter", "distribution_alt", "genealogy"].includes(recipe.type)));
 
   return (
     <div className="analytics">
@@ -999,27 +1235,94 @@ export function Analytics({ act, onContext, context }: {
         <div className="analytics-panel analytics-filter-panel" role="group" aria-label="数据筛选">
           <div className="analytics-filter-head">
             <b>筛选</b>
-            <span className="meta">勾选字段值，概览 / 图表 / 表格一起生效</span>
+            <span className="meta">多选 / 区间 / 包含；概览 · 图表 · 表格一起生效</span>
             <span className="spacer" />
             <button className="btn tiny" onClick={clearFilters} disabled={!filterCount}>清除</button>
           </div>
-          {filterChoices.length ? filterChoices.map(({ field, values }) => (
-            <div className="analytics-field" key={field.key}>
-              <label>{field.label}</label>
-              <div className="analytics-filters">
-                {values.map((value) => (
-                  <label key={value}>
+          {fields.map((field) => {
+            const spec = filters[field.key];
+            if (field.type === "number") {
+              const range = spec && !Array.isArray(spec) && spec.kind === "range" ? spec : { kind: "range" as const };
+              const updateRange = (patch: { min?: number; max?: number }) => {
+                const min = "min" in patch ? patch.min : range.min;
+                const max = "max" in patch ? patch.max : range.max;
+                const next = { kind: "range" as const, min, max };
+                setFieldFilter(field.key, next.min == null && next.max == null ? null : next);
+              };
+              return (
+                <div className="analytics-field" key={field.key}>
+                  <label>{field.label} <span className="meta">数值区间</span></label>
+                  <div className="analytics-filter-range">
                     <input
-                      type="checkbox"
-                      checked={(filters[field.key] || []).includes(value)}
-                      onChange={() => toggleFilter(field.key, value)}
+                      type="number"
+                      placeholder="最小"
+                      value={range.min ?? ""}
+                      aria-label={`${field.label} 最小值`}
+                      onChange={(e) => updateRange({ min: e.target.value === "" ? undefined : Number(e.target.value) })}
                     />
-                    <span className="ellipsis" title={value}>{value}</span>
-                  </label>
-                ))}
+                    <span>–</span>
+                    <input
+                      type="number"
+                      placeholder="最大"
+                      value={range.max ?? ""}
+                      aria-label={`${field.label} 最大值`}
+                      onChange={(e) => updateRange({ max: e.target.value === "" ? undefined : Number(e.target.value) })}
+                    />
+                  </div>
+                </div>
+              );
+            }
+            const choice = filterChoices.find((item) => item.field.key === field.key);
+            const values = choice?.values ?? [];
+            const pickedValues = Array.isArray(spec) ? spec : [];
+            const q = (filterQuery[field.key] ?? "").toLowerCase();
+            const shownValues = q ? values.filter((v) => v.toLowerCase().includes(q)) : values;
+            const textSpec = spec && !Array.isArray(spec) && spec.kind === "text" ? spec.text : "";
+            return (
+              <div className="analytics-field" key={field.key}>
+                <label>
+                  {field.label}
+                  {choice?.truncated ? <span className="meta"> 前 {choice.values.length}/{choice.total}+ 值</span> : null}
+                </label>
+                {values.length > 6 ? (
+                  <input
+                    className="analytics-filter-search"
+                    type="search"
+                    placeholder="找值…"
+                    value={filterQuery[field.key] ?? ""}
+                    aria-label={`查找 ${field.label} 的值`}
+                    onChange={(e) => setFilterQuery((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                  />
+                ) : null}
+                {values.length ? (
+                  <div className="analytics-filters">
+                    {shownValues.length ? shownValues.map((value) => (
+                      <label key={value}>
+                        <input
+                          type="checkbox"
+                          checked={pickedValues.includes(value)}
+                          onChange={() => toggleFilter(field.key, value)}
+                        />
+                        <span className="ellipsis" title={value}>{value}</span>
+                      </label>
+                    )) : <span className="meta">没有匹配值</span>}
+                  </div>
+                ) : null}
+                <input
+                  className="analytics-filter-search"
+                  type="search"
+                  placeholder="按内容包含筛选…"
+                  value={textSpec}
+                  aria-label={`${field.label} 包含筛选`}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setFieldFilter(field.key, text.trim() ? { kind: "text", text } : null);
+                  }}
+                />
               </div>
-            </div>
-          )) : <div className="an-card-empty">没有适合筛选的字段（需要 2–30 个取值）</div>}
+            );
+          })}
+          {!fields.length ? <div className="an-card-empty">当前表没有可筛选字段</div> : null}
         </div>
       )}
       {view === "chart" && !special && (sheet === "fields" || sheet === "options") && dataset && recipe && spec && (
@@ -1174,12 +1477,22 @@ export function Analytics({ act, onContext, context }: {
                 onRowClick={(row, index) => pickRow(row, index)}
                 onCellEdit={(row, column, value) => editCell(row, column, value)}
                 rowKey={tableRowKey}
+                mode={isDuck ? "server" : "client"}
+                pageSize={isDuck ? (tableQueryState.pageSize || TABLE_PAGE_SIZE) : 0}
+                totalRows={isDuck ? Number(duckTableTotal ?? (filterCount ? 0 : dataset.rowCount ?? 0)) : undefined}
+                onQueryChange={isDuck ? handleTableQuery : undefined}
+                loading={isDuck && duckTableBusy && !duckTableData}
                 searchable
-                virtual
+                virtual={!isDuck}
                 columnPicker
                 resizable
                 stickyHeader
                 copyable
+                selectable
+                selected={markedRowKeys}
+                onSelectionChange={(keys) => markRows(keys)}
+                marks={markedRowKeys}
+                markKey="__src"
                 exportName={dataset.name}
                 stateKey="cockpit.analytics.table"
                 maxHeight="100%"
@@ -1191,19 +1504,33 @@ export function Analytics({ act, onContext, context }: {
             <span className="sep" aria-hidden>·</span>
             {isDuck ? (
               <span title={dataset.path || dataset.name}>
-                {countPending ? "行数统计中…" : `${rowCount.toLocaleString()} 行`} × {fields.length} 列 · DuckDB{dataset.format ? ` · ${dataset.format.toUpperCase()}` : ""}{filterCount ? "（筛选下推）" : ""}
+                {countPending ? "行数统计中…" : `${rowCount.toLocaleString()} 行`} × {fields.length} 列 · DuckDB{dataset.format ? ` · ${dataset.format.toUpperCase()}` : ""}{filterCount ? "（筛选下推）" : ""}{isDuck && view === "table" ? " · 分页" : ""}
               </span>
             ) : (
-              <span title={filterCount ? `原始 ${dataset.rows.length.toLocaleString()} 行` : undefined}>
-                {filterCount ? `${normalized.rows.length.toLocaleString()} / ${dataset.rows.length.toLocaleString()}` : dataset.rows.length.toLocaleString()} 行 × {dataset.head.length} 列
+              <span title={filterCount || markOnly ? `原始 ${dataset.rows.length.toLocaleString()} 行` : undefined}>
+                {filterCount || markOnly ? `${normalized.rows.length.toLocaleString()} / ${dataset.rows.length.toLocaleString()}` : dataset.rows.length.toLocaleString()} 行 × {dataset.head.length} 列
               </span>
             )}
+            {duckSampledView ? (
+              <span className="an-sample-note" title="DuckDB 下该视图读取 sample 抽样表（≤20,000 行）做形状预览；柱状 / 折线 / 热图等聚合图仍扫全量 src">
+                抽样预览{duckSample?.rows?.length != null ? ` ${duckSample.rows.length.toLocaleString()} 行` : ""}
+              </span>
+            ) : null}
             {activeFilters.map((f) => (
               <button key={f.key} className="an-fchip" onClick={() => clearFieldFilter(f.key)} title={`清除筛选：${f.label}`} aria-label={`清除筛选 ${f.label}`}>
-                <span className="ellipsis">{f.label}: {f.values.length > 2 ? `${f.values.slice(0, 2).join("/")} +${f.values.length - 2}` : f.values.join("/")}</span>
+                <span className="ellipsis">{f.label}: {f.summary}</span>
                 <XIcon size={10} />
               </button>
             ))}
+            {markActive ? (
+              <>
+                <span className="an-fchip an-mark-chip" title="Spotfire 式标记：图表点击 / 表格行点击 / 勾选共用">
+                  <span className="ellipsis">标记：{mark?.label}{markOnly ? "（仅看）" : ""}</span>
+                </span>
+                <button type="button" className="btn tiny" onClick={filterToMarked} title="把当前标记变成筛选（仅看已标记）">仅看已标记</button>
+                <button type="button" className="btn tiny ghost" onClick={clearMark} title="清除标记">清除标记</button>
+              </>
+            ) : null}
             <span className="spacer" />
             {notice ? <span className="analytics-notice">{notice}</span> : picked
               ? <span className="analytics-picked" title="下一条消息会带上这个上下文">已选 {picked} · 随下一条消息带给对话</span>

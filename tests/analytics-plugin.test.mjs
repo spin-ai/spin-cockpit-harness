@@ -83,6 +83,21 @@ assert.equal(duckLoaded.dataset.columns.length, 2);
 assert.equal(duckLoaded.dataset.rows.length, 0, "DuckDB 行数据不落插件 storage");
 assert.equal(duckLoaded.recipe.type, "bar");
 
+// 1.2) 筛选后状态：多选 / 数值区间 / 文本包含都能往返；脏值不写
+await call("analytics.state.save", {
+  dataset,
+  recipe,
+  filters: {
+    lot: ["L2401"],
+    yield: { kind: "range", min: 90, max: 99 },
+    bad: { kind: "text", text: "  " },
+  },
+});
+const withFilters = await call("analytics.state.load");
+assert.deepEqual(withFilters.filters.lot, ["L2401"]);
+assert.deepEqual(withFilters.filters.yield, { kind: "range", min: 90, max: 99 });
+assert.equal(withFilters.filters.bad, undefined);
+
 // 2) 超大数据集：只保留配方，不把 storage 撑爆
 const bigRows = Array.from({ length: 200000 }, (_, i) => [`L${i}`, "W01", i * 0.001]);
 const trimmed = await call("analytics.state.save", { dataset: { ...dataset, rows: bigRows }, recipe });

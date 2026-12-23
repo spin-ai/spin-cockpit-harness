@@ -74,24 +74,62 @@ async function query(ds, sql) {
   return next;
 }
 
-function filtersSql(ds, filters = {}, extra = []) {
-  const clauses = [...extra];
+function filterClauses(ds, filters = {}) {
+  const clauses = [];
   const byKey = new Map(ds.columns.map((c) => [c.key, c]));
-  for (const [key, values] of Object.entries(filters || {})) {
+  for (const [key, spec] of Object.entries(filters || {})) {
     const col = byKey.get(key);
-    if (!col || !Array.isArray(values) || !values.length) continue;
-    const vals = values.slice(0, 200);
-    // 类型化列直接用原生 IN（避免逐行 CAST，保留分区 / zonemap 下推机会）
-    if (col.type === "number") {
-      const nums = vals.map(num).filter((v) => v != null);
-      if (nums.length === vals.length && nums.length) {
-        clauses.push(`${qIdent(key)} IN (${nums.join(",")})`);
-        continue;
+    if (!col || spec == null) continue;
+    if (Array.isArray(spec)) {
+      if (!spec.length) continue;
+      const vals = spec.slice(0, 200);
+      // 类型化列直接用原生 IN（避免逐行 CAST，保留分区 / zonemap 下推机会）
+      if (col.type === "number") {
+        const nums = vals.map(num).filter((v) => v != null);
+        if (nums.length === vals.length && nums.length) {
+          clauses.push(`${qIdent(key)} IN (${nums.join(",")})`);
+          continue;
+        }
       }
+      clauses.push(`${qIdent(key)} IN (${vals.map((v) => qLit(v)).join(",")})`);
+      continue;
     }
-    clauses.push(`${qIdent(key)} IN (${vals.map((v) => qLit(v)).join(",")})`);
+    if (typeof spec !== "object") continue;
+    if (spec.kind === "range" || spec.min != null || spec.max != null) {
+      const min = num(spec.min);
+      const max = num(spec.max);
+      const cast = `TRY_CAST(${qIdent(key)} AS DOUBLE)`;
+      if (min != null) clauses.push(`${cast} >= ${min}`);
+      if (max != null) clauses.push(`${cast} <= ${max}`);
+    } else if (spec.kind === "text" || typeof spec.text === "string") {
+      const text = String(spec.text || "").trim();
+      if (text) clauses.push(`contains(lower(CAST(${qIdent(key)} AS VARCHAR)), lower(${qLit(text)}))`);
+    }
   }
+  return clauses;
+}
+
+function queryClauses(ds, query) {
+  const q = String(query || "").trim();
+  if (!q) return [];
+  const cols = ds.columns.slice(0, 60);
+  if (!cols.length) return [];
+  return [`(${cols.map((c) => `contains(lower(CAST(${qIdent(c.key)} AS VARCHAR)), lower(${qLit(q)}))`).join(" OR ")})`];
+}
+
+function filtersSql(ds, filters = {}, extra = [], query = "") {
+  const clauses = [...extra, ...filterClauses(ds, filters), ...queryClauses(ds, query)];
   return clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
+}
+
+function hasActiveFilters(filters) {
+  return Object.values(filters || {}).some((spec) => {
+    if (Array.isArray(spec)) return spec.length > 0;
+    if (!spec || typeof spec !== "object") return false;
+    if (spec.kind === "range") return num(spec.min) != null || num(spec.max) != null;
+    if (spec.kind === "text" || typeof spec.text === "string") return Boolean(String(spec.text || "").trim());
+    return false;
+  });
 }
 
 function clampTopN(v) {
@@ -237,6 +275,7 @@ export async function closeDuckDataset(id) {
   datasets.delete(ds.id);
   for (const key of [...chartCache.keys()]) if (key.startsWith(`${ds.id}|`)) chartCache.delete(key);
   for (const key of [...distinctCache.keys()]) if (key.startsWith(`${ds.id}|`)) distinctCache.delete(key);
+  for (const key of [...countCache.keys()]) if (key.startsWith(`${ds.id}|`)) countCache.delete(key);
   try { ds.connection.disconnectSync(); } catch { /* ignore */ }
   try { await ds.instance.close(); } catch { /* ignore */ }
   return { ok: true };
@@ -246,30 +285,45 @@ export async function closeAllDuckDatasets() {
   for (const id of [...datasets.keys()]) await closeDuckDataset(id);
 }
 
-export async function duckRows({ id, filters, limit = 500, preview = false } = {}) {
+export async function duckRows({ id, filters, limit = 500, offset = 0, preview = false, sorts = [], query: search = "" } = {}) {
   const ds = datasets.get(String(id || ""));
   if (!ds) throw new Error("DuckDB 数据集已关闭，请重新打开文件");
   const max = Math.max(1, Math.min(5000, Number(limit) || 500));
+  const skip = Math.max(0, Math.floor(Number(offset) || 0));
   const rel = preview ? "sample" : "src";
-  const where = filtersSql(ds, filters);
-  const rows = await query(ds, `SELECT * FROM ${rel}${where} LIMIT ${max}`);
+  const where = filtersSql(ds, filters, [], search);
+  const byKey = new Set(ds.columns.map((c) => c.key));
+  const order = (Array.isArray(sorts) ? sorts : [])
+    .filter((item) => item && byKey.has(item.key))
+    .slice(0, 4)
+    .map((item) => `${qIdent(item.key)} ${item.dir === "desc" ? "DESC" : "ASC"} NULLS LAST`);
+  const orderSql = order.length ? ` ORDER BY ${order.join(", ")}` : "";
+  const rows = await query(ds, `SELECT * FROM ${rel}${where}${orderSql} LIMIT ${max} OFFSET ${skip}`);
   return {
     head: ds.columns.map((c) => c.label),
     keys: ds.columns.map((c) => c.key),
     rows: rows.map((row) => ds.columns.map((c) => plain(row[c.key] ?? null))),
+    offset: skip,
+    limit: max,
   };
 }
 
-export async function duckDistinct({ id, field, limit = 31 } = {}) {
+export async function duckDistinct({ id, field, limit = 31, filters = {} } = {}) {
   const ds = datasets.get(String(id || ""));
   if (!ds) throw new Error("DuckDB 数据集已关闭，请重新打开文件");
-  if (!ds.columns.some((c) => c.key === field)) return [];
+  const col = ds.columns.find((c) => c.key === field);
+  if (!col) return [];
   const max = Math.max(1, Math.min(200, Number(limit) || 31));
-  const key = `${ds.id}|${field}|${max}`;
+  const filterKeyJson = JSON.stringify(filters || {});
+  const key = `${ds.id}|${field}|${max}|${filterKeyJson}`;
   if (distinctCache.has(key)) return distinctCache.get(key);
+  const where = filtersSql(ds, filters);
+  const orderBy = col.type === "number"
+    ? `TRY_CAST(${qIdent(field)} AS DOUBLE)`
+    : "n DESC";
   const rows = await query(
     ds,
-    `SELECT CAST(${qIdent(field)} AS VARCHAR) AS v, COUNT(*)::BIGINT AS n FROM sample GROUP BY 1 ORDER BY n DESC LIMIT ${max + 1}`,
+    `SELECT CAST(${qIdent(field)} AS VARCHAR) AS v, COUNT(*)::BIGINT AS n FROM src${where} GROUP BY 1 ORDER BY ${orderBy} LIMIT ${max + 1}`,
   );
   const out = rows.map((r) => ({ value: str(r.v), count: Number(r.n || 0) }));
   distinctCache.set(key, out);
@@ -329,6 +383,7 @@ function buildWaferData(cells, colorMode) {
  */
 const chartCache = new Map();
 const distinctCache = new Map();
+const countCache = new Map();
 const CHART_CACHE_MAX = 240;
 
 export async function duckChart(args = {}) {
@@ -795,10 +850,21 @@ export async function duckExportCsv({ id, filters, path: out } = {}) {
   return { path: target, bytes: fs.existsSync(target) ? fs.statSync(target).size : 0 };
 }
 
-/** 大文件后台精确统计行数（独立 connection，不堵主查询队列）。 */
-export async function duckCount({ id } = {}) {
+/** 大文件后台精确统计行数（独立 connection，不堵主查询队列）；带筛选 / 搜索时走缓存。 */
+export async function duckCount({ id, filters = {}, query: search = "" } = {}) {
   const ds = datasets.get(String(id || ""));
   if (!ds) throw new Error("DuckDB 数据集已关闭，请重新打开文件");
+  const filtered = hasActiveFilters(filters) || Boolean(String(search || "").trim());
+  if (filtered) {
+    const key = `${ds.id}|count|${JSON.stringify(filters || {})}|${String(search || "")}`;
+    if (countCache.has(key)) return countCache.get(key);
+    const where = filtersSql(ds, filters, [], search);
+    const rows = await query(ds, `SELECT COUNT(*)::BIGINT AS n FROM src${where}`);
+    const n = Number(rows[0]?.n || 0);
+    countCache.set(key, n);
+    while (countCache.size > 80) countCache.delete(countCache.keys().next().value);
+    return n;
+  }
   if (ds.rowCount != null) return ds.rowCount;
   if (!ds.countPromise) {
     ds.countPromise = (async () => {

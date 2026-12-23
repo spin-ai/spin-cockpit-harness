@@ -9005,10 +9005,10 @@ const actions = {
     return out;
   },
 
-  analyticsDuckRows: async ({ id, filters, limit, preview } = {}) => duckRows({ id, filters, limit, preview: Boolean(preview) }),
-  analyticsDuckDistinct: async ({ id, field, limit } = {}) => duckDistinct({ id, field, limit }),
+  analyticsDuckRows: async ({ id, filters, limit, offset, preview, sorts, query } = {}) => duckRows({ id, filters, limit, offset, preview: Boolean(preview), sorts, query }),
+  analyticsDuckDistinct: async ({ id, field, limit, filters } = {}) => duckDistinct({ id, field, limit, filters }),
   analyticsDuckClose: async ({ id } = {}) => closeDuckDataset(id),
-  analyticsDuckCount: async ({ id } = {}) => duckCount({ id }),
+  analyticsDuckCount: async ({ id, filters, query } = {}) => duckCount({ id, filters, query }),
   analyticsDuckExportParquet: async ({ id, name } = {}) => {
     const base = String(name || "analytics").replace(/\.[a-z0-9]+$/i, "").replace(/[^\w.-]+/g, "-").slice(0, 60) || "analytics";
     const res = await dialog.showSaveDialog(win, {
