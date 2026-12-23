@@ -1,0 +1,64 @@
+/* STDF 分析面板：类似 STDF-Viewer 的左测项栏 + 右标签工作区；平铺分区，不叠卡片。 */
+.stdf { display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; padding: 10px 12px 8px; overflow: hidden; container-type: inline-size; }
+.stdf-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; flex: none; }
+.stdf-bar .spacer { flex: 1; }
+.stdf-file { font-size: 12px; color: var(--fg-2); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stdf-bar .meta, .stdf-meta { color: var(--faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stdf-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 12px; }
+.stdf-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; padding-right: 10px; border-right: 1px solid var(--border); }
+.stdf-side-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.stdf-side-head b { font-size: 12px; font-weight: 600; color: var(--fg); }
+.stdf-side-head .meta { margin-left: auto; color: var(--faint); font-size: 11px; }
+.stdf-search { height: 26px; width: 100%; padding: 0 8px; font-size: 12px; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.stdf-search:focus { outline: none; border-color: var(--border-strong); }
+.stdf-test-list { flex: 1; min-height: 0; overflow: auto; padding-right: 2px; }
+.stdf-test-virtual { position: relative; width: 100%; }
+.stdf-test-virtual > div { position: absolute; left: 0; right: 0; top: 0; }
+.stdf-test-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: 26px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-2); font-size: 12px; text-align: left; cursor: pointer; }
+.stdf-test-row:hover { background: var(--surface-hover); color: var(--fg); }
+.stdf-test-row.on { background: var(--surface-selected); color: var(--fg); font-weight: 600; }
+.stdf-test-row .num { font-family: var(--mono); font-size: 11px; color: var(--faint); flex: none; width: 40px; text-align: right; }
+.stdf-test-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.stdf-dot { width: 6px; height: 6px; border-radius: 999px; flex: none; background: transparent; }
+.stdf-dot.fail { background: var(--red); }
+.stdf-dot.warn { background: var(--amber); }
+.stdf-side-block { flex: none; border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.stdf-side-block b { font-size: 11px; font-weight: 600; color: var(--faint); }
+.stdf-site-list { display: flex; flex-direction: column; gap: 2px; max-height: 110px; overflow: auto; }
+.stdf-site-row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-2); min-width: 0; }
+.stdf-site-row input { flex: none; }
+.stdf-site-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stdf-content { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow: auto; padding-right: 2px; }
+.stdf-content > .segmented { flex: none; max-width: 100%; overflow-x: auto; justify-content: flex-start; }
+.stdf-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; white-space: normal; }
+.stdf-meta b { color: var(--fg-2); font-weight: 500; }
+.stdf-info { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 12px; font-size: 12px; line-height: 20px; }
+.stdf-info dt { color: var(--faint); margin: 0; }
+.stdf-info dd { color: var(--fg); margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.stdf-info dd.mono { font-family: var(--mono); font-size: 11px; }
+.stdf-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px 0; flex: none; }
+.stdf-kpi { display: flex; flex-direction: column; gap: 2px; padding: 0 10px; min-width: 0; border-left: 1px solid var(--border); }
+.stdf-kpi:first-child { border-left: 0; padding-left: 0; }
+.stdf-kpi b { font-size: 18px; line-height: 1.1; font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+.stdf-kpi span { font-size: 11px; color: var(--faint); }
+.stdf-kpi.warn b { color: var(--amber); }
+.stdf-kpi.bad b { color: var(--red); }
+.stdf-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.stdf-section-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.stdf-section-head b { font-size: 12px; font-weight: 600; color: var(--fg); }
+.stdf-section-head .meta { margin-left: auto; color: var(--faint); font-size: 11px; }
+.stdf-select { height: 26px; padding: 0 6px; font-size: 12px; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); min-width: 0; }
+.stdf-note { font-size: 11px; line-height: 18px; color: var(--faint); }
+.stdf-empty { flex: 1; display: grid; place-items: center; min-height: 240px; }
+.stdf-empty-actions { display: flex; align-items: center; gap: 8px; }
+.stdf-table-wrap { min-width: 0; }
+.stdf-table-wrap .dt-root { border: 0; border-radius: 0; }
+.stdf-chart { min-width: 0; }
+.stdf-ok { color: var(--green); }
+.stdf-warn { color: var(--amber); }
+.stdf-bad { color: var(--red); }
+@container (max-width: 520px) {
+  .stdf-main { grid-template-columns: 150px minmax(0, 1fr); gap: 8px; }
+  .stdf-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; }
+  .stdf-kpi:nth-child(3) { border-left: 0; padding-left: 0; }
+}

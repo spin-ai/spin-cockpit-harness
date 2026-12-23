@@ -111,13 +111,15 @@ export interface Thread {
   modelName?: string;
   effort?: string;
   /** bot = 人格 bot 的持续会话（todo_id 为空，但**不是**全局空会话） */
-  /** assistant = 小A同学的专用会话（同一条 messages / 同一套渲染） */
+  /** assistant = 小龙的专用会话（同一条 messages / 同一套渲染） */
   kind?: "chat" | "mission" | "bot" | "assistant";
   botId?: string | null;
   /** 纯聊天：无 Todo 的受管对话 Run 承载；可随时 promoteThreadToTodo 转为任务 */
   chatOnly?: boolean;
   /** 接管过来的 agent 会话：这段对话续的是磁盘上的哪个会话（目前只有 pi） */
   agentSession?: { agent: string; id: string; file?: string } | null;
+  /** 纯聊天执行模式：full-access = 自主模式（不逐条确认）；ask = 逐条确认 */
+  permission?: "ask" | "full-access";
   createdAt: number; updatedAt: number;
 }
 export interface Todo {
@@ -427,6 +429,29 @@ export interface TodoLink {
 }
 export interface Approval { id: string; requestId: string; runId: string; todoId: string; title: string; description: string; options: { id: string; name: string; kind: string }[]; missionId?: string | null; childTitle?: string | null; }
 /** 预览区拾取的 UI 元素，随消息注入 Agent（见 docs/arch/ARCH-ui-context.md） */
+export interface PluginChatCardAction {
+  id?: string;
+  label: string;
+  kind?: "default" | "primary" | "danger";
+  confirm?: string;
+  command?: { pluginId?: string; commandId: string; args?: unknown };
+  openView?: { pluginId?: string; viewId: string; payload?: unknown };
+}
+
+/** 插件往 Chat 里落的标准卡片（P1 框架）：持久化在 messages.meta.pluginCard */
+export interface PluginChatCard {
+  id: string;
+  pluginId?: string;
+  viewId?: string;
+  title: string;
+  summary?: string;
+  body?: string;
+  data?: unknown;
+  status?: "info" | "running" | "done" | "failed";
+  progress?: { done: number; total: number; text?: string };
+  actions?: PluginChatCardAction[];
+}
+
 export interface ElementContext {
   kind: "dom-element" | "plugin-element";
   /** plugin-element：哪个插件 / 哪个 view */
@@ -460,12 +485,16 @@ export interface MessageMeta {
   /** 哪个 Agent / 哪个机器人起的这一步（群聊归属） */
   agentId?: string | null;
   botId?: string | null;
-  /** 小A同学的变更提议（只读展示；应用 / 撤销由主进程按消息 id 处理） */
+  /** 小龙的变更提议（只读展示；应用 / 撤销由主进程按消息 id 处理） */
   proposal?: unknown;
   /** 审批消息：决策文案与原命令描述 */
   decision?: string;
   allow?: boolean;
   optionId?: string | null;
+  /** 插件 Chat 卡片（role=plugin / kind=plugin-card） */
+  pluginCard?: PluginChatCard;
+  /** 产出这条卡片的插件 id */
+  pluginId?: string;
 }
 export interface Message { id: string; threadId: string; todoId: string | null; runId: string | null; role: string; kind: string; content: string; injected: boolean; delivery?: Delivery; context?: ElementContext | null; /** ACP 工具调用原始参数 / 完整输出（轨迹用） */ meta?: MessageMeta | null; createdAt: number; /** 每次 updateMessage 自增：渲染层按它判断这一行有没有变（避免深比 content） */ rev?: number; /** 被编辑后的新版本取代时指向新 run，UI 不再展示 */ supersededBy?: string | null; }
 export interface Artifact { id: string; todoId: string; runId: string; kind: string; title: string; origin: string; ref: string; deepLink: string; createdAt: number; }
@@ -494,7 +523,7 @@ export interface Settings {
   dshEnv: string;
   model: string;
   effort: string;
-  /** 小A同学走的 Ark 模型；只影响小A同学，不影响任务 dsh */
+  /** 小龙走的 Ark 模型；只影响小龙，不影响任务 dsh */
   assistantModel?: string;
   terminalFontSize: number;
   terminalScrollback: number;

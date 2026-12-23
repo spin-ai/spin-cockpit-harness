@@ -105,12 +105,14 @@ function rowMatchesSpec(value: string | number | null | undefined, spec: FilterS
  * 联动：点图上的类目 / 表格里的行 → 把「这张图 · 这一列 · 这个值」作为 plugin-element
  * 上下文塞进 Chat composer（发下一条消息时随 prompt 一起进模型，见 electron/ui-context.mjs）。
  */
-export function Analytics({ act, onContext, context }: {
+export function Analytics({ act, onContext, context, openRequest }: {
   act: (type: string, payload?: unknown) => Promise<any>;
   /** 把选中的图表元素 / 表格行交给 Chat（composer 上的上下文 chip） */
   onContext?: (ctx: ElementContext) => void;
   /** 当前 composer 上的上下文；清掉时面板里的选中态也一起清 */
   context?: ElementContext | null;
+  /** 助手工具 / 插件调用的一次性打开请求 */
+  openRequest?: { id?: string; payload?: unknown; n?: number } | null;
 }) {
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [recipe, setRecipe] = useState<ChartRecipe | null>(null);
@@ -673,6 +675,34 @@ export function Analytics({ act, onContext, context }: {
       setError(String((err as Error)?.message || err));
     }
   };
+
+  /** 助手工具 analytics_open 直接把文件打开到面板（.ymfig / CSV / DuckDB 大文件） */
+  const openedRequestRef = useRef(0);
+  useEffect(() => {
+    const req = openRequest;
+    const file = req?.payload && typeof req.payload === "object"
+      ? (req.payload as { openFile?: { path?: string; name?: string } }).openFile
+      : null;
+    if (!file?.path || !req?.n || openedRequestRef.current === req.n) return;
+    openedRequestRef.current = req.n;
+    void (async () => {
+      try {
+        const meta = await invoke("analytics.localFile", { path: file.path, name: file.name });
+        const name = String(meta?.name || file.name || "file");
+        if (meta?.duck || /\.(parquet|pq|ndjson|jsonl)$/i.test(name) || Number(meta?.size || 0) > 40 * 1024 * 1024) {
+          await openDuckPath(String(meta?.path || file.path), name);
+        } else if (/\.ymfig$/i.test(name)) {
+          loadYmfig(String(meta?.text || ""), name);
+        } else {
+          loadText(String(meta?.text || ""), name, "file");
+        }
+        notify(`已打开 ${name}`);
+      } catch (err) {
+        setError(`打开文件失败：${String((err as Error)?.message || err)}`);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest, invoke, notify]);
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;

@@ -481,7 +481,58 @@ export class PluginHost {
       case "chat.draft": {
         const input = params.input || {};
         const win = this.getWin();
-        win?.webContents.send("harness:plugin-chat-draft", { text: String(input.text || ""), context: input.context || null });
+        win?.webContents.send("harness:plugin-chat-draft", { pluginId, text: String(input.text || ""), context: input.context || null });
+        return true;
+      }
+      case "chat.insert": {
+        if (!permission("chat:write")) throw new Error("permission denied: chat:write");
+        const input = params.input || {};
+        const card = input.card != null
+          ? this.normalizeChatCard(pluginId, input.card)
+          : (input.text ? this.normalizeChatCard(pluginId, { title: plugin.name || "插件消息", body: String(input.text || "") }) : null);
+        this.getWin()?.webContents.send("harness:plugin-chat-effect", {
+          pluginId, action: "insert", threadId: input.threadId ? String(input.threadId) : "",
+          text: String(input.text || ""), card,
+        });
+        return true;
+      }
+      case "chat.updateCard": {
+        if (!permission("chat:write")) throw new Error("permission denied: chat:write");
+        this.getWin()?.webContents.send("harness:plugin-chat-effect", {
+          pluginId, action: "update-card", threadId: params.threadId ? String(params.threadId) : "",
+          cardId: String(params.cardId || ""), patch: params.patch || {},
+        });
+        return true;
+      }
+      case "chat.context.set": {
+        if (!permission("ui:context")) throw new Error("permission denied: ui:context");
+        const raw = params.context && typeof params.context === "object" ? params.context : {};
+        const context = {
+          kind: "plugin-element",
+          pluginId,
+          viewId: String(raw.viewId || ""),
+          label: String(raw.label || "插件元素").slice(0, 160),
+          text: String(raw.text || "").slice(0, 4000),
+          payload: raw.payload && typeof raw.payload === "object" ? raw.payload : undefined,
+          source: raw.source && typeof raw.source === "object" ? { file: String(raw.source.file || ""), line: Number(raw.source.line) || undefined } : null,
+          box: raw.box && typeof raw.box === "object" ? raw.box : undefined,
+          url: String(raw.url || `plugin://${encodeURIComponent(pluginId)}/`),
+          selector: String(raw.selector || `${plugin.name || pluginId} · ${raw.label || "元素"}`),
+          tag: "plugin",
+          outerHTML: "",
+          component: String(raw.component || ""),
+        };
+        this.getWin()?.webContents.send("harness:plugin-context", { pluginId, context });
+        return true;
+      }
+      case "chat.context.clear": {
+        if (!permission("ui:context")) throw new Error("permission denied: ui:context");
+        this.getWin()?.webContents.send("harness:plugin-context", { pluginId, context: null });
+        return true;
+      }
+      case "chat.openPanel": {
+        if (!permission("ui:panel") && !permission("ui:view")) throw new Error("permission denied: ui:panel");
+        this.getWin()?.webContents.send("harness:plugin-open-view", { id: String(params.viewId || ""), pluginId, payload: params.payload ?? null });
         return true;
       }
       case "notify": {
@@ -505,6 +556,73 @@ export class PluginHost {
       case "secrets.set": return true;
       case "secrets.delete": return true;
       default: throw new Error(`unsupported plugin API: ${method}`);
+    }
+  }
+
+  /** 校验并收敛插件 ChatCard 的字段（白名单，避免插件把任意结构写进消息 meta） */
+  normalizeChatCard(pluginId, raw, base = null) {
+    const plugin = this.record(pluginId);
+    if (!plugin) throw new Error("plugin not found");
+    if (!plugin.enabled) throw new Error("plugin is disabled");
+    const src = raw && typeof raw === "object" ? raw : {};
+    const prev = base && typeof base === "object" ? base : {};
+    const str = (value, max) => (value == null ? undefined : String(value).slice(0, max));
+    const actionsRaw = Array.isArray(src.actions) ? src.actions : (base ? prev.actions : undefined);
+    const actions = Array.isArray(actionsRaw) ? actionsRaw.slice(0, 6).map((a) => {
+      if (!a || typeof a !== "object" || !a.label) return null;
+      const out = {
+        id: String(a.id || "").slice(0, 80) || undefined,
+        label: String(a.label).slice(0, 80),
+        kind: a.kind === "primary" || a.kind === "danger" ? a.kind : "default",
+        confirm: a.confirm ? String(a.confirm).slice(0, 240) : undefined,
+      };
+      if (a.command && typeof a.command === "object" && a.command.commandId) {
+        out.command = {
+          pluginId: String(a.command.pluginId || pluginId),
+          commandId: String(a.command.commandId).slice(0, 120),
+          args: a.command.args ?? undefined,
+        };
+      }
+      if (a.openView && typeof a.openView === "object" && a.openView.viewId) {
+        out.openView = {
+          pluginId: String(a.openView.pluginId || pluginId),
+          viewId: String(a.openView.viewId).slice(0, 120),
+          payload: a.openView.payload ?? undefined,
+        };
+      }
+      if (!out.command && !out.openView) return null;
+      return out;
+    }).filter(Boolean) : undefined;
+    const progressRaw = src.progress && typeof src.progress === "object" ? src.progress : (base ? prev.progress : null);
+    const progress = progressRaw ? {
+      done: Math.max(0, Number(progressRaw.done) || 0),
+      total: Math.max(0, Number(progressRaw.total) || 0),
+      text: str(progressRaw.text, 160),
+    } : undefined;
+    return {
+      id: String(src.id || prev.id || `pc-${crypto.randomUUID().slice(0, 8)}`).slice(0, 120),
+      pluginId,
+      viewId: str(src.viewId ?? prev.viewId, 120),
+      title: String(src.title ?? prev.title ?? plugin.name ?? "插件").slice(0, 160),
+      summary: str(src.summary ?? prev.summary, 400),
+      body: str(src.body ?? prev.body, 8000),
+      data: src.data !== undefined ? src.data : (base ? prev.data : undefined),
+      status: ["info", "running", "done", "failed"].includes(src.status) ? src.status : (base ? prev.status : undefined),
+      progress,
+      actions: actions && actions.length ? actions : undefined,
+    };
+  }
+
+  /** 把 Chat 事件（message.sent / turn.started / turn.completed…）推给声明了 chat:read 的插件 */
+  emitChat(event, payload) {
+    const ev = String(event || "").startsWith("chat.") ? String(event) : `chat.${String(event || "")}`;
+    for (const [id, child] of this.children) {
+      const plugin = this.record(id);
+      if (!plugin?.enabled) continue;
+      const perms = plugin.manifest?.permissions || [];
+      const events = plugin.manifest?.contributes?.events || [];
+      if (!perms.includes("chat:read") && !events.includes(ev)) continue;
+      try { child.postMessage({ type: "event", event: ev, payload: payload || {} }); } catch { /* ignore */ }
     }
   }
 

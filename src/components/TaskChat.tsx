@@ -14,10 +14,13 @@ import { useInlinePreview } from "./InlinePreview";
 import { TrajectoryView, type TrajectoryRecord } from "./TrajectoryView";
 import { ApprovalRow, ChatMessage, RichText, ThoughtBlock, ToolGroup, coarseNow, copyText, familyLabelOfTool, firstLine, normalizeToolContent, type PreviewApi } from "./chat/transcript";
 import { isVisibleTranscriptMessage } from "./chat/projection";
+import { PluginChatCardView } from "./PluginChatCard";
 import { useChatScroll } from "./chat/useChatScroll";
 import { useChatDelta } from "./chat/useChatDelta";
 import { useChatStream } from "./chat/useChatStream";
 import { ChatComposer } from "./chat/ChatComposer";
+import { ComposerModelPicker } from "./chat/ComposerModelPicker";
+import { ComposerPlusMenu, type ComposerPlusSection } from "./chat/ComposerPlusMenu";
 import { useT } from "../i18n";
 import { matchShortcut } from "../shortcuts";
 
@@ -25,6 +28,15 @@ import { matchShortcut } from "../shortcuts";
 const PI_THINKING_LABEL: Record<string, string> = {
   off: "不思考", minimal: "极简", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大",
 };
+
+function greetingKeyForHour(hour: number): [string, string] {
+  if (hour >= 5 && hour < 9) return ["chat.greet.early", "早上好呀，新的一天开始啦"];
+  if (hour >= 9 && hour < 12) return ["chat.greet.morning", "上午好呀，有什么想让我帮忙的吗"];
+  if (hour >= 12 && hour < 14) return ["chat.greet.noon", "中午好呀，要不要先休息一下"];
+  if (hour >= 14 && hour < 18) return ["chat.greet.afternoon", "下午好呀，接下来交给我吧"];
+  if (hour >= 18 && hour < 23) return ["chat.greet.evening", "晚上好呀，今天辛苦啦"];
+  return ["chat.greet.late", "夜深啦，别忘了照顾好自己哦"];
+}
 
 const toolHumanName = (t: (k: string, f?: string) => string, name: string) => {
   if (name === "memory_search") return t("tool.memory_search", "记忆");
@@ -37,7 +49,7 @@ const toolHumanName = (t: (k: string, f?: string) => string, name: string) => {
 type Act = (type: string, payload?: unknown) => Promise<any>;
 type ModelOption = { value: string; name: string; group?: string };
 type ModelCatalog = { models: ModelOption[]; efforts: { value: string; name: string }[]; currentModel?: string; currentEffort?: string; error?: string | null };
-type SlashCommand = { name: string; description?: string; source?: string };
+type SlashCommand = { name: string; description?: string; source?: string; pluginId?: string; commandId?: string };
 
 // 同一 Agent 的模型目录在应用生命周期内只探测一次（主进程还有 10 分钟缓存）
 const modelCatalogCache = new Map<string, ModelCatalog>();
@@ -175,6 +187,22 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const localHost = state.hosts.find((h) => h.kind === "local") ?? null;
   const hostOffline = Boolean(agent && agentHost && agentHost.status === "offline");
   const t = useT();
+  const runtimeOptions = useMemo(() => {
+    const out: { value: string; label: string }[] = [];
+    if (piAvailable) out.push({ value: "pi", label: "pi" });
+    if (dshAvailable) out.push({ value: "runtime:dsh", label: "dsh" });
+    for (const e of state.executors || []) {
+      const id = String(e.id || "").trim().toLowerCase();
+      if (!e.available || id === "pi" || id === "dsh") continue;
+      out.push({ value: `runtime:${id}`, label: id });
+    }
+    return out;
+  }, [piAvailable, dshAvailable, state.executors, t]);
+  const currentRuntime = thread?.agentSession?.agent === "pi"
+    ? "pi"
+    : agent
+      ? `runtime:${String(agent.cli || "").trim().toLowerCase()}`
+      : (piAvailable ? "pi" : (runtimeOptions[0]?.value || ""));
   // 被「编辑后重发」取代的消息不再展示：新回答紧跟在编辑后的提问下面
   const chatDelta = useChatDelta(thread?.id ?? null);
   const itemsCacheRef = useRef<{ key: string; items: ChatItem[] }>({ key: "", items: [] });
@@ -335,16 +363,28 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const [progressScope, setProgressScope] = useState<"session" | "project" | "all">("all");
   /** pi 会话的选项：模型 / 思考档（ZCode 那种），不是「选角色」 */
   const [piOpts, setPiOpts] = useState<{ pi: boolean; models: { provider: string; id: string; name: string }[]; levels: string[]; model: { provider: string; id: string; name: string } | null; thinking: string | null } | null>(null);
+  const piOptsRef = useRef(piOpts);
+  piOptsRef.current = piOpts;
+  const activeThreadIdRef = useRef<string | null>(null);
+  activeThreadIdRef.current = thread?.id ?? null;
   const [inputHistoryIndex, setInputHistoryIndex] = useState<number | null>(null);
+  const [modelMenuSignal, setModelMenuSignal] = useState(0);
+  const [modelMenuCloseSignal, setModelMenuCloseSignal] = useState(0);
+  const [plusMenuCloseSignal, setPlusMenuCloseSignal] = useState(0);
   const inputHistoryDraft = useRef("");
 
   const textRef = useRef<HTMLTextAreaElement>(null);
   const drafts = useRef<Record<string, string>>({});
 
-  const agentId = thread?.agentId
-    ?? (thread?.agentSession?.agent === "pi" || (!todo && piAvailable) ? "" : (workerRunnable[0]?.id ?? runnableAgents[0]?.id ?? state.agents[0]?.id ?? ""));
+  const agentId = thread?.agentSession?.agent === "pi"
+    ? ""
+    : (thread?.agentId
+      ?? (todo ? (workerRunnable[0]?.id ?? runnableAgents[0]?.id ?? state.agents[0]?.id ?? "") : (!piAvailable ? (workerRunnable[0]?.id ?? state.agents[0]?.id ?? "") : "")));
   // 作用域：空 = 全局对话；非空 = 绑定项目。主动派活时全局会话用 Agent 所在项目兜底。
-  const scopeProjectId = thread?.projectId ?? "";
+  // 纯聊天跟随侧边栏当前项目；任务会话固定在任务自己的项目
+  const scopeProjectId = thread?.todoId
+    ? (thread.projectId ?? "")
+    : (state.activeProjectId || thread?.projectId || "");
   const projectId = scopeProjectId || state.activeProjectId || "";
   const lastContent = displayMsgs.length ? displayMsgs[displayMsgs.length - 1].content : "";
 
@@ -421,8 +461,10 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     requestAnimationFrame(() => textRef.current?.focus());
   }, [thread?.id, thread?.todoId]);
 
-  // 切会话时保留各自的草稿，避免打字内容丢失
+  // 切会话时保留各自的草稿，避免打字内容丢失；同时关掉只属于旧会话的浮层状态
   useEffect(() => {
+    setSearchOpen(false);
+    setSearchQ("");
     if (!thread) { setText(""); return; }
     setText(drafts.current[thread.id] ?? "");
     stickToBottom();
@@ -483,6 +525,8 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     if (!el) return;
     // ⌘F：会话内查找；⌘⇧C：复制最近一条 Agent 回答（IR-Chat-12）
     if (matchShortcut(e, "chat.find")) { e.preventDefault(); setSearchOpen(true); return; }
+    if (matchShortcut(e, "chat.modelMenu")) { e.preventDefault(); setModelMenuSignal((n) => n + 1); return; }
+    if (matchShortcut(e, "chat.thinkCycle")) { if (cycleThinking()) e.preventDefault(); return; }
     if (matchShortcut(e, "chat.copyLastAnswer")) {
       const lastAgent = [...msgs].reverse().find((m) => m.role === "agent" && m.content);
       if (!lastAgent) return;
@@ -527,14 +571,45 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
       }
       return;
     }
+    const slashCmd = value.match(/^\/([a-zA-Z0-9_.:-]+)(?:\s+([\s\S]*))?$/);
+    const pluginCmd = slashCmd ? (state.pluginCommands || []).find((c) => c.id === slashCmd[1]) : null;
+    if (pluginCmd && !botThread) {
+      setSending(true);
+      try {
+        const res = await act("pluginRunCommand", {
+          pluginId: pluginCmd.pluginId,
+          commandId: pluginCmd.id,
+          args: {
+            threadId: thread.id,
+            todoId: thread.todoId || null,
+            projectId: scopeProjectId || projectId || null,
+            text: (slashCmd?.[2] || "").trim(),
+            context: context ?? null,
+            chatCommand: true,
+          },
+        });
+        if (res !== null) {
+          setText("");
+          setFiles([]);
+          drafts.current[thread.id] = "";
+          setInputHistoryIndex(null);
+          inputHistoryDraft.current = "";
+          if (context) onClearContext();
+          stickToBottom();
+        }
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     const outgoing = withFiles(value);
     setSending(true);
     // 草稿会话 = 纯聊天（不建 Todo / Mission）；任务会话才走 send（派活 / 纠偏 / 排队）
     const useChat = !todo;
     const res = useChat
-      ? await act("chat", { threadId: thread.id, text: outgoing, agentId, projectId: scopeProjectId || undefined, context: context ?? null })
+      ? await act("chat", { threadId: thread.id, text: outgoing, agentId, projectId: projectId || undefined, context: context ?? null })
       : await act("send", {
-        threadId: thread.id, text: outgoing, agentId, projectId: scopeProjectId || undefined,
+        threadId: thread.id, text: outgoing, agentId, projectId: projectId || undefined,
         context: context ?? null, allocation: override?.allocation,
         runId: activeRuns.length > 1 ? active?.id : undefined,
       });
@@ -678,14 +753,24 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     { name: "task", description: t("chat.slash.task", "新建任务 <标题>"), source: "cockpit" },
     { name: "view", description: t("chat.slash.view", "切换页面 <工作区/项目/统计/主机/设置>"), source: "cockpit" },
   ], [t]);
+  const pluginSlashCommands = useMemo<SlashCommand[]>(() => {
+    const names = new Map((state.plugins || []).map((p) => [p.id, p.manifest?.name || p.id]));
+    return (state.pluginCommands || []).map((c) => ({
+      name: c.id,
+      description: `${names.get(c.pluginId) || c.pluginId} · ${c.description || c.title || ""}`,
+      source: "plugin",
+      pluginId: c.pluginId,
+      commandId: c.id,
+    }));
+  }, [state.pluginCommands, state.plugins]);
   const slashItems = useMemo(() => {
     if (!slashMatch) return [];
     const q = slashMatch[1].toLowerCase();
-    const all: SlashCommand[] = [...slashCommands, ...cockpitSlashCommands];
+    const all: SlashCommand[] = [...slashCommands, ...cockpitSlashCommands, ...pluginSlashCommands];
     return all
       .filter((c) => !q || c.name.toLowerCase().includes(q) || String(c.description || "").toLowerCase().includes(q))
       .slice(0, 16);
-  }, [slashMatch?.[1], slashCommands, cockpitSlashCommands]);
+  }, [slashMatch?.[1], slashCommands, cockpitSlashCommands, pluginSlashCommands]);
   // `/` 弹层先列 pi 命令；内置命令来源为 builtin，其余为扩展 / 模板 / skill
   const slashOpen = Boolean(slashMatch) && !slashDismissed && slashItems.length > 0;
   useEffect(() => setSlashIndex(0), [slashMatch?.[1]]);
@@ -719,6 +804,39 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     updateText(next);
     setMentionDismissed(true);
     textRef.current?.focus();
+  };
+
+  const composerSelectionRef = useRef<{ value: string; start: number; end: number } | null>(null);
+  const captureComposerSelection = () => {
+    const el = textRef.current;
+    const value = el?.value ?? text;
+    composerSelectionRef.current = {
+      value,
+      start: el?.selectionStart ?? value.length,
+      end: el?.selectionEnd ?? value.length,
+    };
+  };
+  const appendMention = (alias: string) => {
+    const el = textRef.current;
+    const snap = composerSelectionRef.current;
+    const base = snap?.value ?? el?.value ?? text;
+    const rawStart = snap?.start ?? el?.selectionStart ?? base.length;
+    const rawEnd = snap?.end ?? el?.selectionEnd ?? rawStart;
+    const start = Math.max(0, Math.min(rawStart, base.length));
+    const end = Math.max(start, Math.min(rawEnd, base.length));
+    const before = base.slice(0, start);
+    const after = base.slice(end);
+    const pad = before && !/\s$/.test(before) ? " " : "";
+    const token = `${pad}@${alias} `;
+    composerSelectionRef.current = null;
+    updateText(`${before}${token}${after}`);
+    const caret = before.length + token.length;
+    requestAnimationFrame(() => {
+      const ta = textRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(caret, caret);
+    });
   };
 
   // 发送行为提示：让用户明确这一句会「派活 / 纠偏 / 记录」中的哪一种
@@ -766,11 +884,11 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     : context
     ? t("chat.ph.context", "描述改动…")
     : !todo
-      ? (thread?.agentSession?.agent === "pi"
-        ? t("chat.ph.pi", "向 pi 提问 · Enter 发送 / Shift+Enter 换行")
-        : agent
-          ? t("chat.ph.agent", "向 {name} 提问 · Enter 发送 / Shift+Enter 换行").replace("{name}", agent.alias || agent.name)
-          : t("chat.ph.input", "和 Agent 聊点什么…（Chat 只对话，不建任务）"))
+      ? (sending || activeChatRun
+        ? t("chat.ph.working", "继续输入以补充修改…")
+        : displayMsgs.length
+          ? t("chat.ph.idleFollowup", "输入后续修改…")
+          : t("chat.ph.idleNew", "有什么可以帮你？@ 提及项目或 Agent，/ 快捷命令"))
       : todo.confirmed
         ? t("chat.ph.note", "仅记录…")
         : active
@@ -873,6 +991,22 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const renderChatItem = (item: ChatItem) => {
     if (item.kind === "run") return <RunDivider state={state} runId={item.runId} now={now} />;
     if (item.kind === "approval") return <ApprovalRow message={item.msg} now={cn} />;
+    if (item.kind === "msg" && (item.msg.role === "plugin" || item.msg.kind === "plugin-card")) {
+      const card = item.msg.meta?.pluginCard;
+      if (card) {
+        const pluginName = (state.plugins || []).find((p) => p.id === card.pluginId)?.manifest?.name || card.pluginId || "插件";
+        return (
+          <PluginChatCardView
+            card={card}
+            pluginName={pluginName}
+            act={act}
+            threadId={thread?.id}
+            todoId={thread?.todoId ?? null}
+            projectId={scopeProjectId || projectId || null}
+          />
+        );
+      }
+    }
     if (item.kind === "work") {
       return (
         <WorkFold
@@ -929,9 +1063,11 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   };
 
   const stop = async () => {
-    if (!active) return;
+    // 纯聊天走 pi RPC 时没有 todo 级 active run，停止目标是 activeChatRun
+    const target = active || activeChatRun;
+    if (!target) return;
     if (confirmStop && !(await confirmDialog(t("chat.confirm.stopRunNow", "停止当前运行？")))) return;
-    void act("stop", { runId: active.id });
+    void act("stop", { runId: target.id });
   };
 
   const useDshAgent = async () => {
@@ -941,9 +1077,13 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     const created = await act("createAgent", { cli: "dsh", role: "worker", projectId }) as { id?: string } | null;
     if (created?.id) await act("setThreadAgent", { threadId: thread.id, agentId: created.id });
   };
-  /** composer Agent 选择：pi = 内置 pi RPC；__new:<cli> = 先建 worker Agent 再切过去 */
+  /** composer 执行器选择：pi = 内置 pi RPC；runtime:<cli> = 通用运行时；__new:<cli> 兼容旧入口 */
   const switchAgent = async (value: string) => {
     if (!thread || !value) return;
+    if (value === "pi" || value.startsWith("runtime:")) {
+      await act("setThreadAgent", { threadId: thread.id, agentId: value });
+      return;
+    }
     if (value.startsWith("__new:")) {
       const cli = value.slice(6);
       const created = await act("createAgent", { cli, role: "worker", projectId }) as { id?: string } | null;
@@ -952,12 +1092,27 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     }
     await act("setThreadAgent", { threadId: thread.id, agentId: value });
   };
-  const useSupervisor = async () => {
-    if (!thread) return;
-    const existing = state.agents.find((a) => a.role === "supervisor" && isRunnable(a));
-    if (existing) { await act("setThreadAgent", { threadId: thread.id, agentId: existing.id }); return; }
-    const created = await act("createAgent", { cli: "dsh", projectId, role: "supervisor" }) as { id?: string } | null;
-    if (created?.id) await act("setThreadAgent", { threadId: thread.id, agentId: created.id });
+
+  const cycleThinking = (): boolean => {
+    const opts = piOptsRef.current;
+    if (!thread || !opts) return false;
+    const levels = opts.levels || [];
+    if (levels.length < 2) return false;
+    const cur = opts.thinking || levels[0];
+    const idx = Math.max(0, levels.indexOf(cur));
+    const next = levels[(idx + 1) % levels.length];
+    const prev = opts;
+    const tid = thread.id;
+    const optimistic = { ...opts, thinking: next };
+    piOptsRef.current = optimistic;
+    setPiOpts(optimistic);
+    void act("piSetThinking", { threadId: tid, level: next }).then((res) => {
+      if (res == null && activeThreadIdRef.current === tid) {
+        piOptsRef.current = prev;
+        setPiOpts(prev);
+      }
+    });
+    return true;
   };
 
   /** 历史会话 + 全局进展：并进「会话与进展」菜单——同一行不放第二个 ⋯ */
@@ -987,6 +1142,126 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     </button>
       </>
     );
+
+  const greeting = greetingKeyForHour(new Date().getHours());
+  const piSession = thread?.agentSession?.agent === "pi" ? thread.agentSession : null;
+  const piModelPicker = thread && piSession && piOpts ? (
+    <ComposerModelPicker
+      model={piOpts.model}
+      models={(piOpts.models || []).map((m) => ({ provider: m.provider, id: m.id, name: m.name }))}
+      levels={piOpts.levels || []}
+      thinking={piOpts.thinking}
+      levelLabel={(level) => PI_THINKING_LABEL[level] || level}
+      placeholder={t("chat.model.select", "选择模型")}
+      disabled={sending}
+      onSelectModel={async (m) => {
+        const tid = thread.id;
+        const res = await act("piSetModel", { threadId: tid, provider: m.provider, id: m.id });
+        if (res == null || activeThreadIdRef.current !== tid) return;
+        setPiOpts((cur) => (cur ? { ...cur, model: { provider: m.provider, id: m.id, name: m.name } } : cur));
+        const fresh = await act("piOptions", { threadId: tid });
+        if (fresh?.pi && activeThreadIdRef.current === tid) setPiOpts(fresh as never);
+      }}
+      onSelectThinking={async (level) => {
+        const tid = thread.id;
+        const res = await act("piSetThinking", { threadId: tid, level });
+        if (res == null || activeThreadIdRef.current !== tid) return;
+        setPiOpts((cur) => (cur ? { ...cur, thinking: level } : cur));
+      }}
+      onFocusInput={() => textRef.current?.focus()}
+      openSignal={modelMenuSignal}
+      onOpened={() => setPlusMenuCloseSignal((n) => n + 1)}
+      closeSignal={modelMenuCloseSignal}
+      scopeKey={thread.id}
+    />
+  ) : null;
+  const fallbackModelPicker = thread && showModelPicker && !botThread && !thread.agentSession ? (
+    <ComposerModelPicker
+      model={thread.model
+        ? (() => {
+          const hit = modelCatalog.models.find((m) => m.value === thread.model);
+          return { provider: hit?.group || "", id: thread.model, name: hit?.name || thread.model };
+        })()
+        : null}
+      models={modelCatalog.models.map((m) => ({ provider: m.group || "", id: m.value, name: m.name }))}
+      levels={[]}
+      placeholder={`${t("chat.model.default", "默认")}${state.settings?.model ? ` · ${state.settings.model}` : ""}`}
+      disabled={Boolean(active) || sending}
+      onSelectModel={async (m) => {
+        await act("setThreadModel", { threadId: thread.id, model: m.id, modelName: m.name });
+      }}
+      onFocusInput={() => textRef.current?.focus()}
+    />
+  ) : null;
+  const modelPicker = piModelPicker || fallbackModelPicker;
+  const piSessionTag = thread && piSession && !piOpts ? (
+    <span className="ds-tag" title={`pi 会话 · ${piSession.id}`}>pi · {piSession.id.slice(0, 8)}</span>
+  ) : null;
+  const plusContextItems = [
+    ...state.projects.slice(0, 4).map((p) => {
+      const alias = p.alias || p.name;
+      return {
+        id: `project:${p.id}`,
+        label: `@${alias}`,
+        hint: `${t("chat.plus.projectHint", "项目")} · ${p.name}`,
+        onClick: () => appendMention(alias),
+      };
+    }),
+    ...state.agents.slice(0, 4).map((a) => ({
+      id: `agent:${a.id}`,
+      label: `@${a.alias || a.name}`,
+      hint: `${t("chat.plus.agentHint", "Agent")} · ${a.name}`,
+      onClick: () => appendMention(a.alias || a.name),
+    })),
+  ].slice(0, 8);
+  const plusSections: ComposerPlusSection[] = [
+    {
+      id: "add",
+      title: t("chat.plus.add", "添加"),
+      items: [{
+        id: "attach",
+        label: t("chat.plus.attach", "附件…"),
+        hint: t("chat.plus.attachHint", "文本文件 ≤3"),
+        disabled: files.length >= 3,
+        onClick: () => { void pickFiles(); },
+      }],
+    },
+    ...(plusContextItems.length ? [{
+      id: "context",
+      title: t("chat.plus.context", "上下文"),
+      items: plusContextItems,
+    }] : []),
+    {
+      id: "view",
+      title: t("chat.plus.view", "视图"),
+      items: [
+        { id: "tool", label: showTool ? t("chat.menu.toolHide", "隐藏工具与思考") : t("chat.menu.toolShow", "显示工具与思考"), onClick: () => setShowTool((v) => !v) },
+        { id: "find", label: t("chat.menu.find", "在对话里查找…（⌘F）"), onClick: () => setSearchOpen(true) },
+        { id: "copy", label: t("chat.menu.copyAll", "复制整段对话（Markdown）"), disabled: !msgs.length, onClick: () => { void copyTranscript(); } },
+      ],
+    },
+  ];
+  const suggestionButtons = !todo && !botThread && (runnableAgents.length > 0 || piAvailable) && displayMsgs.length === 0 && !sending && !activeChatRun ? (
+    <div className="chat-draft-suggestions">
+      <div className="chat-suggestions">
+        <button className="chat-suggestion" title={t("chat.sug.implHint", "描述目标，Agent 直接开工")} onClick={() => applyDraft(t("chat.sug.implPrompt", "帮我实现 "))}>
+          <b>{t("chat.sug.impl", "实现功能")}</b><span>{t("chat.sug.implHint", "描述目标，Agent 直接开工")}</span>
+        </button>
+        <button className="chat-suggestion" title={t("chat.sug.reviewHint", "看 diff、找风险、给修改建议")} onClick={() => applyDraft(t("chat.sug.reviewPrompt", "审查这段改动："))}>
+          <b>{t("chat.sug.review", "审查改动")}</b><span>{t("chat.sug.reviewHint", "看 diff、找风险、给修改建议")}</span>
+        </button>
+        <button className="chat-suggestion" title={t("chat.sug.testHint", "跑起来，失败项逐个修")} onClick={() => applyDraft(t("chat.sug.testPrompt", "运行测试并修复失败："))}>
+          <b>{t("chat.sug.test", "运行测试")}</b><span>{t("chat.sug.testHint", "跑起来，失败项逐个修")}</span>
+        </button>
+        <button className="chat-suggestion" title={t("chat.sug.clarifyHint", "拆目标、验收和涉及模块")} onClick={() => applyDraft(t("chat.sug.clarifyPrompt", "先帮我理一下这个任务："))}>
+          <b>{t("chat.sug.clarify", "先理清楚")}</b><span>{t("chat.sug.clarifyHint", "拆目标、验收和涉及模块")}</span>
+        </button>
+        <button className="chat-suggestion" title={t("chat.sug.pptHint", "先出大纲，再并发生成可编辑的 .pptx")} onClick={() => applyDraft(t("chat.sug.pptPrompt", "制作一份演示文稿："))}>
+          <b>{t("chat.sug.ppt", "PPT 制作")}</b><span>{t("chat.sug.pptHint", "结构化大纲 · 原生 .pptx")}</span>
+        </button>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <section className={`chat-pane${embedded ? " is-embedded" : ""}${maximized ? " pane-max-target" : ""}`} tabIndex={0} aria-label="Chat">
@@ -1101,8 +1376,8 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                   </select>
                   <button className="link composer-stop" onClick={stop}>{t("bot.stop", "停止")}</button>
                 </>
-              ) : active ? (
-                <button className="link composer-stop" onClick={stop}>{t("bot.stop", "停止")}</button>
+              ) : (active || activeChatRun) ? (
+                <button className="link composer-stop" onClick={stop} title={t("chat.act.stopHint", "停止当前回复 / 运行")}>{t("bot.stop", "停止")}</button>
               ) : null}
               {botBusy && botThread && (
                 <button className="link composer-stop" onClick={() => void act("botCancel", { botId: botThread })}>{t("bot.stop", "停止")}</button>
@@ -1292,35 +1567,16 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                       <b>{t("chat.empty.noTurns", "还没有回合")}</b>
                       <p>{t("chat.empty.noTurnsHint", "在右侧配置面板点「跑一次决策」：有值得说的事件它才会开口，沉默也会留记录。")}</p>
                     </>
-                  ) : (
-                  <>
-                  <b>{todo ? t("chat.empty.noMsg", "还没有消息") : chatFace ? t("chat.paneChatStart", "接着聊") : runnableAgents.length > 0 ? t("chat.empty.start", "说一句话开始") : dshAvailable ? t("chat.empty.noAgent", "还没有可用的 Agent") : t("chat.empty.noDsh", "未检测到 dsh")}</b>
-                  <p>{todo ? t("chat.empty.addBelow", "在下面补充信息、纠偏或追问。") : chatFace ? t("chat.paneChatHint", "在对话里继续：只聊这件事，不会新建任务；要自己敲命令就切到终端。") : t("chat.empty.describe")}</p>
-                  {!todo && !chatFace && (
+                  ) : todo ? (
                     <>
-                      {runnableAgents.length > 0 && (
-                        <div className="chat-suggestions">
-                          <button className="chat-suggestion" title={t("chat.sug.implHint", "描述目标，Agent 直接开工")} onClick={() => updateText(t("chat.sug.implPrompt", "帮我实现 "))}>
-                            <b>{t("chat.sug.impl", "实现功能")}</b><span>{t("chat.sug.implHint", "描述目标，Agent 直接开工")}</span>
-                          </button>
-                          <button className="chat-suggestion" title={t("chat.sug.reviewHint", "看 diff、找风险、给修改建议")} onClick={() => updateText(t("chat.sug.reviewPrompt", "审查这段改动："))}>
-                            <b>{t("chat.sug.review", "审查改动")}</b><span>{t("chat.sug.reviewHint", "看 diff、找风险、给修改建议")}</span>
-                          </button>
-                          <button className="chat-suggestion" title={t("chat.sug.testHint", "跑起来，失败项逐个修")} onClick={() => updateText(t("chat.sug.testPrompt", "运行测试并修复失败："))}>
-                            <b>{t("chat.sug.test", "运行测试")}</b><span>{t("chat.sug.testHint", "跑起来，失败项逐个修")}</span>
-                          </button>
-                          <button className="chat-suggestion" title={t("chat.sug.clarifyHint", "拆目标、验收和涉及模块")} onClick={() => updateText(t("chat.sug.clarifyPrompt", "先帮我理一下这个任务："))}>
-                            <b>{t("chat.sug.clarify", "先理清楚")}</b><span>{t("chat.sug.clarifyHint", "拆目标、验收和涉及模块")}</span>
-                          </button>
-                          <button className="chat-suggestion" title={t("chat.sug.pptHint", "先出大纲，再并发生成可编辑的 .pptx")} onClick={() => updateText(t("chat.sug.pptPrompt", "制作一份演示文稿："))}>
-                            <b>{t("chat.sug.ppt", "PPT 制作")}</b><span>{t("chat.sug.pptHint", "结构化大纲 · 原生 .pptx")}</span>
-                          </button>
-                        </div>
-                      )}
-                      <button className="link chat-guide-link" onClick={() => window.dispatchEvent(new CustomEvent("harness:view", { detail: { view: "guide", page: "super-agent" } }))}>{t("chat.guideLink", "Super Agent 怎么用？")}</button>
+                      <b>{t("chat.empty.noMsg", "还没有消息")}</b>
+                      <p>{t("chat.empty.addBelow", "在下面补充信息、纠偏或追问。")}</p>
                     </>
-                  )}
-                  </>
+                  ) : (
+                    <>
+                      <b>{t(greeting[0], greeting[1])}</b>
+                      <p>{t("chat.empty.greetHint", "描述你想做的事，也可以直接开始聊天")}</p>
+                    </>
                   )}
                 </div>
               )}
@@ -1433,28 +1689,58 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                   </>
                 ) : (
                 <>
+                <ComposerPlusMenu
+                  sections={plusSections}
+                  disabled={sending}
+                  onOpen={() => { setModelMenuCloseSignal((n) => n + 1); captureComposerSelection(); }}
+                  onFocusInput={() => textRef.current?.focus()}
+                  closeSignal={plusMenuCloseSignal}
+                  scopeKey={thread.id}
+                />
                 {!todo ? (
                   <>
-                    <select
-                      className="composer-select agent-select"
-                      value={thread.agentId || (thread.agentSession?.agent === "pi" ? "pi" : "")}
-                      disabled={Boolean(active) || sending}
-                      title={t("chat.pick.agent", "选择 Agent")}
-                      onChange={(e) => void switchAgent(e.target.value)}
-                    >
-                      {piAvailable && <option value="pi">pi · RPC</option>}
-                      {workerRunnable.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.alias || a.name} · {a.cli}{a.chatRuntime === "terminal" ? t("chat.tag.terminal", "（终端）") : ""}
-                        </option>
-                      ))}
-                      {(state.executors || [])
-                        .filter((e) => e.available && e.id !== "pi" && !workerRunnable.some((a) => String(a.cli || "").toLowerCase() === e.id))
-                        .map((e) => (
-                          <option key={`new-${e.id}`} value={`__new:${e.id}`}>＋ {e.id}</option>
+                    {runtimeOptions.length > 0 && (
+                      <select
+                        className="composer-select agent-select"
+                        value={currentRuntime}
+                        disabled={Boolean(active) || sending || Boolean(activeChatRun)}
+                        title={t("chat.pick.runtime", "选择执行器")}
+                        aria-label={t("chat.pick.runtime", "选择执行器")}
+                        onChange={(e) => void switchAgent(e.target.value)}
+                      >
+                        {runtimeOptions.map((o) => (
+                          <option key={o.value} value={o.value}>{o.label}</option>
                         ))}
-                    </select>
-                    {project && <span className="ds-tag" title={project.path}>{project.name}</span>}
+                        {currentRuntime && !runtimeOptions.some((o) => o.value === currentRuntime) && (
+                          <option value={currentRuntime}>{currentRuntime.replace(/^runtime:/, "")}</option>
+                        )}
+                      </select>
+                    )}
+                    {currentRuntime === "runtime:dsh" && (
+                      <select
+                        className={`composer-select mode-select${(thread.permission || "ask") === "full-access" ? " warn" : ""}`}
+                        value={thread.permission || "ask"}
+                        disabled={Boolean(active) || sending || Boolean(activeChatRun)}
+                        title={t("chat.pick.mode", "执行模式")}
+                        aria-label={t("chat.pick.mode", "执行模式")}
+                        onChange={async (e) => {
+                          const next = e.target.value === "full-access" ? "full-access" : "ask";
+                          if (next === (thread.permission || "ask")) return;
+                          if (next === "full-access") {
+                            const ok = await confirmDialog({
+                              title: t("chat.mode.confirmTitle", "切换到自主模式？"),
+                              desc: t("chat.mode.confirmDesc", "这个对话里 dsh 不再逐条确认写文件 / 跑命令，会直接执行。可随时切回逐条确认。"),
+                              ok: t("chat.mode.confirmOk", "开启"),
+                            });
+                            if (!ok) return;
+                          }
+                          await act("setThreadPermission", { threadId: thread.id, permission: next });
+                        }}
+                      >
+                        <option value="ask">{t("chat.mode.ask", "逐条确认")}</option>
+                        <option value="full-access">{t("chat.mode.auto", "自主模式")}</option>
+                      </select>
+                    )}
                   </>
                 ) : state.agents.length > 0 ? (
                   <select
@@ -1481,21 +1767,6 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                 )}
                 {!thread.agentSession && state.agents.length > 0 && workerRunnable.length === 0 && dshAvailable && (
                   <button className="composer-link" onClick={() => void useDshAgent()} title={t("chat.act.createWorkerHint", "创建 worker Agent 并用于当前会话")}><PlusIcon size={12} /> dsh</button>
-                )}
-                {!todo && !chatFace && !thread.agentSession && !thread.agentId && dshAvailable && !state.agents.some((a) => a.role === "supervisor") && (
-                  <button className="composer-link" onClick={() => void useSupervisor()} title={t("chat.act.createSupervisorHint", "创建一个 Mission 主管")}><PlusIcon size={12} /> {t("chat.role.supervisor", "主管")}</button>
-                )}
-                {!chatFace && !thread.agentSession && (
-                <select
-                  className="composer-select"
-                  value={scopeProjectId}
-                  disabled={Boolean(todo) || Boolean(active) || state.projects.length === 0}
-                  title={t("chat.pick.scope", "对话作用域：全局，或绑定到某个项目")}
-                  onChange={(e) => void act("setThreadProject", { threadId: thread.id, projectId: e.target.value || null })}
-                >
-                  <option value="">{t("chat.tag.global", "全局")}</option>
-                  {state.projects.map((p) => <option key={p.id} value={p.id}>{t("chat.tag.project", "项目")} · {p.name}</option>)}
-                </select>
                 )}
                 {todo && !mission && (
                   // 审批档：只影响「下一次起跑时 dsh 要不要逐条问」，不动全局设置；bot 不能自己改
@@ -1525,73 +1796,13 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                     <option value="full-access">{t("chat.perm.full", "审批 · 本任务放行")}</option>
                   </select>
                 )}
-                {showModelPicker && !botThread && !thread.agentSession && (
-                  <>
-                    <select
-                      className="composer-select model-select"
-                      value={thread.model || ""}
-                      title={modelCatalog.error ? t("chat.model.error", "模型列表不可用：{err}").replace("{err}", modelCatalog.error) : t("chat.model.pick", "选择模型（对下一次运行生效）")}
-                      onChange={async (e) => {
-                        const value = e.target.value;
-                        const item = modelCatalog.models.find((m) => m.value === value);
-                        await act("setThreadModel", { threadId: thread.id, model: value, modelName: item?.name || "" });
-                      }}
-                    >
-                      <option value="">{t("chat.model.default", "默认")}{state.settings?.model ? ` · ${state.settings.model}` : ""}</option>
-                      {modelLoading && modelCatalog.models.length === 0 && <option value="__loading" disabled>{t("chat.model.loading", "加载模型…")}</option>}
-                      {modelCatalog.models.map((m) => (
-                        <option key={m.value} value={m.value} title={m.group || undefined}>
-                          {m.name}{m.group ? ` · ${m.group}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </>
-                )}
+                {modelPicker}
+                {piSessionTag}
                 </>
                 )}
             </>}
-            actions={<>
-                {thread.agentSession && (
-                  <span className="composer-pair">
-                    {piOpts?.model || piOpts?.models?.length ? (
-                      <select
-                        className="composer-select model-select"
-                        value={piOpts.model ? `${piOpts.model.provider}:${piOpts.model.id}` : ""}
-                        title={t("chat.pi.model", "模型（对下一轮生效）")}
-                        onChange={async (e) => {
-                          const [provider, ...rest] = e.target.value.split(":");
-                          await act("piSetModel", { threadId: thread.id, provider, id: rest.join(":") });
-                          setPiOpts((cur) => (cur?.model ? { ...cur, model: { ...cur.model, provider, id: rest.join(":") } } : cur));
-                        }}
-                      >
-                        {(piOpts.model && !piOpts.models.some((m) => m.provider === piOpts.model!.provider && m.id === piOpts.model!.id)) && (
-                          <option value={`${piOpts.model.provider}:${piOpts.model.id}`}>{piOpts.model.name}</option>
-                        )}
-                        {piOpts.models.map((m) => (
-                          <option key={`${m.provider}:${m.id}`} value={`${m.provider}:${m.id}`}>{m.name}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="ds-tag" title={`pi 会话 · ${thread.agentSession.id}`}>pi · {thread.agentSession.id.slice(0, 8)}</span>
-                    )}
-                    {(piOpts?.levels?.length || 0) > 1 && (
-                      <select
-                        className="composer-select"
-                        value={piOpts?.thinking || "off"}
-                        title={t("chat.pi.thinking", "思考档（对下一轮生效）")}
-                        onChange={async (e) => {
-                          const level = e.target.value;
-                          await act("piSetThinking", { threadId: thread.id, level });
-                          setPiOpts((cur) => (cur ? { ...cur, thinking: level } : cur));
-                        }}
-                      >
-                        {piOpts?.levels?.map((level) => (
-                          <option key={level} value={level}>{PI_THINKING_LABEL[level] || level}</option>
-                        ))}
-                      </select>
-                    )}
-                  </span>
-                )}
+            actions={botThread ? (
+              <>
                 <button
                   className="icon-btn"
                   title={files.length ? t("bot.attach.more", "再添加（已 {n}/3）").replace("{n}", String(files.length)) : t("chat.attach.add", "添加文本附件（≤3 个，随这句话带进上下文）")}
@@ -1599,31 +1810,16 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                   disabled={files.length >= 3}
                   onClick={() => void pickFiles()}
                 ><PlusIcon size={14} /></button>
-                {!botThread && (
-                  <RowMenu title={t("chat.more", "更多发送选项")}>
-                    <label className="row-menu-label">{t("chat.menu.addAgent", "添加 Agent")}
-                      <select
-                        value=""
-                        onChange={async (e) => {
-                          const cli = e.target.value;
-                          if (!cli) return;
-                          const created = await act("createAgent", { cli, projectId });
-                          if (created?.id) await act("setThreadAgent", { threadId: thread.id, agentId: created.id });
-                        }}
-                      >
-                        <option value="">{t("chat.menu.pickCli", "选择 CLI…")}</option>
-                        {(state.executors || []).filter((x) => x.available).map((x) => (
-                          <option key={x.id} value={x.id}>{x.id} · {x.implemented ? "ACP" : t("chat.terminal", "终端")}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <button onClick={() => setShowTool((v) => !v)}>{showTool ? t("chat.menu.toolHide", "隐藏工具与思考") : t("chat.menu.toolShow", "显示工具与思考")}</button>
-                    <button onClick={() => setSearchOpen(true)}>{t("chat.menu.find", "在对话里查找…（⌘F）")}</button>
-                    <button onClick={() => void copyTranscript()} disabled={!msgs.length}>{t("chat.menu.copyAll", "复制整段对话（Markdown）")}</button>
-                  </RowMenu>
-                )}
-            </>}
+                <RowMenu title={t("chat.more", "更多发送选项")}>
+                  <button onClick={() => setShowTool((v) => !v)}>{showTool ? t("chat.menu.toolHide", "隐藏工具与思考") : t("chat.menu.toolShow", "显示工具与思考")}</button>
+                  <button onClick={() => setSearchOpen(true)}>{t("chat.menu.find", "在对话里查找…（⌘F）")}</button>
+                  <button onClick={() => void copyTranscript()} disabled={!msgs.length}>{t("chat.menu.copyAll", "复制整段对话（Markdown）")}</button>
+                </RowMenu>
+              </>
+            ) : undefined}
             onKeyDown={(e) => {
+              if (matchShortcut(e, "chat.modelMenu")) { e.preventDefault(); setModelMenuSignal((n) => n + 1); return true; }
+              if (matchShortcut(e, "chat.thinkCycle")) { if (cycleThinking()) { e.preventDefault(); return true; } }
               if (slashOpen) {
                 const size = slashItems.length;
                 if (e.key === "ArrowDown") { e.preventDefault(); setSlashIndex((i) => (i + 1) % size); return true; }
@@ -1642,13 +1838,14 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
               if (e.key === "Escape") {
                 // 先撤掉待发送的界面上下文，其次才是停止这次运行（Esc 是聊天里最顺手的停键）
                 if (context) { e.preventDefault(); onClearContext(); return true; }
-                if (active) { e.preventDefault(); void stop(); return true; }
+                if (active || activeChatRun) { e.preventDefault(); void stop(); return true; }
               }
               if (e.key === "ArrowUp" || e.key === "ArrowDown") {
                 if (recallHistory(e.key === "ArrowUp" ? -1 : 1, e)) return true;
               }
             }}
           />
+          {suggestionButtons}
         </>
       )}
     </section>
@@ -1988,6 +2185,7 @@ function estimateChatItemHeight(item: ChatItem | undefined): number {
   const len = String(item.msg.content || "").length;
   if (item.msg.role === "user") return Math.max(64, Math.min(280, 48 + Math.ceil(len / 42) * 22));
   if (item.msg.role === "agent") return Math.max(96, Math.min(640, 72 + Math.ceil(len / 42) * 22));
+  if (item.msg.role === "plugin" || item.msg.kind === "plugin-card") return 150;
   return 80;
 }
 

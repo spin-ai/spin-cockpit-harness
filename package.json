@@ -10,6 +10,7 @@
     "dev:electron": "electron .",
     "build": "vite build",
     "icon:build": "node scripts/build-app-icon.mjs",
+    "build:stdf": "node scripts/build-stdf-plugin.mjs",
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "test": "node tests/run.mjs",
@@ -197,6 +198,10 @@
       {
         "from": "plugins/agentdesktop",
         "to": "plugins/agentdesktop"
+      },
+      {
+        "from": "plugins/stdf",
+        "to": "plugins/stdf"
       },
       {
         "from": "resources/bin",

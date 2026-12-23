@@ -66,6 +66,8 @@ React/SVG 组件没法在 Python 进程里直接跑，但 spec 是语言无关 J
 
 ## 2. 和 Chat 的联动
 
+- **Chat → 面板（`analytics_open`）**：插件通过 `contributes.extensions` / `contributes.skills` 给 pi 提供 `analytics_open(path)` 工具；助手生成 / 找到 `.ymfig` / CSV 后直接调用 → 本机 TUI socket `/action pluginOpenFile` → 主进程校验插件启用并发送 `harness:plugin-open-view`（`payload.openFile`）→ `App` 保存 `pluginOpenRequest` → `Analytics` 调 `analytics.localFile` 读取并导入（`.ymfig` / 文本本地解析，大文件 / 列式走 DuckDB）。不再让用户手动「打开图表分析 → ⋯ → 导入文件」。
+
 - **图 → Chat**：`Analytics` 给 `RecipeChart` 传 `onPickValue`（表格给 `DataTable` 传 `onRowClick`），
   组装 `ElementContext`（`kind: "plugin-element"`、`pluginId`、`viewId`、`label`、`payload`），
   交给 `PluginWorkbench.onContext` → `App.setPendingContext` → `TaskChat` 的 composer chip。

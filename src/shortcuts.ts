@@ -37,7 +37,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // ── 全局 / 工作区 ────────────────────────────────────────────
   { id: "global.quickCapture", label: "快速记录到知识库", scope: "global", darwin: ["ctrl+alt+mod+k"], other: ["ctrl+alt+shift+k"], note: "系统级：应用在后台也能按" },
   { id: "app.palette", label: "命令面板", scope: "app", darwin: ["mod+k"], other: ["ctrl+k"] },
-  { id: "app.assistant", label: "小A同学", scope: "app", darwin: ["mod+shift+a"], other: ["ctrl+shift+a"] },
+  { id: "app.assistant", label: "小龙", scope: "app", darwin: ["mod+shift+a"], other: ["ctrl+shift+a"] },
   { id: "app.settings", label: "设置", scope: "app", darwin: ["mod+,"], other: ["ctrl+,"] },
   { id: "app.addProject", label: "添加项目", scope: "app", darwin: ["mod+p"], other: ["ctrl+p"] },
   { id: "app.newThread", label: "新建会话", scope: "app", darwin: ["mod+n"], other: ["ctrl+n"] },
@@ -61,6 +61,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // ── 对话 / 编辑器 / 预览 ─────────────────────────────────────
   { id: "chat.find", label: "在对话里查找", scope: "chat", darwin: ["mod+f"], other: ["ctrl+f"] },
   { id: "chat.copyLastAnswer", label: "复制最近一条回答", scope: "chat", darwin: ["mod+shift+c"], other: ["ctrl+shift+c"] },
+  { id: "chat.modelMenu", label: "打开模型菜单", scope: "chat", darwin: ["ctrl+m"], other: ["ctrl+m"] },
+  { id: "chat.thinkCycle", label: "切换思考档", scope: "chat", darwin: ["ctrl+t"], other: ["ctrl+t"] },
   { id: "editor.save", label: "保存文件", scope: "editor", darwin: ["mod+s"], other: ["ctrl+s"] },
   { id: "editor.toggleSource", label: "富文本 ⇄ 源码（Markdown）", scope: "editor", darwin: ["mod+shift+m"], other: ["ctrl+shift+m"] },
   { id: "preview.find", label: "在预览页里查找", scope: "preview", darwin: ["mod+f"], other: ["ctrl+f"] },

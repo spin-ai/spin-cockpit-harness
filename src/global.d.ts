@@ -47,8 +47,10 @@ declare global {
       /** 作用域增量：只带这个 bot 变了的切片（botTurns / botGroupMessages / botChats / itemCounts） */
       onBotPatch(cb: (p: { botId: string; kinds: string[]; at: number; botTurns?: BotTurn[]; botGroupMessages?: BotGroupMessage[]; botChats?: BotChatSummary[]; itemCounts?: { open?: number; needsYou?: number } }) => void): () => void;
       onPluginChatDraft(cb: (p: { text: string; context?: unknown }) => void): () => void;
+      onPluginChatEffect(cb: (p: { pluginId: string; action: string; threadId?: string; card?: unknown; text?: string; cardId?: string; patch?: unknown }) => void): () => void;
+      onPluginContext(cb: (p: { pluginId?: string; context?: unknown | null }) => void): () => void;
       onPluginNotify(cb: (p: { message: string; level?: string }) => void): () => void;
-      onPluginOpenView(cb: (p: { id: string }) => void): () => void;
+      onPluginOpenView(cb: (p: { id: string; pluginId?: string; payload?: unknown }) => void): () => void;
       /** 原生菜单项触发的动作（new-thread / settings / view / palette …） */
       onMenuCommand(cb: (p: { command: string; payload?: unknown }) => void): () => void;
       onQuickCapture(cb: () => void): () => void;

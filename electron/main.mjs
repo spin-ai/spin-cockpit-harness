@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { formatToolContent, normalizeToolStatus, toolFamily, toolOutputText } from "./tool-format.mjs";
 import { openDb, DEFAULT_SETTINGS } from "./db.mjs";
 import { openDuckDataset, closeDuckDataset, duckChart, duckRows, duckDistinct, duckCount, duckExportCsv, duckExportParquet } from "./analytics-duckdb.mjs";
+import { openStdfCache, stdfCacheDutRows, stdfCacheDieValues, stdfCacheTrend, stdfCacheWaferMap } from "./stdf-duckdb.mjs";
 import { levelsOf, normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
 import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
 import { safeStorage } from "electron";
@@ -663,6 +664,10 @@ function piHandleEvent(thread, ev) {
       run.endedAt = Date.now();
       if (run.startedAt) run.durationMs = Math.max(0, run.endedAt - run.startedAt);
       if (st.lastText) setRunResult(run, st.lastText, "pi_json");
+      emitChatEvent("turn.completed", {
+        threadId: thread.id, todoId: null, runId: st.runId, status: run.status,
+        reply: st.lastText || "", text: st.lastText || "",
+      });
       broadcast();
       break;
     }
@@ -930,13 +935,13 @@ function ensureThreads() {
     }
     return;
   }
-  store.state.threads.push(newThreadRecord({ title: "新任务" }));
+  store.state.threads.push(newThreadRecord({ projectId: store.state.activeProjectId || null, title: "新任务" }));
 }
 
-/** 项目切换 / 新增项目时，保证有一个全局空会话（不绑定项目） */
+/** 项目切换 / 新增项目时，保证至少有一个空会话（绑定当前项目） */
 function ensureGlobalDraft() {
   if (store.state.threads.some((t) => !t.todoId && t.kind !== "bot")) return;
-  store.state.threads.push(newThreadRecord({ title: "新任务" }));
+  store.state.threads.push(newThreadRecord({ projectId: store.state.activeProjectId || null, title: "新任务" }));
 }
 
 function queueRun(todo, agent, trigger = "assign", parentRunId = null, kind = "worker", delegationId = null) {
@@ -958,6 +963,33 @@ function queueRun(todo, agent, trigger = "assign", parentRunId = null, kind = "w
   return run;
 }
 
+/** 把纯聊天会话绑到项目：同步 pi 会话目录 / 通用运行时 Agent（任务会话不走这里） */
+function applyThreadProject(thread, project) {
+  if (!thread) return;
+  const genericCli = (() => {
+    const a = thread.agentId ? store.state.agents.find((x) => x.id === thread.agentId) : null;
+    return a && (a.role || "worker") === "worker" && !a.terminalId && !String(a.instructions || "").trim()
+      ? String(a.cli || "").trim().toLowerCase() : "";
+  })();
+  thread.projectId = project?.id || null;
+  thread.project = project?.path || "";
+  if (genericCli && !thread.todoId) {
+    const next = ensureGenericRuntimeAgent(thread, genericCli);
+    thread.agentId = next.id;
+  }
+  if (thread.agentSession?.agent === "pi") {
+    const nextCwd = project?.path || thread.project || workspaceRoot;
+    if (thread.agentSession.cwd !== nextCwd) {
+      const oldClient = piRpcClients.get(thread.id);
+      if (oldClient) { try { oldClient.close(); } catch { /* ignore */ } piRpcClients.delete(thread.id); }
+      piTurns.delete(thread.id);
+      piMetaCache.delete(thread.id);
+      thread.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: nextCwd, started: false };
+    }
+  }
+  thread.updatedAt = now();
+}
+
 function resolveThread({ threadId, projectId, agentId }) {
   let thread = threadId ? store.state.threads.find((t) => t.id === threadId) : null;
   if (!thread) thread = store.state.threads.find((t) => !t.todoId) || null;
@@ -966,10 +998,7 @@ function resolveThread({ threadId, projectId, agentId }) {
     store.state.threads.push(thread);
   }
   const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId));
-  if (project && thread.projectId !== project.id) {
-    thread.projectId = project.id;
-    thread.project = project.path;
-  }
+  if (project && thread.projectId !== project.id) applyThreadProject(thread, project);
   if (agentId) thread.agentId = agentId;
   thread.updatedAt = Date.now();
   return thread;
@@ -1495,8 +1524,9 @@ function failQueuedRun(run, err) {
  * 所以「这个任务不再逐条问」是 agent 侧的真实语义，不是 harness 替人点允许。
  * ACP 面没有暴露权限档（session/new 只有 model / reasoning_effort），只能走环境变量。
  */
-function dshPermissionMode(todo) {
-  return todo?.permission === "full-access" ? "danger-full-access" : "workspace-write";
+function dshPermissionMode(todo, thread = null) {
+  const mode = todo?.permission || (!todo ? thread?.permission : null);
+  return mode === "full-access" ? "danger-full-access" : "workspace-write";
 }
 
 async function startRun(run, todo, agent) {
@@ -1668,7 +1698,7 @@ async function startRun(run, todo, agent) {
   }
 
   // 任务级审批档：本地注入 env；远端拼进 ssh 的环境前缀（同一个值）
-  const permissionMode = dshPermissionMode(todo);
+  const permissionMode = dshPermissionMode(todo, thread);
   const extraEnv = { ...parseEnvText(decSecret(store.state.settings?.dshEnv || "")), DSH_PERMISSION_MODE: permissionMode };
   if (todo?.permission === "full-access") {
     store.addEvent("run.permission", `run.permission ${todo?.key || run.id} full-access`);
@@ -1707,7 +1737,8 @@ async function startRun(run, todo, agent) {
     }
   });
   client.on("permission", (params) => {
-    const policy = String(agent.approval || store.state.settings?.approvalPolicy || "ask");
+    const chatMode = !todo ? thread.permission : null;
+    const policy = chatMode === "full-access" ? "allow" : chatMode === "ask" ? "ask" : String(agent.approval || store.state.settings?.approvalPolicy || "ask");
     if (policy === "allow" || policy === "deny") {
       const allow = policy === "allow";
       const ok = client.respondPermission(params.requestId, allow);
@@ -1867,6 +1898,10 @@ async function startRun(run, todo, agent) {
       }
     } catch (err) { console.warn(`[bot] report failed: ${String(err?.message || err)}`); }
     pluginHost?.emit("run.completed", { runId: run.id, todoId: todo?.id ?? null, status: run.status, title: todo?.title || "" });
+    emitChatEvent("turn.completed", {
+      threadId: thread.id, todoId: todo?.id ?? null, runId: run.id, status: run.status,
+      reply: lastAgentText(thread.id, run.id) || "", text: lastAgentText(thread.id, run.id) || "",
+    });
     const delegation = todo ? delegationForChild(todo.id) : null;
     if (delegation) {
       settleDelegation(todo, "completed", missionChildSummary(todo, run).summary, run);
@@ -1890,6 +1925,10 @@ async function startRun(run, todo, agent) {
       store.addMessage(thread.id, run.id, "system", "error", `run 失败：${run.error}`);
       store.addEvent("run.failed", `run.failed todo=${todo?.key || run.id} ${run.error}`);
       pluginHost?.emit("run.failed", { runId: run.id, todoId: todo?.id ?? null, status: run.status, error: run.error });
+      emitChatEvent("turn.completed", {
+        threadId: thread.id, todoId: todo?.id ?? null, runId: run.id, status: run.status,
+        reply: "", text: "", error: run.error,
+      });
       try {
         // 起这个任务的 bot（或监视它的 bot）用失败口吻留一条，并按它自己的通知开关决定弹不弹
         const botTurn = todo ? (store.state.botTurns || []).find((t) => t.todoId === todo.id && t.botId) : null;
@@ -2914,6 +2953,35 @@ function ensurePiSession(thread, projectId) {
   thread.chatOnly = true;
   thread.agentId = null;
   return thread.agentSession;
+}
+
+/** 通用运行时 Agent（纯聊天选 dsh / claude / opencode 时用）：不绑定项目角色 / 人设指令 */
+function ensureGenericRuntimeAgent(thread, cli) {
+  const id = String(cli || "").trim().toLowerCase();
+  if (!id) throw new Error("未知执行器");
+  if (!cliAvailable(id)) throw new Error(`未检测到可用的 ${id}`);
+  const runtime = id === "dsh" ? "acp" : "terminal";
+  const pid = thread.projectId || null;
+  const existing = (store.state.agents || []).find((a) => String(a.cli || "").trim().toLowerCase() === id
+    && (a.projectId || null) === pid
+    && (a.role || "worker") === "worker"
+    && !a.terminalId
+    && a.hostId === "h-local"
+    && !String(a.instructions || "").trim());
+  if (existing) return existing;
+  const project = store.state.projects.find((p) => p.id === pid) || activeProject();
+  const agent = {
+    id: store.nextId("ag"),
+    name: `${id} · 通用`,
+    hostId: "h-local", cli: id, cwd: project?.path || thread.project || workspaceRoot,
+    max: 1, approval: "ask", skills: [],
+    color: PROJECT_COLORS[store.state.agents.length % PROJECT_COLORS.length],
+    alias: uniqueAgentAlias(id, pid), projectId: pid, terminalId: "",
+    role: "worker", chatRuntime: runtime, instructions: "", maxChildren: 4,
+  };
+  store.state.agents.push(agent);
+  store.addEvent("agent.created", `agent.created ${agent.name} @${agent.alias} (${id}/runtime)`);
+  return agent;
 }
 
 async function runPiBuiltinCommand(command, thread, { projectId } = {}) {
@@ -6934,6 +7002,80 @@ async function deliverHandoffFromOneToOne({ from, handoff, turn, threadId = "", 
   return mail;
 }
 
+function emitChatEvent(event, payload) {
+  try { pluginHost?.emitChat?.(event, payload || {}); } catch (err) { console.warn(`[plugins] emitChat ${event} failed: ${String(err?.message || err)}`); }
+}
+
+function insertPluginChatCardMessage(pluginId, threadId, card, text = "") {
+  if (!pluginHost) throw new Error("插件宿主未启动");
+  const plugin = pluginHost.record(pluginId);
+  if (!plugin) throw new Error("plugin not found");
+  if (!plugin.enabled) throw new Error("plugin is disabled");
+  let thread = threadId ? store.state.threads.find((t) => t.id === String(threadId)) : null;
+  if (!thread) thread = store.state.threads.find((t) => !t.todoId && t.kind !== "bot" && t.kind !== "assistant");
+  if (!thread) throw new Error("没有可用的对话");
+  const normalized = pluginHost.normalizeChatCard(pluginId, card || {});
+  const content = String(text || normalized.title || normalized.body || "插件卡片").slice(0, 4000);
+  const msg = store.addMessage(thread.id, null, "plugin", "plugin-card", content, { meta: { pluginId, pluginCard: normalized } });
+  return msg;
+}
+
+function updatePluginChatCardMessage(pluginId, threadId, cardId, patch) {
+  if (!pluginHost) throw new Error("插件宿主未启动");
+  const msgs = store.state.messages.filter((m) => (!threadId || m.threadId === String(threadId))
+    && m.kind === "plugin-card" && m.meta?.pluginId === pluginId && m.meta?.pluginCard?.id === cardId);
+  const msg = msgs[msgs.length - 1];
+  if (!msg) throw new Error("没有找到对应的插件卡片");
+  const next = pluginHost.normalizeChatCard(pluginId, patch || {}, msg.meta.pluginCard);
+  next.id = msg.meta.pluginCard.id;
+  store.updateMessage(msg.id, {
+    content: String(next.title || next.body || msg.content).slice(0, 4000),
+    meta: { ...(msg.meta || {}), pluginId, pluginCard: next },
+  });
+  return msg;
+}
+
+async function applyPluginChatOutcome(pluginId, commandId, result, ctx = {}) {
+  const hasOutcome = result && typeof result === "object" && (
+    result.chat && typeof result.chat === "object"
+    || ["card", "message", "draft", "context", "openView", "panel", "toast", "insert", "updateCard"].some((key) => key in result)
+  );
+  let out = hasOutcome ? (result.chat && typeof result.chat === "object" ? result.chat : result) : null;
+  if (!out) {
+    if (!ctx.chatCommand) return null;
+    const rec = pluginHost?.record(pluginId);
+    const cmd = (rec?.manifest?.contributes?.commands || []).find((c) => String(c.id) === String(commandId));
+    const body = typeof result === "string" ? result : result == null ? "" : JSON.stringify(result, null, 2);
+    insertPluginChatCardMessage(pluginId, ctx.threadId, { title: cmd?.title || commandId, body: String(body || "").slice(0, 8000) });
+    return { card: true };
+  }
+  const threadId = String(out.threadId || ctx.threadId || "");
+  if (out.insert && typeof out.insert === "object") out = { ...out, ...out.insert };
+  if (out.card || out.message) {
+    const card = out.card || { title: pluginHost?.record(pluginId)?.name || "插件", body: String(out.message || "") };
+    const msg = insertPluginChatCardMessage(pluginId, threadId, card, out.text || out.message || "");
+    if (out.card && !out.card.id) {
+      // normalizeChatCard 已生成 id；把返回消息的 card id 回执给插件结果
+      out.cardId = msg.meta?.pluginCard?.id;
+    }
+  }
+  if (out.updateCard && typeof out.updateCard === "object") {
+    updatePluginChatCardMessage(pluginId, threadId, String(out.updateCard.cardId || out.updateCard.id || ""), out.updateCard.patch || {});
+  }
+  if (out.draft) {
+    win?.webContents.send("harness:plugin-chat-draft", { pluginId, text: String(out.draft || ""), context: out.context || null });
+  } else if (out.context) {
+    win?.webContents.send("harness:plugin-context", { pluginId, context: out.context });
+  }
+  if (out.openView || out.panel) {
+    const target = out.openView || out.panel;
+    const viewId = typeof target === "string" ? target : String(target.viewId || target.id || "");
+    if (viewId) win?.webContents.send("harness:plugin-open-view", { id: viewId, pluginId, payload: typeof target === "object" ? target.payload ?? null : null });
+  }
+  if (out.toast) win?.webContents.send("harness:plugin-notify", { message: String(out.toast || "").slice(0, 400), level: "info" });
+  return out;
+}
+
 const actions = {
   /**
    * 插件侧的知识检索桥（只有内置 Wiki 有 `knowledge:search` 权限）：
@@ -9030,6 +9172,34 @@ const actions = {
     return duckExportCsv({ id, filters, path: res.filePath });
   },
 
+  /** STDF 插件：打开文件（sha256 命中 DuckDB 缓存直接返回；未命中调插件 Rust WASM 解析并写缓存） */
+  stdfOpen: async ({ path: file, name } = {}) => {
+    const cacheRoot = path.join(app.getPath("userData"), "stdf-cache");
+    const wasmPath = app.isPackaged
+      ? path.join(process.resourcesPath, "plugins/stdf/stdf.wasm")
+      : path.join(__dirname, "../plugins/stdf/stdf.wasm");
+    const res = await openStdfCache({ path: file, name, cacheRoot, wasmPath });
+    if (pluginHost) {
+      try { await pluginHost.invoke("ai.cockpit.stdf", "stdf.remember", { analysis: res.analysis, cache: res.cache }); } catch { /* 记住上次结果失败不影响本次 */ }
+    }
+    return res;
+  },
+  /** 缓存查询：DUT 分页（站点过滤下推到 DuckDB） */
+  stdfCacheDutRows: async ({ sha256, sites, offset, limit } = {}) => stdfCacheDutRows({
+    sha256, sites, offset, limit, cacheRoot: path.join(app.getPath("userData"), "stdf-cache"),
+  }),
+  /** 缓存查询：某个 DUT 的全部测试项 */
+  stdfCacheDieValues: async ({ sha256, waferId, partId } = {}) => stdfCacheDieValues({
+    sha256, waferId, partId, cacheRoot: path.join(app.getPath("userData"), "stdf-cache"),
+  }),
+  /** 缓存查询：测试项逐 DUT 趋势 */
+  stdfCacheTrend: async ({ sha256, testNum, sites, limit } = {}) => stdfCacheTrend({
+    sha256, testNum, sites, limit, cacheRoot: path.join(app.getPath("userData"), "stdf-cache"),
+  }),
+  /** 缓存查询：晶圆图（单片的 die 或全片堆叠失效计数，不受汇总 50k 上限影响） */
+  stdfCacheWaferMap: async ({ sha256, waferId, sites } = {}) => stdfCacheWaferMap({
+    sha256, waferId, sites, cacheRoot: path.join(app.getPath("userData"), "stdf-cache"),
+  }),
   pluginInvoke: async ({ pluginId, method, args } = {}) => {
     if (!pluginHost) throw new Error("插件宿主未启动");
     // 「问知识库」优先走模型：知识库页面作候选集，答案必须带页面引用；没有 key 时落回插件的检索式
@@ -9073,7 +9243,28 @@ const actions = {
   },
   pluginRunCommand: async ({ pluginId, commandId, args } = {}) => {
     if (!pluginHost) throw new Error("插件宿主未启动");
-    return pluginHost.executeCommand(String(pluginId || ""), String(commandId || ""), args || {});
+    const result = await pluginHost.executeCommand(String(pluginId || ""), String(commandId || ""), args || {});
+    const outcome = await applyPluginChatOutcome(String(pluginId || ""), String(commandId || ""), result, args || {});
+    return outcome ? { ...((result && typeof result === "object") ? result : { value: result }), chatOutcome: outcome } : result;
+  },
+  pluginChatInsert: async ({ threadId, pluginId, card, text } = {}) => {
+    const msg = insertPluginChatCardMessage(String(pluginId || ""), threadId ? String(threadId) : "", card, text || "");
+    store.addEvent("plugin.chat.insert", `plugin.chat.insert ${pluginId} ${msg.id}`);
+    return msg;
+  },
+  pluginChatUpdateCard: async ({ threadId, pluginId, cardId, patch } = {}) => {
+    const msg = updatePluginChatCardMessage(String(pluginId || ""), threadId ? String(threadId) : "", String(cardId || ""), patch || {});
+    store.addEvent("plugin.chat.update", `plugin.chat.update ${pluginId} ${cardId}`);
+    return msg;
+  },
+  pluginChatRemoveCard: async ({ threadId, pluginId, cardId } = {}) => {
+    const drop = new Set(store.state.messages.filter((m) => m.kind === "plugin-card"
+      && (!threadId || m.threadId === String(threadId))
+      && (!pluginId || m.meta?.pluginId === String(pluginId))
+      && (!cardId || m.meta?.pluginCard?.id === String(cardId))).map((m) => m.id));
+    store.state.messages = store.state.messages.filter((m) => !drop.has(m.id));
+    store.addEvent("plugin.chat.remove", `plugin.chat.remove ${pluginId || ""} ${cardId || ""} count=${drop.size}`);
+    return { removed: drop.size };
   },
   pluginCancel: async ({ pluginId } = {}) => (pluginHost ? pluginHost.cancel(String(pluginId || "")) : false),
   pluginSettings: async ({ id } = {}) => {
@@ -9949,12 +10140,11 @@ const actions = {
   },
   // ── 会话：单一输入路径 ────────────────────────────────────────────────
   newThread: ({ projectId } = {}) => {
-    // 默认新建全局对话；显式传 projectId 时才创建项目作用域的会话
+    // 默认绑定当前项目（不再创建「全局」对话）；未传 projectId 时跟随 activeProjectId
+    const targetPid = projectId || store.state.activeProjectId || null;
     // 只复用普通空会话：bot / assistant 的专用 thread 也是 todoId 为空，不能拿来当新对话
     const reusable = (t) => !t.todoId && (t.kind || "chat") === "chat";
-    const empty = projectId
-      ? store.state.threads.find((t) => reusable(t) && t.projectId === projectId)
-      : store.state.threads.find((t) => reusable(t) && !t.projectId);
+    const empty = store.state.threads.find((t) => reusable(t) && (t.projectId || null) === targetPid);
     if (empty) {
       if (!empty.agentId || !chatRunnable(store.state.agents.find((a) => a.id === empty.agentId))) {
         empty.agentId = defaultChatAgent(empty.projectId || store.state.activeProjectId)?.id || null;
@@ -9969,10 +10159,10 @@ const actions = {
       empty.updatedAt = now();
       return empty;
     }
-    const thread = newThreadRecord({ projectId: projectId || null, title: "新任务" });
+    const thread = newThreadRecord({ projectId: targetPid, title: "新任务" });
     // 纯聊天不用选角色：默认就是 pi 会话（第一次发送时才起进程），这里先把会话身份登记好
     if (cliAvailable("pi")) {
-      const project = projectId ? store.state.projects.find((p) => p.id === projectId) : null;
+      const project = targetPid ? store.state.projects.find((p) => p.id === targetPid) : null;
       thread.chatOnly = true;
       thread.agentId = null;
       thread.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || workspaceRoot, started: false };
@@ -9999,6 +10189,16 @@ const actions = {
     broadcast();
     return todo;
   },
+  setThreadPermission: ({ threadId, permission = "ask" } = {}) => {
+    const thread = store.state.threads.find((t) => t.id === threadId);
+    if (!thread) throw new Error("thread not found");
+    if (thread.todoId) throw new Error("任务会话请使用任务审批档");
+    const next = permission === "full-access" ? "full-access" : "ask";
+    thread.permission = next;
+    thread.updatedAt = now();
+    store.addEvent("thread.permission", `thread.permission ${thread.id} → ${next}`);
+    return thread;
+  },
   setThreadAgent: ({ threadId, agentId }) => {
     const thread = store.state.threads.find((t) => t.id === threadId);
     if (!thread) throw new Error("thread not found");
@@ -10006,8 +10206,9 @@ const actions = {
       && ["queued", "running", "waiting_input", "waiting_plan", "waiting_children"].includes(r.status))
       || piTurns.has(thread.id);
     if (busyChat) throw new Error("当前还在运行，等结束后再切换 Agent");
+    const choice = String(agentId || "");
     // 内置 pi RPC（纯聊天专用）：切回来时新建一个 pi session；旧 session 在切走时已关闭
-    if (String(agentId || "") === "pi") {
+    if (choice === "pi" || choice === "runtime:pi") {
       if (thread.todoId) throw new Error("任务会话请选择已登记的 Agent");
       if (!cliAvailable("pi")) throw new Error("未检测到可用的 pi（内置 pi 或 PATH 中的 pi）");
       if (!thread.agentSession || thread.agentSession.agent !== "pi") {
@@ -10018,6 +10219,22 @@ const actions = {
       thread.chatOnly = true;
       thread.updatedAt = now();
       store.addEvent("thread.agent", `thread.agent ${thread.id} → pi`);
+      return thread;
+    }
+    // 纯聊天按「运行时」切换（runtime:dsh / runtime:claude …）：用通用 Agent，不绑定角色/人
+    if (choice.startsWith("runtime:")) {
+      if (thread.todoId) throw new Error("任务会话请选择已登记的 Agent");
+      const cli = choice.slice("runtime:".length).trim();
+      const runtimeAgent = ensureGenericRuntimeAgent(thread, cli);
+      const old = piRpcClients.get(thread.id);
+      if (old) { try { old.close(); } catch { /* ignore */ } piRpcClients.delete(thread.id); }
+      piTurns.delete(thread.id);
+      piMetaCache.delete(thread.id);
+      thread.agentSession = null;
+      thread.agentId = runtimeAgent.id;
+      thread.chatOnly = true;
+      thread.updatedAt = now();
+      store.addEvent("thread.agent", `thread.agent ${thread.id} → ${cli} (runtime)`);
       return thread;
     }
     const agent = store.state.agents.find((a) => a.id === agentId);
@@ -10066,9 +10283,7 @@ const actions = {
     if (thread.todoId) throw new Error("任务已绑定项目，不能切换；请新建任务");
     const project = projectId ? store.state.projects.find((p) => p.id === projectId) : null;
     if (projectId && !project) throw new Error("项目不存在");
-    thread.projectId = project?.id || null;
-    thread.project = project?.path || "";
-    thread.updatedAt = now();
+    applyThreadProject(thread, project);
     store.addEvent("thread.project", `thread.project ${thread.id} → ${project?.name || "全局"}`);
     return thread;
   },
@@ -10167,6 +10382,7 @@ const actions = {
     }
 
     const userMsg = store.addMessage(thread.id, null, "user", "text", value, extra);
+    emitChatEvent("message.sent", { threadId: thread.id, todoId: boundTodo.id, text: value, context: context || null });
     if (!agent) {
       store.addMessage(thread.id, null, "system", "error", "未检测到可执行的 Agent：这条消息只记录，未起运行。");
       return { mode: "note", threadId: thread.id, todoId: boundTodo.id };
@@ -10399,8 +10615,9 @@ const actions = {
      * ACP 只留给「派活 / 任务 run」——它的结构化协议对聊天来说太重，起一轮的延迟也明显。
      * 接管来的 pi 会话（agentSession 已存在）走的是同一条路，只是 --session 指向磁盘上那段会话。
      */
+    const hasPiSession = thread.agentSession?.agent === "pi";
     const selectedAgentId = agentId || thread.agentId || "";
-    if (!thread.todoId && cliAvailable("pi") && !selectedAgentId) {
+    if (!thread.todoId && cliAvailable("pi") && (hasPiSession || !selectedAgentId)) {
       if (!thread.agentSession) {
         const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
         thread.agentSession = {
@@ -10430,6 +10647,7 @@ const actions = {
           await client.steer(value);
           store.updateMessage(userMsg.id, { delivery: "injected", injected: true });
           broadcast();
+          emitChatEvent("message.sent", { threadId: thread.id, todoId: null, text: value, context: context || null, steer: true });
           return { mode: "chat-steer", threadId: thread.id, runId: active?.runId ?? null, delivery: "injected" };
         } catch (err) {
           store.updateMessage(userMsg.id, { delivery: "failed" });
@@ -10477,6 +10695,8 @@ const actions = {
       piTurns.set(thread.id, { runId: run.id, streamId: null, tools: new Map(), cancelled: false, lastText: "" });
       store.addEvent(editMessageId ? "run.edit" : "run.started", editMessageId ? `run.edit pi-rpc thread=${thread.id}` : `run.started pi-rpc thread=${thread.id}`);
       broadcast();
+      emitChatEvent("message.sent", { threadId: thread.id, todoId: null, text: value, context: context || null });
+      emitChatEvent("turn.started", { threadId: thread.id, todoId: null, runId: run.id });
       void client.prompt(promptText).catch((err) => {
         piTurns.delete(thread.id);
         const current = store.state.runs.find((r) => r.id === run.id);
@@ -10486,6 +10706,7 @@ const actions = {
         current.error = String(err?.message || err);
         store.addMessage(thread.id, run.id, "system", "error", `pi 没接住这句话：${current.error}`);
         store.addEvent("run.failed", `run.failed pi-rpc ${current.error}`.slice(0, 200));
+        emitChatEvent("turn.completed", { threadId: thread.id, todoId: null, runId: run.id, status: "failed", reply: "", text: "", error: current.error });
         broadcast();
       });
       return { mode: "pi-run", threadId: thread.id, runId: run.id };
@@ -10503,6 +10724,7 @@ const actions = {
       thread.updatedAt = now();
       const prompt = context ? `${value}\n\n${formatContext(context, contextDetail())}` : value;
       store.addEvent("chat.terminal", `chat.terminal agent=${agent.cli} thread=${thread.id}`);
+      emitChatEvent("message.sent", { threadId: thread.id, todoId: null, text: value, context: context || null, terminal: true });
       return {
         mode: "terminal", threadId: thread.id, cwd, command: agent.cli,
         projectId: thread.projectId || projectId || null, agentId: agent.id,
@@ -10516,6 +10738,7 @@ const actions = {
     if (activeChatRun) {
       const delivery = deliverSteer({ thread, todo: null, run: activeChatRun, messageId: userMsg.id, text: value });
       broadcast();
+      emitChatEvent("message.sent", { threadId: thread.id, todoId: null, text: value, context: context || null, steer: true });
       return { mode: "chat-steer", threadId: thread.id, runId: activeChatRun.id, delivery };
     }
     const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId)) || activeProject();
@@ -10533,6 +10756,8 @@ const actions = {
     store.updateMessage(userMsg.id, { runId: run.id });
     store.addEvent("chat.started", `chat.started run=${run.id} agent=${agent.name}`);
     tick();
+    emitChatEvent("message.sent", { threadId: thread.id, todoId: null, text: value, context: context || null });
+    emitChatEvent("turn.started", { threadId: thread.id, todoId: null, runId: run.id });
     return { mode: "chat-run", threadId: thread.id, runId: run.id };
   },
   promoteChat: ({ id } = {}) => {
@@ -12707,6 +12932,32 @@ async function tuiReadPreview(target) {
   return { kind: "file", title: path.basename(file), path: file, target: file, content: content.slice(0, 120000) };
 }
 
+/** 助手工具 / TUI 动作：把本地文件直接交给插件面板（目前用于 analytics 的 .ymfig / CSV） */
+function openPluginFileForUI(payload = {}) {
+  const pluginId = String(payload.pluginId || "ai.cockpit.analytics");
+  const viewId = String(payload.viewId || "analytics");
+  const raw = String(payload.path || "").trim();
+  if (!raw) throw new Error("缺少文件路径");
+  const rec = pluginHost?.record?.(pluginId);
+  if (!rec || !rec.enabled) throw new Error(`插件未启用：${pluginId}`);
+  const root = activeProject()?.path || store.state.projectPath || workspaceRoot;
+  const abs = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
+  const st = fs.statSync(abs);
+  if (!st.isFile()) throw new Error(`不是文件：${abs}`);
+  const view = (pluginHost.views?.() || []).find((v) => `${v.pluginId}:${v.id}` === `${pluginId}:${viewId}` || (v.id === viewId && (!v.pluginId || v.pluginId === pluginId)))
+    || (store.state.pluginViews || []).find((v) => `${v.pluginId}:${v.id}` === `${pluginId}:${viewId}`);
+  if (!view) throw new Error(`插件面板未注册：${pluginId}/${viewId}`);
+  if (!win || win.isDestroyed()) throw new Error("Cockpit 窗口未打开");
+  win.webContents.send("harness:plugin-open-view", {
+    id: viewId,
+    pluginId,
+    payload: { openFile: { path: abs, name: path.basename(abs), size: st.size } },
+  });
+  if (win.isMinimized()) win.restore();
+  win.show();
+  return { ok: true, path: abs, name: path.basename(abs), viewId, pluginId };
+}
+
 async function startTuiApi() {
   try {
     tuiApi = createTuiApiServer({
@@ -12733,6 +12984,7 @@ async function startTuiApi() {
         return { ok: true, chars: String(text || "").length };
       },
       readPreview: tuiReadPreview,
+      openPluginFile: openPluginFileForUI,
       log: console,
     });
     await tuiApi.start();

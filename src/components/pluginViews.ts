@@ -7,7 +7,7 @@ import type { PluginView } from "../types";
  * iframe 插件（DeckCraft / GridCraft）是自带整套 UI 的第三方编辑器；
  * 图表分析这类「用宿主的 Chat 上下文、和对话并排看」的面板走这里。
  */
-export const NATIVE_PANELS: Record<string, "analytics"> = { analytics: "analytics" };
+export const NATIVE_PANELS: Record<string, "analytics" | "stdf"> = { analytics: "analytics", stdf: "stdf" };
 
 export function isNativePanelView(view: Pick<PluginView, "id" | "location"> | null | undefined): boolean {
   return Boolean(view && NATIVE_PANELS[view.id] && view.location === "workbench.panel");

@@ -1,0 +1,16 @@
+[package]
+name = "cockpit-stdf-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "STDF V4 analyzer kernel for the Cockpit Harness STDF plugin"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

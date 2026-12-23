@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { ElementContext, PluginView, State } from "./types";
 import { Rail } from "./components/Rail";
 import { ShellTopNav } from "./components/ShellTopNav";
@@ -43,6 +43,8 @@ export default function App() {
   const [state, setState] = useState<State | null>(null);
   const [view, setView] = useState<View>("workspace");
   const [threadId, setThreadId] = useState<string | null>(null);
+  const threadIdRef = useRef<string | null>(null);
+  threadIdRef.current = threadId;
   const [toast, setToast] = useState<string | null>(null);
   // 错误不跟 toast 共用槽位：toast 3 秒就消失，报错一闪而过根本来不及看。
   // 错误单独堆在右下角，永不自动消失，可复制全文，直到手动关掉。
@@ -75,6 +77,8 @@ export default function App() {
   /** 工作台右侧打开的插件面板；page 视图单独整页打开 */
   const [pluginPanels, setPluginPanels] = useState<PluginView[]>([]);
   const [activePluginPanel, setActivePluginPanel] = useState("");
+  /** 插件面板的一次性打开请求（例如助手 analytics_open 直接把文件送进面板） */
+  const [pluginOpenRequest, setPluginOpenRequest] = useState<{ id: string; pluginId?: string; payload?: unknown; n: number } | null>(null);
   const [pluginPage, setPluginPage] = useState<PluginView | null>(null);
   const pluginPanelOpen = pluginPanels.length > 0;
   /** 对话面聚焦哪一次运行（点运行记录 / 从终端「在对话里继续」进来时设它） */
@@ -248,16 +252,46 @@ export default function App() {
   }, [notifyError]);
 
   useEffect(() => {
-    const onDraft = (detail: { text?: string }) => {
+    const onDraft = (detail: { text?: string; context?: unknown }) => {
       if (!detail?.text) return;
+      if (detail.context && typeof detail.context === "object" && "kind" in (detail.context as Record<string, unknown>)) {
+        setPendingContext(detail.context as ElementContext);
+      }
       setView("terminal");
       window.setTimeout(() => window.dispatchEvent(new CustomEvent("harness:chat-draft", { detail })), 120);
     };
     const onNotify = (detail: { message?: string }) => {
       if (detail?.message) notify(detail.message);
     };
-    const onPluginView = (detail: { id?: string }) => {
-      if (detail?.id === "notes") setView("notes");
+    const openViewFromDetail = (detail: { id?: string; pluginId?: string; payload?: unknown } | null | undefined) => {
+      if (!detail?.id) return;
+      if (detail.id === "notes") { setView("notes"); return; }
+      const view = (state?.pluginViews || []).find((v) =>
+        (detail.pluginId ? v.pluginId === detail.pluginId && v.id === detail.id : v.id === detail.id)
+        || `${v.pluginId}:${v.id}` === detail.id);
+      if (!view) return;
+      openPluginView(view);
+      if (detail.payload) setPluginOpenRequest({ id: view.id, pluginId: view.pluginId, payload: detail.payload, n: Date.now() });
+    };
+    const onPluginView = (detail: { id?: string; pluginId?: string; payload?: unknown }) => openViewFromDetail(detail);
+    const onEffect = (payload: { pluginId: string; action: string; threadId?: string; card?: unknown; text?: string; cardId?: string; patch?: unknown }) => {
+      if (!payload) return;
+      const tid = payload.threadId || threadIdRef.current;
+      if (!tid) return;
+      if (payload.action === "insert") {
+        void window.harness.action("pluginChatInsert", { threadId: tid, pluginId: payload.pluginId, card: payload.card, text: payload.text })
+          .then(() => { setView("terminal"); window.setTimeout(() => window.dispatchEvent(new Event("harness:focus-chat")), 120); })
+          .catch((err) => notifyError("pluginChatInsert", err));
+      } else if (payload.action === "update-card") {
+        void window.harness.action("pluginChatUpdateCard", { threadId: tid, pluginId: payload.pluginId, cardId: payload.cardId, patch: payload.patch })
+          .catch((err) => notifyError("pluginChatUpdateCard", err));
+      }
+    };
+    const onContext = (payload: { pluginId?: string; context?: unknown }) => {
+      if (!payload) return;
+      const ctx = payload.context && typeof payload.context === "object" && "kind" in (payload.context as Record<string, unknown>)
+        ? payload.context as ElementContext : null;
+      setPendingContext(ctx);
     };
     const offBot = window.harness.onBotMessage((payload) => {
       if (!payload?.text) return;
@@ -266,12 +300,31 @@ export default function App() {
     const offDraft = window.harness.onPluginChatDraft(onDraft);
     const offNotify = window.harness.onPluginNotify(onNotify);
     const offView = window.harness.onPluginOpenView(onPluginView);
+    const offEffect = window.harness.onPluginChatEffect?.(onEffect);
+    const offCtx = window.harness.onPluginContext?.(onContext);
     // 订阅的返回值一律先判函数：preview / 老 preload 可能不给 unsubscribe，
     // 直接调会在卸载时抛 "offX is not a function"，整棵树跟着挂（踩过）
     return () => {
-      for (const off of [offBot, offDraft, offNotify, offView]) if (typeof off === "function") off();
+      for (const off of [offBot, offDraft, offNotify, offView, offEffect, offCtx]) if (typeof off === "function") off();
     };
-  }, [notify]);
+  }, [notify, notifyError, openPluginView, state?.pluginViews]);
+
+  // 插件 Chat 卡片的 openView 动作（渲染层事件，不需要再绕 IPC）
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; viewId?: string; pluginId?: string; payload?: unknown }>).detail;
+      const id = detail?.viewId || detail?.id;
+      if (!id) return;
+      const view = (state?.pluginViews || []).find((v) =>
+        (detail.pluginId ? v.pluginId === detail.pluginId && v.id === id : v.id === id)
+        || `${v.pluginId}:${v.id}` === id);
+      if (!view) return;
+      openPluginView(view);
+      if (detail?.payload) setPluginOpenRequest({ id: view.id, pluginId: view.pluginId, payload: detail.payload, n: Date.now() });
+    };
+    window.addEventListener("harness:open-plugin-view", onOpen);
+    return () => window.removeEventListener("harness:open-plugin-view", onOpen);
+  }, [state?.pluginViews, openPluginView]);
 
 
   const scoped = useMemo(() => {
@@ -442,10 +495,10 @@ export default function App() {
   }, [act, openSession, state?.activeProjectId]);
 
   const newThread = useCallback(async () => {
-    // 新对话默认全局；需要项目作用域时在 Chat 的「作用域」里选
-    const t = await act("newThread", {}) as { id?: string } | null;
+    // 新对话默认绑定当前项目；可在 Chat 的项目下拉里切换
+    const t = await act("newThread", { projectId: state?.activeProjectId || undefined }) as { id?: string } | null;
     if (t?.id) openSession(t.id);
-  }, [act, openSession]);
+  }, [act, openSession, state?.activeProjectId]);
 
   const dispatchInWorkspace = useCallback((makeEvent: () => Event) => {
     setView("terminal");
@@ -572,7 +625,7 @@ export default function App() {
         label: c.title,
         hint: c.pluginId,
         group: "插件",
-        run: () => { void act("pluginRunCommand", { pluginId: c.pluginId, commandId: c.id }).then((res) => { const r = res as { vaultPath?: string; path?: string } | null; if (r?.vaultPath || r?.path) { setView("notes"); if (r.path) setNotesOpenReq({ path: r.path, n: Date.now() }); } }); },
+        run: () => { void act("pluginRunCommand", { pluginId: c.pluginId, commandId: c.id, args: { threadId: threadId || undefined, projectId: state.activeProjectId || null } }).then((res) => { const r = res as { vaultPath?: string; path?: string } | null; if (r?.vaultPath || r?.path) { setView("notes"); if (r.path) setNotesOpenReq({ path: r.path, n: Date.now() }); } }); },
       }))),
       { id: "reset-layout", label: "重置面板尺寸", group: "布局", run: () => window.dispatchEvent(new Event("harness:reset-layout")) },
     ];
@@ -603,7 +656,7 @@ export default function App() {
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state?.projects, state?.todos, state?.threads, state?.pluginViews, state?.activeProjectId, newThread, dispatchInWorkspace, openTodoFromPalette, openThreadFromPalette, addProject, switchProject, openRequirements, act, openPluginView]);
+  }, [state?.projects, state?.todos, state?.threads, state?.pluginViews, state?.activeProjectId, threadId, newThread, dispatchInWorkspace, openTodoFromPalette, openThreadFromPalette, addProject, switchProject, openRequirements, act, openPluginView]);
 
   /**
    * ⌘K 面板里的「跳到文件」：打开面板时才拉一次索引（主进程按 root 缓存 15s）。
@@ -829,6 +882,7 @@ export default function App() {
               onOpenView={openPluginViewById}
               act={act}
               context={pendingContext}
+              openRequest={pluginOpenRequest}
             />
           </div>
         ) : undefined}

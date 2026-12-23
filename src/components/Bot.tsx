@@ -3681,7 +3681,13 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
 
       <div className={`bot-grid${chatView === "trajectory" && !isGroup && openThreadId ? " trajectory-open" : ""}`}>
         <aside className="bot-side">
-          <div className="bot-label">机器人</div>
+          <div className="bot-side-head">
+            <div className="bot-side-brand" title="Cockpit Harness" aria-label="Cockpit Harness">
+              <img className="bot-side-brand-icon" src="./icon.png" alt="" />
+              <b>Cockpit Harness</b>
+            </div>
+            <div className="bot-label bot-side-title">机器人</div>
+          </div>
           <div className="bot-search">
             <SearchIcon size={14} className="search-ico" />
             <input

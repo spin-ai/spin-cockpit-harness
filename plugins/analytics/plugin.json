@@ -12,7 +12,8 @@
   "icon": "icon.svg",
   "activation": [
     "onStartup",
-    "onView:analytics"
+    "onView:analytics",
+    "onCommand:analytics.open"
   ],
   "permissions": [
     "ui:view"
@@ -26,7 +27,24 @@
         "icon": "table",
         "native": true
       }
+    ],
+    "extensions": [
+      {
+        "path": "extensions/analytics-tools.ts"
+      }
+    ],
+    "skills": [
+      {
+        "path": "skills/analytics"
+      }
+    ],
+    "commands": [
+      {
+        "id": "analytics.open",
+        "title": "打开图表分析",
+        "description": "打开图表分析面板（导入 CSV / .ymfig 或使用示例）"
+      }
     ]
   },
-  "description": "CSV / 粘贴表格 → 18 种图：字段绑定、聚合、导出 PNG / CSV / Excel。挂在对话右侧的插件面板里，点图上的类目即把该点作为上下文发给对话。"
+  "description": "CSV / 粘贴表格 → 18 种图：字段绑定、聚合、导出 PNG / CSV / Excel。挂在对话右侧的插件面板里，点图上的类目即把该点作为上下文发给对话。 对话里生成 .ymfig / CSV 后，助手可直接调用 analytics_open 在面板打开，不用手点菜单。"
 }

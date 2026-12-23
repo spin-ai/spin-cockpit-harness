@@ -197,6 +197,8 @@ export async function openDb(dir, { onTranscript } = {}) {
     "ALTER TABLE threads ADD COLUMN digest TEXT",
     // 接管过来的 agent 会话（pi）：thread 记住「这段对话续的是哪个磁盘会话」
     "ALTER TABLE threads ADD COLUMN agent_session TEXT",
+    // 纯聊天执行模式（full-access / ask）
+    "ALTER TABLE threads ADD COLUMN permission TEXT",
     // bot 绑定执行体：work 档位起 run 时用它当 agent
     "ALTER TABLE bots ADD COLUMN executor_agent_id TEXT",
     // bot 的角色：主管（拆解/分派）/ 员工（接任务）
@@ -386,6 +388,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     model: r.model || "", modelName: r.model_name || "", effort: r.effort || "",
     kind: r.kind || "chat", botId: r.bot_id || null, digest: r.digest || "",
     agentSession: J(r.agent_session, null),
+    permission: r.permission === "full-access" ? "full-access" : (r.permission === "ask" ? "ask" : undefined),
     createdAt: r.created_at || Date.now(), updatedAt: r.updated_at || r.created_at || Date.now(),
   }));
   state.messages = rows("SELECT * FROM messages").map((r) => ({
@@ -635,10 +638,10 @@ export async function openDb(dir, { onTranscript } = {}) {
     );
     // 显式列名：老库经 ALTER 追加过 kind / bot_id，物理列序与新建库不同，位置插入会把两列写反
     for (const t of state.threads) run(
-      "INSERT INTO threads (id,todo_id,title,project_id,project,agent_id,created_at,updated_at,model,model_name,effort,kind,bot_id,digest,agent_session) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO threads (id,todo_id,title,project_id,project,agent_id,created_at,updated_at,model,model_name,effort,kind,bot_id,digest,agent_session,permission) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [t.id, t.todoId || null, t.title || "", t.projectId || null, t.project || "", t.agentId || null,
         t.createdAt || Date.now(), t.updatedAt || Date.now(), t.model || null, t.modelName || null, t.effort || null,
-        t.kind || "chat", t.botId || null, t.digest || "", t.agentSession ? JSON.stringify(t.agentSession) : null],
+        t.kind || "chat", t.botId || null, t.digest || "", t.agentSession ? JSON.stringify(t.agentSession) : null, t.permission || null],
     );
     for (const m of state.messages) run("INSERT INTO messages (id,todo_id,run_id,role,kind,content,injected,created_at,thread_id,delivery,context,superseded_by,meta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [m.id, m.todoId || null, m.runId || null, m.role, m.kind || "text", m.content, m.injected ? 1 : 0, m.createdAt, m.threadId || null, m.delivery || null, m.context ? JSON.stringify(m.context) : null, m.supersededBy || null, m.meta ? JSON.stringify(m.meta) : null]);
     for (const a of state.artifacts) run("INSERT INTO artifacts VALUES (?,?,?,?,?,?,?,?,?)", [a.id, a.todoId, a.runId, a.kind, a.title, a.origin, a.ref, a.deepLink, a.createdAt || Date.now()]);

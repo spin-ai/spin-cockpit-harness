@@ -61,7 +61,7 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
   );
 
   return (
-    <nav className="rail">
+    <nav className="rail" aria-label="主导航">
       {items.map(renderItem)}
       <div className="rail-sep" />
       {mid.map(renderItem)}

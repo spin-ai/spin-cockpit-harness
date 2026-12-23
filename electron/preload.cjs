@@ -177,6 +177,16 @@ contextBridge.exposeInMainWorld("harness", {
     ipcRenderer.on("harness:plugin-open-view", handler);
     return () => ipcRenderer.removeListener("harness:plugin-open-view", handler);
   },
+  onPluginChatEffect: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("harness:plugin-chat-effect", handler);
+    return () => ipcRenderer.removeListener("harness:plugin-chat-effect", handler);
+  },
+  onPluginContext: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("harness:plugin-context", handler);
+    return () => ipcRenderer.removeListener("harness:plugin-context", handler);
+  },
   /** 原生菜单 → 渲染层动作（新会话 / 命令面板 / 页面导航 / 窗格开合…） */
   onMenuCommand: (cb) => {
     const handler = (_event, payload) => cb(payload);

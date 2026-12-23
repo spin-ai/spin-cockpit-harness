@@ -158,7 +158,7 @@ CHAT
 - **只有一个渲染分支**：`thread == null` 时提示「＋ 新任务」，其余一律渲染会话。
 - **没有第二份操作按钮**：停止 / 确认 / 派活 / 重试只在 TODO 行内（`TaskPane.QuickActions`），Chat 不再重复。
 - **agent 是会话属性**，运行中禁用、空闲可改。
-- **对话作用域**：未派活的会话默认是**全局对话**（`thread.projectId = null`），不随项目切换隐藏；composer 的 `◎ 全局 / 项目 · xxx` 控制派活目标。全局作用域下派活时按 Agent 所在项目兜底；显式选项目则按该项目建任务。
+- **项目作用域**：纯聊天跟随侧边栏当前项目（`activeProjectId`），composer 不再放项目选择器（唯一入口在侧边栏）；发送时自动把会话重绑到当前项目，同步 pi 会话目录 / 通用运行时 Agent。`newThread` 也默认跟随 `activeProjectId`。
 - 任务一旦绑定项目即锁定（任务 = project → terminal → agent 的前提）。改作用域只改会话目标，**不再同步切换整个工作区项目**。
 - **模型是会话属性**：`thread.model` / `modelName` / `effort`。Chat 底部选择器调用 `listModels`（主进程起一个 dsh ACP，读 `session/new` 的 `configOptions`，缓存 10 分钟），写入 thread；`startRun` 用 `thread.model || settings.model`。模型切换对**下一次 run** 生效，运行中的 steer 仍用当前 ACP session。空值 = 跟随设置 / dsh 默认。
 - 滚动遵循“贴底才跟随”：用户翻历史时，流式追加不会把视口拽回去。

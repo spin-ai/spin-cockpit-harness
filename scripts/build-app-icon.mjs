@@ -4,7 +4,7 @@
  *
  * 图形口径（候选 2 · Gauge）：
  *  - 满画布深色圆角底座（微渐变 + 顶部柔光；Dock 里保持视觉尺寸）；
- *  - 粗实心仪表弧 + 指针 + 蓝色方块轮毂；
+ *  - 完整粗实心仪表环 + 独立指针 + 蓝色方块轮毂；
  *  - 蓝色取 src/design-system.css 的 --blue（暗色 #7aaaff）；
  *  - 1024px PNG 为源，macOS 用 iconutil 生成 .icns，Windows 用 magick 生成 .ico。
  *
@@ -54,33 +54,32 @@ function drawIcon() {
   ctx.stroke();
   ctx.restore();
 
-  // 前景：实心仪表弧 + 指针 + 蓝色方块轮毂
+  // 前景：完整仪表环 + 独立指针 + 蓝色方块轮毂（小尺寸也不像缺了一块）
   const W = "#f4f6fb";
   const B = "#7aaaff";
   const cx = S / 2;
-  const cy = S / 2 + 60;
-  const R = 270;
+  const cy = S / 2;
 
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
   ctx.beginPath();
-  ctx.arc(cx, cy, R, (160 * Math.PI) / 180, (380 * Math.PI) / 180);
-  ctx.lineWidth = 104;
+  ctx.arc(cx, cy, 265, 0, Math.PI * 2);
+  ctx.lineWidth = 92;
   ctx.strokeStyle = W;
   ctx.stroke();
 
-  const ang = (-52 * Math.PI) / 180;
+  const ang = (-48 * Math.PI) / 180;
   ctx.beginPath();
   ctx.moveTo(cx + Math.cos(ang) * 40, cy + Math.sin(ang) * 40);
-  ctx.lineTo(cx + Math.cos(ang) * 188, cy + Math.sin(ang) * 188);
-  ctx.lineWidth = 86;
+  ctx.lineTo(cx + Math.cos(ang) * 168, cy + Math.sin(ang) * 168);
+  ctx.lineWidth = 92;
   ctx.strokeStyle = W;
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.roundRect(cx - 88, cy - 88, 176, 176, 48);
+  ctx.roundRect(cx - 96, cy - 96, 192, 192, 54);
   ctx.fillStyle = B;
   ctx.fill();
   ctx.restore();

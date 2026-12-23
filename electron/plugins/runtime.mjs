@@ -129,6 +129,21 @@ const ctx = {
   tools: { register: () => { throw new Error("agent tool plugins are not enabled yet"); } },
   chat: {
     draft: (input) => request("chat.draft", { input: input || {} }),
+    /** 往当前/指定对话里落一条插件消息或标准卡片（需要 chat:write 权限） */
+    insert: (input) => request("chat.insert", { input: input || {} }),
+    updateCard: (cardId, patch) => request("chat.updateCard", { cardId: String(cardId || ""), patch: patch || {} }),
+    context: {
+      set: (context) => request("chat.context.set", { context: context || {} }),
+      clear: () => request("chat.context.clear", {}),
+    },
+    openPanel: (viewId, payload) => request("chat.openPanel", { viewId: String(viewId || ""), payload: payload ?? null }),
+    /** 订阅对话事件：message.sent / turn.started / turn.completed / context.changed（需要 chat:read） */
+    on: (event, handler) => {
+      const key = String(event || "").startsWith("chat.") ? String(event) : `chat.${String(event || "")}`;
+      if (!listeners.has(key)) listeners.set(key, new Set());
+      listeners.get(key).add(handler);
+      return () => listeners.get(key)?.delete(handler);
+    },
   },
   links: {
     attach: (todoId, link) => request("links.attach", { todoId: String(todoId), link: link || {} }),

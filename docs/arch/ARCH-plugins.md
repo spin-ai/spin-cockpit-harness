@@ -1,4 +1,4 @@
-> 层：架构 · 状态：部分落地 · 核对：2026-12-15 · 覆盖：插件宿主 / manifest / Host API
+> 层：架构 · 状态：部分落地 · 核对：2026-12-23 · 覆盖：插件宿主 / manifest / Host API / Chat 插件交互框架
 
 # Arch · Plugins / 插件宿主（提案）
 
@@ -12,6 +12,17 @@
 > **2026-11-29 复核**：`electron/plugins/host.mjs` 的 utilityProcess 加载、`cancel()` 通道、zip / folder 安装（`PluginHost.installFromUrl` 已有签名与大小上限）；`src/components/PluginMarket.tsx` 的 `VIEW_TARGETS` 仍是第三方视图的唯一登记点；Executor 注册 / Agent tools / sandbox UI / 远程市场未做。插件面板（panel / page）与工作台分栏另见 [`ARCH-plugin-panels.md`](ARCH-plugin-panels.md)。
 >
 > **2026-12-15 补充**：`contributes.skills` / `contributes.extensions` 已可由已启用插件贡献给 pi（`--skill` / `--extension`）；插件启停后空闲会话在下一条消息换新参数，正在跑的一轮保留旧进程。消费者：`plugins/deskdive`（`main.mjs` 持有共享 `deskdive mcp` 桥，`extensions/deskdive-mcp.ts` 暴露扁平 `deskdive_*` 工具）与 `plugins/agentdesktop`（默认关闭，`extensions/agentdesktop-tools.ts` 把 `agent-desktop mcp` 的 75 个原始工具收成 `agentdesktop_*`，并通过 `prepareLoadout` 隐藏原始声明；插件启用同时控制 ACP run 的 `desktopMcpServers`）。
+>
+> **2026-12-23 Chat 插件交互框架（P0/P1 骨架）**：统一 Context / Command Outcome / PluginChatCard / Chat 事件四层契约，详见下节。
+
+### Chat 插件交互框架（2026-12-23）
+
+- **上下文**：`ctx.chat.context.set / clear`（`ui:context`）或面板 postMessage `ui.context.set` 统一成 `ElementContext { kind: "plugin-element", pluginId, viewId, label, text, payload, source }`；composer 显示 chip，主进程 `electron/ui-context.mjs` 序列化为 `<plugin-context …>`。
+- **命令 / 结果**：插件的 `contributes.commands` 进入 Chat `/` 菜单（`/<commandId>`，分组显示插件名），调用 `PluginHost.executeCommand(pluginId, commandId, { threadId, todoId, projectId, text, context, chatCommand })`。返回值可直接带 `chat` outcome 或顶层字段：`card/message`（插入卡片）、`draft`、`context`、`openView/panel`、`toast`；未声明 outcome 的 `/` 命令自动生成通用结果卡片，命令面板保留旧返回值行为（`vaultPath/path` 等）。
+- **卡片**：`role=plugin / kind=plugin-card` 消息写入 `messages.meta.pluginCard`；`src/components/PluginChatCard.tsx` 通用渲染标题 / 摘要 / 进度 / Markdown 正文 / 动作（白名单，只允许 `command` 或 `openView`）；`ctx.chat.updateCard(cardId, patch)` 可更新进度/状态（`chat:write`）。
+- **事件**：`ctx.chat.on("message.sent" | "turn.started" | "turn.completed", handler)`；主进程在 pi RPC / ACP / 任务对话开始与结束时调用 `PluginHost.emitChat`，只推给声明 `chat:read` 权限（或 `contributes.events` 列出 `chat.*`）的已启用插件。
+- **Host API / action**：`ctx.chat.insert / updateCard / context.set/clear / openPanel / on`；主进程 action `pluginChatInsert / pluginChatUpdateCard / pluginChatRemoveCard / pluginRunCommand`；渲染层 IPC `harness:plugin-chat-effect / harness:plugin-context / harness:plugin-open-view`。
+- **权限**：`chat:read`、`chat:write`、`ui:context`、`ui:panel`（或已有 `ui:view`），Host 在 API 层强制校验。
 
 ## 1. 边界：Harness 插件 ≠ dsh 插件
 

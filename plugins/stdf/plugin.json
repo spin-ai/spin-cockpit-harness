@@ -1,0 +1,64 @@
+{
+  "id": "ai.cockpit.stdf",
+  "name": "STDF 分析",
+  "slug": "cockpit-stdf",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "engines": {
+    "cockpit": ">=0.4.0"
+  },
+  "main": "main.mjs",
+  "defaultEnabled": true,
+  "icon": "icon.svg",
+  "activation": [
+    "onStartup",
+    "onView:stdf",
+    "onCommand:stdf.open",
+    "onCommand:stdf.demo",
+    "onCommand:stdf.last",
+    "onCommand:stdf.context"
+  ],
+  "permissions": [
+    "ui:view",
+    "ui:context"
+  ],
+  "contributes": {
+    "views": [
+      {
+        "id": "stdf",
+        "title": "STDF 分析",
+        "location": "workbench.panel",
+        "icon": "table",
+        "native": true
+      }
+    ],
+    "skills": [
+      {
+        "path": "skills/stdf"
+      }
+    ],
+    "commands": [
+      {
+        "id": "stdf.open",
+        "title": "打开 STDF 分析",
+        "description": "打开 STDF 分析面板（选择 .stdf 文件 / 查看示例）"
+      },
+      {
+        "id": "stdf.demo",
+        "title": "用示例 STDF 打开 STDF 分析",
+        "description": "加载内置合成样例 LOT-A7K24，并在对话里给出可交互结果卡"
+      },
+      {
+        "id": "stdf.last",
+        "title": "查看最近一次 STDF 分析",
+        "description": "在对话里显示最近一次 STDF 结果的摘要卡"
+      },
+      {
+        "id": "stdf.context",
+        "title": "把最近一次 STDF 结果带入输入框",
+        "description": "把 Lot / 良率 / 失效 Bin 概要作为上下文挂到 Chat 输入框"
+      }
+    ]
+  },
+  "description": "STDF V4 文件 → 良率 / 晶圆图 / Bin Pareto / 测试统计。Rust WASM 解析内核，React + chartkit 面板；和对话并排，选中结果可带入对话。"
+}

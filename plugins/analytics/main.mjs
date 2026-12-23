@@ -119,6 +119,23 @@ export function activate(ctx) {
     await ctx.storage.delete(KEY_STATE);
     return { ok: true };
   });
+
+  /** 从主进程 / 助手工具接到本地文件路径：返回文本给渲染层直接导入（大文件 / 列式走 DuckDB 路径） */
+  ctx.api.handle("analytics.localFile", async ({ path: file, name } = {}) => {
+    const target = String(file || "").trim();
+    if (!target) throw new Error("缺少文件路径");
+    const st = await fs.stat(target).catch(() => null);
+    if (!st || !st.isFile()) throw new Error(`文件不存在：${target}`);
+    const base = String(name || path.basename(target));
+    const duck = st.size > 40 * 1024 * 1024 || /\.(parquet|pq|ndjson|jsonl)$/i.test(base);
+    if (duck) return { path: target, name: base, size: st.size, duck: true };
+    return { path: target, name: base, size: st.size, duck: false, text: await fs.readFile(target, "utf8") };
+  });
+
+  ctx.commands.register("analytics.open", () => ({
+    openView: "analytics",
+    toast: "图表分析已打开",
+  }));
 }
 
 export function deactivate() {

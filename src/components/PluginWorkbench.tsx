@@ -5,12 +5,13 @@ import { isNativePanelView } from "./pluginViews";
 
 /** chartkit（3 万行图表代码）只有打开图表面板才需要：拆出去，不压首屏 */
 const Analytics = lazy(() => import("./Analytics").then((m) => ({ default: m.Analytics })));
+const Stdf = lazy(() => import("./Stdf").then((m) => ({ default: m.Stdf })));
 import { PlusIcon, XIcon } from "./Icons";
 
 const keyOf = (view: PluginView) => `${view.pluginId}:${view.id}`;
 
 /** P1：Chat 常驻左栏 + 插件 panel 右栏；可拖宽、多 tab、关闭/崩溃互不影响。 */
-export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, onOpenMarket, onContext, onClear, onOpenView, act, context }: {
+export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, onOpenMarket, onContext, onClear, onOpenView, act, context, openRequest }: {
   chat: ReactNode;
   panels: PluginView[];
   activeKey: string;
@@ -23,6 +24,8 @@ export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, 
   act: (type: string, payload?: unknown) => Promise<any>;
   /** 当前挂在 composer 上的上下文（图表选中项）；面板据此高亮，清掉时同步取消选中 */
   context?: ElementContext | null;
+  /** 助手 / TUI 发来的「在面板里打开某文件」一次性请求 */
+  openRequest?: { id: string; pluginId?: string; payload?: unknown; n: number } | null;
 }) {
   const [chatW, setChatW] = useState(420);
   const dragRef = useRef<{ startX: number; startW: number } | null>(null);
@@ -75,8 +78,10 @@ export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, 
           {active ? (
             isNativePanelView(active) ? (
               <div className="plugin-workbench-native">
-                <Suspense fallback={<div className="plugin-frame-empty">正在加载图表分析…</div>}>
-                  <Analytics act={act} onContext={onContext} context={context} />
+                <Suspense fallback={<div className="plugin-frame-empty">正在加载插件面板…</div>}>
+                  {active.id === "stdf"
+                    ? <Stdf act={act} onContext={onContext} context={context} />
+                    : <Analytics act={act} onContext={onContext} context={context} openRequest={openRequest && openRequest.id === active.id ? openRequest : null} />}
                 </Suspense>
               </div>
             ) : (

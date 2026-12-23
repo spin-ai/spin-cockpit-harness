@@ -91,7 +91,17 @@
 - 发送按钮的颜色语义（派活 / 纠偏 / 只聊）只通过 `title` / `aria-label` 体现，圆形仍是蓝色。
 - `/` 补全（2026-12-15）：行首输入 `/` 时在 composer 上方列出 Cockpit 命令（`/help` `/project` `/task` `/view`）、当前 pi 会话的 `get_commands`（skill / 模板 / 扩展，含 `/skill:deskdive`）和 pi 内置命令（`/clear` `/new` `/compact` `/model` `/thinking` `/name` `/session` `/copy` `/export` `/reload` `/clone` 等；`get_commands` 不返回内置命令，由主进程 `runPiBuiltinCommand` 接住并映射到 pi RPC / Cockpit 动作）；`↑↓` 选、`Enter`/`Tab` 插入不发送、`Esc` 收起。非 Cockpit / 非内置的 `/...` 直接透传给 pi。
 
-### 3.5 窄面板
+### 3.4.1 ZCode 式 composer / 草稿态（2026-12-24）
+
+对照 `third-part/ZCode/docs/composer-model-thinking.md`、`third-part/ZCode/docs/ui/chat-composer-placeholder.md`、`third-part/ZCode/docs/ui/chat-empty-time-greeting.md`、`third-part/ZCode/docs/ui/chat-composer-action-menu.md`：
+
+- **执行体选择 + 模型 / 思考档合并入口**：机器人角色留在机器人页；工作台纯聊天 composer 保留「选择 Agent（执行体）」下拉（pi · RPC / 已有 Agent / 可直接添加的 CLI，走 `setThreadAgent` 语义），去掉作用域与主管入口。模型与思考档合并为单个触发器（显示模型名 + 当前思考档），菜单按供应商分组列模型，下方离散滑杆调思考档；选模型 / 调档保持菜单打开；`Ctrl+M` 打开菜单，`Ctrl+T` 循环思考档（`src/shortcuts.ts` 唯一来源）。实现：`src/components/chat/ComposerModelPicker.tsx`。
+- **＋ 动作菜单**：输入框左侧 `＋` 打开（附件 / 上下文 / 视图 三组：文本附件、项目与 Agent 提及、工具与思考显隐、查找、复制整段对话），不再另放一个重复的 `⋯`；机器人会话保留自己的附件 + 菜单。实现：`src/components/chat/ComposerPlusMenu.tsx`。
+- **placeholder 按状态分流**：无历史提示 `@` / `/` 能力，有历史提示后续修改，运行中提示继续输入补充修改。
+- **草稿空态**：按本地时段显示问候语，不再显示角色名 / 项目名；推荐提示词在 composer 下方、仅草稿且无消息时显示。
+- 机器人会话仍走 `Bot.tsx` 自己的模型菜单与附件入口；工作台的任务会话保留派单执行体 / 审批档选择。
+
+## 3.5 窄面板
 
 - 内容列 `748` 是上限，面板不足时自动收窄；composer 比正文列宽 32px（左右各 16 的顺手边距）。
 - `.ds-composer-bar` 允许换行：先收工具栏，再换 trailing（模型 + 发送）到第二行。
@@ -101,7 +111,7 @@
 
 | 项 | 规格 |
 |---|---|
-| 虚拟滚动 | TaskChat 与 BOT 会话（1:1 回合块 + 群聊消息）都用 `@tanstack/react-virtual`（overscan 6，Dynamic measurement）；小A同学侧栏仍保留最近 40 块窗口化 +「加载更早」 |
+| 虚拟滚动 | TaskChat 与 BOT 会话（1:1 回合块 + 群聊消息）都用 `@tanstack/react-virtual`（overscan 6，Dynamic measurement）；小龙侧栏仍保留最近 40 块窗口化 +「加载更早」 |
 | 跟随阈值 | 距底 **≤48px** 视为贴底；跟随是**用户意图**（只有真实用户滚动能改），上翻即停止跟随，出现「N 条新消息 ↓」；滚到顶部附近自动补一页（见 §3.11） |
 | 会话内查找 | `⌘F` 打开一条浮动查找条（1:1 / 群聊 / CHAT 同一套）：1:1 按回合、群聊按群消息（含系统行）匹配，最多 12 条按时间倒序，Enter 跳第一条、点击跳到对应位置；命中块闪一下 8% fg（0.9s 淡出），不做整段高亮 |
 | 回合轨 | 1:1 一条回复一个刻度；**群聊一轮 = 你发的那一句**（不按每条消息画，否则几十条就成了一把尺子）。两种面都靠行上的 `data-turn-id` 定位，阅读位置 / 查找跳转 / 当前轮高亮共用同一套 |
@@ -129,7 +139,7 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 
 判据：`tests/chat-smooth.test.mjs`（增量合并 / 跟随裁决 / 合帧器）。
 
-**虚拟列表**：TaskChat 与 BOT 会话面（1:1 `rows` / 群聊 `groupMessages`）都已接 `@tanstack/react-virtual`（`useVirtualizer` + 动态高度回写）；小A同学侧栏仍保留「最近 40 块」窗口化（`useChatScroll` 的 `windowed` 默认开启）。
+**虚拟列表**：TaskChat 与 BOT 会话面（1:1 `rows` / 群聊 `groupMessages`）都已接 `@tanstack/react-virtual`（`useVirtualizer` + 动态高度回写）；小龙侧栏仍保留「最近 40 块」窗口化（`useChatScroll` 的 `windowed` 默认开启）。
 
 ## 3.12 对话投影与整轮过程折叠（对齐 ZCode，2026-12-22）
 
@@ -241,6 +251,7 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 |---|---|
 | Chat 窗口（项目 / 任务会话） | `src/components/TaskChat.tsx`（转录编排 / `LiveStatus` / 运行分隔 / Mission 面板） |
 | 转录公共件（CHAT / BOT / 配置助手共用） | `src/components/chat/transcript.tsx`（`ChatMessage` / `RichText` / `ThoughtBlock` / `ToolGroup` / `ToolRow` / `ApprovalRow`） |
+| 插件 Chat 卡片 | `src/components/PluginChatCard.tsx`（`plugin-card` 通用渲染 / 动作路由） |
 | 对话可见性投影 | `src/components/chat/projection.ts`（`isVisibleTranscriptMessage`） |
 | 整轮过程折叠 | `src/components/TaskChat.tsx`（`WorkFold` / `buildChatItems`） |
 | composer 外壳（CHAT / 配置助手共用） | `src/components/chat/ChatComposer.tsx`（输入 / IME / Enter 发送 / 34px 圆形发送） |
@@ -262,13 +273,13 @@ ZCode 的「丝滑」不是动画，而是**不重发整个世界 + 跟随意图
 | 能力 | 说明 |
 |---|---|
 | token 级流式动画 | 消息按 run 落库，靠「正在深入处理」提示 |
-| 消息虚拟化 | TaskChat 与 BOT（1:1 / 群聊）已做虚拟滚动；小A同学侧栏仍按窗口化走 |
+| 消息虚拟化 | TaskChat 与 BOT（1:1 / 群聊）已做虚拟滚动；小龙侧栏仍按窗口化走 |
 | 附件图片 / 拖拽上传 | 只有文本文件附件（BOT 页最多 3 个） |
 | 会话内搜索 | 未做；用 ⌘K 或左侧 Chats 搜索 |
 | 聊天内嵌网页预览 / 图片预览 | 未做：网页与图片仍走预览标签（不引入第二个 webview 生命周期） |
 | 图片附件 / 拖拽上传 | 未做：目前只收文本文件（`docsPick`） |
 | ~~消息反馈（赞 / 踩）~~ | 2026-11-24 已做：`bot_turns.feedback` + `botFeedback`，只改一列、可撤销 |
 | 隐藏 surface 收敛 | 未做：工作台始终挂载（pty 需要），Bot 页上仍挂着一份 `TaskChat`；查找 / 附件/快捷键都按「可见」判定 |
-| 虚拟化 | TaskChat 与 BOT 会话面已接入 `@tanstack/react-virtual`；小A同学侧栏仍保留 40 块窗口化 |
+| 虚拟化 | TaskChat 与 BOT 会话面已接入 `@tanstack/react-virtual`；小龙侧栏仍保留 40 块窗口化 |
 | 行内按行号高亮定位 | 未做：文件卡只按行号开窗，不跳转到那一行并高亮 |
 | Turn 折叠的动画差分 | 只保留基础 100–160ms 过渡，不做 DeepSeek 的布局动画编排 |
