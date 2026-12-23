@@ -108,6 +108,12 @@ plugins/analytics/
 - 旧 SVG 图表组件已随 Skia 重构移除；`chartkit/` 只保留配方模型、DataTable、PivotTable、共享色板/晶圆模型与 HTML 图例（`WaferLegend`），图表本体在 `src/analytics/skia/`
 - 示例数据扩成 756 行 × 10 列（`lot/wafer/step/温度/压力/厚度nm/良率%/bin/die_x/die_y`，5×5 去四角 21 颗 die），WaferMap 默认就能出图
 - **落盘**：`main.mjs` 存一份「上次看到哪儿」（数据集 + 配方，>4MB 丢行只留配方），权限只要 `ui:view`。
+- **表格编辑（Excel 体验）**：独立组件 `src/analytics/chartkit/SheetTable.tsx` ——
+  外层持有选区 / 编辑框 / 剪贴板 / 撤销重做 / 编辑栏，通过 `DataTable` 的 `onViewChange`（排序过滤后的行序与可见列）和
+  `renderCell` / `getCellProps` / `rowMenuExtra` 扩展点挂到单元格；`DataTable` 本身只保留展示能力。
+  支持单格/拖拽/Shift 框选、方向键/Tab 移动、Enter/F2/键入编辑、Delete 清空、⌘/Ctrl+C/V 整片 TSV 复制粘贴、撤销/重做；
+  上方编辑栏显示单元格 / 选区地址（`A1:C3`）并可直接输入。提交走 `onCellEdit` 回写内存数据集
+  （DuckDB 数据集的表格是 1000 行样本，编辑只改当前会话，导出时带上修改，不回写原始大文件）。
 
 ## 5. 视觉
 

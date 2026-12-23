@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
-import { openContextMenu } from '../ContextMenu'
+import { openContextMenu, type ContextMenuItem } from '../ContextMenu'
 import { copyText } from '../utils/clipboard'
 import { compileExpression, evalCompiled, ExprError } from './tableExpr'
 import { downloadCsv } from '../utils/csv'
@@ -78,6 +78,39 @@ export interface CellRule {
 
 export type TableRow = Record<string, ReactNode>
 
+/** 单元格扩展上下文：SheetTable 等外层编辑组件用它挂选区 / 编辑框，不用改 DataTable 内部状态 */
+export interface TableCellContext {
+  row: TableRow
+  column: TableColumn
+  rowIndex: number
+  rowKey: string
+  rowPos: number
+  colIndex: number
+  text: string
+  title?: string
+}
+
+export interface TableCellExtraProps {
+  className?: string
+  style?: CSSProperties
+  title?: string
+  onPointerDown?: (e: ReactPointerEvent<HTMLTableCellElement>) => void
+  onPointerEnter?: (e: ReactPointerEvent<HTMLTableCellElement>) => void
+  onDoubleClick?: (e: ReactMouseEvent<HTMLTableCellElement>) => void
+  onClick?: (e: ReactMouseEvent<HTMLTableCellElement>) => void
+  'data-rk'?: string
+  'data-ck'?: string
+}
+
+/** 视图快照：排序 / 过滤 / 列显隐之后的真实行序与可见列（供外层做选区、键盘、复制粘贴） */
+export interface TableViewSnapshot {
+  rows: { key: string; row: TableRow; index: number }[]
+  columns: TableColumn[]
+  page: number
+  pageSize: number
+  total: number
+}
+
 /** 表格视图状态（供 onStateChange 同步到页面 / 分享链接 / AI 上下文）。 */
 export interface TableState {
   sorts: SortSpec[]
@@ -116,7 +149,7 @@ function readPersisted(stateKey?: string): PersistedTableState | null {
   }
 }
 
-function valueOf(row: TableRow, col: TableColumn): string | number | null | undefined {
+export function valueOf(row: TableRow, col: TableColumn): string | number | null | undefined {
   if (col.sortValue) return col.sortValue(row)
   if (col.compute) return col.compute(row)
   // 原始标量优先于 text：text 可能为了导出加了 % / 千分位，不能参与数值排序与汇总。
@@ -126,7 +159,7 @@ function valueOf(row: TableRow, col: TableColumn): string | number | null | unde
   return null
 }
 
-function textOf(row: TableRow, col: TableColumn): string {
+export function textOf(row: TableRow, col: TableColumn): string {
   if (col.text) {
     const v = col.text(row)
     return v == null ? '' : String(v)
@@ -192,6 +225,10 @@ export function DataTable({
   mode = 'client',
   totalRows,
   onQueryChange,
+  renderCell,
+  getCellProps,
+  onViewChange,
+  rowMenuExtra,
 }: {
   columns: TableColumn[]
   rows: TableRow[]
@@ -273,6 +310,14 @@ export function DataTable({
   loading?: boolean
   /** 请求失败提示（显示错误态） */
   error?: string
+  /** 扩展：外层自定义单元格内容（返回 undefined 时退回默认渲染） */
+  renderCell?: (ctx: TableCellContext) => ReactNode | undefined
+  /** 扩展：外层追加单元格属性（选区 class / 指针事件 / data 属性） */
+  getCellProps?: (ctx: TableCellContext) => TableCellExtraProps | undefined
+  /** 扩展：数据视图变化时回调（排序 / 过滤 / 列显隐 / 翻页后） */
+  onViewChange?: (view: TableViewSnapshot) => void
+  /** 扩展：右键行菜单追加项（如「编辑」） */
+  rowMenuExtra?: (ctx: { row: TableRow; column?: TableColumn; rowIndex: number; itemKey: string }) => ContextMenuItem[]
 }) {
   const persisted = useMemo(() => readPersisted(stateKey), [stateKey])
   const defaultSorts = useMemo<SortSpec[]>(
@@ -510,6 +555,17 @@ export function DataTable({
   const visibleRows = virtualOn ? sorted.slice(vStart, vEnd) : shown
   const rowOffset = virtualOn ? vStart : curPage * (pageSize || 0)
 
+  useEffect(() => {
+    onViewChange?.({
+      rows: sorted.map((it) => ({ key: it.key, row: it.row, index: it.i })),
+      columns: visible,
+      page: curPage,
+      pageSize,
+      total: rowTotal,
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onViewChange, sorted, visible, curPage, pageSize, rowTotal])
+
   /** 渲染序列：分组时插入组头行（可收起），否则就是当前页行 */
   const renderRows = useMemo<
     ({ kind: 'group'; label: string; count: number } | { kind: 'item'; item: (typeof visibleRows)[number]; index: number })[]
@@ -562,6 +618,11 @@ export function DataTable({
   }
 
   const displayedKeys = sorted.map((x) => x.key)
+  const posByKey = useMemo(() => {
+    const map = new Map<string, number>()
+    displayedKeys.forEach((k, idx) => map.set(k, idx))
+    return map
+  }, [displayedKeys])
   const allSelected = displayedKeys.length > 0 && displayedKeys.every((k) => selectedSet.has(k))
   const someSelected = displayedKeys.some((k) => selectedSet.has(k))
 
@@ -861,6 +922,7 @@ export function DataTable({
       ...(col && editable && col.editable && onCellEdit && !col.render ? [
         { id: 'edit-cell', section: '编辑', icon: '✎', label: `编辑「${col.label}」`, onClick: () => { setEditing({ key: itemKey, col: col.key }); setDraft(String(textOf(row, col) ?? '')) } },
       ] : []),
+      ...(rowMenuExtra ? rowMenuExtra({ row, column: col, rowIndex, itemKey }) : []),
       { id: 'copy-row', section: '复制', icon: '⧉', label: '复制本行', onClick: () => void copyText(rowText) },
       ...(col ? [{ id: 'copy-cell', icon: '⧉', label: `复制「${col.label}」`, onClick: () => void copyText(String(textOf(row, col) ?? '')) }] : []),
       { id: 'copy-table', icon: '⧉', label: '复制当前表格', onClick: () => void copyRows() },
@@ -1443,7 +1505,7 @@ export function DataTable({
                       />
                     </td>
                   ) : null}
-                  {visible.map((c) => {
+                  {visible.map((c, ci) => {
                     const v = item.row[c.key]
                     const computed = c.compute ? c.compute(item.row) : undefined
                     const shownValue = computed !== undefined ? computed : v
@@ -1475,19 +1537,41 @@ export function DataTable({
                         : shownValue
                     const fullText = textOf(item.row, c)
                     const rule = toneOf(c, item.row)
+                    const baseTitle = [rule?.hint, fullText.length > 14 ? fullText : '', canEdit ? '双击编辑' : ''].filter(Boolean).join(' · ') || undefined
+                    const cellCtx: TableCellContext = {
+                      row: item.row,
+                      column: c,
+                      rowIndex: item.i,
+                      rowKey: item.key,
+                      rowPos: posByKey.get(item.key) ?? -1,
+                      colIndex: ci,
+                      text: fullText,
+                      title: baseTitle,
+                    }
+                    const extra = getCellProps?.(cellCtx)
+                    const override = renderCell?.(cellCtx)
+                    const tdClass = `${c.align === 'r' || typeof shownValue === 'number' ? 'r' : ''}${stickyLeft[c.key] != null ? ' cf-sticky' : ''}${c.key === lastStickyKey ? ' cf-sticky-edge' : ''}${extra?.className ? ` ${extra.className}` : ''}`
+                    const baseStyle = cellStyle(c, item.row, on || picked)
+                    const tdStyle = extra?.style ? { ...baseStyle, ...extra.style } : baseStyle
+                    const tdTitle = extra?.title ?? baseTitle
                     return (
                       <td
                         key={c.key}
-                        className={`${c.align === 'r' || typeof shownValue === 'number' ? 'r' : ''}${stickyLeft[c.key] != null ? ' cf-sticky' : ''}${c.key === lastStickyKey ? ' cf-sticky-edge' : ''}`}
-                        style={cellStyle(c, item.row, on || picked)}
-                        title={[rule?.hint, fullText.length > 14 ? fullText : '', canEdit ? '双击编辑' : ''].filter(Boolean).join(' · ') || undefined}
-                        onDoubleClick={canEdit ? (e) => {
+                        data-rk={extra?.['data-rk']}
+                        data-ck={extra?.['data-ck']}
+                        className={tdClass}
+                        style={tdStyle}
+                        title={tdTitle}
+                        onPointerDown={extra?.onPointerDown}
+                        onPointerEnter={extra?.onPointerEnter}
+                        onClick={extra?.onClick}
+                        onDoubleClick={extra?.onDoubleClick ?? (canEdit ? (e) => {
                           e.stopPropagation()
                           setEditing({ key: item.key, col: c.key })
                           setDraft(fullText)
-                        } : undefined}
+                        } : undefined)}
                       >
-                        {content}
+                        {override !== undefined ? override : content}
                       </td>
                     )
                   })}

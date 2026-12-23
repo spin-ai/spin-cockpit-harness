@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Added（图表分析：表格 Excel 式编辑体验）
+- 新增独立组件 `chartkit/SheetTable.tsx`（外层编辑层，内部复用 `DataTable` 展示能力）：单选/拖拽/Shift 框选多格、方向键与 Tab 移动、Enter/F2/直接键入开始编辑、Delete 清空、⌘/Ctrl+C / V 整片复制粘贴（TSV，Excel / Sheets 直接互贴）、撤销/重做（⌘Z / ⇧⌘Z）
+- `DataTable` 只加展示扩展点（`renderCell` / `getCellProps` / `onViewChange` / `rowMenuExtra`），编辑状态、选区、撤销栈都在 `SheetTable` 里，不污染普通表格
+- 表格上方加编辑栏：名称框显示当前单元格 / 选区地址（A1:C3），输入框直接改当前格内容；单元格编辑提交后自动按 Enter/Tab 移动焦点
+- 图表分析表格视图接入 `SheetTable`（列可编辑、`onCellEdit` 回写内存数据集；DuckDB 样本可临时编辑并随导出带走，不回写原始大文件）
+- 纯逻辑 `parseClipboardTable` / `serializeClipboardTable` 放在 `chartkit/tableModel.ts`（引号字段含换行/制表符可往返）
+
 ### Changed（外观风格改名：Rail / Compact / Topbar）
 - 三套界面外壳 `orca` / `zcode` 改名 `compact` / `topbar`（`rail` 不变）；设置 → 外观 → 界面风格的显示名改为 **Compact**（更宽的栏 · 更紧的行）/ **Topbar**（顶部导航 · 会话优先），参考产品名只留在代码注释与对照文档里
 - 旧库里 `shellStyle=orca / zcode` 读库时迁移为 `compact / topbar`（`electron/db.mjs`）；`SETTINGS_SPEC` 枚举、`data-shell`、`src/styles.css` 选择器、i18n 键、`src/types.ts` 的 `ShellStyle` 一起改；小龙设置目录的提示同步

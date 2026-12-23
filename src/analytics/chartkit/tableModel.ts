@@ -196,3 +196,41 @@ export function sortItems<R, T extends Item<R>>(items: T[], keys: SortKey<R>[], 
     return a.i - b.i
   })
 }
+
+/** 剪贴板表格解析：Excel / Sheets 复制出来是 TSV（引号字段里可含换行 / 制表符）。
+ *  没有制表符时按「每行一个单元格」处理，避免把普通文本里的逗号误拆列。 */
+export function parseClipboardTable(text: string): string[][] {
+  const src = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  if (!src) return []
+  if (!src.includes('\t')) {
+    return src.replace(/\n+$/, '').split('\n').map((line) => [line])
+  }
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') { cell += '"'; i++ } else quoted = false
+      } else cell += ch
+      continue
+    }
+    if (ch === '"' && cell === '') { quoted = true; continue }
+    if (ch === '\t') { row.push(cell); cell = ''; continue }
+    if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; continue }
+    cell += ch
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row) }
+  while (rows.length && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === '') rows.pop()
+  return rows
+}
+
+/** 与 parseClipboardTable 对称：把选区写成可粘贴回 Excel 的 TSV。 */
+export function serializeClipboardTable(rows: (string | number | null | undefined)[][]): string {
+  return rows.map((row) => row.map((v) => {
+    const s = v == null ? '' : String(v)
+    return /[\t\r\n"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }).join('\t')).join('\n')
+}

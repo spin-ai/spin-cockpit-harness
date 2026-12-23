@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ElementContext } from "../types";
-import { DataTable, type TableRow } from "../analytics/chartkit/DataTable";
+import { SheetTable, type TableColumn, type TableRow } from "../analytics/chartkit/SheetTable";
 import { RecipeChart } from "../analytics/chartkit/RecipeChart";
 import { normalizeRecipeTable, suggestRecipe, type ChartRecipe, type RecipeChartData, type RecipeChartType, type RecipeField, type RecipeTable } from "../analytics/chartkit/recipe";
 import { RECIPE_SCHEMAS, RECIPE_TYPES, channelOptions, makeRecipe, type OptionSpec } from "../analytics/chartkit/recipeSchema";
@@ -123,14 +123,21 @@ export function Analytics({ act, onContext, context }: {
   /* 筛选后的行：字段表仍来自原始表（字段不因筛选消失） */
   const normalized = useMemo(() => {
     const entries = Object.entries(filters).filter(([, vals]) => Array.isArray(vals) && vals.length);
-    if (!entries.length) return normalizedAll;
+    if (!entries.length) {
+      return { ...normalizedAll, rowIds: normalizedAll.rows.map((_, idx) => idx) };
+    }
     const colIndex = new Map(fields.map((f, i) => [f.key, i]));
     const preds = entries
       .map(([key, vals]) => ({ i: colIndex.get(key) ?? -1, set: new Set(vals.map(String)) }))
       .filter((p) => p.i >= 0);
-    if (!preds.length) return normalizedAll;
-    const rows = normalizedAll.rows.filter((row) => preds.every((p) => p.set.has(String(row[p.i] ?? "（空）"))));
-    return { fields: normalizedAll.fields, labels: normalizedAll.labels, rows };
+    if (!preds.length) return { ...normalizedAll, rowIds: normalizedAll.rows.map((_, idx) => idx) };
+    const rowIds: number[] = [];
+    const rows = normalizedAll.rows.filter((row, idx) => {
+      if (!preds.every((p) => p.set.has(String(row[p.i] ?? "（空）")))) return false;
+      rowIds.push(idx);
+      return true;
+    });
+    return { fields: normalizedAll.fields, labels: normalizedAll.labels, rows, rowIds };
   }, [normalizedAll, filterKey]);
   const table = useMemo<RecipeTable | null>(() => {
     if (!dataset) return null;
@@ -829,9 +836,39 @@ export function Analytics({ act, onContext, context }: {
     });
   };
   const tableRows = useMemo(
-    () => ((isDuck ? (duckSample?.rows ?? []) : normalized.rows) as (string | number | null)[][]).map((row) => Object.fromEntries(fields.map((field, index) => [field.key, row[index] as string | number | null]))),
+    () => ((isDuck ? (duckSample?.rows ?? []) : normalized.rows) as (string | number | null)[][]).map((row, idx) => ({
+      ...Object.fromEntries(fields.map((field, index) => [field.key, row[index] as string | number | null])),
+      // 编辑回写用原始行序号（筛选后 normalized.rows 是子集，不能用显示序号）
+      __src: isDuck ? idx : (normalized.rowIds?.[idx] ?? idx),
+    })),
     [normalized, fields, isDuck, duckSample],
   );
+
+  const tableColumns = useMemo<TableColumn[]>(
+    () => fields.map((field) => ({
+      key: field.key,
+      label: field.label,
+      align: field.type === "number" ? "r" as const : undefined,
+      summary: field.type === "number" ? "sum" as const : undefined,
+      editable: true,
+    })),
+    [fields],
+  );
+  const tableRowKey = useCallback((row: TableRow) => String(row.__src ?? ""), []);
+
+  const editCell = useCallback((row: TableRow, column: TableColumn, value: string | number | null) => {
+    const src = Number(row.__src);
+    const fieldIndex = fields.findIndex((f) => f.key === column.key);
+    if (!Number.isFinite(src) || fieldIndex < 0) return;
+    const replace = (rows: (string | number | null)[][]) => rows.map((r, i) => (
+      i === src ? r.map((cell, j) => (j === fieldIndex ? value : cell)) : r
+    ));
+    if (isDuck) {
+      setDuckSample((prev) => (prev ? { ...prev, rows: replace(prev.rows as (string | number | null)[][]) } : prev));
+    } else {
+      setDataset((prev) => (prev ? { ...prev, rows: replace(prev.rows) } : prev));
+    }
+  }, [fields, isDuck]);
 
   return (
     <div className="analytics">
@@ -1131,16 +1168,12 @@ export function Analytics({ act, onContext, context }: {
             </div>
           ) : (
             <div className="analytics-table">
-              <DataTable
-                columns={fields.map((field) => ({
-                  key: field.key,
-                  label: field.label,
-                  align: field.type === "number" ? "r" as const : undefined,
-                  summary: field.type === "number" ? "sum" as const : undefined,
-                }))}
+              <SheetTable
+                columns={tableColumns}
                 rows={tableRows}
                 onRowClick={(row, index) => pickRow(row, index)}
-                rowKey={(_row, index) => index}
+                onCellEdit={(row, column, value) => editCell(row, column, value)}
+                rowKey={tableRowKey}
                 searchable
                 virtual
                 columnPicker
