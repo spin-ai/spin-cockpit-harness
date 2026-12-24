@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo } from 'react'
 import { WaferLegend } from './WaferLegend'
 import { FrameWidthCtx, useChartWidth } from './frame'
 import { applyComputed, buildRecipeChart, buildRecipeFacets, normalizeRecipeTable, type ChartRecipe, type RecipeChartData, type RecipeTable } from './recipe'
-import { SkiaChart } from '../skia/SkiaChart'
+import { SkiaChart, type SkiaBrushInfo } from '../skia/SkiaChart'
 import { drawRecipeChart } from '../skia/drawRecipe'
 import { RECIPE_SCHEMAS } from './recipeSchema'
 
@@ -22,7 +22,7 @@ function filterHiddenData(data: RecipeChartData, hidden?: Set<string>): RecipeCh
 }
 
 const RecipeCanvas = memo(function RecipeCanvas({
-  data, recipe, width, height, selected, maxRows, ariaLabel, onPick, onHover, hidden,
+  data, recipe, width, height, selected, maxRows, ariaLabel, onPick, onHover, onBrush, hidden, zoomable,
 }: {
   data: RecipeChartData
   recipe: ChartRecipe
@@ -33,7 +33,9 @@ const RecipeCanvas = memo(function RecipeCanvas({
   ariaLabel: string
   onPick?: (value: string) => void
   onHover?: (value: string | null) => void
+  onBrush?: (info: SkiaBrushInfo) => void
   hidden?: Set<string>
+  zoomable?: boolean
 }) {
   const shown = useMemo(() => filterHiddenData(data, hidden), [data, hidden])
   const draw = useCallback(
@@ -50,11 +52,13 @@ const RecipeCanvas = memo(function RecipeCanvas({
       selected={selected}
       onPick={onPick}
       onHover={onHover}
+      onBrush={onBrush}
+      zoomable={zoomable}
     />
   )
 }, (a, b) =>
   a.data === b.data && a.recipe === b.recipe && a.width === b.width && a.height === b.height
-  && a.selected === b.selected && a.maxRows === b.maxRows && a.ariaLabel === b.ariaLabel && a.hidden === b.hidden)
+  && a.selected === b.selected && a.maxRows === b.maxRows && a.ariaLabel === b.ariaLabel && a.hidden === b.hidden && a.onBrush === b.onBrush && a.zoomable === b.zoomable)
 
 function describeAxis(recipe: ChartRecipe): string {
   const parts: string[] = []
@@ -78,7 +82,7 @@ function describeAxis(recipe: ChartRecipe): string {
 
 /** 晶圆图：画布宽度按图例之外的实际区域测，避免外层总宽被压扁成椭圆 */
 function WaferMapView({
-  data, recipe, width, height, maxRows, selected, onPick, hidden, onToggleLegend, onHover,
+  data, recipe, width, height, maxRows, selected, onPick, hidden, onToggleLegend, onHover, onBrush, zoomable,
 }: {
   data: Extract<RecipeChartData, { kind: 'wafermap' }>
   recipe: ChartRecipe
@@ -90,6 +94,8 @@ function WaferMapView({
   hidden?: Set<string>
   onToggleLegend?: (key: string) => void
   onHover?: (info: unknown) => void
+  onBrush?: (info: SkiaBrushInfo) => void
+  zoomable?: boolean
 }) {
   const fallback = Math.max(220, width - 132)
   const { ref, width: areaWidth } = useChartWidth<HTMLDivElement>(fallback)
@@ -116,6 +122,8 @@ function WaferMapView({
           hidden={hidden}
           onPick={onPick}
           onHover={onHover ? (v) => onHover(v) : undefined}
+          onBrush={onBrush}
+          zoomable={zoomable}
         />
       </div>
       <WaferLegend
@@ -142,6 +150,8 @@ function renderSkia(
   hidden?: Set<string>,
   onToggleLegend?: (key: string) => void,
   onHover?: (info: unknown) => void,
+  onBrush?: (info: SkiaBrushInfo) => void,
+  zoomable?: boolean,
 ) {
   // 图例仍由 HTML 承担（可点击隐显）；绘图本体走 Skia canvas
   if (data.kind === 'wafermap') {
@@ -157,6 +167,8 @@ function renderSkia(
         hidden={hidden}
         onToggleLegend={onToggleLegend}
         onHover={onHover}
+        onBrush={onBrush}
+        zoomable={zoomable}
       />
     )
   }
@@ -178,6 +190,8 @@ function renderSkia(
         hidden={hidden}
         onPick={onPick}
         onHover={onHover ? (v) => onHover(v) : undefined}
+        onBrush={onBrush}
+        zoomable={zoomable}
       />
       {legend.length ? (
         <div className="recipe-legend">
@@ -214,6 +228,7 @@ export function RecipeChart({
   onToggleLegend,
   onHover,
   onBrush,
+  zoomable = false,
   precomputedData,
   precomputedFacets,
   loading,
@@ -229,13 +244,14 @@ export function RecipeChart({
   onToggleLegend?: (key: string) => void
   /** 悬停 / 刷选回调（原样透传给具体图表，便于外部联动与提示） */
   onHover?: (info: unknown) => void
-  onBrush?: (info: unknown) => void
+  onBrush?: (info: SkiaBrushInfo) => void
+  /** 允许画布滚轮缩放 / Shift+拖拽平移（主图开启；概览缩略图默认关闭） */
+  zoomable?: boolean
   /** DuckDB 等外部数据源直接给图表数据（跳过本地表格 buildRecipeChart） */
   precomputedData?: RecipeChartData | null
   precomputedFacets?: { label: string; data: RecipeChartData }[]
   loading?: boolean
 }) {
-  void onBrush
   const { ref, width } = useChartWidth<HTMLDivElement>(460)
   const data = useMemo(() => {
     if (precomputedData !== undefined) return precomputedData
@@ -276,11 +292,11 @@ export function RecipeChart({
           {facets.map((f) => (
             <div className="recipe-facet" key={f.label}>
               <div className="recipe-facet-title">{f.label}</div>
-              {renderSkia(f.data, recipe, Math.max(220, Math.floor((width - 16) / (facets.length > 4 ? 3 : 2))), Math.max(140, Math.round(height / 2)), Math.min(maxRows, 12), selectedValue, onPickValue, hidden, onToggleLegend, onHover)}
+              {renderSkia(f.data, recipe, Math.max(220, Math.floor((width - 16) / (facets.length > 4 ? 3 : 2))), Math.max(140, Math.round(height / 2)), Math.min(maxRows, 12), selectedValue, onPickValue, hidden, onToggleLegend, onHover, onBrush, zoomable)}
             </div>
           ))}
         </div>
-      ) : data ? renderSkia(data, recipe, width, height, maxRows, selectedValue, onPickValue, hidden, onToggleLegend, onHover) : null}
+      ) : data ? renderSkia(data, recipe, width, height, maxRows, selectedValue, onPickValue, hidden, onToggleLegend, onHover, onBrush, zoomable) : null}
     </div>
     </FrameWidthCtx.Provider>
   )

@@ -24,12 +24,15 @@ import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { useT } from "../i18n";
 import { MissionOverview } from "./TaskChat";
 import { ChatMessage, RichText, ThoughtBlock, coarseNow } from "./chat/transcript";
+import { MessageMedia } from "./chat/MessageMedia";
+import { PluginChatCardView } from "./PluginChatCard";
+import { ChatArtifacts } from "./ChatArtifacts";
 import { InlinePreviewCard, useInlinePreview, type InlinePreviewTarget } from "./InlinePreview";
 import { relTime, timeAgo } from "../ui";
 import { assignmentsForBot } from "../selectors/assignments";
 import { requestTerminalAdopt, requestTerminalAt } from "../terminal-events";
 import { matchShortcut } from "../shortcuts";
-import type { BotGroupMessage, BotItemCounts, Message, State } from "../types";
+import type { BotGroupMessage, BotItemCounts, Message, PluginChatCard, State } from "../types";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
@@ -106,6 +109,8 @@ type Turn = {
   routineId?: string | null;
   /** 这一轮落在哪个会话（ORCA 的 Chats）；老回合为空 = 默认会话 */
   threadId?: string | null;
+  /** 插件斜杠命令落下的交互卡片 */
+  pluginCard?: PluginChatCard | null;
   createdAt: number;
 };
 /** 记忆整理计划（主进程算，UI 只展示与确认） */
@@ -1034,7 +1039,12 @@ const GroupMessageRow = memo(function GroupMessageRow({ m, senderName, avatar, a
         <span className={`ds-tag ${spoke ? "ai" : ""}`}>{DECISION_LABEL[m.decision] || (spoke ? "回复" : "沉默")}</span>
       </div>
       {spoke
-        ? <div className="ds-assistant-body"><RichText text={m.text} /></div>
+        ? (
+          <div className="ds-assistant-body">
+            <RichText text={m.text} fileRoot={previewRoot} threadId={m.threadId || undefined} />
+            <MessageMedia text={m.text} root={previewRoot} threadId={m.threadId || undefined} />
+          </div>
+        )
         : <div className="ds-system-note">{m.text || t("bot.group.noReply", "没有开口")}<span> · {t("bot.group.silentKeep", "沉默也留痕")}</span></div>}
       {spoke && <GroupFileChips message={m} root={previewRoot} />}
       {spoke && (
@@ -2047,6 +2057,22 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
       });
       if (!ok) return;
     }
+    if (!isGroup && bot) {
+      const cmdMatch = text.match(/^\/([a-zA-Z0-9_.:-]+)(?:\s+([\s\S]*))?$/);
+      const cmd = cmdMatch ? (state?.pluginCommands || []).find((c) => c.id === cmdMatch[1]) : null;
+      if (cmd) {
+        try {
+          setBusy("plugin");
+          const res = await act("botPluginRun", { botId: bot.id, threadId: openThreadId || undefined, pluginId: cmd.pluginId, commandId: cmd.id, text });
+          if (!res) throw new Error("插件命令失败");
+          setDraft("");
+          await load();
+        } catch (err) {
+          notify(String((err as Error)?.message || err));
+        } finally { setBusy(""); }
+        return;
+      }
+    }
     if (isGroup && group) {
       const files = attachments;
       setDraft("");
@@ -2125,9 +2151,23 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   const pickAttachments = async () => {
     try {
       const picked = await window.harness.docsPick();
-      const usable = (picked || []).filter((p) => p.text && !p.error).slice(0, 3 - attachments.length);
-      if (!usable.length) { notify("没读到可用的文本文件"); return; }
-      setAttachments((prev) => [...prev, ...usable.map((p) => ({ name: p.name, path: p.path, text: String(p.text || "") }))].slice(0, 3));
+      if (!picked?.length) return;
+      const ingestExt = /\.(pdf|docx?|xlsx?|pptx?|epub|png|jpe?g|webp|gif|bmp|html?|csv)$/i;
+      const textOnes = (picked || []).filter((p) => p.text && !p.error).slice(0, Math.max(0, 3 - attachments.length));
+      // 非文本资料：直接交给知识库解析（PDF / Office / 图片 / HTML / CSV）
+      const toKnow = (picked || []).filter((p) => p.path && ingestExt.test(p.name || p.path) && !(p.text && !p.error)).map((p) => p.path);
+      if (textOnes.length) {
+        setAttachments((prev) => [...prev, ...textOnes.map((p) => ({ name: p.name, path: p.path, text: String(p.text || "") }))].slice(0, 3));
+      }
+      if (toKnow.length) {
+        const res = await act("knowledgeIngestPath", { paths: toKnow }) as { added?: { file?: string; docId?: string; error?: string }[] } | null;
+        const added = res?.added || [];
+        const ok = added.filter((x) => !x.error).length;
+        const errs = added.filter((x) => x.error).length;
+        notify(`已导入知识库 ${ok} 份资料${errs ? `，${errs} 份失败` : ""}；可以直接问 BOT「资料里写了什么」`);
+      } else if (!textOnes.length) {
+        notify("没读到可用文件：文本会作为附件，PDF / Office / 图片会自动导入知识库");
+      }
     } catch (err) { notify(String((err as Error)?.message || err)); }
   };
 
@@ -2454,6 +2494,16 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   };
 
   /** 重试一轮：后端复用原话重跑，前端只负责刷新 */
+  const continueTurn = async (turnId: string) => {
+    setBusy("continue");
+    try {
+      const res = await act("botContinue", { turnId }) as { turn?: { id?: string } } | null;
+      if (!res) throw new Error("继续失败");
+      await load();
+    } catch (err) {
+      notify(String((err as Error)?.message || err));
+    } finally { setBusy(""); }
+  };
   const retryTurn = async (turnId: string) => {
     setBusy("retry");
     setError("");
@@ -3530,13 +3580,39 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                       </div>
                       <div className="ds-fail-actions">
                         {turn.input && (
+                          <button className="btn tiny primary" disabled={Boolean(busy)} onClick={() => void continueTurn(turn.id)} title="带着中断前的正文与工具记录继续，不重做已完成部分">继续上次</button>
+                        )}
+                        {turn.input && (
                           <button className="btn tiny" disabled={Boolean(busy)} onClick={() => void retryTurn(turn.id)} title={t("bot.fail.retryTitle", "复用这句话再发一次")}>{t("bot.act.retryShort", "重试")}</button>
                         )}
                         <span className="ds-fail-hint">{t("bot.fail.hint", "草稿已保留；这一轮留在记录里，刷新也还在")}</span>
                       </div>
                     </div>
+                  ) : turn.pluginCard ? (
+                    <PluginChatCardView
+                      card={turn.pluginCard}
+                      pluginName={(state?.plugins || []).find((p) => p.id === turn.pluginCard?.pluginId)?.manifest?.name || turn.pluginCard.pluginId || "插件"}
+                      pluginSlug={(state?.plugins || []).find((p) => p.id === turn.pluginCard?.pluginId)?.manifest?.slug || ""}
+                      pluginIcon={(state?.plugins || []).find((p) => p.id === turn.pluginCard?.pluginId)?.manifest?.icon || ""}
+                      installed={Boolean((state?.plugins || []).find((p) => p.id === turn.pluginCard?.pluginId)?.enabled ?? true)}
+                      act={act}
+                      threadId={turn.threadId || openThreadId}
+                      projectId={bot?.projectId || null}
+                      root={previewRootForBot}
+                    />
                   ) : (
-                    <div className="ds-assistant-body"><RichText text={turn.reply || ""} /></div>
+                    <>
+                      <div className="ds-assistant-body">
+                        <RichText text={turn.reply || ""} fileRoot={previewRootForBot} threadId={turn.threadId || undefined} />
+                        <MessageMedia text={turn.reply || ""} root={previewRootForBot} threadId={turn.threadId || undefined} />
+                      </div>
+                      {turn.decision === "interrupted" && turn.input && (
+                        <div className="ds-fail-actions">
+                          <button className="btn tiny primary" disabled={Boolean(busy)} onClick={() => void continueTurn(turn.id)} title="带着中断前的正文与工具记录继续，不重做已完成部分">继续上次</button>
+                          <span className="ds-fail-hint">从中断前的正文继续，不重复已完成内容</span>
+                        </div>
+                      )}
+                    </>
                   )}
                   <HandsRow
                     turn={turn}
@@ -3580,14 +3656,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   )}
                   {turn.routineProposal?.dismissed && <div className="ds-system-note">日程建议已忽略</div>}
                   {turn.decision === "reported" && turn.runId && (state?.artifacts || []).filter((a) => a.runId === turn.runId).length > 0 && (
-                    <div className="ds-artifacts">
-                      {(state?.artifacts || []).filter((a) => a.runId === turn.runId).slice(0, 4).map((a) => (
-                        <div className="ds-artifact" key={a.id} title={a.ref || a.title}>
-                          <span className="ds-tag">{a.kind}</span>
-                          <span className="ellipsis">{a.title || a.ref}</span>
-                        </div>
-                      ))}
-                    </div>
+                    <ChatArtifacts artifacts={(state?.artifacts || []).filter((a) => a.runId === turn.runId).slice(0, 4)} root={previewRootForBot} threadId={turn.threadId || undefined} />
                   )}
                   <div className="ds-actions">
                     <button className="ds-action" title={t("bot.act.copyReply", "复制这条回复")} aria-label={t("bot.act.copyReply", "复制这条回复")} onClick={() => void window.harness.clipboardWrite(turn.reply || "")}><CopyIcon size={14} /></button>
@@ -4472,6 +4541,24 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
             </button>
           )}
           <div className="ds-composer">
+            {!isGroup && /^\/[a-zA-Z0-9_.:-]*$/.test(draft) && (() => {
+              const q = draft.slice(1).toLowerCase();
+              const items = (state?.pluginCommands || []).filter((c) => !q || c.id.toLowerCase().includes(q) || String(c.title || c.description || "").toLowerCase().includes(q)).slice(0, 8);
+              if (!items.length) return null;
+              return (
+                <div className="im-mention-pop" role="listbox" aria-label="插件命令">
+                  <div className="im-mention-pop-head"><span className="mono">{draft}</span><span className="faint">插件命令</span></div>
+                  <div className="im-mention-pop-list">
+                    {items.map((c) => (
+                      <button key={c.id} type="button" className="im-mention" onMouseDown={(e) => e.preventDefault()} onClick={() => { setDraft(`/${c.id} `); composerRef.current?.focus(); }}>
+                        <span className="mono">/{c.id}</span>
+                        <span className="tiny faint ellipsis">{c.title || c.description || ""}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
             {/* @ 选择器：浮在 composer 上方，不占转录高度；命中项不截断，靠弹层自己滚 */}
             {mentionAt && (
               <div className="im-mention-pop" id="im-mention-list" role="listbox" aria-label="选择群成员">
@@ -4581,7 +4668,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
             />
             <div className="ds-composer-bar">
               <div className="ds-composer-tools">
-                <button className="ds-add" onClick={() => void pickAttachments()} disabled={attachments.length >= 3} title={attachments.length ? t("bot.attach.more", "再添加（已 {n}/3）").replace("{n}", String(attachments.length)) : t("bot.attach.add", "把文本文件带进上下文（≤3 个）")} aria-label={t("bot.attach", "附件")}><PlusIcon size={14} /></button>
+                <button className="ds-add" onClick={() => void pickAttachments()} disabled={attachments.length >= 3} title={attachments.length ? t("bot.attach.more", "再添加（已 {n}/3）").replace("{n}", String(attachments.length)) : t("bot.attach.add", "文本附件（≤3 个）或 PDF / Office / 图片 → 导入知识库")} aria-label={t("bot.attach", "附件")}><PlusIcon size={14} /></button>
               </div>
               <div className="ds-composer-trailing">
                 {!isGroup && (

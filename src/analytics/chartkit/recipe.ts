@@ -1,4 +1,4 @@
-import { compileExpression, evalCompiled } from './tableExpr'
+import { compileExpression, evalCompiled } from './tableExpr.ts'
 
 /* 图表配方（Chart Recipe）：把任意结果表字段映射到 X / Y / Color By / 聚合。
  *
@@ -40,7 +40,10 @@ export interface ChartRecipe {
   vertical?: boolean
   sort?: 'none' | 'desc' | 'asc'
   scatterMode?: 'points' | 'density'
+  trendline?: boolean
+  jitter?: boolean
   showPoints?: boolean
+  showCI?: boolean
   annotate?: boolean
   scaleMode?: 'global' | 'col'
   diverging?: boolean
@@ -91,7 +94,6 @@ export interface ChartRecipe {
   sortRows?: 'none' | 'label' | 'total'
   sortCols?: 'none' | 'label' | 'total'
   cluster?: 'none' | 'rows' | 'cols' | 'both'
-  showCI?: boolean
   /** box_stats：按 Wafer / Lot / Die 重新取数（页面查询参数） */
   boxDim?: 'wafer' | 'lot' | 'die'
   mode?: 'r' | 'partial'
@@ -145,12 +147,12 @@ export type RecipeChartData =
   | { kind: 'line'; labels: string[]; series: { key: string; label: string; color: string; values: number[] }[] }
   | {
       kind: 'scatter'
-      points: { x: number; y: number; color?: string; label?: string }[]
+      points: { x: number; y: number; color?: string; label?: string; error?: { y?: number } }[]
       xLabel: string
       yLabel: string
       legend?: { label: string; color: string }[]
     }
-  | { kind: 'box'; groups: ({ label: string } & RecipeBoxStats)[] }
+  | { kind: 'box'; groups: ({ label: string; points?: number[] } & RecipeBoxStats)[] }
   | { kind: 'heatmap'; rows: string[]; cols: string[]; values: (number | null)[][]; valueLabel: string }
   | { kind: 'rank'; rows: { name: string; value: number; note?: string; color?: string }[] }
   | { kind: 'pareto'; rows: { name: string; count: number; pct: number; cum: number }[] }
@@ -587,7 +589,9 @@ export function buildRecipeChart(table: RecipeTable | null | undefined, recipe: 
     if (!groups.size) return null
     return {
       kind: 'box',
-      groups: [...groups.entries()].slice(0, topN).map(([label, vals]) => ({ label, ...boxStats(vals) })),
+      groups: [...groups.entries()].slice(0, topN).map(([label, vals]) => ({
+        label, ...boxStats(vals), points: vals.slice(0, 800),
+      })),
     }
   }
 

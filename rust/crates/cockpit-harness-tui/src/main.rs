@@ -101,7 +101,7 @@ fn parse_args(raw: &[String]) -> Args {
 }
 
 fn print_help() {
-    println!("cockpit-harness-tui — Cockpit Harness 终端界面\n\n用法:\n  cockpit-harness-tui [--session <name>] [--no-tmux] [--kill] [--socket <path>]\n\n选项:\n  --session <name>  tmux 会话名（默认 cockpit-harness-tui）\n  --no-tmux         不自动包 tmux（断线后不可恢复）\n  --kill            结束对应的 tmux 会话\n  --socket <path>   指定 core socket 路径\n  -h, --help        显示帮助\n\n快捷键:\n  j/k ↑/↓  选择 / 滚动    Tab 切页（任务/运行/机器人/飞书/对话/预览）\n  / 搜索  a 审批  s 停止  r 启动  n 新建  m 对话  c 飞书配置/复制回复\n  o 打开链接/预览目标  O 切换链接  v 预览链接  PgUp/PgDn 滚动历史\n  [ 左栏  ] 右栏  ? 帮助  q 离开");
+    println!("cockpit-harness-tui — Cockpit Harness 终端界面\n\n用法:\n  cockpit-harness-tui [--session <name>] [--no-tmux] [--kill] [--socket <path>]\n\n选项:\n  --session <name>  tmux 会话名（默认 cockpit-harness-tui）\n  --no-tmux         不自动包 tmux（断线后不可恢复）\n  --kill            结束对应的 tmux 会话\n  --socket <path>   指定 core socket 路径\n  -h, --help        显示帮助\n\n快捷键:\n  j/k ↑/↓  选择 / 滚动    Tab 切页（任务/运行/机器人/飞书/对话/预览）\n  / 搜索  a 审批  s 停止  r 启动  n 新建  m 对话  c 飞书配置/复制回复\n  o 打开链接/预览目标  O 切换链接  v 预览链接  PgUp/PgDn 滚动历史\n  / 对话输入里输入 / 触发插件命令（Tab 补全 · Enter 执行）\n  i / Ctrl+I 执行插件卡片操作（选择文件 / 粘贴 / 打开面板）\n  [ 左栏  ] 右栏  ? 帮助  q 离开");
 }
 
 fn socket_path(args: &Args) -> String {
@@ -298,6 +298,230 @@ struct Thread {
 #[allow(dead_code)]
 #[derive(Debug, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
+struct PluginInfo {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    slug: String,
+    #[serde(default)]
+    icon: String,
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    version: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginCommand {
+    #[serde(default)]
+    plugin_id: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    description: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginFile {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    title: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginActionCommand {
+    #[serde(default)]
+    plugin_id: String,
+    #[serde(default)]
+    command_id: String,
+    #[serde(default)]
+    args: Option<Value>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginActionOpenView {
+    #[serde(default)]
+    plugin_id: String,
+    #[serde(default)]
+    view_id: String,
+    #[serde(default)]
+    payload: Option<Value>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginActionPickFile {
+    #[serde(default)]
+    accept: String,
+    #[serde(default)]
+    plugin_id: String,
+    #[serde(default)]
+    command_id: String,
+    #[serde(default)]
+    view_id: String,
+    #[serde(default)]
+    field: String,
+    #[serde(default)]
+    args: Option<Value>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginActionPaste {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    plugin_id: String,
+    #[serde(default)]
+    command_id: String,
+    #[serde(default)]
+    args: Option<Value>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginActionSettings {
+    #[serde(default)]
+    section: String,
+    #[serde(default)]
+    plugin_id: String,
+    #[serde(default)]
+    key: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginAction {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    confirm: String,
+    #[serde(default)]
+    command: Option<PluginActionCommand>,
+    #[serde(default)]
+    open_view: Option<PluginActionOpenView>,
+    #[serde(default)]
+    pick_file: Option<PluginActionPickFile>,
+    #[serde(default)]
+    paste: Option<PluginActionPaste>,
+    #[serde(default)]
+    open_settings: Option<PluginActionSettings>,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginPreviewWafer {
+    #[serde(default)]
+    wafer_id: String,
+    #[serde(default)]
+    total: i64,
+    #[serde(default)]
+    pass: i64,
+    #[serde(default)]
+    fail: i64,
+    #[serde(default)]
+    yield_pct: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginPreviewBin {
+    #[serde(default)]
+    bin: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    count: i64,
+    #[serde(default)]
+    pct: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginPreviewTest {
+    #[serde(default)]
+    test_num: i64,
+    #[serde(default)]
+    test_txt: String,
+    #[serde(default)]
+    units: String,
+    #[serde(default)]
+    mean: Option<f64>,
+    #[serde(default)]
+    cpk: Option<f64>,
+    #[serde(default)]
+    fails: i64,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginPreview {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    wafers: Vec<PluginPreviewWafer>,
+    #[serde(default)]
+    bins: Vec<PluginPreviewBin>,
+    #[serde(default)]
+    tests: Vec<PluginPreviewTest>,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct PluginCard {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    plugin_id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    actions: Vec<PluginAction>,
+    #[serde(default)]
+    files: Vec<PluginFile>,
+    #[serde(default)]
+    preview: Option<PluginPreview>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PluginActionCtx {
+    plugin_id: String,
+    thread_id: Option<String>,
+    action: PluginAction,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
 struct MessageMeta {
     #[serde(default)]
     title: String,
@@ -309,6 +533,10 @@ struct MessageMeta {
     input: String,
     #[serde(default)]
     output: String,
+    #[serde(default)]
+    plugin_id: String,
+    #[serde(default)]
+    plugin_card: Option<PluginCard>,
 }
 
 #[derive(Debug, Deserialize, Clone, Default)]
@@ -532,6 +760,10 @@ struct Snapshot {
     im: ImInfo,
     #[serde(default)]
     model: String,
+    #[serde(default)]
+    plugins: Vec<PluginInfo>,
+    #[serde(default)]
+    plugin_commands: Vec<PluginCommand>,
 }
 
 // ────────────────────────────── Unix socket HTTP ──────────────────────────────
@@ -769,6 +1001,8 @@ enum Tab {
     Bots,
     Feishu,
     Chat,
+    Wiki,
+    Knowledge,
     Preview,
 }
 
@@ -792,6 +1026,9 @@ enum Overlay {
     ConfirmCancel,
     ConfirmDelete,
     PreviewOpen,
+    PluginActions,
+    PluginInput,
+    KnowledgeInput,
 }
 
 enum WorkerMsg {
@@ -802,6 +1039,51 @@ enum WorkerMsg {
         result: Result<Value, String>,
     },
     Preview(Result<Value, String>),
+}
+
+#[derive(Clone, Default)]
+struct WikiRow {
+    id: String,
+    title: String,
+    kind: String,
+    status: String,
+    summary: String,
+    uri: String,
+}
+
+#[derive(Clone, Default)]
+struct KnowledgeHit {
+    doc_id: String,
+    page_no: i64,
+    heading: String,
+    text: String,
+    score: f64,
+    kind: String,
+    source_id: String,
+    title: String,
+}
+
+#[derive(Clone, Default)]
+struct KnowledgeCitation {
+    ref_no: i64,
+    doc_id: String,
+    page_id: String,
+    title: String,
+    locator: String,
+    page_no: i64,
+    quote: String,
+    kind: String,
+}
+
+#[derive(Clone, Default)]
+struct KnowledgeRow {
+    id: String,
+    title: String,
+    status: String,
+    pages: i64,
+    engine: String,
+    uri: String,
+    error: String,
 }
 
 struct Ui {
@@ -851,6 +1133,25 @@ struct Ui {
     preview_content: String,
     preview_scroll: usize,
     preview_loading: bool,
+    // 插件：当前对话里的卡片动作、待输入动作、斜杠命令
+    plugin_actions: Vec<PluginActionCtx>,
+    pending_action: Option<PluginActionCtx>,
+    pending_confirm: bool,
+    overlay_title: String,
+    slash_idx: usize,
+    // Wiki / Knowledge 列表（按需从 core/插件加载）
+    wiki_rows: Vec<WikiRow>,
+    wiki_idx: usize,
+    wiki_loaded: bool,
+    knowledge_rows: Vec<KnowledgeRow>,
+    knowledge_idx: usize,
+    knowledge_loaded: bool,
+    knowledge_mode: String,
+    knowledge_query: String,
+    knowledge_answer: String,
+    knowledge_hits: Vec<KnowledgeHit>,
+    knowledge_citations: Vec<KnowledgeCitation>,
+    knowledge_input_kind: String,
     // 后台 worker
     tx: Sender<WorkerMsg>,
     refresh_inflight: bool,
@@ -911,6 +1212,23 @@ impl Ui {
             preview_content: String::new(),
             preview_scroll: 0,
             preview_loading: false,
+            plugin_actions: Vec::new(),
+            pending_action: None,
+            pending_confirm: false,
+            overlay_title: String::new(),
+            slash_idx: 0,
+            wiki_rows: Vec::new(),
+            wiki_idx: 0,
+            wiki_loaded: false,
+            knowledge_rows: Vec::new(),
+            knowledge_idx: 0,
+            knowledge_loaded: false,
+            knowledge_mode: "docs".into(),
+            knowledge_query: String::new(),
+            knowledge_answer: String::new(),
+            knowledge_hits: Vec::new(),
+            knowledge_citations: Vec::new(),
+            knowledge_input_kind: String::new(),
             tx,
             refresh_inflight: false,
             action_inflight: false,
@@ -1285,6 +1603,11 @@ fn handle_worker_msg(ui: &mut Ui, msg: WorkerMsg) {
                     }
                     ui.pending_chat = None;
                     request_refresh(ui);
+                    if ui.tab == Tab::Wiki {
+                        refresh_wiki(ui);
+                    } else if ui.tab == Tab::Knowledge {
+                        refresh_knowledge(ui);
+                    }
                 }
                 Err(e) => {
                     if (kind == "send" || kind == "botChat") && !e.is_empty() {
@@ -1453,6 +1776,7 @@ const C_BLUE: Color = Color::Rgb(110, 168, 254);
 const C_AMBER: Color = Color::Rgb(229, 181, 103);
 const C_GREEN: Color = Color::Rgb(127, 196, 127);
 const C_RED: Color = Color::Rgb(224, 108, 117);
+const C_PURPLE: Color = Color::Rgb(167, 139, 250);
 const C_BORDER: Color = Color::Rgb(40, 46, 54);
 const C_SEL_BG: Color = Color::Rgb(28, 33, 40);
 
@@ -1631,7 +1955,9 @@ fn draw_left(f: &mut Frame, area: Rect, ui: &Ui) {
         ("bots", "◈", "机器人", ui.tab == Tab::Bots),
         ("feishu", "✈", "飞书", ui.tab == Tab::Feishu),
         ("chat", "…", "对话", ui.tab == Tab::Chat),
-        ("preview", "▤", "预览", ui.tab == Tab::Preview),
+        ("wiki", "◫", "Wiki", ui.tab == Tab::Wiki),
+        ("knowledge", "▤", "知识库", ui.tab == Tab::Knowledge),
+        ("preview", "◩", "预览", ui.tab == Tab::Preview),
     ];
     for (_, ico, label, on) in nav {
         let content = format!("  {} {} {}", if on { "▌" } else { " " }, ico, label);
@@ -2732,6 +3058,702 @@ fn draw_feishu(f: &mut Frame, area: Rect, ui: &mut Ui) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
+fn plugin_name_of(ui: &Ui, id: &str) -> String {
+    ui.snap
+        .plugins
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| p.name.clone())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| if id.is_empty() { "插件".into() } else { id.into() })
+}
+
+fn selected_thread_id(ui: &Ui) -> Option<String> {
+    if let Some(bot) = ui.chat_bot() {
+        return ui.bot_threads(&bot.id).last().map(|t| t.id.clone());
+    }
+    ui.selected_todo()
+        .and_then(|t| ui.todo_thread(t).map(|x| x.id.clone()))
+}
+
+fn clipboard_read(ui: &Ui, kind: &str) -> Result<Value, String> {
+    api_action(&ui.socket, "clipboardRead", json!({ "kind": kind }))
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn mime_of_path(path: &str) -> &'static str {
+    let low = path.to_lowercase();
+    if low.ends_with(".png") { "image/png" }
+    else if low.ends_with(".jpg") || low.ends_with(".jpeg") { "image/jpeg" }
+    else if low.ends_with(".webp") { "image/webp" }
+    else if low.ends_with(".gif") { "image/gif" }
+    else if low.ends_with(".svg") { "image/svg+xml" }
+    else if low.ends_with(".bmp") { "image/bmp" }
+    else if low.ends_with(".pdf") { "application/pdf" }
+    else { "application/octet-stream" }
+}
+
+fn slash_matches(ui: &Ui) -> Vec<PluginCommand> {
+    if ui.tab != Tab::Chat || ui.input_mode != InputMode::Chat {
+        return Vec::new();
+    }
+    let text = ui.chat_text.as_str();
+    if !text.starts_with('/') {
+        return Vec::new();
+    }
+    let q = &text[1..];
+    if q.chars().any(|c| c.is_whitespace()) {
+        return Vec::new();
+    }
+    let ql = q.to_lowercase();
+    ui.snap
+        .plugin_commands
+        .iter()
+        .filter(|c| {
+            ql.is_empty()
+                || c.id.to_lowercase().contains(&ql)
+                || c.title.to_lowercase().contains(&ql)
+                || c.description.to_lowercase().contains(&ql)
+        })
+        .cloned()
+        .collect()
+}
+
+fn spawn_plugin_command(
+    ui: &mut Ui,
+    plugin_id: &str,
+    command_id: &str,
+    args: Value,
+    ok_msg: &str,
+    echo: Option<&str>,
+) {
+    let mut map = match args {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    if let Some(tid) = selected_thread_id(ui) {
+        map.insert("threadId".into(), json!(tid));
+    }
+    if let Some(t) = ui.selected_todo() {
+        map.insert("todoId".into(), json!(t.id));
+        if let Some(pid) = t.project_id.clone() {
+            map.insert("projectId".into(), json!(pid));
+        }
+    }
+    map.insert("chatCommand".into(), json!(true));
+    if let Some(e) = echo {
+        map.insert("echoCommand".into(), json!(e));
+    }
+    let payload = json!({
+        "pluginId": plugin_id,
+        "commandId": command_id,
+        "args": Value::Object(map),
+    });
+    spawn_action(ui, "pluginCommand", payload, ok_msg);
+}
+
+fn run_plugin_action(ui: &mut Ui, ctx: EffectCtx, skip_confirm: bool) {
+    let action = ctx.action.clone();
+    if !skip_confirm && !action.confirm.is_empty() {
+        ui.pending_action = Some(ctx);
+        ui.pending_confirm = true;
+        ui.overlay_title = format!("确认：{}", action.confirm);
+        ui.overlay_input.clear();
+        ui.overlay = Overlay::PluginInput;
+        ui.need_redraw = true;
+        return;
+    }
+    if let Some(pick) = &action.pick_file {
+        ui.pending_action = Some(ctx);
+        ui.pending_confirm = false;
+        let hint = if pick.accept.is_empty() { "路径".to_string() } else { pick.accept.clone() };
+        ui.overlay_title = format!("输入文件路径（{}）", hint);
+        ui.overlay_input.clear();
+        ui.overlay = Overlay::PluginInput;
+        ui.need_redraw = true;
+        return;
+    }
+    if let Some(cmd) = &action.command {
+        let plugin_id = if cmd.plugin_id.is_empty() { ctx.plugin_id.clone() } else { cmd.plugin_id.clone() };
+        let args = cmd.args.clone().unwrap_or_else(|| json!({}));
+        spawn_plugin_command(ui, &plugin_id, &cmd.command_id, args, "插件命令已执行", None);
+        return;
+    }
+    if let Some(paste) = &action.paste {
+        let kind = paste.kind.clone();
+        match clipboard_read(ui, &kind) {
+            Ok(v) => {
+                let mut args = match paste.args.clone().unwrap_or_else(|| json!({})) {
+                    Value::Object(m) => m,
+                    _ => serde_json::Map::new(),
+                };
+                if kind == "image" {
+                    let data_url = v.get("dataUrl").and_then(|x| x.as_str()).unwrap_or("");
+                    if data_url.is_empty() {
+                        ui.toast(v.get("error").and_then(|x| x.as_str()).unwrap_or("剪贴板里没有图片"));
+                        return;
+                    }
+                    args.insert("image".into(), json!(data_url));
+                } else {
+                    let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                    if text.is_empty() {
+                        ui.toast("剪贴板是空的");
+                        return;
+                    }
+                    if kind == "path" {
+                        args.insert("path".into(), json!(text));
+                    } else {
+                        args.insert("text".into(), json!(text));
+                    }
+                }
+                let plugin_id = if paste.plugin_id.is_empty() { ctx.plugin_id.clone() } else { paste.plugin_id.clone() };
+                spawn_plugin_command(ui, &plugin_id, &paste.command_id, Value::Object(args), "插件操作已执行", None);
+            }
+            Err(e) => ui.toast(format!("读剪贴板失败：{e}")),
+        }
+        return;
+    }
+    if let Some(view) = &action.open_view {
+        ui.toast(format!("插件面板「{}」需在桌面端打开（{}）", view.view_id, plugin_name_of(ui, &ctx.plugin_id)));
+        return;
+    }
+    if let Some(settings) = &action.open_settings {
+        ui.toast(format!("请在桌面端打开 设置 → 插件 → {}", settings.plugin_id));
+    }
+}
+
+type EffectCtx = PluginActionCtx;
+
+fn confirm_plugin_input(ui: &mut Ui) {
+    let Some(ctx) = ui.pending_action.take() else {
+        ui.overlay = Overlay::None;
+        return;
+    };
+    let skip = ui.pending_confirm;
+    let input = ui.overlay_input.trim().to_string();
+    ui.overlay = Overlay::None;
+    ui.overlay_input.clear();
+    ui.pending_confirm = false;
+    if skip {
+        run_plugin_action(ui, ctx, true);
+        return;
+    }
+    let action = ctx.action.clone();
+    let Some(pick) = action.pick_file.clone() else {
+        run_plugin_action(ui, ctx, true);
+        return;
+    };
+    if input.is_empty() {
+        ui.toast("路径不能为空");
+        return;
+    }
+    let field = if pick.field.is_empty() { "path" } else { pick.field.as_str() };
+    if !pick.command_id.is_empty() {
+        let cmd = pick.command_id.clone();
+        let mut args = match pick.args.clone().unwrap_or_else(|| json!({})) {
+            Value::Object(m) => m,
+            _ => serde_json::Map::new(),
+        };
+        let name = Path::new(&input)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| input.clone());
+        if field == "image" {
+            match std::fs::read(&input) {
+                Ok(bytes) => {
+                    let mime = mime_of_path(&input);
+                    args.insert("image".into(), json!(format!("data:{};base64,{}", mime, base64_encode(&bytes))));
+                    args.insert("name".into(), json!(name));
+                }
+                Err(e) => {
+                    ui.toast(format!("读文件失败：{e}"));
+                    return;
+                }
+            }
+        } else if field == "text" {
+            match std::fs::read_to_string(&input) {
+                Ok(text) => {
+                    args.insert("text".into(), json!(text));
+                    args.insert("name".into(), json!(name));
+                }
+                Err(e) => {
+                    ui.toast(format!("读文件失败：{e}"));
+                    return;
+                }
+            }
+        } else {
+            args.insert("path".into(), json!(input));
+            args.insert("name".into(), json!(name));
+        }
+        let plugin_id = if pick.plugin_id.is_empty() { ctx.plugin_id.clone() } else { pick.plugin_id.clone() };
+        spawn_plugin_command(ui, &plugin_id, &cmd, Value::Object(args), "插件操作已执行", None);
+        return;
+    }
+    if !pick.view_id.is_empty() {
+        let view_id = pick.view_id.clone();
+        let plugin_id = if pick.plugin_id.is_empty() { ctx.plugin_id.clone() } else { pick.plugin_id.clone() };
+        spawn_action(
+            ui,
+            "pluginOpenFile",
+            json!({ "path": input, "pluginId": plugin_id, "viewId": view_id, "noCard": true }),
+            "已在面板打开",
+        );
+        return;
+    }
+    ui.toast("该插件动作缺少命令或面板目标");
+}
+
+fn plugin_invoke(ui: &Ui, method: &str, args: Value) -> Result<Value, String> {
+    api_action(
+        &ui.socket,
+        "pluginInvoke",
+        json!({ "pluginId": "ai.cockpit.notes", "method": method, "args": args }),
+    )
+}
+
+fn jstr(v: &Value, key: &str) -> String {
+    v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+fn refresh_wiki(ui: &mut Ui) {
+    match plugin_invoke(ui, "wiki.list", json!({})) {
+        Ok(v) => {
+            let mut rows = Vec::new();
+            for p in v.get("pages").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                rows.push(WikiRow {
+                    id: jstr(&p, "id"),
+                    title: jstr(&p, "title"),
+                    kind: "page".into(),
+                    status: jstr(&p, "status"),
+                    summary: jstr(&p, "summary"),
+                    uri: jstr(&p, "slug"),
+                });
+            }
+            for s in v.get("sources").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                rows.push(WikiRow {
+                    id: jstr(&s, "id"),
+                    title: jstr(&s, "title"),
+                    kind: "source".into(),
+                    status: jstr(&s, "kind"),
+                    summary: String::new(),
+                    uri: jstr(&s, "uri"),
+                });
+            }
+            for s in v.get("suggestions").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                rows.push(WikiRow {
+                    id: jstr(&s, "id"),
+                    title: jstr(&s, "title"),
+                    kind: "suggestion".into(),
+                    status: jstr(&s, "kind"),
+                    summary: jstr(&s, "status"),
+                    uri: jstr(&s, "targetId"),
+                });
+            }
+            ui.wiki_rows = rows;
+            ui.wiki_loaded = true;
+            if ui.wiki_idx >= ui.wiki_rows.len() {
+                ui.wiki_idx = ui.wiki_rows.len().saturating_sub(1);
+            }
+            ui.error.clear();
+        }
+        Err(e) => {
+            ui.wiki_loaded = true;
+            ui.error = format!("Wiki 加载失败：{e}");
+        }
+    }
+    ui.need_redraw = true;
+}
+
+fn refresh_knowledge(ui: &mut Ui) {
+    match api_action(&ui.socket, "appAction", json!({ "name": "knowledgeList", "args": { "limit": 200 } })) {
+        Ok(v) => {
+            let rows: Vec<KnowledgeRow> = v
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| KnowledgeRow {
+                    id: jstr(&d, "id"),
+                    title: jstr(&d, "title"),
+                    status: jstr(&d, "status"),
+                    pages: d.get("pages_total").and_then(|x| x.as_i64()).unwrap_or(0),
+                    engine: jstr(&d, "engine"),
+                    uri: jstr(&d, "uri"),
+                    error: jstr(&d, "error_text"),
+                })
+                .collect();
+            ui.knowledge_rows = rows;
+            ui.knowledge_loaded = true;
+            if ui.knowledge_idx >= ui.knowledge_rows.len() {
+                ui.knowledge_idx = ui.knowledge_rows.len().saturating_sub(1);
+            }
+            ui.error.clear();
+        }
+        Err(e) => {
+            ui.knowledge_loaded = true;
+            ui.error = format!("知识库加载失败：{e}");
+        }
+    }
+    ui.need_redraw = true;
+}
+
+fn open_preview_text(ui: &mut Ui, title: &str, target: &str, kind: &str, content: String) {
+    ui.preview_title = title.to_string();
+    ui.preview_target = target.to_string();
+    ui.preview_kind = kind.to_string();
+    ui.preview_content = content;
+    ui.preview_scroll = 0;
+    ui.preview_loading = false;
+    ui.tab = Tab::Preview;
+    ui.input_mode = InputMode::None;
+    ui.need_redraw = true;
+}
+
+fn wiki_selected(ui: &Ui) -> Option<WikiRow> {
+    let q = ui.filter.trim().to_lowercase();
+    ui.wiki_rows
+        .iter()
+        .filter(|r| q.is_empty() || format!("{} {} {} {}", r.title, r.kind, r.status, r.uri).to_lowercase().contains(&q))
+        .nth(ui.wiki_idx)
+        .cloned()
+}
+
+fn knowledge_selected(ui: &Ui) -> Option<KnowledgeRow> {
+    let q = ui.filter.trim().to_lowercase();
+    ui.knowledge_rows
+        .iter()
+        .filter(|r| q.is_empty() || format!("{} {} {} {}", r.title, r.status, r.engine, r.uri).to_lowercase().contains(&q))
+        .nth(ui.knowledge_idx)
+        .cloned()
+}
+
+fn open_wiki_selected(ui: &mut Ui) {
+    let Some(row) = wiki_selected(ui) else {
+        ui.toast("先选一个 Wiki 条目");
+        return;
+    };
+    if row.kind == "page" {
+        match plugin_invoke(ui, "wiki.getPage", json!({ "id": row.id })) {
+            Ok(page) => {
+                let cites = page
+                    .get("citations")
+                    .and_then(|x| x.as_array())
+                    .cloned()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|c| {
+                        let src = c.get("source").map(|s| jstr(s, "title")).unwrap_or_default();
+                        let quote = jstr(c, "quote");
+                        let loc = jstr(c, "locator");
+                        format!("- {} {}{}", src, loc, if quote.is_empty() { String::new() } else { format!("：{quote}") })
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let content = format!(
+                    "# {}\n状态 {} · id={}\n摘要：{}\n\n{}{}",
+                    jstr(&page, "title"),
+                    jstr(&page, "status"),
+                    jstr(&page, "id"),
+                    jstr(&page, "summary"),
+                    jstr(&page, "content"),
+                    if cites.is_empty() { String::new() } else { format!("\n\n## 引用\n{cites}") }
+                );
+                open_preview_text(ui, &row.title, &format!("wiki:{}", row.id), "wiki", content);
+            }
+            Err(e) => ui.toast(format!("打开页面失败：{e}")),
+        }
+    } else if row.kind == "source" {
+        match plugin_invoke(ui, "wiki.source", json!({ "id": row.id })) {
+            Ok(src) => {
+                let content = format!(
+                    "# {}\nkind {} · {}\n\n{}",
+                    jstr(&src, "title"),
+                    jstr(&src, "kind"),
+                    jstr(&src, "uri"),
+                    jstr(&src, "content")
+                );
+                open_preview_text(ui, &row.title, &format!("source:{}", row.id), "wiki-source", content);
+            }
+            Err(e) => ui.toast(format!("读取资料失败：{e}")),
+        }
+    } else {
+        match plugin_invoke(ui, "wiki.suggestion", json!({ "id": row.id })) {
+            Ok(sug) => {
+                let target_id = jstr(&sug, "targetId");
+                let before = plugin_invoke(ui, "wiki.getPage", json!({ "id": target_id }))
+                    .map(|p| jstr(&p, "content"))
+                    .unwrap_or_default();
+                let after = jstr(&sug, "payload");
+                let diff = render_line_diff(&before, &after);
+                let content = format!(
+                    "# 待审建议 · {}\n类型 {} · 目标 {} · 置信度 {}\n\n{}\n\n（返回 Wiki 页按 a 接受 / x 拒绝）",
+                    jstr(&sug, "title"),
+                    jstr(&sug, "kind"),
+                    target_id,
+                    jstr(&sug, "confidence"),
+                    diff
+                );
+                open_preview_text(ui, &row.title, &format!("suggestion:{}", row.id), "wiki-suggestion", content);
+            }
+            Err(e) => ui.toast(format!("读取建议失败：{e}")),
+        }
+    }
+}
+
+fn start_knowledge_input(ui: &mut Ui, kind: &str, title: &str) {
+    ui.knowledge_input_kind = kind.to_string();
+    ui.overlay_title = title.to_string();
+    ui.overlay_input.clear();
+    ui.overlay = Overlay::KnowledgeInput;
+    ui.input_mode = InputMode::None;
+    ui.need_redraw = true;
+}
+
+fn open_knowledge_page(ui: &mut Ui, doc_id: &str, page_no: i64) {
+    match api_action(&ui.socket, "appAction", json!({ "name": "knowledgePreview", "args": { "id": doc_id, "maxChars": 6000 } })) {
+        Ok(res) => {
+            let doc = res.get("doc").cloned().unwrap_or(Value::Null);
+            let title = jstr(&doc, "title");
+            let all_pages = res.get("pages").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+            let pages: Vec<Value> = if page_no > 0 {
+                all_pages.iter().filter(|p| p.get("page_no").and_then(|x| x.as_i64()) == Some(page_no)).cloned().collect()
+            } else {
+                all_pages.clone()
+            };
+            let mut body = format!(
+                "# {}{}\n状态 {} · {} 页 · 引擎 {} · {}\n{}",
+                if title.is_empty() { doc_id.to_string() } else { title.clone() },
+                if page_no > 0 { format!(" · 第 {page_no} 页") } else { String::new() },
+                jstr(&doc, "status"),
+                doc.get("pages_total").and_then(|x| x.as_i64()).unwrap_or(0),
+                jstr(&doc, "engine"),
+                jstr(&doc, "uri"),
+                jstr(&doc, "error_text")
+            );
+            for pg in pages {
+                let pno = pg.get("page_no").and_then(|x| x.as_i64()).unwrap_or(0);
+                let heading = jstr(&pg, "heading");
+                let text = jstr(&pg, "text");
+                body.push_str(&format!(
+                    "\n\n## p{pno}{}{}\n{}",
+                    if heading.is_empty() { "" } else { " · " },
+                    heading,
+                    if text.trim().is_empty() { "（该页没有可抽取文本，可能是扫描页）" } else { text.as_str() }
+                ));
+            }
+            open_preview_text(
+                ui,
+                &format!("{}{}", title, if page_no > 0 { format!(" · p{page_no}") } else { String::new() }),
+                &format!("doc:{doc_id}:p{page_no}"),
+                "document-page",
+                body,
+            );
+        }
+        Err(e) => ui.toast(format!("预览资料失败：{e}")),
+    }
+}
+
+fn open_knowledge_hit(ui: &mut Ui, hit: &KnowledgeHit) {
+    if !hit.doc_id.is_empty() {
+        open_knowledge_page(ui, &hit.doc_id, hit.page_no);
+    } else if !hit.source_id.is_empty() {
+        match plugin_invoke(ui, "wiki.getPage", json!({ "id": hit.source_id })) {
+            Ok(page) => {
+                let content = format!("# {}\n\n{}", jstr(&page, "title"), jstr(&page, "content"));
+                open_preview_text(ui, &jstr(&page, "title"), &format!("wiki:{}", hit.source_id), "wiki", content);
+            }
+            Err(e) => ui.toast(format!("打开命中失败：{e}")),
+        }
+    } else {
+        ui.toast("该命中没有可跳转的资料或页面");
+    }
+}
+
+fn open_knowledge_citation(ui: &mut Ui, c: &KnowledgeCitation) {
+    if !c.doc_id.is_empty() {
+        open_knowledge_page(ui, &c.doc_id, c.page_no);
+    } else if !c.page_id.is_empty() {
+        match plugin_invoke(ui, "wiki.getPage", json!({ "id": c.page_id })) {
+            Ok(page) => {
+                let content = format!("# {}\n\n{}", jstr(&page, "title"), jstr(&page, "content"));
+                open_preview_text(ui, &jstr(&page, "title"), &format!("wiki:{}", c.page_id), "wiki", content);
+            }
+            Err(e) => ui.toast(format!("打开引用页面失败：{e}")),
+        }
+    } else {
+        ui.toast("该引用没有可跳转的目标");
+    }
+}
+
+fn submit_knowledge_input(ui: &mut Ui) {
+    let kind = ui.knowledge_input_kind.clone();
+    let value = ui.overlay_input.trim().to_string();
+    ui.overlay = Overlay::None;
+    ui.overlay_input.clear();
+    if value.is_empty() {
+        ui.toast("输入不能为空");
+        return;
+    }
+    match kind.as_str() {
+        "search" => {
+            match api_action(&ui.socket, "appAction", json!({ "name": "knowledgeSearch", "args": { "query": value, "limit": 12 } })) {
+                Ok(res) => {
+                    let doc_titles: HashMap<String, String> = ui.knowledge_rows.iter().map(|d| (d.id.clone(), d.title.clone())).collect();
+                    let hits: Vec<KnowledgeHit> = res
+                        .get("hits")
+                        .and_then(|x| x.as_array())
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|h| {
+                            let doc_id = jstr(&h, "doc_id");
+                            let title = jstr(&h, "title");
+                            let source_id = jstr(&h, "source_id");
+                            let fallback = doc_titles.get(&doc_id).cloned().unwrap_or_default();
+                            KnowledgeHit {
+                                title: if !title.is_empty() { title } else if !fallback.is_empty() { fallback } else { doc_id.clone() },
+                                page_no: h.get("page_no").and_then(|x| x.as_i64()).unwrap_or(0),
+                                heading: jstr(&h, "heading"),
+                                text: jstr(&h, "text"),
+                                score: h.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                                kind: jstr(&h, "kind"),
+                                source_id,
+                                doc_id,
+                            }
+                        })
+                        .collect();
+                    if hits.is_empty() {
+                        ui.toast("没有命中资料；可以试试别的关键词");
+                    } else {
+                        ui.knowledge_query = value;
+                        ui.knowledge_hits = hits;
+                        ui.knowledge_mode = "search".into();
+                        ui.knowledge_idx = 0;
+                        ui.tab = Tab::Knowledge;
+                    }
+                }
+                Err(e) => ui.toast(format!("搜索失败：{e}")),
+            }
+        }
+        "ask" => {
+            match api_action(&ui.socket, "appAction", json!({ "name": "knowledgeAsk", "args": { "question": value, "scope": "all", "limit": 6 } })) {
+                Ok(res) => {
+                    let answer = jstr(&res, "answer");
+                    let mut cites = Vec::new();
+                    for c in res.get("citations").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                        cites.push(KnowledgeCitation {
+                            ref_no: c.get("ref").and_then(|x| x.as_i64()).unwrap_or((cites.len() + 1) as i64),
+                            doc_id: jstr(&c, "doc_id"),
+                            page_id: jstr(&c, "page_id"),
+                            title: jstr(&c, "title"),
+                            locator: jstr(&c, "locator"),
+                            page_no: c.get("page_no").and_then(|x| x.as_i64()).unwrap_or(0),
+                            quote: jstr(&c, "quote"),
+                            kind: jstr(&c, "kind"),
+                        });
+                    }
+                    ui.knowledge_query = value;
+                    ui.knowledge_answer = if answer.trim().is_empty() { "（无答案）".into() } else { answer };
+                    ui.knowledge_citations = cites;
+                    ui.knowledge_mode = "answer".into();
+                    ui.knowledge_idx = 0;
+                    ui.tab = Tab::Knowledge;
+                }
+                Err(e) => ui.toast(format!("提问失败：{e}")),
+            }
+        }
+        "file" => {
+            let abs = if Path::new(&value).is_absolute() { value.clone() } else { env::current_dir().map(|p| p.join(&value)).unwrap_or_else(|_| PathBuf::from(&value)).to_string_lossy().to_string() };
+            match api_action(&ui.socket, "appAction", json!({ "name": "knowledgeIngestPath", "args": { "path": abs } })) {
+                Ok(res) => {
+                    let first = res.get("added").and_then(|x| x.as_array()).and_then(|a| a.first()).cloned().unwrap_or(Value::Null);
+                    if !first.is_null() && first.get("error").is_some() {
+                        ui.toast(format!("导入失败：{}", jstr(&first, "error")));
+                    } else {
+                        ui.toast(format!("已导入资料：{}", Path::new(&value).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or(value)));
+                    }
+                    ui.knowledge_mode = "docs".into();
+                    refresh_knowledge(ui);
+                }
+                Err(e) => ui.toast(format!("导入失败：{e}")),
+            }
+        }
+        "url" => {
+            match api_action(&ui.socket, "appAction", json!({ "name": "knowledgeIngestUrl", "args": { "url": value } })) {
+                Ok(res) => {
+                    ui.toast(format!("已导入网页：{}", jstr(&res, "title")));
+                    ui.knowledge_mode = "docs".into();
+                    refresh_knowledge(ui);
+                }
+                Err(e) => ui.toast(format!("导入网页失败：{e}")),
+            }
+        }
+        _ => {}
+    }
+    ui.need_redraw = true;
+}
+
+fn render_line_diff(before: &str, after: &str) -> String {
+    let b: Vec<&str> = before.lines().collect();
+    let a: Vec<&str> = after.lines().collect();
+    let mut pre = 0;
+    while pre < b.len() && pre < a.len() && b[pre] == a[pre] { pre += 1; }
+    let mut suf = 0;
+    while suf < b.len().saturating_sub(pre) && suf < a.len().saturating_sub(pre)
+        && b[b.len() - 1 - suf] == a[a.len() - 1 - suf] { suf += 1; }
+    let mut out = String::from("--- 当前页面\n+++ 建议内容\n");
+    let ctx_start = pre.saturating_sub(2);
+    for i in ctx_start..pre { out.push_str(&format!("  {}\n", b[i])); }
+    for i in pre..b.len().saturating_sub(suf) { out.push_str(&format!("- {}\n", b[i])); }
+    for i in pre..a.len().saturating_sub(suf) { out.push_str(&format!("+ {}\n", a[i])); }
+    for i in b.len().saturating_sub(suf)..b.len() { out.push_str(&format!("  {}\n", b[i])); }
+    out
+}
+
+fn open_knowledge_selected(ui: &mut Ui) {
+    let Some(row) = knowledge_selected(ui) else {
+        ui.toast("先选一份资料");
+        return;
+    };
+    match api_action(&ui.socket, "appAction", json!({ "name": "knowledgePreview", "args": { "id": row.id, "maxChars": 6000 } })) {
+        Ok(res) => {
+            let doc = res.get("doc").cloned().unwrap_or(Value::Null);
+            let mut body = format!(
+                "# {}\n状态 {} · {} 页 · 引擎 {} · {}\n{}",
+                jstr(&doc, "title"),
+                jstr(&doc, "status"),
+                doc.get("pages_total").and_then(|x| x.as_i64()).unwrap_or(row.pages),
+                jstr(&doc, "engine"),
+                jstr(&doc, "uri"),
+                if row.error.is_empty() { String::new() } else { format!("\n错误：{}", row.error) }
+            );
+            for pg in res.get("pages").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                let pno = pg.get("page_no").and_then(|x| x.as_i64()).unwrap_or(0);
+                let heading = jstr(&pg, "heading");
+                let text = jstr(&pg, "text");
+                body.push_str(&format!("\n\n## p{pno}{}{}\n{}", if heading.is_empty() { "" } else { " · " }, heading, if text.trim().is_empty() { "（该页没有可抽取文本，可能是扫描页）" } else { text.as_str() }));
+            }
+            open_preview_text(ui, &row.title, &format!("doc:{}", row.id), "document", body);
+        }
+        Err(e) => ui.toast(format!("预览资料失败：{e}")),
+    }
+}
+
 fn tui_visible_message(m: &Message) -> bool {
     let content = m.content.trim();
     if m.role == "system" && (m.kind == "system" || m.kind.is_empty()) {
@@ -2784,6 +3806,7 @@ fn draw_chat(f: &mut Frame, area: Rect, ui: &mut Ui) {
     let mut links: Vec<String> = Vec::new();
     let mut msg_lines: Vec<Line> = Vec::new();
     let mut last_agent_text = String::new();
+    let mut card_actions: Vec<PluginActionCtx> = Vec::new();
     for m in msgs.iter() {
         if !tui_visible_message(m) {
             continue;
@@ -2795,6 +3818,163 @@ fn draw_chat(f: &mut Frame, area: Rect, ui: &mut Ui) {
         }
         if m.role == "agent" && !m.content.trim().is_empty() {
             last_agent_text = m.content.clone();
+        }
+        if let Some(card) = m.meta.as_ref().and_then(|x| x.plugin_card.as_ref()) {
+            let meta_pid = m.meta.as_ref().map(|x| x.plugin_id.clone()).unwrap_or_default();
+            let plugin_id = if card.plugin_id.is_empty() { meta_pid } else { card.plugin_id.clone() };
+            let pname = plugin_name_of(ui, &plugin_id);
+            let status = card.status.as_str();
+            let mut head = vec![
+                Span::styled(" ▣ ", Style::default().fg(C_PURPLE)),
+                Span::styled(pname, Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+                Span::raw(" · "),
+                Span::styled(
+                    trunc(if card.title.is_empty() { "插件卡片" } else { &card.title }, w.saturating_sub(24)),
+                    Style::default().fg(C_FG),
+                ),
+            ];
+            if !status.is_empty() {
+                head.push(Span::raw("  "));
+                head.push(Span::styled(
+                    status.to_string(),
+                    Style::default().fg(match status {
+                        "failed" => C_RED,
+                        "done" => C_GREEN,
+                        "running" => C_BLUE,
+                        _ => C_DIM,
+                    }),
+                ));
+            }
+            msg_lines.push(Line::from(head));
+            if !card.summary.trim().is_empty() {
+                for ln in wrap(card.summary.trim(), w.saturating_sub(8)) {
+                    msg_lines.push(Line::from(vec![
+                        Span::raw("   "),
+                        Span::styled(ln, Style::default().fg(C_FG)),
+                    ]));
+                }
+            }
+            if let Some(pv) = &card.preview {
+                if pv.kind == "stdf" {
+                    let bins = pv
+                        .bins
+                        .iter()
+                        .take(4)
+                        .map(|b| format!("Bin{} {}", b.bin, b.count))
+                        .collect::<Vec<_>>()
+                        .join(" / ");
+                    let tests = pv
+                        .tests
+                        .iter()
+                        .take(4)
+                        .map(|t| {
+                            let cpk = t
+                                .cpk
+                                .map(|v| format!(" Cpk {v:.2}"))
+                                .unwrap_or_default();
+                            format!("{}{}", t.test_num, cpk)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    let line = format!(
+                        "   ▦ 晶圆 {} 片 · Bin {} 个 · 测试项 {} 个（桌面端可看晶圆图/Bin 图）",
+                        pv.wafers.len(),
+                        pv.bins.len(),
+                        pv.tests.len()
+                    );
+                    msg_lines.push(Line::from(Span::styled(
+                        trunc(&line, w.saturating_sub(2)),
+                        Style::default().fg(C_PURPLE),
+                    )));
+                    if !bins.is_empty() {
+                        msg_lines.push(Line::from(Span::styled(
+                            trunc(&format!("     Bin：{bins}"), w.saturating_sub(2)),
+                            Style::default().fg(C_DIM),
+                        )));
+                    }
+                    if !tests.is_empty() {
+                        msg_lines.push(Line::from(Span::styled(
+                            trunc(&format!("     测试：{tests}"), w.saturating_sub(2)),
+                            Style::default().fg(C_DIM),
+                        )));
+                    }
+                }
+            }
+            if !card.body.trim().is_empty() {
+                let body_lines = wrap(card.body.trim(), w.saturating_sub(8));
+                let total = body_lines.len();
+                for ln in body_lines.into_iter().take(6) {
+                    msg_lines.push(Line::from(vec![
+                        Span::raw("   "),
+                        Span::styled(ln, Style::default().fg(C_DIM)),
+                    ]));
+                }
+                if total > 6 {
+                    msg_lines.push(Line::from(Span::styled(
+                        format!("   … 还有 {} 行（详情在桌面端查看）", total - 6),
+                        Style::default().fg(C_FAINT),
+                    )));
+                }
+            }
+            for f in &card.files {
+                let path = if f.path.is_empty() { f.name.clone() } else { f.path.clone() };
+                if path.is_empty() {
+                    continue;
+                }
+                links.push(path.clone());
+                let label = if !f.title.is_empty() {
+                    format!("{} · {}", f.title, path)
+                } else if !f.name.is_empty() {
+                    format!("{} · {}", f.name, path)
+                } else {
+                    path
+                };
+                msg_lines.push(Line::from(vec![
+                    Span::styled("   📎 ", Style::default().fg(C_DIM)),
+                    Span::styled(trunc(&label, w.saturating_sub(8)), Style::default().fg(C_DIM)),
+                ]));
+            }
+            if !card.actions.is_empty() {
+                let labels = card
+                    .actions
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| format!("{} {}", i + 1, a.label))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                msg_lines.push(Line::from(vec![
+                    Span::styled("   i 操作  ", Style::default().fg(C_BLUE)),
+                    Span::styled(trunc(&labels, w.saturating_sub(12)), Style::default().fg(C_DIM)),
+                ]));
+                let tid = m.thread_id.clone().or_else(|| selected_thread_id(ui));
+                card_actions = card
+                    .actions
+                    .iter()
+                    .map(|a| PluginActionCtx {
+                        plugin_id: plugin_id.clone(),
+                        thread_id: tid.clone(),
+                        action: a.clone(),
+                    })
+                    .collect();
+            }
+            msg_lines.push(Line::from(""));
+            continue;
+        }
+        if m.role == "plugin" || m.kind == "plugin-card" {
+            let pid = m.meta.as_ref().map(|x| x.plugin_id.clone()).unwrap_or_default();
+            let pname = plugin_name_of(ui, &pid);
+            msg_lines.push(Line::from(vec![
+                Span::styled(" ▣ ", Style::default().fg(C_PURPLE)),
+                Span::styled(pname, Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+            ]));
+            for ln in wrap(m.content.trim(), w.saturating_sub(8)) {
+                msg_lines.push(Line::from(vec![
+                    Span::raw("   "),
+                    Span::styled(ln, Style::default().fg(C_DIM)),
+                ]));
+            }
+            msg_lines.push(Line::from(""));
+            continue;
         }
         let tool = matches!(m.role.as_str(), "tool" | "tool_result")
             || matches!(m.kind.as_str(), "tool" | "tool_call" | "tool_result");
@@ -2872,6 +4052,7 @@ fn draw_chat(f: &mut Frame, area: Rect, ui: &mut Ui) {
         }
         msg_lines.push(Line::from(""));
     }
+    ui.plugin_actions = card_actions;
     ui.chat_links = links;
     if !ui.chat_links.is_empty() {
         ui.link_idx = ui.link_idx.min(ui.chat_links.len() - 1);
@@ -2971,7 +4152,9 @@ fn draw_chat(f: &mut Frame, area: Rect, ui: &mut Ui) {
             ]));
         }
     } else {
-        let hint = if ui.chat_links.is_empty() {
+        let hint = if !ui.plugin_actions.is_empty() {
+            " m 开始输入…  i 插件操作 · o 打开链接 · v 预览 · c 复制".to_string()
+        } else if ui.chat_links.is_empty() {
             " m 开始输入…  PgUp/PgDn 翻历史".to_string()
         } else {
             " m 开始输入…  o 打开链接 · O 切换 · v 预览 · c 复制".to_string()
@@ -3047,6 +4230,237 @@ fn draw_preview(f: &mut Frame, area: Rect, ui: &mut Ui) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
+fn draw_wiki(f: &mut Frame, area: Rect, ui: &mut Ui) {
+    let w = area.width as usize;
+    let h = area.height as usize;
+    let q = ui.filter.trim().to_lowercase();
+    let rows: Vec<&WikiRow> = ui
+        .wiki_rows
+        .iter()
+        .filter(|r| q.is_empty() || format!("{} {} {} {}", r.title, r.kind, r.status, r.uri).to_lowercase().contains(&q))
+        .collect();
+    let pages = ui.wiki_rows.iter().filter(|r| r.kind == "page").count();
+    let sources = ui.wiki_rows.iter().filter(|r| r.kind == "source").count();
+    let pending = ui.wiki_rows.iter().filter(|r| r.kind == "suggestion").count();
+    let mut lines: Vec<Line> = Vec::new();
+    let mut header = vec![
+        Span::styled(" Wiki", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("  {pages} 页面 · {sources} 资料 · {pending} 待审"),
+            Style::default().fg(C_DIM),
+        ),
+    ];
+    if ui.input_mode == InputMode::Search {
+        header.push(Span::styled("   / ", Style::default().fg(C_DIM)));
+        header.push(Span::styled(ui.filter.clone(), Style::default().fg(C_FG)));
+        header.push(Span::styled("▌", Style::default().fg(C_BLUE)));
+    }
+    lines.push(Line::from(header));
+    lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+    let avail = h.saturating_sub(4).max(1);
+    if !ui.wiki_loaded {
+        lines.push(Line::from(Span::styled(" 加载中…", Style::default().fg(C_FAINT))));
+    } else if rows.is_empty() {
+        lines.push(Line::from(Span::styled(
+            if ui.filter.trim().is_empty() { " 还没有 Wiki 页面 / 资料；按 r 刷新，或在桌面端添加" } else { " 没有匹配项" },
+            Style::default().fg(C_FAINT),
+        )));
+    } else {
+        let sel = ui.wiki_idx.min(rows.len() - 1);
+        let start = sel.saturating_sub(avail.saturating_sub(1));
+        for (i, row) in rows.iter().enumerate().skip(start).take(avail) {
+            let on = i == sel;
+            let tag = match row.kind.as_str() {
+                "page" => match row.status.as_str() {
+                    "reviewed" => "已审",
+                    "stale" => "过期",
+                    _ => "草稿",
+                },
+                "source" => "资料",
+                _ => "建议",
+            };
+            let extra = if row.kind == "source" {
+                row.uri.as_str()
+            } else if row.kind == "suggestion" {
+                row.status.as_str()
+            } else {
+                row.summary.as_str()
+            };
+            let text = format!(
+                " {} {:<4} {:<28} {}",
+                if on { "▌" } else { " " },
+                tag,
+                trunc(&row.title, 28),
+                trunc(extra, w.saturating_sub(42))
+            );
+            let style = if on {
+                Style::default().fg(C_FG).bg(C_SEL_BG).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(C_DIM)
+            };
+            lines.push(Line::from(Span::styled(pad_right(&text, w), style)));
+        }
+    }
+    while lines.len() < h.saturating_sub(1) {
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(
+        " Enter 预览 · a 接受建议 · x 拒绝建议 · r 刷新 · / 筛选 · Tab 切页",
+        Style::default().fg(C_FAINT),
+    )));
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_knowledge(f: &mut Frame, area: Rect, ui: &mut Ui) {
+    let w = area.width as usize;
+    let h = area.height as usize;
+    let mut lines: Vec<Line> = Vec::new();
+    if ui.knowledge_mode == "search" {
+        let mut header = vec![
+            Span::styled(" 知识库搜索", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  「{}」 · {} 命中", ui.knowledge_query, ui.knowledge_hits.len()), Style::default().fg(C_DIM)),
+        ];
+        header.push(Span::raw("  "));
+        header.push(Span::styled("Esc 返回资料列表", Style::default().fg(C_FAINT)));
+        lines.push(Line::from(header));
+        lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+        let avail = h.saturating_sub(4).max(1);
+        if ui.knowledge_hits.is_empty() {
+            lines.push(Line::from(Span::styled(" 没有命中", Style::default().fg(C_FAINT))));
+        } else {
+            let sel = ui.knowledge_idx.min(ui.knowledge_hits.len() - 1);
+            let start = sel.saturating_sub(avail.saturating_sub(1));
+            for (i, hit) in ui.knowledge_hits.iter().enumerate().skip(start).take(avail) {
+                let on = i == sel;
+                let loc = format!("{} {} score {:.3}", if hit.title.is_empty() { &hit.doc_id } else { &hit.title }, if hit.page_no > 0 { format!("p{}", hit.page_no) } else { String::new() }, hit.score);
+                let line1 = format!(" {} {:<6} {}", if on { "▌" } else { " " }, if hit.kind.is_empty() { "doc" } else { &hit.kind }, trunc(&loc, w.saturating_sub(12)));
+                let style = if on {
+                    Style::default().fg(C_FG).bg(C_SEL_BG).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(C_DIM)
+                };
+                lines.push(Line::from(Span::styled(pad_right(&line1, w), style)));
+                let snippet = hit.text.replace('\n', " ");
+                if !snippet.trim().is_empty() {
+                    lines.push(Line::from(Span::styled(format!("      {}", trunc(&snippet, w.saturating_sub(8))), Style::default().fg(C_FAINT))));
+                }
+            }
+        }
+        while lines.len() < h.saturating_sub(1) { lines.push(Line::from("")); }
+        lines.push(Line::from(Span::styled(" j/k 选择 · Enter 打开命中页 · Esc 返回", Style::default().fg(C_FAINT))));
+        f.render_widget(Paragraph::new(lines), area);
+        return;
+    }
+    if ui.knowledge_mode == "answer" {
+        let mut header = vec![
+            Span::styled(" 知识库问答", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  「{}」", ui.knowledge_query), Style::default().fg(C_DIM)),
+        ];
+        header.push(Span::raw("  "));
+        header.push(Span::styled("Esc 返回资料列表", Style::default().fg(C_FAINT)));
+        lines.push(Line::from(header));
+        lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+        for ln in wrap(&ui.knowledge_answer, w.saturating_sub(2)) {
+            lines.push(Line::from(Span::styled(format!(" {}", ln), Style::default().fg(C_FG))));
+        }
+        if !ui.knowledge_citations.is_empty() {
+            lines.push(Line::from(""));
+            let sel = ui.knowledge_idx.min(ui.knowledge_citations.len() - 1);
+            for (i, c) in ui.knowledge_citations.iter().enumerate() {
+                let on = i == sel;
+                let text = format!(
+                    " {} [{}] {} {} {}",
+                    if on { "▌" } else { " " },
+                    c.ref_no,
+                    if c.kind.is_empty() { "doc" } else { &c.kind },
+                    trunc(&c.title, 26),
+                    c.locator
+                );
+                let style = if on {
+                    Style::default().fg(C_FG).bg(C_SEL_BG).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(C_BLUE)
+                };
+                lines.push(Line::from(Span::styled(pad_right(&text, w), style)));
+                if !c.quote.trim().is_empty() {
+                    lines.push(Line::from(Span::styled(format!("     {}", trunc(&c.quote.replace('\n', " "), w.saturating_sub(8))), Style::default().fg(C_FAINT))));
+                }
+            }
+        }
+        while lines.len() < h.saturating_sub(1) { lines.push(Line::from("")); }
+        lines.push(Line::from(Span::styled(" j/k 选择引用 · Enter 跳到引用页 · Esc 返回", Style::default().fg(C_FAINT))));
+        f.render_widget(Paragraph::new(lines), area);
+        return;
+    }
+    let q = ui.filter.trim().to_lowercase();
+    let rows: Vec<&KnowledgeRow> = ui
+        .knowledge_rows
+        .iter()
+        .filter(|r| q.is_empty() || format!("{} {} {} {}", r.title, r.status, r.engine, r.uri).to_lowercase().contains(&q))
+        .collect();
+    let ready = ui.knowledge_rows.iter().filter(|r| r.status == "ready").count();
+    let attention = ui.knowledge_rows.iter().filter(|r| matches!(r.status.as_str(), "failed" | "stale")).count();
+    let mut header = vec![
+        Span::styled(" 知识库", Style::default().fg(C_FG).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("  {} 份 · {ready} 已就绪 · {attention} 需处理", ui.knowledge_rows.len()),
+            Style::default().fg(C_DIM),
+        ),
+    ];
+    if ui.input_mode == InputMode::Search {
+        header.push(Span::styled("   / ", Style::default().fg(C_DIM)));
+        header.push(Span::styled(ui.filter.clone(), Style::default().fg(C_FG)));
+        header.push(Span::styled("▌", Style::default().fg(C_BLUE)));
+    }
+    lines.push(Line::from(header));
+    lines.push(Line::from(Span::styled("─".repeat(w), Style::default().fg(C_BORDER))));
+    let avail = h.saturating_sub(4).max(1);
+    if !ui.knowledge_loaded {
+        lines.push(Line::from(Span::styled(" 加载中…", Style::default().fg(C_FAINT))));
+    } else if rows.is_empty() {
+        lines.push(Line::from(Span::styled(
+            if ui.filter.trim().is_empty() { " 还没有导入资料；i 导入文件 · u 导入网页 · s 搜索 · a 提问" } else { " 没有匹配项" },
+            Style::default().fg(C_FAINT),
+        )));
+    } else {
+        let sel = ui.knowledge_idx.min(rows.len() - 1);
+        let start = sel.saturating_sub(avail.saturating_sub(1));
+        for (i, row) in rows.iter().enumerate().skip(start).take(avail) {
+            let on = i == sel;
+            let st = match row.status.as_str() {
+                "ready" => "就绪",
+                "failed" => "失败",
+                "stale" => "过期",
+                "parsing" | "indexing" | "queued" => "解析中",
+                other => other,
+            };
+            let text = format!(
+                " {} {:<4} {:<28} {}页 · {} {}",
+                if on { "▌" } else { " " },
+                st,
+                trunc(&row.title, 28),
+                row.pages,
+                trunc(&row.engine, 10),
+                trunc(&row.error, w.saturating_sub(48))
+            );
+            let style = if on {
+                Style::default().fg(C_FG).bg(C_SEL_BG).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(C_DIM)
+            };
+            lines.push(Line::from(Span::styled(pad_right(&text, w), style)));
+        }
+    }
+    while lines.len() < h.saturating_sub(1) {
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(
+        " s 搜索 · a 提问 · i 导入文件 · u 导入网页 · Enter 预览 · R 重解析 · r 刷新 · / 筛选",
+        Style::default().fg(C_FAINT),
+    )));
+    f.render_widget(Paragraph::new(lines), area);
+}
+
 fn draw_main(f: &mut Frame, area: Rect, ui: &mut Ui) {
     match ui.tab {
         Tab::Tasks => draw_tasks(f, area, ui),
@@ -3054,16 +4468,157 @@ fn draw_main(f: &mut Frame, area: Rect, ui: &mut Ui) {
         Tab::Bots => draw_bots(f, area, ui),
         Tab::Feishu => draw_feishu(f, area, ui),
         Tab::Chat => draw_chat(f, area, ui),
+        Tab::Wiki => draw_wiki(f, area, ui),
+        Tab::Knowledge => draw_knowledge(f, area, ui),
         Tab::Preview => draw_preview(f, area, ui),
     }
 }
 
 fn draw_overlay(f: &mut Frame, area: Rect, ui: &Ui) {
-    if ui.overlay == Overlay::None {
+    let slash_cmds = slash_matches(ui);
+    let slash_open = ui.overlay == Overlay::None && !slash_cmds.is_empty();
+    if ui.overlay == Overlay::None && !slash_open {
         return;
     }
-    let width = area.width.min(64);
-    let lines: Vec<Line> = if ui.overlay == Overlay::PreviewOpen {
+    let width = area.width.min(72);
+    let lines: Vec<Line> = if slash_open {
+        let mut out = vec![
+            Line::from(Span::styled(
+                " 插件命令",
+                Style::default().fg(C_FG).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(Span::styled(
+                " 输入 / 直接执行；/id 加空格后可带参数；Tab 先补全",
+                Style::default().fg(C_DIM),
+            )),
+            Line::from(""),
+        ];
+        for (i, c) in slash_cmds.iter().take(8).enumerate() {
+            let on = i == ui.slash_idx.min(slash_cmds.len().saturating_sub(1));
+            let plugin = plugin_name_of(ui, &c.plugin_id);
+            let desc = if !c.description.is_empty() { c.description.as_str() } else { c.title.as_str() };
+            let text = format!(
+                " {} /{:<18} {} · {}",
+                if on { "▌" } else { " " },
+                c.id,
+                plugin,
+                desc
+            );
+            out.push(Line::from(Span::styled(
+                trunc(&text, width.saturating_sub(2) as usize),
+                if on {
+                    Style::default().fg(C_FG).bg(C_SEL_BG).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(C_DIM)
+                },
+            )));
+        }
+        out.push(Line::from(""));
+        out.push(Line::from(Span::styled(
+            " ↑/↓ 选择 · Tab 补全 · enter 执行 · esc 退出输入",
+            Style::default().fg(C_FAINT),
+        )));
+        out
+    } else if ui.overlay == Overlay::PluginActions {
+        let mut out = vec![
+            Line::from(Span::styled(
+                " 插件操作",
+                Style::default().fg(C_FG).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(""),
+        ];
+        if ui.plugin_actions.is_empty() {
+            out.push(Line::from(Span::styled(
+                " 当前对话没有可执行的插件操作",
+                Style::default().fg(C_FAINT),
+            )));
+        } else {
+            for (i, ctx) in ui.plugin_actions.iter().enumerate() {
+                let on = i == ui.overlay_index.min(ui.plugin_actions.len() - 1);
+                let plugin = plugin_name_of(ui, &ctx.plugin_id);
+                let text = format!(
+                    " {} {}. {} · {}",
+                    if on { "▌" } else { " " },
+                    i + 1,
+                    ctx.action.label,
+                    plugin
+                );
+                out.push(Line::from(Span::styled(
+                    trunc(&text, width.saturating_sub(2) as usize),
+                    if on {
+                        Style::default().fg(C_FG).bg(C_SEL_BG).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(C_DIM)
+                    },
+                )));
+            }
+        }
+        out.push(Line::from(""));
+        out.push(Line::from(Span::styled(
+            " j/k 选择 · enter 执行 · esc 取消",
+            Style::default().fg(C_FAINT),
+        )));
+        out
+    } else if ui.overlay == Overlay::PluginInput {
+        let title = if ui.overlay_title.is_empty() { "插件输入".to_string() } else { ui.overlay_title.clone() };
+        vec![
+            Line::from(Span::styled(
+                format!(" {title}"),
+                Style::default().fg(C_FG).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" › ", Style::default().fg(C_DIM)),
+                Span::styled(
+                    if ui.overlay_input.is_empty() {
+                        "输入…".into()
+                    } else {
+                        trunc(
+                            &ui.overlay_input.replace('\n', " "),
+                            width.saturating_sub(8) as usize,
+                        )
+                    },
+                    Style::default().fg(if ui.overlay_input.is_empty() {
+                        C_FAINT
+                    } else {
+                        C_FG
+                    }),
+                ),
+                Span::styled("▌", Style::default().fg(C_BLUE)),
+            ]),
+            Line::from(""),
+            Line::from(Span::styled(
+                " enter 确认 · esc 取消 · 支持终端粘贴",
+                Style::default().fg(C_FAINT),
+            )),
+        ]
+    } else if ui.overlay == Overlay::KnowledgeInput {
+        let title = if ui.overlay_title.is_empty() { "知识库".to_string() } else { ui.overlay_title.clone() };
+        vec![
+            Line::from(Span::styled(
+                format!(" {title}"),
+                Style::default().fg(C_FG).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" › ", Style::default().fg(C_DIM)),
+                Span::styled(
+                    if ui.overlay_input.is_empty() {
+                        "输入…".into()
+                    } else {
+                        trunc(&ui.overlay_input.replace('\n', " "), width.saturating_sub(8) as usize)
+                    },
+                    Style::default().fg(if ui.overlay_input.is_empty() { C_FAINT } else { C_FG }),
+                ),
+                Span::styled("▌", Style::default().fg(C_BLUE)),
+            ]),
+            Line::from(""),
+            Line::from(Span::styled(
+                " enter 确认 · esc 取消 · 支持终端粘贴",
+                Style::default().fg(C_FAINT),
+            )),
+        ]
+    } else if ui.overlay == Overlay::PreviewOpen {
         vec![
             Line::from(Span::styled(
                 " 预览文件 / 链接",
@@ -3279,7 +4834,7 @@ fn draw_overlay(f: &mut Frame, area: Rect, ui: &Ui) {
     } else if ui.overlay == Overlay::Help {
         let rows = [
             ("j / k  ↑ / ↓", "移动选中行"),
-            ("Tab", "切换 任务 / 运行 / 机器人 / 飞书 / 对话 / 预览"),
+            ("Tab", "切换 任务 / 运行 / 机器人 / 飞书 / 对话 / Wiki / 知识库 / 预览"),
             ("/", "搜索当前列表"),
             ("[  ]", "显示/隐藏 左侧栏 / 右侧栏"),
             ("a", "处理待审批"),
@@ -3293,6 +4848,9 @@ fn draw_overlay(f: &mut Frame, area: Rect, ui: &Ui) {
             ("b / t", "暂停/恢复机器人 · 手动跑一次决策"),
             ("c", "配置飞书助手（飞书页） / 复制最后回复（对话页）"),
             ("m", "打开当前任务 / 机器人对话"),
+            ("/（对话输入）", "插件命令：/stdf.demo、/analytics.open …（Tab 补全，Enter 执行）"),
+            ("i / Ctrl+I", "对话页 / 输入中：执行插件卡片操作（选择文件 / 粘贴 / 打开面板）"),
+            ("Tab（Wiki / 知识库）", "Wiki 页面/资料/建议（a/x 处理，预览含 diff）；知识库 s 搜索 / a 提问 / i,u 导入 / Enter 跳页 / R 重解析"),
             (
                 "o / O / v",
                 "对话页：打开 / 切换 / TUI 预览链接；预览页：o 输入新目标",
@@ -3395,7 +4953,7 @@ fn draw_footer(f: &mut Frame, area: Rect, ui: &Ui) {
         ));
     } else if ui.input_mode == InputMode::Chat {
         left_spans.push(Span::styled(
-            " Enter 发送 · Shift+Enter 换行 · ↑/↓ 历史 · ←/→ 光标 · Esc 退出输入",
+            " Enter 发送 · Shift+Enter 换行 · / 插件命令 · Ctrl+I 插件操作 · ↑/↓ 历史 · Esc 退出输入",
             Style::default().fg(C_FAINT),
         ));
     } else if !ui.error.is_empty() && ui.snap.time == 0 {
@@ -3457,6 +5015,9 @@ fn draw_footer(f: &mut Frame, area: Rect, ui: &Ui) {
                     add(h("a", "审批"));
                 }
                 add(h("m", "输入"));
+                if !ui.plugin_actions.is_empty() {
+                    add(h("i", "插件操作"));
+                }
                 if !ui.chat_links.is_empty() {
                     add(h("o", "打开链接"));
                     add(h("O", "切换"));
@@ -3465,6 +5026,23 @@ fn draw_footer(f: &mut Frame, area: Rect, ui: &Ui) {
                 add(h("c", "复制"));
                 add(h("PgUp/PgDn", "滚动"));
                 add(h("esc", "返回"));
+                add(h("?", "帮助"));
+            }
+            Tab::Wiki => {
+                add(h("enter", "预览"));
+                add(h("a", "接受建议"));
+                add(h("x", "拒绝建议"));
+                add(h("r", "刷新"));
+                add(h("/", "筛选"));
+                add(h("?", "帮助"));
+            }
+            Tab::Knowledge => {
+                add(h("s", "搜索"));
+                add(h("a", "提问"));
+                add(h("i", "导文件"));
+                add(h("u", "导网页"));
+                add(h("R", "重解析"));
+                add(h("/", "筛选"));
                 add(h("?", "帮助"));
             }
             Tab::Preview => {
@@ -3873,6 +5451,28 @@ fn send_chat(ui: &mut Ui) {
     if text.is_empty() {
         return;
     }
+    if let Some(rest) = text.strip_prefix('/') {
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let name = parts.next().unwrap_or("").trim().to_string();
+        let arg = parts.next().unwrap_or("").trim().to_string();
+        if let Some(cmd) = ui.snap.plugin_commands.iter().find(|c| c.id == name).cloned() {
+            ui.chat_text.clear();
+            ui.chat_cursor = 0;
+            ui.chat_hist_idx = None;
+            ui.slash_idx = 0;
+            if !ui.chat_active_key.is_empty() {
+                ui.chat_drafts.remove(&ui.chat_active_key);
+            }
+            ui.chat_history.push(text.clone());
+            if ui.chat_history.len() > 100 {
+                ui.chat_history.remove(0);
+            }
+            let args = if arg.is_empty() { json!({}) } else { json!({ "text": arg }) };
+            spawn_plugin_command(ui, &cmd.plugin_id, &cmd.id, args, "插件命令已执行", Some(&text));
+            ui.need_redraw = true;
+            return;
+        }
+    }
     let kind = if ui.chat_bot.is_some() {
         "botChat"
     } else if ui.selected_todo().is_some() {
@@ -4040,6 +5640,26 @@ fn move_sel(ui: &mut Ui, delta: i32) {
         Tab::Preview => {
             ui.preview_scroll = (ui.preview_scroll as i32 + delta).max(0) as usize;
         }
+        Tab::Wiki => {
+            let q = ui.filter.trim().to_lowercase();
+            let n = ui.wiki_rows.iter().filter(|r| q.is_empty() || format!("{} {} {} {}", r.title, r.kind, r.status, r.uri).to_lowercase().contains(&q)).count();
+            if n > 0 {
+                ui.wiki_idx = (ui.wiki_idx as i32 + delta).clamp(0, n as i32 - 1) as usize;
+            }
+        }
+        Tab::Knowledge => {
+            let n = if ui.knowledge_mode == "search" {
+                ui.knowledge_hits.len()
+            } else if ui.knowledge_mode == "answer" {
+                ui.knowledge_citations.len()
+            } else {
+                let q = ui.filter.trim().to_lowercase();
+                ui.knowledge_rows.iter().filter(|r| q.is_empty() || format!("{} {} {} {}", r.title, r.status, r.engine, r.uri).to_lowercase().contains(&q)).count()
+            };
+            if n > 0 {
+                ui.knowledge_idx = (ui.knowledge_idx as i32 + delta).clamp(0, n as i32 - 1) as usize;
+            }
+        }
         Tab::Feishu => {}
     }
     ui.need_redraw = true;
@@ -4052,6 +5672,8 @@ fn switch_tab(ui: &mut Ui, delta: i32) {
         Tab::Bots,
         Tab::Feishu,
         Tab::Chat,
+        Tab::Wiki,
+        Tab::Knowledge,
         Tab::Preview,
     ];
     if ui.tab == Tab::Chat {
@@ -4062,8 +5684,15 @@ fn switch_tab(ui: &mut Ui, delta: i32) {
     ui.tab = tabs[next as usize];
     ui.overlay = Overlay::None;
     ui.input_mode = InputMode::None;
+    ui.filter.clear();
     if ui.tab == Tab::Chat {
         restore_chat_draft(ui);
+    }
+    if ui.tab == Tab::Wiki {
+        refresh_wiki(ui);
+    }
+    if ui.tab == Tab::Knowledge {
+        refresh_knowledge(ui);
     }
     ui.need_redraw = true;
 }
@@ -4100,6 +5729,90 @@ fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
                 ui.need_redraw = true;
             }
             KeyCode::Enter => submit_feishu_setup(ui),
+            KeyCode::Backspace => {
+                ui.overlay_input.pop();
+                ui.need_redraw = true;
+            }
+            KeyCode::Char(c) => {
+                ui.overlay_input.push(c);
+                ui.need_redraw = true;
+            }
+            _ => {}
+        }
+        return;
+    }
+    if ui.overlay == Overlay::PluginActions {
+        match code {
+            KeyCode::Esc => {
+                ui.overlay = Overlay::None;
+                ui.need_redraw = true;
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                if !ui.plugin_actions.is_empty() {
+                    ui.overlay_index = (ui.overlay_index + 1) % ui.plugin_actions.len();
+                    ui.need_redraw = true;
+                }
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                if !ui.plugin_actions.is_empty() {
+                    let n = ui.plugin_actions.len();
+                    ui.overlay_index = (ui.overlay_index + n - 1) % n;
+                    ui.need_redraw = true;
+                }
+            }
+            KeyCode::Enter => {
+                let ctx = ui.plugin_actions.get(ui.overlay_index).cloned();
+                ui.overlay = Overlay::None;
+                if let Some(ctx) = ctx {
+                    run_plugin_action(ui, ctx, false);
+                }
+                ui.need_redraw = true;
+            }
+            KeyCode::Char(c) if c.is_ascii_digit() => {
+                let idx = c.to_digit(10).unwrap_or(0) as usize;
+                if idx >= 1 && idx <= ui.plugin_actions.len() {
+                    let ctx = ui.plugin_actions.get(idx - 1).cloned();
+                    ui.overlay = Overlay::None;
+                    if let Some(ctx) = ctx {
+                        run_plugin_action(ui, ctx, false);
+                    }
+                    ui.need_redraw = true;
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    if ui.overlay == Overlay::PluginInput {
+        match code {
+            KeyCode::Esc => {
+                ui.overlay = Overlay::None;
+                ui.overlay_input.clear();
+                ui.pending_action = None;
+                ui.pending_confirm = false;
+                ui.need_redraw = true;
+            }
+            KeyCode::Enter => confirm_plugin_input(ui),
+            KeyCode::Backspace => {
+                ui.overlay_input.pop();
+                ui.need_redraw = true;
+            }
+            KeyCode::Char(c) => {
+                ui.overlay_input.push(c);
+                ui.need_redraw = true;
+            }
+            _ => {}
+        }
+        return;
+    }
+    if ui.overlay == Overlay::KnowledgeInput {
+        match code {
+            KeyCode::Esc => {
+                ui.overlay = Overlay::None;
+                ui.overlay_input.clear();
+                ui.need_redraw = true;
+            }
+            KeyCode::Enter => submit_knowledge_input(ui),
             KeyCode::Backspace => {
                 ui.overlay_input.pop();
                 ui.need_redraw = true;
@@ -4234,6 +5947,58 @@ fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
         return;
     }
     if ui.input_mode == InputMode::Chat {
+        if mods.contains(KeyModifiers::CONTROL)
+            && matches!(code, KeyCode::Char('i') | KeyCode::Char('I'))
+        {
+            if ui.plugin_actions.is_empty() {
+                ui.toast("当前对话没有插件操作");
+            } else {
+                ui.input_mode = InputMode::None;
+                ui.overlay = Overlay::PluginActions;
+                ui.overlay_index = 0;
+                ui.need_redraw = true;
+            }
+            return;
+        }
+        let slash = slash_matches(ui);
+        if !slash.is_empty() {
+            match code {
+                KeyCode::Up => {
+                    let n = slash.len();
+                    ui.slash_idx = if ui.slash_idx == 0 { n - 1 } else { ui.slash_idx - 1 };
+                    ui.need_redraw = true;
+                    return;
+                }
+                KeyCode::Down => {
+                    ui.slash_idx = (ui.slash_idx + 1) % slash.len();
+                    ui.need_redraw = true;
+                    return;
+                }
+                KeyCode::Tab => {
+                    let cmd = slash[ui.slash_idx.min(slash.len() - 1)].clone();
+                    ui.chat_text = format!("/{} ", cmd.id);
+                    ui.chat_cursor = char_count(&ui.chat_text);
+                    ui.slash_idx = 0;
+                    ui.need_redraw = true;
+                    return;
+                }
+                KeyCode::Enter => {
+                    let cmd = slash[ui.slash_idx.min(slash.len() - 1)].clone();
+                    let echo = format!("/{}", cmd.id);
+                    ui.chat_text.clear();
+                    ui.chat_cursor = 0;
+                    ui.slash_idx = 0;
+                    ui.chat_history.push(echo.clone());
+                    if ui.chat_history.len() > 100 {
+                        ui.chat_history.remove(0);
+                    }
+                    spawn_plugin_command(ui, &cmd.plugin_id, &cmd.id, json!({}), "插件命令已执行", Some(&echo));
+                    ui.need_redraw = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
         match code {
             KeyCode::Esc => {
                 ui.input_mode = InputMode::None;
@@ -4270,7 +6035,10 @@ fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
                 ui.need_redraw = true;
             }
             KeyCode::Tab => { /* 保留 */ }
-            KeyCode::Char(c) => chat_insert(ui, c),
+            KeyCode::Char(c) => {
+                chat_insert(ui, c);
+                ui.slash_idx = 0;
+            }
             _ => {}
         }
         return;
@@ -4317,10 +6085,49 @@ fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
             ui.preview_scroll = usize::MAX / 2;
             ui.need_redraw = true;
         }
+        KeyCode::Enter if ui.tab == Tab::Wiki => {
+            open_wiki_selected(ui);
+        }
+        KeyCode::Enter if ui.tab == Tab::Knowledge => {
+            if ui.knowledge_mode == "search" {
+                if let Some(hit) = ui.knowledge_hits.get(ui.knowledge_idx).cloned() {
+                    open_knowledge_hit(ui, &hit);
+                } else {
+                    ui.toast("没有命中项");
+                }
+            } else if ui.knowledge_mode == "answer" {
+                if let Some(c) = ui.knowledge_citations.get(ui.knowledge_idx).cloned() {
+                    open_knowledge_citation(ui, &c);
+                } else {
+                    ui.toast("没有引用可跳转");
+                }
+            } else {
+                open_knowledge_selected(ui);
+            }
+        }
+        KeyCode::Esc if ui.tab == Tab::Knowledge && ui.knowledge_mode != "docs" => {
+            ui.knowledge_mode = "docs".into();
+            ui.knowledge_idx = 0;
+            ui.filter.clear();
+            ui.need_redraw = true;
+        }
+        KeyCode::Char('s') if ui.tab == Tab::Knowledge => start_knowledge_input(ui, "search", "搜索知识库"),
+        KeyCode::Char('a') if ui.tab == Tab::Knowledge => start_knowledge_input(ui, "ask", "向知识库提问"),
+        KeyCode::Char('i') if ui.tab == Tab::Knowledge => start_knowledge_input(ui, "file", "导入本地文件（路径）"),
+        KeyCode::Char('u') if ui.tab == Tab::Knowledge => start_knowledge_input(ui, "url", "导入网页 URL"),
         KeyCode::Char('/') => {
             ui.input_mode = InputMode::Search;
             ui.filter.clear();
             ui.need_redraw = true;
+        }
+        KeyCode::Char('i') if ui.tab == Tab::Chat => {
+            if ui.plugin_actions.is_empty() {
+                ui.toast("当前对话没有插件操作；按 m 进入输入，输入 / 查看插件命令");
+            } else {
+                ui.overlay = Overlay::PluginActions;
+                ui.overlay_index = 0;
+                ui.need_redraw = true;
+            }
         }
         KeyCode::Char('[') => {
             ui.left = !ui.left;
@@ -4330,9 +6137,58 @@ fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
             ui.right = !ui.right;
             ui.need_redraw = true;
         }
+        KeyCode::Char('a') if ui.tab == Tab::Wiki => {
+            if let Some(row) = wiki_selected(ui) {
+                if row.kind == "suggestion" {
+                    match plugin_invoke(ui, "wiki.suggestionResolve", json!({ "id": row.id, "decision": "accept" })) {
+                        Ok(_) => {
+                            ui.toast(format!("已接受建议：{}", row.title));
+                            refresh_wiki(ui);
+                        }
+                        Err(e) => ui.toast(format!("接受失败：{e}")),
+                    }
+                } else {
+                    ui.toast("只有待审建议可以接受 / 拒绝");
+                }
+            } else {
+                ui.toast("先选一条建议");
+            }
+        }
+        KeyCode::Char('x') if ui.tab == Tab::Wiki => {
+            if let Some(row) = wiki_selected(ui) {
+                if row.kind == "suggestion" {
+                    match plugin_invoke(ui, "wiki.suggestionResolve", json!({ "id": row.id, "decision": "reject", "feedback": "rejected from TUI" })) {
+                        Ok(_) => {
+                            ui.toast(format!("已拒绝建议：{}", row.title));
+                            refresh_wiki(ui);
+                        }
+                        Err(e) => ui.toast(format!("拒绝失败：{e}")),
+                    }
+                } else {
+                    ui.toast("只有待审建议可以接受 / 拒绝");
+                }
+            } else {
+                ui.toast("先选一条建议");
+            }
+        }
+        KeyCode::Char('r') if ui.tab == Tab::Wiki => refresh_wiki(ui),
+        KeyCode::Char('r') if ui.tab == Tab::Knowledge => refresh_knowledge(ui),
+        KeyCode::Char('R') if ui.tab == Tab::Knowledge => {
+            if let Some(row) = knowledge_selected(ui) {
+                match api_action(&ui.socket, "appAction", json!({ "name": "knowledgeReparse", "args": { "id": row.id } })) {
+                    Ok(res) => {
+                        ui.toast(format!("已重新解析：{}（{} 页）", row.title, res.get("pages").or_else(|| res.get("pageCount")).and_then(|v| v.as_i64()).unwrap_or(0)));
+                        refresh_knowledge(ui);
+                    }
+                    Err(e) => ui.toast(format!("重新解析失败：{e}")),
+                }
+            } else {
+                ui.toast("先选一份资料");
+            }
+        }
         KeyCode::Char('a') => open_approval(ui),
         KeyCode::Char('s') => stop_selected(ui),
-        KeyCode::Char('r') if ui.tab != Tab::Preview => start_selected(ui),
+        KeyCode::Char('r') if matches!(ui.tab, Tab::Tasks | Tab::Runs | Tab::Bots) => start_selected(ui),
         KeyCode::Char('n') if ui.tab == Tab::Tasks => {
             ui.overlay = Overlay::NewTask;
             ui.overlay_input.clear();
@@ -4388,7 +6244,11 @@ fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
             if ui.tab == Tab::Chat {
                 match current_chat_link(ui) {
                     Some(url) => {
-                        run_action(ui, "openUrl", json!({ "url": url }), "已在浏览器打开链接")
+                        if url.starts_with("http://") || url.starts_with("https://") {
+                            run_action(ui, "openUrl", json!({ "url": url }), "已在浏览器打开链接")
+                        } else {
+                            run_action(ui, "openPath", json!({ "path": url }), "已打开文件 / 目录")
+                        }
                     }
                     None => ui.toast("对话里没有链接"),
                 }
@@ -4432,7 +6292,11 @@ fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
             None => ui.toast("对话里没有链接"),
         },
         KeyCode::Char('r') if ui.tab == Tab::Preview => {
-            if !ui.preview_target.is_empty() {
+            if ui.preview_kind == "wiki" || ui.preview_kind == "wiki-source" || ui.preview_kind == "wiki-suggestion" || ui.preview_kind == "document" || ui.preview_kind == "document-page" {
+                let back = if ui.preview_kind == "document" || ui.preview_kind == "document-page" { Tab::Knowledge } else { Tab::Wiki };
+                ui.tab = back;
+                if back == Tab::Wiki { refresh_wiki(ui); } else { refresh_knowledge(ui); }
+            } else if !ui.preview_target.is_empty() {
                 let target = ui.preview_target.clone();
                 request_preview(ui, target);
             } else {
@@ -4450,18 +6314,22 @@ fn handle_key(ui: &mut Ui, code: KeyCode, mods: KeyModifiers) {
             ui.need_redraw = true;
         }
         KeyCode::Char('b') if ui.tab == Tab::Preview => {
-            let target = ui.preview_target.clone();
-            if target.is_empty() {
-                ui.toast("先按 o 打开一个预览目标");
-            } else if ui.preview_kind == "url" {
-                run_action(ui, "openUrl", json!({ "url": target }), "已在浏览器打开");
+            if matches!(ui.preview_kind.as_str(), "wiki" | "wiki-source" | "wiki-suggestion" | "document" | "document-page") {
+                ui.toast("这是插件数据预览；按 r 回列表再选择");
             } else {
-                run_action(
-                    ui,
-                    "openPath",
-                    json!({ "path": target }),
-                    "已用系统默认应用打开",
-                );
+                let target = ui.preview_target.clone();
+                if target.is_empty() {
+                    ui.toast("先按 o 打开一个预览目标");
+                } else if ui.preview_kind == "url" {
+                    run_action(ui, "openUrl", json!({ "url": target }), "已在浏览器打开");
+                } else {
+                    run_action(
+                        ui,
+                        "openPath",
+                        json!({ "path": target }),
+                        "已用系统默认应用打开",
+                    );
+                }
             }
         }
         KeyCode::Char('m') => {
@@ -4518,6 +6386,8 @@ fn handle_paste(ui: &mut Ui, text: String) {
         || ui.overlay == Overlay::NewTask
         || ui.overlay == Overlay::NewBot
         || ui.overlay == Overlay::PreviewOpen
+        || ui.overlay == Overlay::PluginInput
+        || ui.overlay == Overlay::KnowledgeInput
     {
         ui.overlay_input.push_str(clean.trim());
         ui.need_redraw = true;

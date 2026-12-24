@@ -456,3 +456,19 @@
 [data-theme="dark"] .analytics svg [fill="#64748B"] { fill: var(--muted); }
 [data-theme="dark"] .analytics svg [fill="#94A3B8"] { fill: var(--faint); }
 [data-theme="dark"] .analytics svg [stroke="#0F172A"] { stroke: var(--fg); }
+
+/* 图表缩放后的平移/复位浮层（只在框选缩放后出现） */
+.analytics .analytics-chart{position:relative}
+.analytics .an-zoom-bar{
+  position:absolute;
+  top:6px;
+  right:8px;
+  z-index:3;
+  display:flex;
+  align-items:center;
+  gap:2px;
+  padding:2px;
+  border:1px solid var(--border);
+  border-radius:var(--radius-sm);
+  background:var(--surface);
+}

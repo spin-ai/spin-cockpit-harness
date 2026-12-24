@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, UIEvent as ReactUIEvent } from 'react'
 import { openContextMenu, type ContextMenuItem } from '../ContextMenu'
+import { computeVirtualWindow, nativeTopFromVirtual, virtualTopFromNative } from './virtualScroll'
 import { copyText } from '../utils/clipboard'
 import { compileExpression, evalCompiled, ExprError } from './tableExpr'
 import { downloadCsv } from '../utils/csv'
@@ -191,6 +192,9 @@ export function DataTable({
   markKey,
   sortable = true,
   pageSize = 0,
+  pageSizeOptions,
+  onPageSizeChange,
+  busy = false,
   exportName,
   dense = false,
   stickyHeader = true,
@@ -240,6 +244,12 @@ export function DataTable({
   sortable?: boolean
   /** >0 时分页；默认 0 = 不分页 */
   pageSize?: number
+  /** server 模式：可选每页行数（传入后 footer 显示选择器） */
+  pageSizeOptions?: number[]
+  /** server 模式：切换每页行数（父级更新 pageSize 并重新拉取） */
+  onPageSizeChange?: (pageSize: number) => void
+  /** 后台刷新中（保留旧页行，不闪空态） */
+  busy?: boolean
   /** 传入文件名时显示「导出 CSV」 */
   exportName?: string
   dense?: boolean
@@ -346,7 +356,9 @@ export function DataTable({
   const [lastKey, setLastKey] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [scrollTop, setScrollTop] = useState(0)
+  const [pageJump, setPageJump] = useState('')
   const [measuredH, setMeasuredH] = useState(0)
+  const virtualTopRef = useRef(0)
   const resizingRef = useRef(false)
   const dragKeyRef = useRef<string | null>(null)
   const dragJustEndedRef = useRef(false)
@@ -382,15 +394,15 @@ export function DataTable({
   useEffect(() => {
     const el = scrollRef.current
     if (el) el.scrollTop = 0
+    virtualTopRef.current = 0
     setScrollTop(0)
   }, [query, sorts, hiddenKeys, colFilters, order])
 
+  useEffect(() => {
+    virtualTopRef.current = scrollTop
+  }, [scrollTop])
+
   const keyOf = (row: TableRow, index: number): string => String(rowKey ? rowKey(row, index) : index)
-  const indexed = useMemo(
-    () => rows.map((row, i) => ({ row, i, key: keyOf(row, i) })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, rowKey],
-  )
 
   /** 列顺序：拖拽后的 order（新列自动追加末尾）→ 原 columns 顺序 */
   const ordered = useMemo(() => {
@@ -444,6 +456,74 @@ export function DataTable({
     () => filterable.filter((c) => isFilterActive(c.filter, colFilters[c.key])),
     [filterable, colFilters],
   )
+
+  const server = mode === 'server'
+  /**
+   * 超大数据表的只读快速路径：不预先给 1000 万行都包一层 { row, i, key } 对象，
+   * 只按需生成视口内的行（Proxy 数组）；排序 / 筛选 / 选择 / 编辑时自动退回完整索引。
+   */
+  const simpleVirtualView = virtual && !server && pageSize === 0 && !groupKey
+    && sorts.length === 0 && !query.trim() && activeFilters.length === 0 && compiledExprs.length === 0
+    && !selectable && !onViewChange && !showSummary
+    && !renderCell && !getCellProps
+    && visible.every((c) => !c.heat && !c.summary)
+    && filterable.every((c) => c.filter !== 'enum')
+
+  const indexed = useMemo(() => {
+    if (!simpleVirtualView) return rows.map((row, i) => ({ row, i, key: keyOf(row, i) }))
+    const lazy: { row: TableRow; i: number; key: string }[] = []
+    const itemAt = (i: number) => ({ row: rows[i], i, key: keyOf(rows[i], i) })
+    const proxy = new Proxy(lazy, {
+      get(target, prop, receiver) {
+        if (prop === 'length') return rows.length
+        if (prop === 'slice') {
+          return (start = 0, end = rows.length) => {
+            const from = Math.max(0, start < 0 ? rows.length + start : start)
+            const to = Math.min(rows.length, end < 0 ? rows.length + end : end)
+            const out: { row: TableRow; i: number; key: string }[] = []
+            for (let i = from; i < to; i++) out.push(itemAt(i))
+            return out
+          }
+        }
+        if (prop === 'filter') {
+          return (fn: (item: { row: TableRow; i: number; key: string }, i: number, arr: unknown) => unknown) => {
+            const out: { row: TableRow; i: number; key: string }[] = []
+            for (let i = 0; i < rows.length; i++) {
+              const item = itemAt(i)
+              if (fn(item, i, proxy)) out.push(item)
+            }
+            return out
+          }
+        }
+        if (prop === 'map') {
+          return (fn: (item: { row: TableRow; i: number; key: string }, i: number, arr: unknown) => unknown) => {
+            const out = new Array(rows.length)
+            for (let i = 0; i < rows.length; i++) out[i] = fn(itemAt(i), i, proxy)
+            return out
+          }
+        }
+        if (prop === Symbol.iterator) {
+          return function* () { for (let i = 0; i < rows.length; i++) yield itemAt(i) }
+        }
+        if (typeof prop === 'string') {
+          const idx = Number(prop)
+          if (Number.isInteger(idx) && idx >= 0) return idx < rows.length ? itemAt(idx) : undefined
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+      has(target, prop) {
+        if (prop === 'length') return true
+        if (typeof prop === 'string') {
+          const idx = Number(prop)
+          if (Number.isInteger(idx) && idx >= 0) return idx < rows.length
+        }
+        return Reflect.has(target, prop)
+      },
+    }) as unknown as { row: TableRow; i: number; key: string }[]
+    return proxy
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simpleVirtualView, rows, rowKey])
+
   const enumOptions = useMemo(() => {
     const out: Record<string, string[]> = {}
     for (const c of filterable) {
@@ -487,8 +567,6 @@ export function DataTable({
       })),
     [activeFilters, colFilters],
   )
-
-  const server = mode === 'server'
 
   const filtered = useMemo(
     () => (server ? indexed : filterItems(indexed, { query, searchValues, filters: filterKeys })),
@@ -548,12 +626,54 @@ export function DataTable({
     return () => ro.disconnect()
   }, [virtualOn])
   const viewportH = measuredH > 0 ? measuredH : typeof maxHeight === 'number' ? maxHeight : 360
-  const vStart = virtualOn ? Math.max(0, Math.floor(scrollTop / rowHeight) - overscan) : 0
-  const vEnd = virtualOn
-    ? Math.min(sorted.length, Math.ceil((scrollTop + viewportH) / rowHeight) + overscan)
-    : shown.length
+  const virtualMetrics = useMemo(
+    () => (virtualOn
+      ? computeVirtualWindow({ total: sorted.length, rowHeight, viewportH, virtualTop: scrollTop, overscan })
+      : null),
+    [virtualOn, sorted.length, rowHeight, viewportH, scrollTop, overscan],
+  )
+  const scaledVirtual = Boolean(virtualMetrics?.scaled)
+  const vStart = virtualMetrics ? virtualMetrics.vStart : 0
+  const vEnd = virtualMetrics ? virtualMetrics.vEnd : shown.length
+  const topPad = virtualMetrics ? virtualMetrics.topPad : 0
+  const bottomPad = virtualMetrics ? virtualMetrics.bottomPad : 0
   const visibleRows = virtualOn ? sorted.slice(vStart, vEnd) : shown
   const rowOffset = virtualOn ? vStart : curPage * (pageSize || 0)
+
+  /* 超过浏览器最大滚动高度时：原生滚动条只做粗定位，滚轮按真实像素逐行滚动。 */
+  useEffect(() => {
+    if (!virtualOn || !scaledVirtual) return
+    const el = scrollRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.ctrlKey) return
+      e.preventDefault()
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= rowHeight
+      else if (e.deltaMode === 2) delta *= viewportH
+      const maxVirtualTop = virtualMetrics?.maxVirtualTop ?? 0
+      const next = Math.max(0, Math.min(maxVirtualTop, virtualTopRef.current + delta))
+      virtualTopRef.current = next
+      setScrollTop(next)
+      el.scrollTop = nativeTopFromVirtual({ total: sorted.length, rowHeight, viewportH, virtualTop: next })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [virtualOn, scaledVirtual, rowHeight, viewportH, sorted.length, virtualMetrics?.maxVirtualTop])
+
+  const handleTableScroll = (e: ReactUIEvent<HTMLDivElement>) => {
+    if (!virtualOn) return
+    const el = e.currentTarget
+    if (!scaledVirtual) {
+      setScrollTop(el.scrollTop)
+      return
+    }
+    const expected = nativeTopFromVirtual({ total: sorted.length, rowHeight, viewportH, virtualTop: virtualTopRef.current })
+    if (Math.abs(el.scrollTop - expected) <= 0.75) return
+    const next = virtualTopFromNative({ total: sorted.length, rowHeight, viewportH, nativeTop: el.scrollTop })
+    virtualTopRef.current = next
+    setScrollTop(next)
+  }
 
   useEffect(() => {
     onViewChange?.({
@@ -603,12 +723,11 @@ export function DataTable({
   const toggleRow = (item: { key: string }, shift: boolean) => {
     const next = new Set(selectedSet)
     if (shift && lastKey) {
-      const keys = sorted.map((x) => x.key)
-      const a = keys.indexOf(lastKey)
-      const b = keys.indexOf(item.key)
+      const a = posByKey?.get(lastKey) ?? -1
+      const b = posByKey?.get(item.key) ?? -1
       if (a >= 0 && b >= 0) {
         const [lo, hi] = a < b ? [a, b] : [b, a]
-        for (let i = lo; i <= hi; i++) next.add(keys[i])
+        for (let i = lo; i <= hi; i++) next.add(sorted[i].key)
       } else if (next.has(item.key)) next.delete(item.key)
       else next.add(item.key)
     } else if (next.has(item.key)) next.delete(item.key)
@@ -617,14 +736,19 @@ export function DataTable({
     emitSelection(next)
   }
 
-  const displayedKeys = sorted.map((x) => x.key)
+  const needRowPos = selectable || !!renderCell || !!getCellProps
+  const displayedKeys = useMemo(
+    () => (selectable ? sorted.map((x) => x.key) : []),
+    [selectable, sorted],
+  )
   const posByKey = useMemo(() => {
+    if (!needRowPos) return null
     const map = new Map<string, number>()
-    displayedKeys.forEach((k, idx) => map.set(k, idx))
+    for (let i = 0; i < sorted.length; i++) map.set(sorted[i].key, i)
     return map
-  }, [displayedKeys])
-  const allSelected = displayedKeys.length > 0 && displayedKeys.every((k) => selectedSet.has(k))
-  const someSelected = displayedKeys.some((k) => selectedSet.has(k))
+  }, [needRowPos, sorted])
+  const allSelected = selectable && displayedKeys.length > 0 && displayedKeys.every((k) => selectedSet.has(k))
+  const someSelected = selectable && displayedKeys.some((k) => selectedSet.has(k))
 
   const toggleAll = () => {
     const next = new Set(selectedSet)
@@ -782,6 +906,23 @@ export function DataTable({
       })),
     )
   }
+
+  const jumpToRow = () => {
+    if (pageSize <= 0) return
+    const raw = pageJump.trim()
+    if (!raw) return
+    const n = Math.floor(Number(raw))
+    if (!Number.isFinite(n)) { setPageJump(''); return }
+    const totalForPage = server ? rowTotal : sorted.length
+    if (totalForPage <= 0) { setPageJump(''); return }
+    const target = Math.max(1, Math.min(totalForPage, n))
+    setPage(Math.max(0, Math.min(maxPage, Math.floor((target - 1) / pageSize))))
+    setPageJump('')
+  }
+
+  useEffect(() => {
+    setPageJump('')
+  }, [curPage, pageSize, rowTotal])
 
   const resetView = () => {
     setSorts(defaultSorts)
@@ -999,7 +1140,7 @@ export function DataTable({
   if (!rows.length) return <div className="cf-empty">{empty}</div>
 
   return (
-    <div className={`cf-table-wrap${dense ? ' dense' : ''}`}>
+    <div className={`cf-table-wrap${dense ? ' dense' : ''}${busy ? ' is-busy' : ''}`} aria-busy={busy || undefined}>
       {hasTools ? (
         <div className="cf-table-tools">
           {searchable ? (
@@ -1019,7 +1160,7 @@ export function DataTable({
               ? `${(curPage * (pageSize || 0) + 1).toLocaleString()}–${(curPage * (pageSize || 0) + shown.length).toLocaleString()} / ${rowTotal.toLocaleString()}`
               : query
                 ? `${sorted.length.toLocaleString()} / ${rows.length.toLocaleString()}`
-                : sorted.length.toLocaleString()}{' '}行
+                : sorted.length.toLocaleString()}{' '}行{busy ? ' · 查询中…' : ''}
           </span>
           {selectable && selectedSet.size > 0 ? <span className="cf-table-count">已选 {selectedSet.size}</span> : null}
           {groupable && !server && allColumns.length > 1 ? (
@@ -1313,7 +1454,7 @@ export function DataTable({
       <div
         ref={scrollRef}
         className="cf-table-scroll"
-        onScroll={virtualOn ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
+        onScroll={virtualOn ? handleTableScroll : undefined}
         style={
           maxHeight != null
             ? { maxHeight: typeof maxHeight === 'number' ? `${maxHeight}px` : maxHeight }
@@ -1450,9 +1591,9 @@ export function DataTable({
               </tr>
             ) : (
               <>
-                {virtualOn && vStart > 0 ? (
-                  <tr aria-hidden style={{ height: vStart * rowHeight }}>
-                    <td colSpan={colCount} style={{ height: vStart * rowHeight, padding: 0, border: 0 }} />
+                {virtualOn && topPad > 0 ? (
+                  <tr aria-hidden style={{ height: topPad }}>
+                    <td colSpan={colCount} style={{ height: topPad, padding: 0, border: 0 }} />
                   </tr>
                 ) : null}
                 {renderRows.map((entry) => {
@@ -1543,7 +1684,7 @@ export function DataTable({
                       column: c,
                       rowIndex: item.i,
                       rowKey: item.key,
-                      rowPos: posByKey.get(item.key) ?? -1,
+                      rowPos: posByKey?.get(item.key) ?? -1,
                       colIndex: ci,
                       text: fullText,
                       title: baseTitle,
@@ -1578,11 +1719,11 @@ export function DataTable({
                 </tr>
                   )
                 })}
-                {virtualOn && vEnd < sorted.length ? (
-                  <tr aria-hidden style={{ height: (sorted.length - vEnd) * rowHeight }}>
+                {virtualOn && bottomPad > 0 ? (
+                  <tr aria-hidden style={{ height: bottomPad }}>
                     <td
                       colSpan={colCount}
-                      style={{ height: (sorted.length - vEnd) * rowHeight, padding: 0, border: 0 }}
+                      style={{ height: bottomPad, padding: 0, border: 0 }}
                     />
                   </tr>
                 ) : null}
@@ -1608,10 +1749,49 @@ export function DataTable({
           ) : null}
         </table>
       </div>
-      {pageSize > 0 && (server ? rowTotal : sorted.length) > pageSize ? (
+      {pageSize > 0 && (rowTotal > pageSize || (pageSizeOptions?.length ?? 0) > 0) ? (
         <div className="cf-table-foot">
-          <span>第 {curPage + 1} / {maxPage + 1} 页 · 每页 {pageSize} 行</span>
+          <span>
+            第 {(rowTotal ? curPage * pageSize + 1 : 0).toLocaleString()}–{Math.min(rowTotal, (curPage + 1) * pageSize).toLocaleString()} 行 / 共 {rowTotal.toLocaleString()} 行
+            {' · '}第 {curPage + 1} / {maxPage + 1} 页
+            {pageSizeOptions?.length ? '' : ` · 每页 ${pageSize} 行`}
+          </span>
+          {pageSizeOptions?.length ? (
+            <select
+              className="cf-select cf-page-size"
+              value={pageSize}
+              aria-label="每页行数"
+              title="每页行数"
+              onChange={(e) => {
+                const n = Number(e.target.value) || pageSize
+                setPage(0)
+                setPageJump('')
+                onPageSizeChange?.(n)
+              }}
+            >
+              {pageSizeOptions.map((n) => <option key={n} value={n}>每页 {n} 行</option>)}
+            </select>
+          ) : null}
           <span style={{ marginLeft: 'auto' }} />
+          <label className="cf-page-jump" title="输入行号后回车，直接跳到该行（千万行也能一步到位）">
+            跳到行
+            <input
+              className="cf-page-input"
+              type="number"
+              min={1}
+              max={Math.max(1, rowTotal)}
+              inputMode="numeric"
+              value={pageJump}
+              placeholder={String(Math.min(Math.max(1, rowTotal), curPage * pageSize + 1))}
+              aria-label="跳到行"
+              onChange={(e) => setPageJump(e.target.value)}
+              onBlur={() => jumpToRow()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); jumpToRow() }
+                else if (e.key === 'Escape') { setPageJump('') }
+              }}
+            />
+          </label>
           <button type="button" className="cf-btn" disabled={curPage <= 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>上一页</button>
           <button type="button" className="cf-btn" disabled={curPage >= maxPage} onClick={() => setPage((p) => Math.min(maxPage, p + 1))}>下一页</button>
         </div>

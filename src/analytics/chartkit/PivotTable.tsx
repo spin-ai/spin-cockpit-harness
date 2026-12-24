@@ -26,7 +26,15 @@ export interface PivotServerData {
   col_dim: string
   measures: { key: string; label: string; agg: string }[]
   col_values: string[]
-  rows: { dims: string[]; cells: Record<string, (number | null)[]> }[]
+  rows: {
+    dims: string[]
+    cells: Record<string, (number | null)[]>
+    total?: (number | null)[]
+    kind?: 'group' | 'leaf'
+    level?: number
+    key?: string
+    parentKey?: string | null
+  }[]
   total?: number
 }
 const OTHER = PIVOT_OTHER
@@ -135,6 +143,7 @@ export function PivotTable({
   const [sort, setSort] = useState<PivotSort>(() => persisted?.sort ?? { by: 'label', dir: 'asc' })
   const [dimOrder, setDimOrder] = useState<string[]>(() => persisted?.dimsOrder ?? rawRowDims)
   const [dropDim, setDropDim] = useState<string | null>(null)
+  const [serverCollapsed, setServerCollapsed] = useState<Set<string>>(() => new Set())
   const [colKey, setColKey] = useState<string | null>(() => (persisted?.colDim !== undefined ? persisted.colDim : rawColDim ?? null))
   const [colDrop, setColDrop] = useState(false)
   /** 列维（可把行维拖到工具栏的「列维」上换过去） */
@@ -384,8 +393,37 @@ export function PivotTable({
     const cols = serverData.col_values
     const ms = serverData.measures
     const sv = (v: number | null | undefined, _label: string) => (v == null ? '—' : v.toLocaleString('zh-CN', { maximumFractionDigits: 4 }))
+    const rowKeyOf = (r: PivotServerData['rows'][number], ri: number) => r.key ?? `${r.dims.join('|')}-${ri}`
+    const parentOf = new Map<string, string | null>()
+    serverData.rows.forEach((r, ri) => parentOf.set(rowKeyOf(r, ri), r.parentKey ?? null))
+    const visibleRows = serverData.rows
+      .map((r, ri) => ({ r, ri }))
+      .filter(({ r, ri }) => {
+        let p = r.parentKey ?? parentOf.get(rowKeyOf(r, ri)) ?? null
+        while (p) {
+          if (serverCollapsed.has(p)) return false
+          p = parentOf.get(p) ?? null
+        }
+        return true
+      })
+    const groupKeys = serverData.rows.filter((r) => r.kind === 'group').map((r, ri) => r.key ?? `g${ri}`)
+    const hasGroups = groupKeys.length > 0
+    const toggleServerGroup = (key: string) => setServerCollapsed((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
     return (
       <div className="cf-pivot-wrap">
+        {hasGroups ? (
+          <div className="cf-table-tools cf-pivot-tools">
+            <span className="cf-table-count">服务端层级 · {groupKeys.length} 组 · 组行即小计</span>
+            <span style={{ marginLeft: 'auto' }} />
+            <button type="button" className="cf-btn" onClick={() => setServerCollapsed(new Set())}>展开全部</button>
+            <button type="button" className="cf-btn" onClick={() => setServerCollapsed(new Set(groupKeys))}>收起全部</button>
+          </div>
+        ) : null}
         <div className="cf-pivot-scroll" style={{ maxHeight: typeof maxHeight === 'number' ? `${maxHeight}px` : maxHeight }}>
           <table className="tbl cf-pivot-table">
             <thead className="sticky">
@@ -408,8 +446,11 @@ export function PivotTable({
               </tr>
             </thead>
             <tbody>
-              {serverData.rows.map((r, ri) => {
-                const totals = ms.map((_, mi) => {
+              {visibleRows.map(({ r, ri }) => {
+                const rk = rowKeyOf(r, ri)
+                const isGroup = r.kind === 'group'
+                const level = r.level ?? 0
+                const totals = r.total ?? ms.map((_, mi) => {
                   let sum = 0
                   let any = false
                   for (const c of cols) {
@@ -419,9 +460,21 @@ export function PivotTable({
                   return any ? sum : null
                 })
                 return (
-                  <tr key={`${r.dims.join('|')}-${ri}`} className="cf-pivot-leaf">
+                  <tr key={`${rk}-${ri}`} className={isGroup ? 'cf-pivot-group' : 'cf-pivot-leaf'}>
                     {r.dims.map((v, di) => (
-                      <td key={di} className={di === 0 ? 'cf-pivot-dim' : undefined}>{v}</td>
+                      <td key={di} className={di === 0 ? 'cf-pivot-dim' : undefined} style={di === 0 && level > 0 ? { paddingLeft: 6 + level * 14 } : undefined}>
+                        {di === 0 && isGroup ? (
+                          <button
+                            type="button"
+                            className="cf-pivot-toggle"
+                            onClick={() => toggleServerGroup(rk)}
+                            aria-label={serverCollapsed.has(rk) ? '展开' : '收起'}
+                          >
+                            {serverCollapsed.has(rk) ? '▸' : '▾'}
+                          </button>
+                        ) : null}
+                        {v}
+                      </td>
                     ))}
                     {cols.flatMap((c) => ms.map((m, mi) => (
                       <td key={`${c}|${m.key}`} className="r">{sv(r.cells[c]?.[mi], m.label)}</td>
@@ -437,7 +490,7 @@ export function PivotTable({
         </div>
         <div className="cf-pivot-note">
           服务端聚合 · 行：{dims.map((d) => rowLabels[d] ?? d).join(' → ')} · 列：{colLabel ?? serverData.col_dim} ·
-          共 {serverData.total ?? serverData.rows.length} 行（扁平结果；展开/小计请切回客户端模式）
+          共 {serverData.total ?? serverData.rows.length} 行{hasGroups ? '（组行可展开/收起，值为该组小计）' : ''}
         </div>
       </div>
     )

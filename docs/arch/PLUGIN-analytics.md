@@ -116,8 +116,10 @@ plugins/analytics/
   外层持有选区 / 编辑框 / 剪贴板 / 撤销重做 / 编辑栏，通过 `DataTable` 的 `onViewChange`（排序过滤后的行序与可见列）和
   `renderCell` / `getCellProps` / `rowMenuExtra` 扩展点挂到单元格；`DataTable` 本身只保留展示能力。
   支持单格/拖拽/Shift 框选、方向键/Tab 移动、Enter/F2/键入编辑、Delete 清空、⌘/Ctrl+C/V 整片 TSV 复制粘贴、撤销/重做；
-  上方编辑栏显示单元格 / 选区地址（`A1:C3`）并可直接输入。提交走 `onCellEdit` 回写内存数据集
-  （DuckDB 数据集的表格是 1000 行样本，编辑只改当前会话，导出时带上修改，不回写原始大文件）。
+  上方编辑栏显示单元格 / 选区地址（`A1:C3`）并可直接输入。提交走 `onCellEdit` 回写内存数据集。
+  **跨页编辑覆盖层**（`chartkit/sheetOverlay.ts`）：修改按「稳定行主键 + 列 key」保存，翻页/排序/筛选后仍显示修改并支持 ⌘Z/⇧⌘Z；DuckDB 服务端表格用内容哈希稳定行键（`analytics` 的 `__key`），编辑只改当前会话、不回写原文件；DataTable 勾选/标记也按稳定行键跨页保留。编辑会话提升到 `Analytics` 面板层（`initialOverrides` / `onOverridesChange` / `onHistoryChange`），切到图表/概览再切回表格不丢修改与撤销栈；DuckDB 导出 CSV 时把当前会话修改（原始行值 + 变更列）作为 `edits` 传给主进程，主进程用临时表按原始行值 `LEFT JOIN` 替换命中行后 `COPY`（未改行保持原值，未命中/超 5000 条不处理）。
+- **图表统计增强（2026-12-24）**：散点图支持 `trendline`（最小二乘回归线 + R² 标注）、`jitter`（重叠点抖动）与 `errorField` 误差棒；箱线图支持 `showPoints`（叠加原始点）与 `showCI`（均值 95% 置信区间）；导出菜单新增「复制图表 PNG」（走主进程 ClipboardItem，1600×900）。
+- **图表刷选 / 缩放 / 联动**：`SkiaChart` 支持拖拽框选（原生 canvas 矩形 + 命中热区求交），`RecipeChart` 透传 `onBrush`；散点框选按选中点坐标缩放（设置 `xMin/xMax/yMin/yMax`），类目图/热图框选多值写入共享 Marking，表格与其他视图一起联动；缩放后显示平移（左/右/上/下）与复位浮层。主图画布另支持滚轮缩放（围绕指针，1–8×）、Shift+拖拽 / 中键拖拽平移、双击复位（`chartkit/chartView` 纯几何 + `tests/chart-view.test.mjs`），导出仍重放未缩放的原始 draw 指令。
 
 ## 5. 视觉
 
@@ -136,11 +138,13 @@ plugins/analytics/
   - 正式图表把 recipe 下推成 SQL：分组聚合 `GROUP BY` / `AVG|SUM|COUNT|MIN|MAX` / `QUANTILE_CONT`（箱线）/ `CORR`（相关矩阵）/ `histogram` 桶 / 晶圆按 `(die_x, die_y)` Fail-first `MODE()` 聚合 / 帕累托排序等；只返回 `RecipeChartData`（类目 / 桶 / 矩阵 / TopN），IPC 负载与总行数无关；
   - 筛选条件变成 SQL `WHERE CAST(col AS VARCHAR) IN (...)` 下推到 `src` / `sample`；
   - 最多同时保留 3 个数据集实例，切换 / 清空 / 关面板时释放；主进程在打包时把 `@duckdb/**` 放进 `asarUnpack`（原生 `.node` + `libduckdb` 不能在 asar 内加载）。
-- 渲染层：`Analytics` 只存 `{ backend:"duckdb", path, columns, rowCount }` 元数据（插件 storage 不写行）；图表视图请求 `analyticsDuckChart` 返回聚合结果并交给 Skia 渲染；概览请求 `analyticsDuckOverview` 只查 `sample`；**表格视图走 server 分页**：`SheetTable` / `DataTable` `mode="server"` + `pageSize=200`，由 `analyticsDuckRows` 透传 `offset / sorts / query` 下推，`analyticsDuckCount` 返回筛选后的精确总数（缓存）；底部显示总行数 `DuckDB · 分页`；
+- 计算列下推：`recipe.computed` 的声明式表达式由 `electron/analytics-duckdb.mjs` 白名单翻译成 DuckDB SQL（逐列 CTE 子查询，支持算术/比较/逻辑/白名单函数与 `[列名]`），筛选与分组都能走计算列；坏表达式与前端一致跳过。
+- 透视表 server 模式支持两级行维（3+ 分类字段时取前两列做行层级、第三列做列维）：DuckDB 返回组行小计 + 叶行，`PivotTable` 可展开/收起组行，行合计走 SQL 聚合而不是前端把列值相加。
+- 渲染层：`Analytics` 只存 `{ backend:"duckdb", path, columns, rowCount }` 元数据（插件 storage 不写行）；图表视图请求 `analyticsDuckChart` 返回聚合结果并交给 Skia 渲染；概览请求 `analyticsDuckOverview` 只查 `sample`；**表格视图走 server 分页**：`SheetTable` / `DataTable` `mode="server"` + `pageSize=200`（footer 可选 200/500/1000/2000 行/页；翻页查询时保留旧页并标「查询中…」），由 `analyticsDuckRows` 透传 `offset / sorts / query` 下推，`analyticsDuckCount` 返回筛选后的精确总数（缓存）；底部显示当前行区间 / 总行数 / 页数，并支持**跳到行**（1000 万行也可直接输入行号一步到位）；
 - 抽样口径显式化：散点 / 分布 / 谱系与概览缩略图读 `sample`，footer 标「抽样预览 N 行」；柱 / 线 / 热图等聚合仍查完整 `src`；
-- 抽样边界（明确记录）：`scatter` / `distribution_alt` / `genealogy` 和 `更多组件` 读 `sample`（最多 5000 / 1000 行）做形状预览；`bar / line / pareto / rank / heatmap / scorecard / box / histogram / capability / control / combination / corrmatrix / radar / wafermap / trellis / xbar_r / imr` 的分组聚合在完整 `src` 上计算；CSV 导出用 DuckDB `COPY` 全量落盘；`.ymfig` 在 DuckDB 数据集上导出抽样 1000 行的 inline 规格（标题/文件名标注 sample）。
-- 渲染层：大于 8MB 的本地文件 / Parquet / NDJSON 经由文件路径自动切 DuckDB（`webUtils.getPathForFile`）；普通表格视图启用 DataTable 虚拟滚动（>120 行只渲染视口附近行）；Skia 悬停命中用空间网格 + rAF 合并，滚出视口不重绘、滚回数据没变直接复用 canvas。
-- 验证：`node tests/analytics-duckdb.test.mjs`（列识别 / 行数 / 过滤下推 / 柱/热图/直方图/晶圆/散点 / facet / sample 概览）；`ELECTRON_RUN_AS_NODE=1` 实测打包后的 Electron 主进程能加载 asar.unpacked 的原生 `duckdb.node` 并查询；本机 4 线程对 `range(200_000_000)` 做 `GROUP BY` 聚合约 4.2s、直方图分桶约 1.7s（内存中合成基准，不含磁盘 IO）。
+- 抽样边界（明确记录）：`scatter` / `distribution_alt` / `genealogy` 主图从完整 `src` 用 DuckDB `USING SAMPLE reservoir(N ROWS)` 取代表样本（4000 / 5000 / 500 行）；`更多组件` 中 `gauge` / `stacked` / `pivot` 在完整 `src` 上聚合（`analyticsDuckSpecial`），`splom` / `parallel` 用 reservoir 抽样（800 / 400 行）做形状预览；概览缩略图仍读 `sample` 表；`bar / line / pareto / rank / heatmap / scorecard / box / histogram / capability / control / combination / corrmatrix / radar / wafermap / trellis / xbar_r / imr` 的分组聚合在完整 `src` 上计算；CSV 导出用 DuckDB `COPY` 全量落盘；`.ymfig` 在 DuckDB 数据集上导出抽样 1000 行的 inline 规格（标题/文件名标注 sample）。
+- 渲染层：大于 8MB 的本地文件 / Parquet / NDJSON 经由文件路径自动切 DuckDB（`webUtils.getPathForFile`；助手 `analytics_open` 同一阈值），避免把千万行 CSV 读进渲染层；普通表格视图启用 DataTable 虚拟滚动（>120 行只渲染视口附近行）；行数超过浏览器最大滚动高度（约 1.2M 行 × 28px）时自动切**压缩滚动条**：DOM 高度封顶 8,000,000px、原生滚动条按比例映射、滚轮按虚拟像素逐行移动，因此 1000 万行仍能滚到首尾且不会在 CSS 高度上限处截断（`chartkit/virtualScroll.ts`）；Skia 悬停命中用空间网格 + rAF 合并，滚出视口不重绘、滚回数据没变直接复用 canvas。
+- 验证：`node tests/analytics-duckdb.test.mjs`（列识别 / 行数 / 过滤下推 / 柱/热图/直方图/晶圆/散点 / facet / sample 概览）；`node tests/analytics-parity.test.mjs`（客户端 `buildRecipeChart` ↔ DuckDB SQL 对照：柱 / 折线+ColorBy / 帕累托 / 直方图 / 能力 / 热图 / 指标卡方向 / 箱线分位 / 散点 / 计算列 / 导出修改 / 透视层级 / 控制图-XBar-R-I-MR / 晶圆图 / 小倍数 / 雷达 / 相关矩阵 / 组合图 / 散点误差范围 / gauge-stacked-pivot-splom-parallel）；`ELECTRON_RUN_AS_NODE=1` 实测打包后的 Electron 主进程能加载 asar.unpacked 的原生 `duckdb.node` 并查询；本机 4 线程对 `range(200_000_000)` 做 `GROUP BY` 聚合约 4.2s、直方图分桶约 1.7s（内存中合成基准，不含磁盘 IO）。
 
 ## 5.2 Skia 渲染与导出约束
 
@@ -166,6 +170,9 @@ npm run typecheck && npm run build
 npm run verify:design          # 面板不是一级页面，不进 PageHeader 清单
 npm run verify:plugins
 node tests/analytics-plugin.test.mjs   # 快照往返 / 超限裁剪 / 空状态不落盘
+node tests/analytics-parity.test.mjs   # 客户端聚合 ↔ DuckDB SQL 对照（含计算列 / 导出修改 / 透视层级）
+node tests/chart-view.test.mjs        # SkiaChart 缩放/平移几何
+node tests/sheet-overlay.test.mjs      # SheetTable 跨页编辑覆盖层 / 撤销逆批次
 ```
 
 ## 7. 与 YieldMind 的差异（改过的三处）

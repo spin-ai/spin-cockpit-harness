@@ -18,7 +18,7 @@ protocol.registerSchemesAsPrivileged([{
 import { fileURLToPath } from "node:url";
 import { formatToolContent, normalizeToolStatus, toolFamily, toolOutputText } from "./tool-format.mjs";
 import { openDb, DEFAULT_SETTINGS } from "./db.mjs";
-import { openDuckDataset, closeDuckDataset, duckChart, duckRows, duckDistinct, duckCount, duckExportCsv, duckExportParquet } from "./analytics-duckdb.mjs";
+import { openDuckDataset, closeDuckDataset, duckChart, duckRows, duckDistinct, duckCount, duckExportCsv, duckExportParquet, duckSpecial } from "./analytics-duckdb.mjs";
 import { openStdfCache, stdfCacheDutRows, stdfCacheDieValues, stdfCacheTrend, stdfCacheWaferMap } from "./stdf-duckdb.mjs";
 import { levelsOf, normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
 import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
@@ -4933,7 +4933,101 @@ async function botReadToolNow(name, args = {}, ctx = {}) {
       if (!query) return { hits: [] };
       const limit = Math.min(Math.max(Number(args.limit) || 5, 1), 10);
       const hits = await knowledge().search(query, { limit });
-      return { hits: (hits?.hits || []).map((h) => ({ doc: h.doc_id, heading: h.heading || null, text: String(h.text || "").slice(0, 240) })) };
+      return { hits: (hits?.hits || []).map((h) => ({ doc: h.doc_id, page: h.page_no ?? null, heading: h.heading || null, text: String(h.text || "").slice(0, 240) })) };
+    }
+    case "knowledge_list": {
+      const q = String(args.query || "").trim().toLowerCase();
+      const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
+      const docs = knowledge().listDocuments({ limit: 500 }).filter((d) => !q || `${d.title} ${d.uri} ${d.kb || ""}`.toLowerCase().includes(q)).slice(0, limit);
+      return {
+        total: docs.length,
+        docs: docs.map((d) => ({ id: d.id, title: d.title || path.basename(String(d.uri || "")), status: d.status, pages: d.pages_total || 0, engine: d.engine || d.parser || "", uri: d.uri || "" })),
+      };
+    }
+    case "knowledge_read": {
+      const pv = knowledge().preview(String(args.id || ""), { maxChars: Math.min(8000, Math.max(500, Number(args.max_chars) || 3000)) });
+      if (!pv) throw new Error("资料不存在");
+      const only = Number(args.page);
+      const pages = (only ? pv.pages.filter((pg) => Number(pg.page_no) === only) : pv.pages).slice(0, only ? 1 : 8).map((pg) => ({
+        page: pg.page_no, heading: pg.heading || "", warn: Boolean(pg.warn), text: String(pg.text || "").slice(0, 4000),
+      }));
+      return { id: pv.doc.id, title: pv.doc.title, status: pv.doc.status, pages_total: pv.doc.pages_total, chunks: pv.chunks, pages };
+    }
+    case "knowledge_ask": {
+      const question = String(args.question || "").trim();
+      if (!question) throw new Error("缺少 question");
+      const res = await actions.knowledgeAsk({
+        question,
+        scope: ["all", "docs", "pages"].includes(String(args.scope || "")) ? String(args.scope) : "all",
+        limit: Math.min(12, Math.max(1, Number(args.limit) || 6)),
+      });
+      return {
+        found: Boolean(res?.found), answer: String(res?.answer || "").slice(0, 6000),
+        degraded: res?.degraded || null,
+        citations: (res?.citations || []).slice(0, 8).map((c) => ({ ref: c.ref, kind: c.kind, title: c.title, doc_id: c.doc_id, page_id: c.page_id, page: c.page_no, locator: c.locator, quote: String(c.quote || "").slice(0, 240) })),
+      };
+    }
+    case "wiki_search": {
+      if (!pluginHost) return { hits: [] };
+      const query = String(args.query || "").trim();
+      if (!query) return { hits: [] };
+      const limit = Math.min(10, Math.max(1, Number(args.limit) || 5));
+      let res;
+      try { res = await pluginHost.invoke("ai.cockpit.notes", "wiki.searchUnified", { query, limit, scope: "pages" }); } catch { res = null; }
+      let hits = Array.isArray(res?.hits) ? res.hits : [];
+      if (!hits.length) {
+        const local = await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query, limit });
+        hits = Array.isArray(local) ? local : [];
+      }
+      return { hits: hits.slice(0, limit).map((h) => ({ kind: h.kind || "page", id: h.id, title: h.title, snippet: String(h.snippet || h.text || "").slice(0, 240) })) };
+    }
+    case "wiki_read": {
+      if (!pluginHost) throw new Error("插件宿主未启动");
+      const page = await pluginHost.invoke("ai.cockpit.notes", "wiki.getPage", { id: String(args.id || "") });
+      if (!page) throw new Error("Wiki 页面不存在");
+      return {
+        id: page.id, title: page.title, status: page.status, summary: page.summary || "",
+        content: String(page.content || "").slice(0, 6000),
+        citations: (page.citations || []).slice(0, 8).map((c) => ({ source: c.source?.title || c.sourceId, locator: c.locator || "", quote: String(c.quote || "").slice(0, 200) })),
+      };
+    }
+    case "wiki_list_sources": {
+      if (!pluginHost) return { sources: [] };
+      const limit = Math.min(30, Math.max(1, Number(args.limit) || 12));
+      const res = await pluginHost.invoke("ai.cockpit.notes", "wiki.list", {});
+      return { sources: (res?.sources || []).slice(0, limit).map((s) => ({ id: s.id, title: s.title, kind: s.kind || "text", uri: s.uri || "", citations: s.citations || 0 })) };
+    }
+    case "knowledge_ingest_text": {
+      const title = String(args.title || "").trim().slice(0, 120);
+      const text = String(args.text || "");
+      if (!title || !text.trim()) return { error: "title 与 text 必填" };
+      const res = await actions.knowledgeIngestText({ title, text, ...(args.url ? { url: String(args.url) } : {}) });
+      return { ok: true, title, docId: res.docId || res.id || null, pages: res.pages || res.pageCount || null };
+    }
+    case "knowledge_ingest_url": {
+      const url = String(args.url || "").trim();
+      if (!/^https?:\/\//i.test(url)) return { error: "只支持 http(s) URL" };
+      const res = await actions.knowledgeIngestUrl({ url, ...(args.title ? { title: String(args.title) } : {}) });
+      return { ok: true, title: res.title || url, docId: res.docId || res.id || null, pages: res.pages || res.pageCount || null };
+    }
+    case "knowledge_ingest_file": {
+      const raw = String(args.path || "").trim();
+      if (!raw) return { error: "path 必填" };
+      const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
+      const base = path.resolve(root);
+      if (abs !== base && !abs.startsWith(base + path.sep)) return { error: "只能导入当前工作区根内的文件" };
+      try {
+        const stat = fs.statSync(abs);
+        if (!stat.isFile()) return { error: "不是文件" };
+        const res = await knowledge().ingestFile({ source: abs, engine: args.engine ? String(args.engine) : undefined });
+        return { ok: true, title: path.basename(abs), docId: res.docId || res.id || null, pages: res.pages || res.pageCount || null };
+      } catch (err) { return { error: String(err?.message || err) }; }
+    }
+    case "wiki_read_source": {
+      if (!pluginHost) throw new Error("插件宿主未启动");
+      const src = await pluginHost.invoke("ai.cockpit.notes", "wiki.source", { id: String(args.id || "") });
+      if (!src) throw new Error("Wiki 资料不存在");
+      return { id: src.id, title: src.title, kind: src.kind || "text", uri: src.uri || "", content: String(src.content || "").slice(0, 6000) };
     }
     case "todo_list": {
       const want = String(args.status || "all");
@@ -7077,6 +7171,66 @@ async function applyPluginChatOutcome(pluginId, commandId, result, ctx = {}) {
   return out;
 }
 
+/** 资料变化 / 删除时，把引用它的 Wiki 页面标为 stale（不删内容，等人工复核） */
+async function staleWikiPagesForDoc(docId, doc) {
+  let staled = 0;
+  try {
+    if (!pluginHost) return 0;
+    const pages = (await pluginHost.invoke("ai.cockpit.notes", "wiki.list", {})).pages || [];
+    const keys = [doc?.uri, doc?.title].filter(Boolean).map(String);
+    const citedPageIds = new Set(knowledge().citationsOfDoc(docId).map((c) => c.pageId));
+    for (const page of pages) {
+      const cites = Number(page.citations) || 0;
+      if (!citedPageIds.has(page.id) && !cites) continue;
+      const full = await pluginHost.invoke("ai.cockpit.notes", "wiki.getPage", { id: page.id });
+      const dead = citedPageIds.has(page.id) || (full?.citations || []).some((c) => {
+        const uri = String(c.source?.uri || "");
+        const title = String(c.source?.title || "");
+        return keys.some((k) => (uri && uri === k) || (title && title === k) || (uri && uri.endsWith(`/${k}`)));
+      });
+      if (dead && page.status !== "stale") {
+        await pluginHost.invoke("ai.cockpit.notes", "wiki.savePage", { id: page.id, title: page.title, content: full.content, summary: full.summary, status: "stale" });
+        staled += 1;
+      }
+    }
+  } catch { /* 插件未启用时忽略 */ }
+  return staled;
+}
+
+/** 定时检查 Knowledge 原始文件是否变化：变了就标 stale，并把引用它的 Wiki 页面一起标 stale */
+const knowledgeWatchCache = new Map();
+let knowledgeWatchTimer = null;
+function startKnowledgeWatch() {
+  if (knowledgeWatchTimer) return;
+  const tick = async () => {
+    try {
+      if (!store) return;
+      const docs = knowledge().listDocuments({ limit: 1000 });
+      for (const d of docs) {
+        const uri = String(d.uri || "");
+        if (!uri || !(/^\//.test(uri) || /^[A-Za-z]:[\\/]/.test(uri))) continue;
+        let stat;
+        try { stat = fs.statSync(uri); } catch { continue; }
+        if (!stat.isFile()) continue;
+        const cur = { mtimeMs: stat.mtimeMs, size: stat.size };
+        const prev = knowledgeWatchCache.get(d.id);
+        if (!prev) { knowledgeWatchCache.set(d.id, cur); continue; }
+        if (prev.mtimeMs === cur.mtimeMs && prev.size === cur.size) continue;
+        knowledgeWatchCache.set(d.id, cur);
+        if (["ready", "failed", "stale"].includes(String(d.status || ""))) {
+          try { knowledge().markStale(d.id); } catch { /* ignore */ }
+          const staled = await staleWikiPagesForDoc(d.id, d);
+          store.addEvent("knowledge.stale", `knowledge.stale ${d.title || path.basename(uri)}${staled ? ` · ${staled} wiki pages stale` : ""}`);
+          broadcast();
+        }
+      }
+    } catch { /* 轮询失败不影响主流程 */ }
+  };
+  knowledgeWatchTimer = setInterval(() => { void tick(); }, 60_000);
+  knowledgeWatchTimer.unref?.();
+  setTimeout(() => { void tick(); }, 2_500);
+}
+
 const actions = {
   /**
    * 插件侧的知识检索桥（只有内置 Wiki 有 `knowledge:search` 权限）：
@@ -7378,6 +7532,42 @@ const actions = {
     return { added, engine: engine || "auto" };
   },
   /** 粘贴一段文本/网页正文进资料库（也方便脚本与 Agent 自测） */
+  /** 指定本地路径导入资料（Agent / CLI 用；桌面端文件对话框见 knowledgeIngest） */
+  knowledgeIngestPath: async ({ path: file, paths, engine } = {}) => {
+    const list = Array.isArray(paths) ? paths : (file ? [file] : []);
+    if (!list.length) throw new Error("缺少文件路径");
+    const added = [];
+    for (const raw of list) {
+      const target = String(raw || "").trim();
+      if (!target) continue;
+      try {
+        added.push({ file: target, ...(await knowledge().ingestFile({ source: target, engine: engine || undefined })) });
+      } catch (err) {
+        added.push({ file: target, error: String(err?.message || err) });
+      }
+    }
+    return { added, engine: engine || "auto" };
+  },
+  knowledgeIngestUrl: async ({ url, title } = {}) => {
+    const target = String(url || "").trim();
+    if (!/^https?:\/\//i.test(target)) throw new Error("只支持 http(s) URL");
+    const res = await fetch(target, { redirect: "follow", signal: AbortSignal.timeout(30000), headers: { "user-agent": "Mozilla/5.0 (CockpitHarness)" } });
+    if (!res.ok) throw new Error(`抓取失败：HTTP ${res.status}`);
+    const html = await res.text();
+    const tm = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+    const extractedTitle = tm ? tm[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "";
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr)>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .split("\n").map((line) => line.replace(/[ \t]+/g, " ").trim()).filter(Boolean).join("\n").trim();
+    if (!text) throw new Error("页面没有可抽取文本");
+    const docTitle = String(title || extractedTitle || target).slice(0, 120);
+    const out = await actions.knowledgeIngestText({ title: docTitle, text, url: target });
+    return { ...out, title: docTitle, url: target };
+  },
   knowledgeIngestText: async ({ title, text, url, blocks } = {}) => {
     const body = String(text || "").trim();
     if (!body) throw new Error("内容不能为空");
@@ -8359,6 +8549,41 @@ const actions = {
     }
   },
   /** 会话列表（ORCA 的 Chats）：一个 bot 可以有多个话题，默认会话是主动开口的落点 */
+  /** BOT composer 的 / 插件命令：执行插件命令，把结果卡落成一条 bot 回合（可交互） */
+  botPluginRun: async ({ botId, threadId, text, pluginId, commandId } = {}) => {
+    const bot = bots().list().find((b) => b.id === String(botId || ""));
+    if (!bot) throw new Error("bot 不存在");
+    if (!pluginHost) throw new Error("插件宿主未启动");
+    const cmdId = String(commandId || "");
+    const pid = String(pluginId || (store.state.pluginCommands || []).find((c) => c.id === cmdId)?.pluginId || "");
+    if (!pid || !cmdId) throw new Error("命令不存在");
+    const thread = threadId ? store.state.threads.find((t) => t.id === String(threadId)) : bots().threadOf(bot.id);
+    const args = { threadId: thread?.id, botId: bot.id, chatCommand: true, text: String(text || "").trim() };
+    const raw = await pluginHost.executeCommand(pid, cmdId, args);
+    const out = raw && typeof raw === "object" && raw.chat && typeof raw.chat === "object" ? raw.chat : (raw && typeof raw === "object" ? raw : {});
+    let card = null;
+    if (out.card) { try { card = pluginHost.normalizeChatCard(pid, out.card); } catch { card = null; } }
+    if (!card && (out.toast || out.message || typeof raw === "string")) {
+      card = pluginHost.normalizeChatCard(pid, { title: cmdId, body: String(out.message || out.toast || raw || ""), status: "done" });
+    }
+    const target = out.openView || out.panel;
+    if (target) {
+      const viewId = typeof target === "string" ? target : String(target.viewId || target.id || "");
+      if (viewId === "notes") win?.webContents.send("harness:plugin-open-view", { id: "notes" });
+      else if (viewId) win?.webContents.send("harness:plugin-open-view", { id: viewId, pluginId: pid, payload: typeof target === "object" ? target.payload ?? null : null });
+    }
+    const turn = {
+      id: `bt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      botId: bot.id, channel: "local", trigger: { kind: "plugin", ref: cmdId },
+      input: String(text || `/${cmdId}`).slice(0, 500), inputRole: "user",
+      reply: String(out.toast || card?.summary || "").slice(0, 4000), decision: "replied",
+      threadId: thread?.id || null, cost: {}, pluginCard: card, createdAt: Date.now(),
+    };
+    store.state.botTurns.push(turn);
+    store.persist();
+    broadcastBot(bot.id, ["turns", "chats"]);
+    return { ok: true, turn };
+  },
   botChats: async ({ botId, query } = {}) => bots().searchChats({ botId: String(botId || ""), query: String(query || "") }),
   botChatNew: async ({ botId, title } = {}) => {
     const thread = bots().newChat({ botId: String(botId || ""), title: String(title || "") });
@@ -8424,6 +8649,38 @@ const actions = {
       return { ok: true, turn: next };
     } finally {
       botAborts.delete(bot.id);
+    }
+  },
+  /** 继续一个被打断 / 失败的回合：带上中断前已写出的正文与工具记录，不重做已完成部分 */
+  botContinue: async ({ turnId } = {}) => {
+    const turn = (store.state.botTurns || []).find((t) => t.id === String(turnId || ""));
+    if (!turn) throw new Error("找不到这一轮");
+    if (!["interrupted", "failed"].includes(turn.decision || "")) throw new Error("这一轮没有中断，不需要继续");
+    if (!String(turn.input || "").trim()) throw new Error("这一轮没有原始请求，不能继续");
+    if (turn.channel && turn.channel !== "local") throw new Error("只能继续本机对话里的回合");
+    const bot = bots().list().find((b) => b.id === turn.botId);
+    if (!bot) throw new Error("机器人不在了");
+    if (botAborts.has(bot.id)) throw new Error("机器人还在回复，等它说完再继续");
+    const controller = new AbortController();
+    botAborts.set(bot.id, controller);
+    const base = { botId: bot.id, name: bot.name };
+    sendPhase(base, "thinking");
+    try {
+      const next = await bots().reply(bot, turn.input, {
+        threadId: turn.threadId || "",
+        trigger: { kind: "resume", ref: turn.id },
+        resumeFrom: turn,
+        signal: controller.signal,
+        onDelta: (delta) => sendDelta(base, delta),
+        onReasoning: (delta) => sendThought(base, delta),
+        onTool: (tool) => sendTool(base, tool),
+      });
+      broadcastBot(bot.id, ["turns", "chats"]);
+      return { ok: true, turn: next };
+    } finally {
+      flushDelta(base);
+      botAborts.delete(bot.id);
+      sendPhase(base, "done");
     }
   },
   botAcceptProposal: async ({ turnId } = {}) => {
@@ -8512,29 +8769,7 @@ const actions = {
     const docId = String(id || "");
     const doc = knowledge().listDocuments({ limit: 1000 }).find((d) => d.id === docId) || null;
     const res = knowledge().remove(docId);
-    // 删除资料时：引用过它的知识库页面标为过期（不删内容，等人工复核）
-    let staled = 0;
-    try {
-      const pages = (await pluginHost.invoke("ai.cockpit.notes", "wiki.list", {})).pages || [];
-      const keys = [doc?.uri, doc?.title].filter(Boolean).map(String);
-      const citedPageIds = new Set(knowledge().citationsOfDoc(docId).map((c) => c.pageId));
-      for (const page of pages) {
-        // wiki.list 的 citations 是数量，不是数组（旧实现按数组判断，导致永远跳过）
-        const cites = Number(page.citations) || 0;
-        if (!citedPageIds.has(page.id) && !cites) continue;
-        const full = await pluginHost.invoke("ai.cockpit.notes", "wiki.getPage", { id: page.id });
-        // 引用里记的是 source 的 uri/标题；匹配文档 uri 或标题（旧实现拿 doc id 去比 uri，永远不命中）
-        const dead = citedPageIds.has(page.id) || (full?.citations || []).some((c) => {
-          const uri = String(c.source?.uri || "");
-          const title = String(c.source?.title || "");
-          return keys.some((k) => (uri && uri === k) || (title && title === k) || (uri && uri.endsWith(`/${k}`)));
-        });
-        if (dead && page.status !== "stale") {
-          await pluginHost.invoke("ai.cockpit.notes", "wiki.savePage", { id: page.id, title: page.title, content: full.content, summary: full.summary, status: "stale" });
-          staled += 1;
-        }
-      }
-    } catch { /* 插件未启用时忽略 */ }
+    const staled = await staleWikiPagesForDoc(docId, doc);
     return { ...res, staledPages: staled };
   },
 
@@ -9149,6 +9384,7 @@ const actions = {
   },
 
   analyticsDuckRows: async ({ id, filters, limit, offset, preview, sorts, query } = {}) => duckRows({ id, filters, limit, offset, preview: Boolean(preview), sorts, query }),
+  analyticsDuckSpecial: async ({ id, kind, fields, filters, compact } = {}) => duckSpecial({ id, kind, fields, filters, compact: Boolean(compact) }),
   analyticsDuckDistinct: async ({ id, field, limit, filters } = {}) => duckDistinct({ id, field, limit, filters }),
   analyticsDuckClose: async ({ id } = {}) => closeDuckDataset(id),
   analyticsDuckCount: async ({ id, filters, query } = {}) => duckCount({ id, filters, query }),
@@ -9162,15 +9398,15 @@ const actions = {
     if (res.canceled || !res.filePath) return null;
     return duckExportParquet({ id, path: res.filePath });
   },
-  analyticsDuckExportCsv: async ({ id, filters, name } = {}) => {
+  analyticsDuckExportCsv: async ({ id, filters, name, edits } = {}) => {
     const base = String(name || "analytics").replace(/\.[a-z0-9]+$/i, "").replace(/[^\w.-]+/g, "-").slice(0, 60) || "analytics";
     const res = await dialog.showSaveDialog(win, {
-      title: "导出 DuckDB 筛选结果（CSV）",
-      defaultPath: path.join(app.getPath("downloads") || app.getPath("home"), `${base}-export.csv`),
+      title: Array.isArray(edits) && edits.length ? "导出 DuckDB 筛选结果（含修改）" : "导出 DuckDB 筛选结果（CSV）",
+      defaultPath: path.join(app.getPath("downloads") || app.getPath("home"), `${base}${Array.isArray(edits) && edits.length ? "-edited" : ""}-export.csv`),
       filters: [{ name: "CSV", extensions: ["csv"] }],
     });
     if (res.canceled || !res.filePath) return null;
-    return duckExportCsv({ id, filters, path: res.filePath });
+    return duckExportCsv({ id, filters, path: res.filePath, edits });
   },
 
   /** STDF 插件：打开文件（sha256 命中 DuckDB 缓存直接返回；未命中调插件 Rust WASM 解析并写缓存） */
@@ -12313,6 +12549,18 @@ ipcMain.handle("clipboard:read", () => clipboard.readText());
 ipcMain.handle("clipboard:write", (_e, { text } = {}) => {
   clipboard.writeText(String(text ?? ""));
 });
+ipcMain.handle("clipboard:writeImage", async (_e, { dataUrl } = {}) => {
+  try {
+    const raw = String(dataUrl || "");
+    const hit = /^data:image\/png;base64,(.+)$/.exec(raw);
+    if (!hit) return { ok: false, error: "需要 PNG dataURL" };
+    const buf = Buffer.from(hit[1], "base64");
+    await clipboard.write([new ClipboardItem({ "image/png": new Blob([buf], { type: "image/png" }) })]);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
 
 ipcMain.handle("shell:openExternal", async (_e, { url } = {}) => {
   const value = String(url || "");
@@ -12865,17 +13113,73 @@ function tuiSnapshot() {
       hostId: r.hostId || null, runtime: r.runtime || null, kind: r.kind || "worker", createdAt: r.createdAt || 0,
     })),
     threads: (st.threads || []).slice(-200).map((t) => ({ id: t.id, title: t.title || "", todoId: t.todoId || null, kind: t.kind || "chat", botId: t.botId || null, projectId: t.projectId || null, updatedAt: t.updatedAt || 0 })),
-    messages: (st.messages || []).slice(-500).map((m) => ({
-      id: m.id, todoId: m.todoId || null, threadId: m.threadId || null, runId: m.runId || null,
-      role: m.role || "", kind: m.kind || "text", content: String(m.content || "").slice(0, 2000), createdAt: m.createdAt || 0,
-      meta: m.meta && typeof m.meta === "object" ? {
-        title: String(m.meta.title || "").slice(0, 160),
-        kind: String(m.meta.kind || "").slice(0, 60),
-        status: String(m.meta.status || "").slice(0, 40),
-        input: String(m.meta.input || "").slice(0, 600),
-        output: String(m.meta.output || "").slice(0, 1200),
-      } : null,
+    messages: (st.messages || []).slice(-500).map((m) => {
+      const pc = m.meta && typeof m.meta === "object" ? m.meta.pluginCard : null;
+      const preview = pc?.preview && typeof pc.preview === "object" ? pc.preview : null;
+      const slimPreview = preview?.kind === "stdf" ? {
+        kind: "stdf",
+        summary: preview.summary || null,
+        wafers: (preview.wafers || []).map((w) => ({ waferId: w.waferId || "", total: w.total || 0, pass: w.pass || 0, fail: w.fail || 0, yieldPct: w.yieldPct ?? null })),
+        bins: (preview.bins || []).slice(0, 10),
+        tests: (preview.tests || []).slice(0, 10),
+      } : (preview ? { kind: String(preview.kind || "") } : null);
+      let pluginCard = null;
+      if (pc && typeof pc === "object") {
+        const actions = Array.isArray(pc.actions) ? pc.actions.slice(0, 6).map((a) => {
+          if (!a || typeof a !== "object") return null;
+          const out = { id: String(a.id || ""), label: String(a.label || "").slice(0, 80), kind: String(a.kind || "default") };
+          if (a.confirm) out.confirm = String(a.confirm).slice(0, 240);
+          if (a.command && typeof a.command === "object" && a.command.commandId) out.command = {
+            pluginId: String(a.command.pluginId || pc.pluginId || ""), commandId: String(a.command.commandId),
+            args: a.command.args ?? null,
+          };
+          if (a.openView && typeof a.openView === "object" && a.openView.viewId) out.openView = {
+            pluginId: String(a.openView.pluginId || pc.pluginId || ""), viewId: String(a.openView.viewId),
+            payload: a.openView.payload ?? null,
+          };
+          if (a.pickFile && typeof a.pickFile === "object") out.pickFile = {
+            accept: String(a.pickFile.accept || ""), pluginId: String(a.pickFile.pluginId || pc.pluginId || ""),
+            commandId: String(a.pickFile.commandId || ""), viewId: String(a.pickFile.viewId || ""),
+            field: String(a.pickFile.field || "path"), args: a.pickFile.args ?? null,
+          };
+          if (a.paste && typeof a.paste === "object") out.paste = {
+            kind: String(a.paste.kind || "text"), pluginId: String(a.paste.pluginId || pc.pluginId || ""),
+            commandId: String(a.paste.commandId || ""), args: a.paste.args ?? null,
+          };
+          if (a.openSettings && typeof a.openSettings === "object") out.openSettings = {
+            section: String(a.openSettings.section || "plugins"), pluginId: String(a.openSettings.pluginId || pc.pluginId || ""),
+            key: String(a.openSettings.key || ""),
+          };
+          return out.command || out.openView || out.pickFile || out.paste || out.openSettings ? out : null;
+        }).filter(Boolean) : [];
+        pluginCard = {
+          id: String(pc.id || ""), pluginId: String(pc.pluginId || m.meta?.pluginId || ""),
+          title: String(pc.title || "").slice(0, 160), summary: String(pc.summary || "").slice(0, 400),
+          body: String(pc.body || "").slice(0, 4000), status: String(pc.status || ""),
+          actions,
+          files: Array.isArray(pc.files) ? pc.files.slice(0, 6).map((f) => ({ path: String(f.path || ""), name: String(f.name || ""), title: String(f.title || "") })) : [],
+          preview: slimPreview,
+        };
+      }
+      return {
+        id: m.id, todoId: m.todoId || null, threadId: m.threadId || null, runId: m.runId || null,
+        role: m.role || "", kind: m.kind || "text", content: String(m.content || "").slice(0, 2000), createdAt: m.createdAt || 0,
+        meta: m.meta && typeof m.meta === "object" ? {
+          title: String(m.meta.title || "").slice(0, 160),
+          kind: String(m.meta.kind || "").slice(0, 60),
+          status: String(m.meta.status || "").slice(0, 40),
+          input: String(m.meta.input || "").slice(0, 600),
+          output: String(m.meta.output || "").slice(0, 1200),
+          pluginId: String(m.meta.pluginId || ""),
+          pluginCard,
+        } : null,
+      };
+    }),
+    plugins: (st.plugins || []).map((p) => ({
+      id: p.id, name: p.manifest?.name || p.id, slug: p.manifest?.slug || "", icon: p.manifest?.icon || "", enabled: Boolean(p.enabled), version: p.version || "",
     })),
+    pluginCommands: pluginHost?.commands() || [],
+    pluginViews: pluginHost?.views() || [],
     bots: (st.bots || []).map((b) => ({
       id: b.id, name: b.name || "", role: b.role || "worker", capability: b.capability || "read",
       status: b.status || "active", channels: b.channels || ["local"],
@@ -13062,6 +13366,36 @@ async function startTuiApi() {
         method: String(payload.method || ""),
         args: payload.args && typeof payload.args === "object" ? payload.args : {},
       }),
+      appAction: async (name, args = {}) => {
+        const allowed = new Set([
+          "knowledgeStatus", "knowledgeList", "knowledgeEngines", "knowledgeEngineProbe",
+          "knowledgePreview", "knowledgeSearch", "knowledgeAsk", "knowledgeIngestPath",
+          "knowledgeIngestText", "knowledgeIngestUrl", "knowledgeDocBlocks", "knowledgePageImage", "knowledgeReparse",
+          "knowledgeRemove", "knowledgeCite", "knowledgeSagStatus", "knowledgeVectorGap",
+        ]);
+        if (!allowed.has(name)) throw new Error(`unsupported TUI appAction: ${name}`);
+        const fn = actions[name];
+        if (typeof fn !== "function") throw new Error(`unknown action ${name}`);
+        return fn(args || {});
+      },
+      clipboardRead: async (kind = "text") => {
+        if (kind === "image") {
+          try {
+            for (const item of await clipboard.read()) {
+              const type = (item.types || []).find((value) => String(value).startsWith("image/"));
+              if (!type) continue;
+              const payload = await item.getType(type);
+              const buf = Buffer.from(await payload.arrayBuffer());
+              if (buf.length) return { ok: true, dataUrl: `data:${type};base64,${buf.toString("base64")}` };
+            }
+            return { ok: false, error: "剪贴板里没有图片（先截图或复制一张图）" };
+          } catch (err) {
+            return { ok: false, error: String(err?.message || err) };
+          }
+        }
+        const text = await Promise.resolve(clipboard.readText());
+        return { ok: true, text: String(text ?? "") };
+      },
       log: console,
     });
     await tuiApi.start();
@@ -13226,6 +13560,7 @@ app.whenReady().then(async () => {
     startQueueTick();
     try { tick(); } catch (err) { console.warn("[queue] boot tick failed:", String(err?.message || err)); }
   }, 1500);
+  startKnowledgeWatch();
   await startTuiApi();
   broadcast();
   if (!HEADLESS) app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

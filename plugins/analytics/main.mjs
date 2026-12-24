@@ -127,7 +127,7 @@ export function activate(ctx) {
     const st = await fs.stat(target).catch(() => null);
     if (!st || !st.isFile()) throw new Error(`文件不存在：${target}`);
     const base = String(name || path.basename(target));
-    const duck = st.size > 40 * 1024 * 1024 || /\.(parquet|pq|ndjson|jsonl)$/i.test(base);
+    const duck = st.size > 8 * 1024 * 1024 || /\.(parquet|pq|ndjson|jsonl)$/i.test(base);
     if (duck) return { path: target, name: base, size: st.size, duck: true };
     return { path: target, name: base, size: st.size, duck: false, text: await fs.readFile(target, "utf8") };
   });

@@ -23,7 +23,7 @@ export interface ChannelSpec {
 export type OptionKind = 'select' | 'boolean' | 'number' | 'text' | 'numbers' | 'color' | 'colors'
 export type OptionKey =
   | 'agg' | 'topN' | 'vertical' | 'sort' | 'scatterMode'
-  | 'showPoints' | 'annotate' | 'scaleMode' | 'diverging'
+  | 'showPoints' | 'annotate' | 'scaleMode' | 'diverging' | 'trendline' | 'jitter'
   | 'showRank' | 'guardrail' | 'showRules' | 'lineSuffix' | 'view' | 'colorMode' | 'sortBy' | 'method' | 'unitSuffix' | 'limit' | 'subgroupSize' | 'lineStyle' | 'sortRows' | 'sortCols' | 'cluster' | 'showCI' | 'xMin' | 'xMax' | 'yMin' | 'yMax' | 'xScale' | 'yScale' | 'y2Min' | 'y2Max' | 'y2Scale' | 'yColor' | 'y2Color' | 'palette' | 'refX' | 'refY' | 'bins' | 'lsl' | 'usl' | 'scaleMin' | 'scaleMax' | 'mode' | 'showGrid' | 'clipCells' | 'showEdge' | 'onlyFail' | 'boxDim' | 'notchDeg'
 
 export interface OptionSpec {
@@ -118,6 +118,8 @@ export const RECIPE_SCHEMAS: Record<RecipeChartType, TypeSpec> = {
     ],
     options: [
       { key: 'scatterMode', label: '视图', kind: 'select', choices: [{ value: 'points', label: '散点' }, { value: 'density', label: '密度' }] },
+      { key: 'trendline', label: '回归趋势线', kind: 'boolean' },
+      { key: 'jitter', label: '抖动点（重叠可见）', kind: 'boolean' },
       { key: 'unitSuffix', label: '单位后缀', kind: 'text' },
       { key: 'limit', label: '最多点数', kind: 'number', min: 10, max: 5000, step: 10 },
       { key: 'xMin', label: '横轴最小值', kind: 'number' },

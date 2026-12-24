@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS coordination_scenes (id TEXT PRIMARY KEY, name TEXT, 
 CREATE TABLE IF NOT EXISTS terminals (id TEXT PRIMARY KEY, project_id TEXT, todo_id TEXT, run_id TEXT, agent_id TEXT, cwd TEXT, kind TEXT, title TEXT, status TEXT, exit_code INTEGER, output_tail TEXT, created_at INTEGER, ended_at INTEGER, host_id TEXT);
 -- 人格 bot：身份（人格卡）/ 策略 / 配额都存在档案里；回合另表，便于按时间查与清理
 CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY, name TEXT, avatar TEXT, avatar_class TEXT, persona TEXT, capability TEXT, channels TEXT, policy TEXT, budget TEXT, status TEXT, muted_until INTEGER, created_at INTEGER, updated_at INTEGER, skills TEXT, project_id TEXT, host_id TEXT, team TEXT);
-CREATE TABLE IF NOT EXISTS bot_turns (id TEXT PRIMARY KEY, bot_id TEXT, channel TEXT, trigger TEXT, input TEXT, injected TEXT, reply TEXT, decision TEXT, reason TEXT, run_id TEXT, cost TEXT, created_at INTEGER, thread_id TEXT, trace TEXT, feedback TEXT);
+CREATE TABLE IF NOT EXISTS bot_turns (id TEXT PRIMARY KEY, bot_id TEXT, channel TEXT, trigger TEXT, input TEXT, injected TEXT, reply TEXT, decision TEXT, reason TEXT, run_id TEXT, cost TEXT, created_at INTEGER, thread_id TEXT, trace TEXT, feedback TEXT, plugin_card TEXT);
 -- 群聊（参考 ORCA 的 bot group）：群、成员、消息；replyMode 决定一句话发给谁
 CREATE TABLE IF NOT EXISTS bot_groups (id TEXT PRIMARY KEY, name TEXT, reply_mode TEXT, created_at INTEGER, updated_at INTEGER, last_read_at INTEGER, threads TEXT, memo TEXT, reads TEXT, sessions TEXT);
 CREATE TABLE IF NOT EXISTS bot_group_members (group_id TEXT, bot_id TEXT, PRIMARY KEY (group_id, bot_id));
@@ -235,6 +235,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     "ALTER TABLE bot_turns ADD COLUMN routine_proposal TEXT",
     // 群聊交接：这一轮把活交给了谁（审计 + 防双答）
     "ALTER TABLE bot_turns ADD COLUMN handoff TEXT",
+    "ALTER TABLE bot_turns ADD COLUMN plugin_card TEXT",
     // 群消息的回合明细：{ turnId, runId, cost, ms } —— 点开能看这一句对应的 run 轨迹
     "ALTER TABLE bot_group_messages ADD COLUMN meta TEXT",
     // 群聊已读到哪：左栏未读点用；和消息 seq 无关（按时间比最新一条）
@@ -459,6 +460,7 @@ export async function openDb(dir, { onTranscript } = {}) {
     runId: r.run_id || null, todoId: r.todo_id || null, proposal: J(r.proposal, null), tools: J(r.tools, []), trace: J(r.trace, []),
     threadId: r.thread_id || null, stopReason: r.stop_reason || "", context: J(r.context, {}), routineProposal: J(r.routine_proposal, null), handoff: J(r.handoff, null),
     cost: J(r.cost, {}), feedback: r.feedback || null, createdAt: r.created_at || 0,
+    pluginCard: J(r.plugin_card, null),
   })).reverse();
   state.botItems = rows("SELECT * FROM bot_items ORDER BY created_at").map((r) => ({
     id: r.id, botId: r.bot_id, seq: r.seq || 0, title: r.title || "", body: r.body || "",
@@ -696,11 +698,11 @@ export async function openDb(dir, { onTranscript } = {}) {
     // 显式列名：todo_id / proposal 是后加的列，物理上在 cost / created_at 之后；
     // 以前按位置写会把 cost/created_at/todo_id/proposal 整个错位（todo_id 变成 cost 的 JSON）
     for (const t of state.botTurns || []) run(
-      "INSERT INTO bot_turns (id,bot_id,channel,trigger,input,injected,reply,decision,reason,run_id,cost,created_at,todo_id,proposal,tools,thread_id,trace,stop_reason,context,routine_proposal,handoff,feedback) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO bot_turns (id,bot_id,channel,trigger,input,injected,reply,decision,reason,run_id,cost,created_at,todo_id,proposal,tools,thread_id,trace,stop_reason,context,routine_proposal,handoff,feedback,plugin_card) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [t.id, t.botId, t.channel || "local", JSON.stringify(t.trigger || {}), t.input || "", JSON.stringify(t.injected || []),
         t.reply || "", t.decision || "silent", t.reason || "", t.runId || null, JSON.stringify(t.cost || {}),
         t.createdAt || Date.now(), t.todoId || null, t.proposal ? JSON.stringify(t.proposal) : null, JSON.stringify(t.tools || []), t.threadId || null, JSON.stringify(t.trace || []),
-        t.stopReason || "", t.context ? JSON.stringify(t.context) : null, t.routineProposal ? JSON.stringify(t.routineProposal) : null, t.handoff ? JSON.stringify(t.handoff) : null, t.feedback || null],
+        t.stopReason || "", t.context ? JSON.stringify(t.context) : null, t.routineProposal ? JSON.stringify(t.routineProposal) : null, t.handoff ? JSON.stringify(t.handoff) : null, t.feedback || null, t.pluginCard ? JSON.stringify(t.pluginCard) : null],
     );
     // 显式列名：这张表只增不改，但显式列名让以后加列不必担心物理列序
     for (const w of state.botWorkspaces || []) run(
@@ -827,10 +829,10 @@ export async function openDb(dir, { onTranscript } = {}) {
   const saveBotTurn = (row) => {
     if (!row?.id) return;
     run(
-      "INSERT OR REPLACE INTO bot_turns (id,bot_id,channel,trigger,input,injected,reply,decision,reason,run_id,cost,created_at,todo_id,proposal,tools,thread_id,trace,feedback) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT OR REPLACE INTO bot_turns (id,bot_id,channel,trigger,input,injected,reply,decision,reason,run_id,cost,created_at,todo_id,proposal,tools,thread_id,trace,feedback,plugin_card) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [row.id, row.botId, row.channel || "local", JSON.stringify(row.trigger || {}), row.input || "", JSON.stringify(row.injected || []),
         row.reply || "", row.decision || "silent", row.reason || "", row.runId || null, JSON.stringify(row.cost || {}),
-        row.createdAt || Date.now(), row.todoId || null, row.proposal ? JSON.stringify(row.proposal) : null, JSON.stringify(row.tools || []), row.threadId || null, JSON.stringify(row.trace || []), row.feedback || null],
+        row.createdAt || Date.now(), row.todoId || null, row.proposal ? JSON.stringify(row.proposal) : null, JSON.stringify(row.tools || []), row.threadId || null, JSON.stringify(row.trace || []), row.feedback || null, row.pluginCard ? JSON.stringify(row.pluginCard) : null],
     );
   };
   /**

@@ -26,26 +26,96 @@ export const SPECIAL_CARDS: SpecialCardData[] = [
 
 const SEG_COLORS = ["#5b8dee", "#f59e0b", "#10b981", "#a78bfa", "#ef4444", "#0e7490", "#94a3b8", "#e0575c"];
 
-export function SpecialChart({ kind, table, fields, compact = false, height }: {
+export interface SpecialPrecomputed {
+  kind: string;
+  empty?: boolean;
+  value?: number;
+  max?: number;
+  label?: string;
+  dim?: { key: string; label: string };
+  total?: number;
+  segments?: { name: string; value: number }[];
+  records?: Record<string, string | number | null>[];
+  pivot?: {
+    row_dims: string[];
+    col_dim: string;
+    measures: { key: string; label: string; agg: string }[];
+    col_values: string[];
+    rows: { dims: string[]; cells: Record<string, (number | null)[]> }[];
+    total?: number;
+  };
+}
+
+export function SpecialChart({ kind, table, fields, compact = false, height, precomputed }: {
   kind: SpecialKind;
   table: RecipeTable | null;
   fields: RecipeField[];
   compact?: boolean;
   height?: number;
+  precomputed?: SpecialPrecomputed | null;
 }) {
   const normalized = useMemo(() => normalizeRecipeTable(table), [table]);
   const records = useMemo<Record<string, string | number | null>[]>(() => {
+    if (precomputed?.records?.length) return precomputed.records;
     const limit = compact ? 400 : 2000;
     return normalized.rows.slice(0, limit).map((row) => {
       const rec: Record<string, string | number | null> = {};
       fields.forEach((field, i) => { rec[field.key] = row[i] ?? null; });
       return rec;
     });
-  }, [normalized, fields, compact]);
+  }, [normalized, fields, compact, precomputed]);
   const nums = useMemo(() => fields.filter((f) => f.type === "number"), [fields]);
   const cats = useMemo(() => fields.filter((f) => f.type === "category"), [fields]);
 
-  if (!fields.length || !records.length) return <div className="an-card-empty">当前表格没有可用的行</div>;
+  if (!fields.length) return <div className="an-card-empty">当前表格没有可用的行</div>;
+
+  if (kind === "gauge" && precomputed && precomputed.kind === "gauge") {
+    if (precomputed.empty || precomputed.value == null) return <div className="an-card-empty">没有可用的数值</div>;
+    return (
+      <div className="an-chart an-special an-special-gauge">
+        <GaugeSkia value={precomputed.value} max={precomputed.max ?? 100} label={precomputed.label || "均值"} size={compact ? 140 : Math.min(240, Math.max(150, (height ?? 300) - 90))} valueFormat={(v) => v.toFixed(2)} />
+      </div>
+    );
+  }
+
+  if (kind === "stacked" && precomputed && precomputed.kind === "stacked") {
+    if (precomputed.empty || !precomputed.segments?.length) return <div className="an-card-empty">没有可用的分类字段</div>;
+    const segments = precomputed.segments.slice(0, 8).map((s, i) => ({ ...s, color: SEG_COLORS[i % SEG_COLORS.length] }));
+    return (
+      <div className="an-chart an-special an-special-stacked">
+        <div className="an-special-stacked-head">{precomputed.dim?.label || "构成"} 构成 · {(precomputed.total ?? records.length).toLocaleString()} 行</div>
+        <StackedSkiaBar segments={segments} height={compact ? 26 : 34} showValues={!compact} valueFormat={(v) => `${v}`} />
+        <div className="an-special-legend">
+          {segments.map((s) => (
+            <span key={s.name}><i style={{ background: s.color }} />{s.name} <em>{s.value.toLocaleString()}</em></span>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (kind === "pivot" && precomputed?.pivot) {
+    const p = precomputed.pivot;
+    if (!p.col_values.length || !p.rows.length) return <div className="an-card-empty">没有可用的透视数据</div>;
+    return (
+      <div className={`an-special an-special-pivot${compact ? " is-compact" : ""}`}>
+        <PivotTable
+          rows={[]}
+          rowDims={p.row_dims}
+          rowLabels={Object.fromEntries(p.row_dims.map((k) => [k, fields.find((f) => f.key === k)?.label || k]))}
+          colDim={p.col_dim || null}
+          colLabel={fields.find((f) => f.key === p.col_dim)?.label}
+          measures={p.measures.map((m) => ({ key: m.key, label: m.label, agg: m.agg as "avg" | "sum" | "min" | "max" | "count", heat: true }))}
+          mode="server"
+          serverData={p}
+          dense={compact}
+          maxHeight={compact ? 158 : Math.max(220, height ?? 420)}
+        />
+      </div>
+    );
+  }
+
+  if (!records.length) return <div className="an-card-empty">当前表格没有可用的行</div>;
 
   if (kind === "splom") {
     const picked = nums.slice(0, 6);

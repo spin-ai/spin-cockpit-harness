@@ -272,6 +272,8 @@ export interface BotTurn {
   cost?: { tokens?: number | null; ms?: number };
   /** 这一轮用过哪些工具：name / args / ms / ok / preview（前端渲染「过程」） */
   tools?: { name: string; args?: string; ms?: number; ok?: boolean; rejected?: boolean; preview?: string }[];
+  /** 插件斜杠命令落下的交互卡片 */
+  pluginCard?: PluginChatCard | null;
   createdAt: number;
 }
 

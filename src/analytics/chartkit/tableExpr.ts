@@ -105,7 +105,13 @@ class Parser {
   private i = 0
   private vars = new Set<string>()
 
-  constructor(private toks: Tok[], private src: string) {}
+  private toks: Tok[]
+  private src: string
+
+  constructor(toks: Tok[], src: string) {
+    this.toks = toks
+    this.src = src
+  }
 
   parse(): CompiledExpr {
     const ast = this.or()

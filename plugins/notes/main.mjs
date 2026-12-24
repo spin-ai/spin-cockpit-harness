@@ -836,6 +836,22 @@ async function command(name) {
   throw new Error(`unknown command: ${name}`);
 }
 
+function reviewLineDiff(before, after) {
+  const b = String(before || "").split("\n");
+  const a = String(after || "").split("\n");
+  let pre = 0;
+  while (pre < b.length && pre < a.length && b[pre] === a[pre]) pre += 1;
+  let suf = 0;
+  while (suf < b.length - pre && suf < a.length - pre && b[b.length - 1 - suf] === a[a.length - 1 - suf]) suf += 1;
+  const out = [];
+  const from = Math.max(0, pre - 2);
+  for (let i = from; i < pre; i += 1) out.push(`  ${b[i]}`);
+  for (let i = pre; i < b.length - suf; i += 1) out.push(`- ${b[i]}`);
+  for (let i = pre; i < a.length - suf; i += 1) out.push(`+ ${a[i]}`);
+  for (let i = b.length - suf; i < b.length; i += 1) out.push(`  ${b[i]}`);
+  return out.join("\n");
+}
+
 export async function activate(context) {
   ctx = context;
   await load();
@@ -1472,7 +1488,7 @@ export async function activate(context) {
    * - 页面在这一版建议之后被改过 → 标 needs_rebase，不自动合并；
    * - 拒绝也留痕（feedback），后续同类建议可以据此节流。
    */
-  ctx.api.handle("wiki.suggestionResolve", async ({ id: sugId, decision = "accept", feedback = "" } = {}) => {
+  const resolveSuggestion = async ({ id: sugId, decision = "accept", feedback = "" } = {}) => {
     const sug = (data.suggestions || []).find((s) => s.id === sugId);
     if (!sug) throw new Error("suggestion not found");
     if (sug.status !== "pending") return suggestionSummary(sug);
@@ -1549,6 +1565,51 @@ export async function activate(context) {
     addLog("suggestion.accept", `${sug.kind} ${page.title}${createdPageId ? " → 生成合并草稿" : ""}`);
     await persist();
     return { ...suggestionSummary(sug), createdPageId };
+  };
+  ctx.api.handle("wiki.suggestionResolve", resolveSuggestion);
+
+  /** 对话里的待审建议卡：内嵌 diff + 接受 / 拒绝 / 打开 Wiki */
+  ctx.commands.register("wiki.reviewCard", async (args = {}) => {
+    const pending = (data.suggestions || []).filter((s) => s.status === "pending");
+    const sug = args?.id ? pending.find((s) => s.id === String(args.id)) : pending[0];
+    if (!sug) {
+      return {
+        card: {
+          title: "Wiki 待审建议",
+          summary: "当前没有待审建议。",
+          body: "可以先运行「整理 Wiki」或在 Wiki 页面发起整理。",
+          status: "info",
+          actions: [{ id: "open", label: "打开 Wiki", openView: { viewId: "notes" } }],
+        },
+        toast: "当前没有待审建议",
+      };
+    }
+    const page = data.pages.find((p) => p.id === sug.targetId);
+    const before = page?.content || "";
+    const after = sug.kind === "citation" || sug.kind === "merge"
+      ? (() => { try { const spec = JSON.parse(sug.payload || "{}"); return sug.kind === "merge" ? String(spec.content || "") : `${JSON.stringify(spec, null, 2)}`; } catch { return String(sug.payload || ""); } })()
+      : String(sug.payload || "");
+    const diff = reviewLineDiff(before, after).slice(0, 6000);
+    return {
+      card: {
+        title: `Wiki 待审建议 · ${sug.title || sug.targetId}`,
+        summary: `${sug.kind || "suggestion"} · 置信度 ${sug.confidence || "—"} · 目标页面 ${page?.title || sug.targetId || "?"}`,
+        body: `\`\`\`diff\n${diff}\n\`\`\``,
+        status: "info",
+        actions: [
+          { id: "accept", label: "接受建议", kind: "primary", command: { pluginId: "ai.cockpit.notes", commandId: "wiki.resolveSuggestion", args: { id: sug.id, decision: "accept" } } },
+          { id: "reject", label: "拒绝", command: { pluginId: "ai.cockpit.notes", commandId: "wiki.resolveSuggestion", args: { id: sug.id, decision: "reject", feedback: "rejected from chat" } } },
+          { id: "open", label: "打开 Wiki", openView: { viewId: "notes" } },
+        ],
+      },
+      toast: `待审建议：${sug.title || sug.targetId}`,
+    };
+  });
+
+  ctx.commands.register("wiki.resolveSuggestion", async (args = {}) => {
+    const res = await resolveSuggestion({ id: args?.id, decision: args?.decision || "accept", feedback: args?.feedback || "" });
+    const label = res?.status === "accepted" ? "已接受建议" : res?.status === "rejected" ? "已拒绝建议" : res?.status === "needs_rebase" ? "建议已过期，需要重新整理" : `建议状态：${res?.status || "unknown"}`;
+    return { toast: `${label}${res?.title ? ` · ${res.title}` : ""}` };
   });
 
   ctx.api.handle("wiki.memory", async ({ maxChars = 12000 } = {}) => memoryMarkdown(Number(maxChars) || 12000));

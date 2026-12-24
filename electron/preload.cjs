@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld("harness", {
     return () => ipcRenderer.removeListener("quick-capture:submit", handler);
   },
   clipboardWrite: (text) => ipcRenderer.invoke("clipboard:write", { text }),
+  clipboardWriteImage: (dataUrl) => ipcRenderer.invoke("clipboard:writeImage", { dataUrl }),
   clipboardReadImage: () => ipcRenderer.invoke("clipboard:readImage"),
   openExternal: (url) => ipcRenderer.invoke("shell:openExternal", { url }),
   filesList: (rel, root) => ipcRenderer.invoke("files:list", { rel, root }),

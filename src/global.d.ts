@@ -24,6 +24,7 @@ declare global {
       terminalResize(id: string, cols: number, rows: number): Promise<void>;
       clipboardRead(): Promise<string>;
       clipboardWrite(text: string): Promise<void>;
+      clipboardWriteImage(dataUrl: string): Promise<{ ok: boolean; error?: string }>;
       /** 读剪贴板里的图片（截图 workflow：截图 → ⌘V 或这个按钮） */
       clipboardReadImage(): Promise<{ ok: boolean; dataUrl?: string; size?: { width: number; height: number }; error?: string }>;
       quickCaptureSave(text: string): Promise<{ ok: boolean; error?: string; page?: string | null }>;

@@ -13,6 +13,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import { ChartTooltip } from '../chartkit/frame'
 import type { TipState } from '../chartkit/frame'
 import { skiaTheme, SKIA_LIGHT_THEME } from './theme'
+import { panChartView, zoomChartView, type ChartView } from './chartView'
 import type { SkiaTheme } from './theme'
 
 export const SKIA_EXPORT_WIDTH = 1600
@@ -34,7 +35,15 @@ export interface SkiaHit {
   r?: number
   /** 点击后回传给 RecipeChart 的值（通常是对应的类目 / 标签） */
   value?: string
+  /** 数据坐标（散点刷选缩放/框选联动用；其他图可只带 value） */
+  data?: { x?: number; y?: number; value?: string }
   tip?: { title: string; rows: { label: string; value: string; color?: string }[] }
+}
+
+export interface SkiaBrushInfo {
+  rect: { x: number; y: number; w: number; h: number }
+  values: string[]
+  points: { x: number; y: number; label?: string }[]
 }
 
 export type SkiaDraw = (ctx: CanvasRenderingContext2D, frame: SkiaFrame) => SkiaHit[] | void
@@ -154,6 +163,8 @@ export function SkiaChart({
   className,
   onPick,
   onHover,
+  onBrush,
+  zoomable = false,
   selected,
 }: {
   draw: SkiaDraw
@@ -163,6 +174,10 @@ export function SkiaChart({
   className?: string
   onPick?: (value: string) => void
   onHover?: (value: string | null) => void
+  /** 拖拽框选：返回框内的类目值 / 数据点（缩放联动） */
+  onBrush?: (info: SkiaBrushInfo) => void
+  /** 画布缩放/平移：滚轮缩放、Shift+拖拽或中键拖拽平移、双击复位 */
+  zoomable?: boolean
   selected?: string | null
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -170,13 +185,24 @@ export function SkiaChart({
   const hitsRef = useRef<SkiaHit[]>([])
   const hitIndexRef = useRef<HitIndex | null>(null)
   const lastDrawRef = useRef<{
-    draw: SkiaDraw; width: number; height: number; ariaLabel: string; theme: SkiaTheme; themeTick: number; selected?: string | null; dpr: number
+    draw: SkiaDraw; width: number; height: number; ariaLabel: string; theme: SkiaTheme; themeTick: number; selected?: string | null; dpr: number; viewTx: number; viewTy: number; viewScale: number
   } | null>(null)
   const pendingMoveRef = useRef<{ clientX: number; clientY: number } | null>(null)
   const moveRafRef = useRef<number | null>(null)
   const lastHoverRef = useRef<string | null>(null)
   const onHoverRef = useRef(onHover)
   onHoverRef.current = onHover
+  const onBrushRef = useRef(onBrush)
+  onBrushRef.current = onBrush
+  const dragRef = useRef<{ x: number; y: number } | null>(null)
+  const panRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null)
+  const brushRectRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
+  const suppressClickRef = useRef(false)
+  const [brushRect, setBrushRect] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
+  const [view, setView] = useState<ChartView>({ scale: 1, tx: 0, ty: 0 })
+  const viewRef = useRef(view)
+  viewRef.current = view
+  const [panning, setPanning] = useState(false)
   const [tip, setTip] = useState<TipState | null>(null)
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
   const drawRef = useRef(draw)
@@ -224,6 +250,7 @@ export function SkiaChart({
       last && last.draw === draw && last.width === width && last.height === height
       && last.ariaLabel === (ariaLabel || '') && last.theme === theme && last.themeTick === themeTick && last.selected === selected
       && last.dpr === dpr && canvas.width === targetW && canvas.height === targetH
+      && last.viewTx === view.tx && last.viewTy === view.ty && last.viewScale === view.scale
     ) {
       return
     }
@@ -233,24 +260,58 @@ export function SkiaChart({
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, width, height)
+    ctx.save()
+    ctx.translate(view.tx, view.ty)
+    ctx.scale(view.scale, view.scale)
     try {
       const hits = drawRef.current(ctx, { width, height, theme, export: false })
       hitsRef.current = Array.isArray(hits) ? hits : []
     } catch {
       hitsRef.current = []
+    } finally {
+      ctx.restore()
     }
     hitIndexRef.current = buildHitIndex(hitsRef.current, width, height)
-    lastDrawRef.current = { draw, width, height, ariaLabel: ariaLabel || '', theme, themeTick, selected, dpr }
-  }, [draw, width, height, ariaLabel, themeTick, selected, visible])
+    lastDrawRef.current = { draw, width, height, ariaLabel: ariaLabel || '', theme, themeTick, selected, dpr, viewTx: view.tx, viewTy: view.ty, viewScale: view.scale }
+  }, [draw, width, height, ariaLabel, themeTick, selected, visible, view])
+
+  const resetView = () => setView({ scale: 1, tx: 0, ty: 0 })
 
   const locateCoords = (clientX: number, clientY: number): { x: number; y: number; hit: SkiaHit | null } => {
     const canvas = canvasRef.current
     if (!canvas) return { x: 0, y: 0, hit: null }
     const rect = canvas.getBoundingClientRect()
-    const x = ((clientX - rect.left) / Math.max(1, rect.width)) * width
-    const y = ((clientY - rect.top) / Math.max(1, rect.height)) * height
+    const v = viewRef.current
+    const sx = ((clientX - rect.left) / Math.max(1, rect.width)) * width
+    const sy = ((clientY - rect.top) / Math.max(1, rect.height)) * height
+    const x = (sx - v.tx) / v.scale
+    const y = (sy - v.ty) / v.scale
     return { x, y, hit: findHit(hitIndexRef.current, hitsRef.current, x, y) }
   }
+
+  useEffect(() => {
+    if (!zoomable) return
+    const el = wrapRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey === false && e.metaKey === false && Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      e.preventDefault()
+      const canvas = canvasRef.current
+      if (!canvas) return
+      const rect = canvas.getBoundingClientRect()
+      const mx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * width
+      const my = ((e.clientY - rect.top) / Math.max(1, rect.height)) * height
+      const factor = Math.exp(-e.deltaY * 0.0015)
+      setView(zoomChartView(viewRef.current, { mx, my, factor, width, height }))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoomable, width, height])
+
+  useEffect(() => {
+    setView({ scale: 1, tx: 0, ty: 0 })
+  }, [width, height])
 
   const processMove = (clientX: number, clientY: number) => {
     const { hit } = locateCoords(clientX, clientY)
@@ -275,6 +336,27 @@ export function SkiaChart({
   }
 
   const handleMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (panRef.current) {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      const rect = canvas.getBoundingClientRect()
+      const dx = ((e.clientX - panRef.current.x) / Math.max(1, rect.width)) * width
+      const dy = ((e.clientY - panRef.current.y) / Math.max(1, rect.height)) * height
+      setView(panChartView({ scale: viewRef.current.scale, tx: panRef.current.tx, ty: panRef.current.ty }, { dx, dy, width, height }))
+      return
+    }
+    if (dragRef.current && onBrushRef.current) {
+      const p = locateCoords(e.clientX, e.clientY)
+      const start = dragRef.current
+      if (Math.hypot(p.x - start.x, p.y - start.y) > 3) {
+        suppressClickRef.current = true
+        const nextRect = { x0: start.x, y0: start.y, x1: p.x, y1: p.y }
+        brushRectRef.current = nextRect
+        setBrushRect(nextRect)
+        setTip((prev) => (prev ? null : prev))
+      }
+      return
+    }
     // 指针事件合到一帧一次，避免高频 mousemove 触发 React 连续重渲染
     pendingMoveRef.current = { clientX: e.clientX, clientY: e.clientY }
     if (moveRafRef.current != null) return
@@ -287,6 +369,7 @@ export function SkiaChart({
   }
 
   const handleLeave = () => {
+    if (dragRef.current || panRef.current) return
     if (moveRafRef.current != null) { window.cancelAnimationFrame(moveRafRef.current); moveRafRef.current = null }
     pendingMoveRef.current = null
     lastHoverRef.current = null
@@ -294,7 +377,75 @@ export function SkiaChart({
     onHoverRef.current?.(null)
   }
 
+  const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (zoomable && (e.button === 1 || (e.button === 0 && e.shiftKey))) {
+      e.preventDefault()
+      const cur = viewRef.current
+      panRef.current = { x: e.clientX, y: e.clientY, tx: cur.tx, ty: cur.ty }
+      setPanning(true)
+      setTip((prev) => (prev ? null : prev))
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+      return
+    }
+    if (!onBrush || e.button !== 0) return
+    const p = locateCoords(e.clientX, e.clientY)
+    dragRef.current = { x: p.x, y: p.y }
+    brushRectRef.current = null
+    suppressClickRef.current = false
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+  }
+
+  const finishPan = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!panRef.current) return false
+    panRef.current = null
+    setPanning(false)
+    try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    suppressClickRef.current = true
+    return true
+  }
+
+  const finishBrush = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (finishPan(e)) return
+    const start = dragRef.current
+    dragRef.current = null
+    try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    const current = brushRectRef.current
+    brushRectRef.current = null
+    setBrushRect(null)
+    if (!start || !current) return
+    const p = locateCoords(e.clientX, e.clientY)
+    const bx0 = Math.min(start.x, p.x), bx1 = Math.max(start.x, p.x)
+    const by0 = Math.min(start.y, p.y), by1 = Math.max(start.y, p.y)
+    if (bx1 - bx0 < 5 && by1 - by0 < 5) return
+    const values = new Set<string>()
+    const points: { x: number; y: number; label?: string }[] = []
+    for (const h of hitsRef.current) {
+      const hw = h.w ?? 0
+      const hh = h.h ?? 0
+      const cx = h.x + hw / 2
+      const cy = h.y + hh / 2
+      const inBox = h.r != null
+        ? cx >= bx0 - h.r && cx <= bx1 + h.r && cy >= by0 - h.r && cy <= by1 + h.r
+        : hw > 0 && hh > 0
+          ? h.x <= bx1 && h.x + hw >= bx0 && h.y <= by1 && h.y + hh >= by0
+          : cx >= bx0 && cx <= bx1 && cy >= by0 && cy <= by1
+      if (!inBox) continue
+      if (h.value != null && h.value !== '') values.add(String(h.value))
+      if (h.data && Number.isFinite(h.data.x) && Number.isFinite(h.data.y)) {
+        points.push({ x: Number(h.data.x), y: Number(h.data.y), label: h.data.value ?? h.value })
+      }
+    }
+    if (values.size || points.length) {
+      onBrushRef.current?.({
+        rect: { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 },
+        values: [...values],
+        points,
+      })
+    }
+  }
+
   const handleClick = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (suppressClickRef.current) { suppressClickRef.current = false; return }
     const { hit } = locateCoords(e.clientX, e.clientY)
     if (hit?.value != null) onPick?.(hit.value)
   }
@@ -310,11 +461,28 @@ export function SkiaChart({
         data-skia-chart="1"
         role="img"
         aria-label={ariaLabel || 'chart'}
-        style={{ width: '100%', height, display: 'block', cursor: onPick ? 'pointer' : 'default' }}
+        title={zoomable ? '滚轮缩放 · Shift+拖拽 / 中键拖拽平移 · 双击复位 · 拖拽框选联动' : undefined}
+        style={{ width: '100%', height, display: 'block', cursor: panning ? 'grabbing' : onBrush ? 'crosshair' : zoomable ? 'zoom-in' : onPick ? 'pointer' : 'default' }}
         onPointerMove={handleMove}
         onPointerLeave={handleLeave}
+        onPointerDown={handlePointerDown}
+        onPointerUp={finishBrush}
+        onPointerCancel={finishBrush}
         onClick={handleClick}
+        onDoubleClick={zoomable ? (e) => { e.preventDefault(); resetView() } : undefined}
       />
+      {brushRect ? (
+        <div
+          className="skia-brush"
+          aria-hidden
+          style={{
+            left: `${((Math.min(brushRect.x0, brushRect.x1) * view.scale + view.tx) / Math.max(1, width)) * 100}%`,
+            top: `${((Math.min(brushRect.y0, brushRect.y1) * view.scale + view.ty) / Math.max(1, height)) * 100}%`,
+            width: `${((Math.abs(brushRect.x1 - brushRect.x0) * view.scale) / Math.max(1, width)) * 100}%`,
+            height: `${((Math.abs(brushRect.y1 - brushRect.y0) * view.scale) / Math.max(1, height)) * 100}%`,
+          }}
+        />
+      ) : null}
       <ChartTooltip tip={tip} />
     </div>
   )

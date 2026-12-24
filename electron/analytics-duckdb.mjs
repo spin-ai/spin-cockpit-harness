@@ -122,6 +122,12 @@ function filtersSql(ds, filters = {}, extra = [], query = "") {
   return clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
 }
 
+/** 主图需要「代表样本」时用 reservoir（不再固定读 sample 表前 20k 行）；overview 仍读 sample 做缩略图。 */
+function sampledSource(relation, overview, rows) {
+  if (overview || relation === "sample") return "sample";
+  return `(SELECT * FROM src USING SAMPLE reservoir(${Math.max(1, Math.floor(rows))} ROWS))`;
+}
+
 function hasActiveFilters(filters) {
   return Object.values(filters || {}).some((spec) => {
     if (Array.isArray(spec)) return spec.length > 0;
@@ -136,6 +142,163 @@ function clampTopN(v) {
   const n = Number(v);
   return Number.isFinite(n) ? Math.max(1, Math.min(200, Math.trunc(n))) : 20;
 }
+/** 把 chartkit 的声明式计算列表达式翻译成 DuckDB SQL（只支持白名单语法，不 eval）。 */
+function exprToSql(src, resolveColumn) {
+  const text = String(src || "").trim();
+  if (!text) throw new Error("表达式为空");
+  let i = 0;
+  const peek = () => text.slice(i);
+  const skip = () => { while (i < text.length && /\s/.test(text[i])) i += 1; };
+  const matchOp = (ops) => {
+    skip();
+    for (const op of ops) if (text.startsWith(op, i)) { i += op.length; return op; }
+    return null;
+  };
+  const primary = () => {
+    skip();
+    if (i >= text.length) throw new Error("表达式不完整");
+    const c = text[i];
+    if (c === "(") {
+      i += 1;
+      const v = parseOr();
+      if (!matchOp([")"])) throw new Error("缺少 )");
+      return v;
+    }
+    if (c === "'" || c === '"') {
+      const quote = c; i += 1;
+      let out = "";
+      while (i < text.length && text[i] !== quote) {
+        if (text[i] === "\\" && i + 1 < text.length) { out += text[i + 1]; i += 2; continue; }
+        out += text[i]; i += 1;
+      }
+      if (i >= text.length) throw new Error("字符串未闭合");
+      i += 1;
+      return qLit(out);
+    }
+    if (c === "[") {
+      const end = text.indexOf("]", i + 1);
+      if (end < 0) throw new Error("列名缺少 ]");
+      const name = text.slice(i + 1, end).trim();
+      i = end + 1;
+      return resolveColumn(name);
+    }
+    const num = /^\d*\.?\d+/.exec(peek());
+    if (num) { i += num[0].length; return String(Number(num[0])); }
+    const id = /^[A-Za-z_][A-Za-z0-9_]*/.exec(peek());
+    if (!id) throw new Error(`无法识别的字符「${c}」`);
+    const name = id[0];
+    i += name.length;
+    if (name === "true") return "TRUE";
+    if (name === "false") return "FALSE";
+    if (name === "null") return "NULL";
+    skip();
+    if (text[i] === "(") {
+      i += 1;
+      const args = [];
+      skip();
+      if (text[i] !== ")") {
+        for (;;) {
+          args.push(parseOr());
+          if (matchOp([")"])) break;
+          if (!matchOp([","])) throw new Error("缺少 ,");
+        }
+      } else i += 1;
+      switch (name) {
+        case "abs": case "round": case "ceil": case "floor": case "coalesce": return `${name}(${args.join(", ")})`;
+        case "min": return `least(${args.join(", ")})`;
+        case "max": return `greatest(${args.join(", ")})`;
+        case "if": return `CASE WHEN (${args[0]}) THEN (${args[1]}) ELSE (${args[2]}) END`;
+        case "concat": return `concat(${args.join(", ")})`;
+        case "lower": case "upper": return `${name}(${args.join(", ")})`;
+        case "len": return `length(CAST(${args[0]} AS VARCHAR))`;
+        default: throw new Error(`未知函数「${name}」`);
+      }
+    }
+    return resolveColumn(name);
+  };
+  const unary = () => {
+    const op = matchOp(["-", "!"]);
+    if (op === "-") return `(-${unary()})`;
+    if (op === "!") return `(NOT (${unary()}))`;
+    return primary();
+  };
+  const mul = () => {
+    let a = unary();
+    for (;;) {
+      const op = matchOp(["*", "/", "%"]);
+      if (!op) return a;
+      const b = unary();
+      if (op === "/") a = `(CASE WHEN (${b}) = 0 THEN NULL ELSE (${a}) / (${b}) END)`;
+      else a = `(${a} ${op} ${b})`;
+    }
+  };
+  const add = () => {
+    let a = mul();
+    for (;;) {
+      const op = matchOp(["+", "-"]);
+      if (!op) return a;
+      a = `(${a} ${op} ${mul()})`;
+    }
+  };
+  const cmp = () => {
+    let a = add();
+    for (;;) {
+      const op = matchOp([">=", "<=", ">", "<"]);
+      if (!op) return a;
+      a = `(${a} ${op} ${add()})`;
+    }
+  };
+  const eq = () => {
+    let a = cmp();
+    for (;;) {
+      const op = matchOp(["==", "!=", "="]);
+      if (!op) return a;
+      const b = cmp();
+      a = op === "!=" ? `(${a} IS DISTINCT FROM ${b})` : `(${a} IS NOT DISTINCT FROM ${b})`;
+    }
+  };
+  const parseAnd = () => {
+    let a = eq();
+    for (;;) {
+      if (!matchOp(["&&"])) return a;
+      a = `((${a}) AND (${eq()}))`;
+    }
+  };
+  const parseOr = () => {
+    let a = parseAnd();
+    for (;;) {
+      if (!matchOp(["||"])) return a;
+      a = `((${a}) OR (${parseAnd()}))`;
+    }
+  };
+  const out = parseOr();
+  skip();
+  if (i < text.length) throw new Error("表达式结尾有多余内容");
+  return out;
+}
+
+function buildComputedRelation(ds, base, computed) {
+  let relation = base;
+  const known = new Set(ds.columns.map((c) => c.key));
+  const extra = [];
+  for (const c of (Array.isArray(computed) ? computed : []).slice(0, 8)) {
+    const key = String(c?.key || "").trim();
+    const label = String(c?.label || key).trim();
+    const expr = String(c?.expr || "").trim();
+    if (!key || !expr || known.has(key)) continue;
+    try {
+      const sql = exprToSql(expr, (name) => {
+        if (known.has(name)) return qIdent(name);
+        throw new Error(`未知列 ${name}`);
+      });
+      relation = `(SELECT *, (${sql}) AS ${qIdent(key)} FROM ${relation})`;
+      known.add(key);
+      extra.push({ key, label, type: "category", duckType: "VARCHAR" });
+    } catch { /* 与前端一致：坏表达式跳过该计算列 */ }
+  }
+  return { relation, extra };
+}
+
 function aggSql(recipe, field) {
   const f = `${qIdent(field)}`;
   const nf = `TRY_CAST(${f} AS DOUBLE)`;
@@ -404,10 +567,11 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
   const ds = datasets.get(String(id || ""));
   if (!ds) throw new Error("DuckDB 数据集已关闭，请重新打开文件");
   if (!recipe || !recipe.type) return { data: null, facets: [] };
-  const colKeys = new Set(ds.columns.map((c) => c.key));
-  const relation = overview ? "sample" : "src";
-  const previewRelation = "sample";
-  const where = filtersSql(ds, filters, extraWhere);
+  const { relation, extra: computedCols } = buildComputedRelation(ds, overview ? "sample" : "src", recipe.computed);
+  const colsMeta = computedCols.length ? [...ds.columns, ...computedCols] : ds.columns;
+  const filterDs = computedCols.length ? { ...ds, columns: colsMeta } : ds;
+  const colKeys = new Set(colsMeta.map((c) => c.key));
+  const where = filtersSql(filterDs, filters, extraWhere);
   const type = String(recipe.type);
   const topN = clampTopN(recipe.topN);
   const palette = paletteOf(recipe);
@@ -417,7 +581,7 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
   const need = (...keys) => {
     for (const k of keys) if (!hasCol(k)) throw new Error(`字段不存在：${k}`);
   };
-  const colType = new Map(ds.columns.map((c) => [c.key, c.type]));
+  const colType = new Map(colsMeta.map((c) => [c.key, c.type]));
   const labelSql = (k) => (colType.get(k) === "number" ? `CAST(${qIdent(k)} AS VARCHAR)` : qIdent(k));
   const numSql = (k) => (colType.get(k) === "number" ? qIdent(k) : `TRY_CAST(${qIdent(k)} AS DOUBLE)`);
 
@@ -446,7 +610,7 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
     return {
       data: {
         kind: "radar",
-        axes: axes.map((a) => ({ key: a, label: ds.columns.find((c) => c.key === a)?.label || a })),
+        axes: axes.map((a) => ({ key: a, label: colsMeta.find((c) => c.key === a)?.label || a })),
         series: rows.map((r, i) => ({
           key: str(r.series),
           label: str(r.series),
@@ -469,7 +633,7 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
     return {
       data: {
         kind: "corrmatrix",
-        names: axes.map((a) => ds.columns.find((c) => c.key === a)?.label || a),
+        names: axes.map((a) => colsMeta.find((c) => c.key === a)?.label || a),
         matrix: axes.map((_, i) => axes.map((__, j) => num(r[`c_${i}_${j}`]) ?? 0)),
       },
     };
@@ -486,11 +650,16 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
 
   if (type === "scatter") {
     need(xKey, yKey);
-    const rel = overview ? relation : previewRelation;
     const limit = Math.max(10, Math.min(5000, Number(recipe.limit) || 4000));
+    const source = sampledSource(relation, overview, limit);
     const colorKey = hasCol(recipe.colorBy) ? recipe.colorBy : null;
-    const cols = [`${numSql(xKey)} AS x`, `${numSql(yKey)} AS y`, colorKey ? `${labelSql(colorKey)} AS c` : `'样本' AS c`];
-    const rows = await query(ds, `SELECT ${cols.join(",")} FROM ${rel}${where}${where ? " AND" : " WHERE"} ${numSql(xKey)} IS NOT NULL AND ${numSql(yKey)} IS NOT NULL LIMIT ${limit}`);
+    const errKey = hasCol(recipe.errorField) ? recipe.errorField : null;
+    const cols = [
+      `${numSql(xKey)} AS x`, `${numSql(yKey)} AS y`,
+      colorKey ? `${labelSql(colorKey)} AS c` : `'样本' AS c`,
+      errKey ? `${numSql(errKey)} AS e` : "NULL AS e",
+    ];
+    const rows = await query(ds, `SELECT ${cols.join(",")} FROM ${source}${where}${where ? " AND" : " WHERE"} ${numSql(xKey)} IS NOT NULL AND ${numSql(yKey)} IS NOT NULL LIMIT ${limit}`);
     const catOrder = [];
     const catColor = new Map();
     for (const r of rows) {
@@ -501,9 +670,16 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
     return {
       data: {
         kind: "scatter",
-        points: rows.map((r) => ({ x: num(r.x) ?? 0, y: num(r.y) ?? 0, color: catColor.get(str(r.c) || "（空）"), label: str(r.c) || undefined })),
-        xLabel: ds.columns.find((c) => c.key === xKey)?.label || xKey,
-        yLabel: ds.columns.find((c) => c.key === yKey)?.label || yKey,
+        points: rows.map((r) => {
+          const ev = num(r.e);
+          return {
+            x: num(r.x) ?? 0, y: num(r.y) ?? 0,
+            color: catColor.get(str(r.c) || "（空）"), label: str(r.c) || undefined,
+            ...(ev != null ? { error: { y: Math.abs(ev) } } : {}),
+          };
+        }),
+        xLabel: colsMeta.find((c) => c.key === xKey)?.label || xKey,
+        yLabel: colsMeta.find((c) => c.key === yKey)?.label || yKey,
         legend,
       },
     };
@@ -511,8 +687,8 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
 
   if (type === "distribution_alt") {
     need(recipe.value);
-    const rel = overview ? relation : previewRelation;
-    const rows = await query(ds, `SELECT ${numSql(recipe.value)} AS v FROM ${rel}${where}${where ? " AND" : " WHERE"} ${numSql(recipe.value)} IS NOT NULL LIMIT 5000`);
+    const source = sampledSource(relation, overview, 5000);
+    const rows = await query(ds, `SELECT ${numSql(recipe.value)} AS v FROM ${source}${where}${where ? " AND" : " WHERE"} ${numSql(recipe.value)} IS NOT NULL LIMIT 5000`);
     const samples = rows.map((r) => num(r.v)).filter((v) => v != null);
     if (!samples.length) return { data: null };
     const sorted = [...samples].sort((a, b) => a - b);
@@ -542,7 +718,8 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
     if (!hasCol(unit) || !hasCol(die)) return { data: null };
     const lot = hasCol(recipe.lot) ? recipe.lot : null;
     const wafer = hasCol(recipe.wafer) ? recipe.wafer : null;
-    const rows = await query(ds, `SELECT DISTINCT ${labelSql(unit)} AS u, ${labelSql(die)} AS d${lot ? `, ${labelSql(lot)} AS l` : ""}${wafer ? `, ${labelSql(wafer)} AS w` : ""} FROM sample LIMIT 200`);
+    const source = sampledSource(relation, overview, 500);
+    const rows = await query(ds, `SELECT DISTINCT ${labelSql(unit)} AS u, ${labelSql(die)} AS d${lot ? `, ${labelSql(lot)} AS l` : ""}${wafer ? `, ${labelSql(wafer)} AS w` : ""} FROM ${source} LIMIT 200`);
     const unitMap = new Map();
     for (const r of rows) {
       const u = str(r.u), d = str(r.d);
@@ -641,8 +818,8 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
     const labelExpr = colorKey ? `CAST(${qIdent(xKey)} AS VARCHAR) || ' · ' || CAST(${qIdent(colorKey)} AS VARCHAR)` : labelSql(xKey);
     const rows = await query(
       ds,
-      `SELECT ${labelExpr} AS label, COUNT(${y})::BIGINT AS count, MIN(${y}) AS min, APPROX_QUANTILE(${y}, 0.25) AS q1, APPROX_QUANTILE(${y}, 0.5) AS median, ` +
-      `APPROX_QUANTILE(${y}, 0.75) AS q3, MAX(${y}) AS max, AVG(${y}) AS mean, COALESCE(STDDEV_SAMP(${y}), 0) AS std ` +
+      `SELECT ${labelExpr} AS label, COUNT(${y})::BIGINT AS count, MIN(${y}) AS min, QUANTILE_CONT(${y}, 0.25) AS q1, QUANTILE_CONT(${y}, 0.5) AS median, ` +
+      `QUANTILE_CONT(${y}, 0.75) AS q3, MAX(${y}) AS max, AVG(${y}) AS mean, COALESCE(STDDEV_SAMP(${y}), 0) AS std ` +
       `FROM ${relation}${where}${where ? " AND" : " WHERE"} ${y} IS NOT NULL GROUP BY 1 ORDER BY 1 LIMIT ${topN}`,
     );
     if (!rows.length) return { data: null };
@@ -650,61 +827,85 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
   }
 
   if (type === "stat" || type === "xbar_r" || type === "imr" || type === "control") {
-    // control / imr / xbar_r
     const isControl = type === "control";
     const isImr = type === "imr";
     const isXbar = type === "xbar_r";
     if (isImr) {
       need(recipe.value ?? recipe.y);
       const vk = recipe.value ?? recipe.y;
-      const rows = await query(ds, `SELECT ${numSql(vk)} AS v FROM ${relation}${where}${where ? " AND" : " WHERE"} ${numSql(vk)} IS NOT NULL LIMIT 2000`);
+      const rows = await query(ds, `SELECT ${numSql(vk)} AS v FROM ${relation}${where}${where ? " AND" : " WHERE"} ${numSql(vk)} IS NOT NULL LIMIT 5000`);
       const points = rows.map((r) => num(r.v)).filter((v) => v != null);
       if (!points.length) return { data: null };
       const mean = points.reduce((a, b) => a + b, 0) / points.length;
-      const std = points.length > 1 ? Math.sqrt(points.reduce((a, b) => a + (b - mean) ** 2, 0) / (points.length - 1)) : 0;
       const mr = points.slice(1).map((v, i) => Math.abs(v - points[i]));
       const mrbar = mr.length ? mr.reduce((a, b) => a + b, 0) / mr.length : 0;
       return {
         data: {
           kind: "imr", points, mr, xbar: mean, mrbar, labels: points.map((_, i) => `#${i + 1}`),
-          ucl: mean + 3 * std, lcl: mean - 3 * std, uclMr: mrbar * 3.267,
+          ucl: mrbar > 0 ? mean + 2.66 * mrbar : null,
+          lcl: mrbar > 0 ? mean - 2.66 * mrbar : null,
+          uclMr: mrbar > 0 ? 3.267 * mrbar : null,
         },
       };
     }
     if (isXbar) {
       need(xKey, yKey);
-      const rows = await query(ds, `SELECT ${labelSql(xKey)} AS label, AVG(${numSql(yKey)}) AS v, (MAX(${numSql(yKey)}) - MIN(${numSql(yKey)})) AS r FROM ${relation}${where}${where ? " AND" : " WHERE"} ${numSql(yKey)} IS NOT NULL GROUP BY 1 ORDER BY 1 LIMIT 2000`);
-      const points = rows.map((r) => num(r.v) ?? 0);
-      const ranges = rows.map((r) => num(r.r) ?? 0);
-      if (!points.length) return { data: null };
+      const rows = await query(
+        ds,
+        `SELECT ${numSql(xKey)} AS p, ${numSql(yKey)} AS r FROM ${relation}${where}${where ? " AND" : " WHERE"} ${numSql(xKey)} IS NOT NULL AND ${numSql(yKey)} IS NOT NULL LIMIT 5000`,
+      );
+      const points = rows.map((r) => num(r.p)).filter((v) => v != null);
+      const ranges = rows.map((r) => num(r.r)).filter((v) => v != null);
+      if (!points.length || !ranges.length) return { data: null };
       const xbar = points.reduce((a, b) => a + b, 0) / points.length;
       const rbar = ranges.reduce((a, b) => a + b, 0) / ranges.length;
-      const n = Math.max(2, Number(recipe.subgroupSize) || 5);
-      const A2 = n <= 5 ? 0.577 : n <= 7 ? 0.419 : 0.373;
-      const D4 = n <= 5 ? 2.114 : n <= 7 ? 1.924 : 1.864;
-      return { data: { kind: "xbar_r", points, ranges, xbar, rbar, ucl: xbar + A2 * rbar, lcl: xbar - A2 * rbar, uclR: D4 * rbar, lclR: 0, subgroupSize: n, rules: [] } };
+      const n = Math.max(2, Math.min(10, Number(recipe.subgroupSize) || 5));
+      const A2 = [0, 0, 1.88, 1.023, 0.729, 0.577, 0.483, 0.419, 0.373, 0.337, 0.308][n] ?? 0.577;
+      const D4 = [0, 0, 3.267, 2.574, 2.282, 2.114, 2.004, 1.924, 1.864, 1.816, 1.777][n] ?? 2.114;
+      const D3 = [0, 0, 0, 0, 0, 0, 0, 0.076, 0.136, 0.184, 0.223][n] ?? 0;
+      const ucl = rbar > 0 ? xbar + A2 * rbar : null;
+      const lcl = rbar > 0 ? xbar - A2 * rbar : null;
+      const uclR = rbar > 0 ? D4 * rbar : null;
+      const lclR = rbar > 0 ? D3 * rbar : null;
+      const rules = points
+        .map((v, i) => ((ucl != null && v > ucl) || (lcl != null && v < lcl)) ? { at: i, label: "X̄ 越界" } : null)
+        .filter(Boolean);
+      return { data: { kind: "xbar_r", points, ranges, xbar, rbar, ucl, lcl, uclR, lclR, subgroupSize: n, rules } };
     }
     need(xKey, yKey);
     const centerKey = hasCol(recipe.center) ? recipe.center : null;
     const uclKey = hasCol(recipe.ucl) ? recipe.ucl : null;
     const lclKey = hasCol(recipe.lcl) ? recipe.lcl : null;
     const extras = [
-      centerKey ? `AVG(${numSql(centerKey)}) AS c` : "",
-      uclKey ? `AVG(${numSql(uclKey)}) AS u` : "",
-      lclKey ? `AVG(${numSql(lclKey)}) AS l` : "",
+      centerKey ? `${numSql(centerKey)} AS c` : "",
+      uclKey ? `${numSql(uclKey)} AS u` : "",
+      lclKey ? `${numSql(lclKey)} AS l` : "",
     ].filter(Boolean).join(",");
-    const rows = await query(ds, `SELECT ${labelSql(xKey)} AS label, AVG(${numSql(yKey)}) AS v${extras ? `, ${extras}` : ""} FROM ${relation}${where}${where ? " AND" : " WHERE"} ${numSql(yKey)} IS NOT NULL GROUP BY 1 ORDER BY 1 LIMIT 1000`);
-    const series = rows.map((r) => num(r.v) ?? 0);
+    const rows = await query(
+      ds,
+      `SELECT ${labelSql(xKey)} AS label, ${numSql(yKey)} AS v${extras ? `, ${extras}` : ""} FROM ${relation}${where}${where ? " AND" : " WHERE"} ${numSql(yKey)} IS NOT NULL LIMIT 5000`,
+    );
+    const labels = [], series = [], centerVals = [], uclVals = [], lclVals = [];
+    for (const r of rows) {
+      const v = num(r.v);
+      if (v == null) continue;
+      labels.push(str(r.label) || `#${labels.length + 1}`);
+      series.push(v);
+      if (centerKey) { const c = num(r.c); if (c != null) centerVals.push(c); }
+      if (uclKey) { const u = num(r.u); if (u != null) uclVals.push(u); }
+      if (lclKey) { const l = num(r.l); if (l != null) lclVals.push(l); }
+    }
     if (!series.length) return { data: null };
-    const labelOf = ds.columns.find((c) => c.key === xKey)?.label || xKey;
-    void labelOf;
-    const mean = series.reduce((a, b) => a + b, 0) / series.length;
-    const std = series.length > 1 ? Math.sqrt(series.reduce((a, b) => a + (b - mean) ** 2, 0) / (series.length - 1)) : 0;
-    const center = num(rows[0].c) ?? mean;
-    const ucl = num(rows[0].u) ?? center + 3 * std;
-    const lcl = num(rows[0].l) ?? center - 3 * std;
-    const rules = series.map((v, i) => ((ucl != null && v > ucl) || (lcl != null && v < lcl) ? { at: i, label: "越界" } : null)).filter(Boolean);
-    return { data: { kind: "control", series, labels: rows.map((r) => str(r.label)), center: isControl ? center : center, ucl, lcl, rules } };
+    const meanOf = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+    const center = meanOf(centerVals) ?? meanOf(series) ?? 0;
+    const sigma = series.length > 1 ? Math.sqrt(series.reduce((a, b) => a + (b - center) ** 2, 0) / (series.length - 1)) : 0;
+    const ucl = meanOf(uclVals) ?? (sigma ? center + 3 * sigma : null);
+    const lcl = meanOf(lclVals) ?? (sigma ? center - 3 * sigma : null);
+    const rules = recipe.showRules === false ? [] : series
+      .map((v, i) => ((ucl != null && v > ucl) || (lcl != null && v < lcl)) ? { at: i, label: "越界" } : null)
+      .filter(Boolean);
+    void isControl;
+    return { data: { kind: "control", series, labels, center, ucl, lcl, rules } };
   }
 
   if (type === "line" || type === "bar" || type === "pareto" || type === "rank" || type === "combination" || type === "heatmap" || type === "scorecard") {
@@ -719,16 +920,19 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
         data: {
           kind: "combination",
           data: rows.map((r) => ({ label: str(r.label), bar: num(r.bar) ?? 0, line: num(r.line) })),
-          barLabel: ds.columns.find((c) => c.key === recipe.barField)?.label || recipe.barField,
-          lineLabel: ds.columns.find((c) => c.key === recipe.line)?.label || recipe.line,
+          barLabel: colsMeta.find((c) => c.key === recipe.barField)?.label || recipe.barField,
+          lineLabel: colsMeta.find((c) => c.key === recipe.line)?.label || recipe.line,
         },
       };
     }
     if (type === "heatmap" || type === "scorecard") {
       need(xKey, yKey, recipe.value);
+      // heatmap：X=列、Y=行；scorecard：X=行、Y=列（与 recipeSchema 通道定义一致）
+      const rowKey = type === "scorecard" ? xKey : yKey;
+      const colKey = type === "scorecard" ? yKey : xKey;
       const rows = await query(
         ds,
-        `SELECT ${labelSql(yKey)} AS row, ${labelSql(xKey)} AS col, ${aggSql(recipe, recipe.value)} AS value FROM ${relation}${where}${where ? " AND" : " WHERE"} ${qIdent(xKey)} IS NOT NULL AND ${qIdent(yKey)} IS NOT NULL GROUP BY 1,2 ORDER BY 3 DESC LIMIT ${topN * topN}`,
+        `SELECT ${labelSql(rowKey)} AS row, ${labelSql(colKey)} AS col, ${aggSql(recipe, recipe.value)} AS value FROM ${relation}${where}${where ? " AND" : " WHERE"} ${qIdent(rowKey)} IS NOT NULL AND ${qIdent(colKey)} IS NOT NULL GROUP BY 1,2 ORDER BY 3 DESC LIMIT ${topN * topN}`,
       );
       if (!rows.length) return { data: null };
       const rowNames = [], colNames = [];
@@ -746,7 +950,7 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
         return v == null ? null : v;
       }));
       if (type === "heatmap") {
-        return { data: { kind: "heatmap", rows: rr, cols: cc, values: matrix, valueLabel: ds.columns.find((c) => c.key === recipe.value)?.label || recipe.value } };
+        return { data: { kind: "heatmap", rows: rr, cols: cc, values: matrix, valueLabel: colsMeta.find((c) => c.key === recipe.value)?.label || recipe.value } };
       }
       const tone = quantileTone(matrix, cc);
       return {
@@ -769,7 +973,7 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
             const count = num(r.value) ?? 0;
             const pct = (count / total) * 100;
             cum += pct;
-            return { name: str(r.label), count, pct, cum: Math.min(100, cum) };
+            return { name: str(r.label), count, pct: Number(pct.toFixed(2)), cum: Number(Math.min(100, cum).toFixed(2)) };
           }),
         },
       };
@@ -802,7 +1006,7 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
       return {
         data: {
           kind: "line", labels: rows.map((r) => str(r.label)),
-          series: [{ key: "value", label: ds.columns.find((c) => c.key === yKey)?.label || yKey, color: recipe.yColor || recipeColor(recipe, 0), values: vals }],
+          series: [{ key: "value", label: colsMeta.find((c) => c.key === yKey)?.label || yKey, color: recipe.yColor || recipeColor(recipe, 0), values: vals }],
         },
       };
     }
@@ -835,19 +1039,248 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
   return { data: null, facets: [] };
 }
 
-/** DuckDB 把当前筛选结果导出为 CSV（主进程写盘，不经过渲染层内存）。 */
-export async function duckExportCsv({ id, filters, path: out } = {}) {
+/**
+ * 「更多组件」的 DuckDB 下推：
+ * - gauge / stacked / pivot：在完整 src 上聚合（不再读 sample 前 1000 行）
+ * - splom / parallel：用 reservoir 抽样返回代表行（只用于形状预览）
+ */
+export async function duckSpecial({ id, kind, fields = [], filters = {}, compact = false } = {}) {
+  const ds = datasets.get(String(id || ""));
+  if (!ds) throw new Error("DuckDB 数据集已关闭，请重新打开文件");
+  const where = filtersSql(ds, filters);
+  const relation = "src";
+  const colKeys = new Set(ds.columns.map((c) => c.key));
+  const input = (Array.isArray(fields) ? fields : [])
+    .filter((f) => f && colKeys.has(String(f.key)))
+    .map((f) => {
+      const dc = ds.columns.find((c) => c.key === String(f.key));
+      return {
+        key: String(f.key),
+        label: String(f.label || dc?.label || f.key),
+        type: dc?.type === "number" ? "number" : (f.type === "number" ? "number" : "category"),
+      };
+    });
+  const cols = input.length ? input : ds.columns.map((c) => ({ key: c.key, label: c.label, type: c.type }));
+  const cats = cols.filter((f) => f.type === "category");
+  const nums = cols.filter((f) => f.type === "number");
+  const castStr = (key) => `COALESCE(NULLIF(CAST(${qIdent(key)} AS VARCHAR), ''), '—')`;
+  const castNum = (key) => `TRY_CAST(${qIdent(key)} AS DOUBLE)`;
+  const whereAnd = (extra) => {
+    const clauses = [];
+    if (where) clauses.push(where.replace(/^ WHERE /, ""));
+    if (extra) clauses.push(extra);
+    return clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
+  };
+
+  if (kind === "gauge") {
+    const f = nums[0];
+    if (!f) return { kind, empty: true };
+    const rows = await query(ds, `SELECT AVG(${castNum(f.key)}) AS mean, MIN(${castNum(f.key)}) AS lo, MAX(${castNum(f.key)}) AS hi FROM ${relation}${whereAnd(`${castNum(f.key)} IS NOT NULL`)}`);
+    const mean = num(rows[0]?.mean);
+    if (mean == null) return { kind, empty: true, label: `${f.label} 均值` };
+    const hi = num(rows[0]?.hi) ?? mean;
+    return { kind, field: f, value: mean, max: hi > 100 ? hi : 100, label: `${f.label} 均值` };
+  }
+
+  if (kind === "stacked") {
+    const dim = cats[0] ?? cols[0];
+    if (!dim) return { kind, empty: true };
+    const rows = await query(
+      ds,
+      `SELECT ${castStr(dim.key)} AS name, COUNT(*)::BIGINT AS n FROM ${relation}${where} GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT 8`,
+    );
+    const totalRows = await query(ds, `SELECT COUNT(*)::BIGINT AS n FROM ${relation}${where}`);
+    return {
+      kind,
+      dim: { key: dim.key, label: dim.label },
+      total: Number(totalRows[0]?.n || 0),
+      segments: rows.map((r) => ({ name: str(r.name), value: Number(r.n || 0) })),
+    };
+  }
+
+  if (kind === "pivot") {
+    const rowDims = cats.length >= 3 ? cats.slice(0, 2) : [cats[0] ?? cols[0]].filter(Boolean);
+    const colDim = cats.length >= 3 ? cats[2] : (cats[1] ?? null);
+    const rd0 = rowDims[0];
+    const rd1 = rowDims[1] ?? null;
+    if (!rd0) return { kind, empty: true };
+    const measure = nums[0] ?? null;
+    const aggKey = measure ? "avg" : "count";
+    const label = measure ? `${measure.label} 均值` : "行数";
+    const measureSql = measure ? `AVG(${castNum(measure.key)})` : "COUNT(*)";
+    const mf = { key: measure?.key ?? "__count", label, agg: aggKey };
+    const rowWhere = [`${qIdent(rd0.key)} IS NOT NULL`, ...(rd1 ? [`${qIdent(rd1.key)} IS NOT NULL`] : [])].join(" AND ");
+
+    if (!colDim) {
+      const rows = await query(
+        ds,
+        `SELECT ${castStr(rd0.key)} AS r0, ${measureSql} AS v FROM ${relation}${whereAnd(rowWhere)} GROUP BY 1 ORDER BY 1 LIMIT 500`,
+      );
+      return {
+        kind,
+        pivot: {
+          row_dims: [rd0.key], col_dim: "", measures: [mf], col_values: [""],
+          rows: rows.map((r) => ({ dims: [str(r.r0)], cells: { "": [num(r.v)] }, total: [num(r.v)], kind: "leaf", level: 0, key: `l:${str(r.r0)}` })),
+          total: rows.length,
+        },
+      };
+    }
+
+    const colExpr = castStr(colDim.key);
+    const colRows = await query(
+      ds,
+      `SELECT ${colExpr} AS c, COUNT(*)::BIGINT AS n FROM ${relation}${whereAnd(`${rowWhere} AND ${qIdent(colDim.key)} IS NOT NULL`)} GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT 36`,
+    );
+    const colValues = colRows.map((r) => str(r.c));
+    if (!colValues.length) {
+      return { kind, pivot: { row_dims: rowDims.map((d) => d.key), col_dim: colDim.key, measures: [mf], col_values: [], rows: [], total: 0 } };
+    }
+    const inCols = colValues.map((c) => qLit(c)).join(",");
+    const leafWhere = `${rowWhere} AND ${qIdent(colDim.key)} IS NOT NULL AND ${colExpr} IN (${inCols})`;
+    const rowSelect = `${castStr(rd0.key)} AS r0${rd1 ? `, ${castStr(rd1.key)} AS r1` : ""}`;
+    const leafRows = await query(
+      ds,
+      `SELECT ${rowSelect}, ${colExpr} AS c, ${measureSql} AS v FROM ${relation}${whereAnd(leafWhere)} ` +
+      `GROUP BY 1${rd1 ? ", 2, 3" : ", 2"} ORDER BY 1${rd1 ? ", 2, 3" : ", 2"} LIMIT 30000`,
+    );
+    const leafTotals = await query(
+      ds,
+      `SELECT ${rowSelect}, ${measureSql} AS v FROM ${relation}${whereAnd(rowWhere)} GROUP BY 1${rd1 ? ", 2" : ""} ORDER BY 1${rd1 ? ", 2" : ""} LIMIT 2000`,
+    );
+
+    const cellsByKey = new Map();
+    for (const r of leafRows) {
+      const k = rd1 ? `${str(r.r0)}\u0001${str(r.r1)}` : str(r.r0);
+      const rec = cellsByKey.get(k) ?? {};
+      rec[str(r.c)] = [num(r.v)];
+      cellsByKey.set(k, rec);
+    }
+    const rows = [];
+    const totalByLeaf = new Map(leafTotals.map((r) => [rd1 ? `${str(r.r0)}\u0001${str(r.r1)}` : str(r.r0), num(r.v)]));
+
+    if (rd1) {
+      const groupCells = await query(
+        ds,
+        `SELECT ${castStr(rd0.key)} AS r0, ${colExpr} AS c, ${measureSql} AS v FROM ${relation}${whereAnd(leafWhere)} GROUP BY 1,2 ORDER BY 1,2 LIMIT 5000`,
+      );
+      const groupCellsMap = new Map();
+      for (const r of groupCells) {
+        const rec = groupCellsMap.get(str(r.r0)) ?? {};
+        rec[str(r.c)] = [num(r.v)];
+        groupCellsMap.set(str(r.r0), rec);
+      }
+      const groupTotals = await query(
+        ds,
+        `SELECT ${castStr(rd0.key)} AS r0, ${measureSql} AS v FROM ${relation}${whereAnd(rowWhere)} GROUP BY 1 ORDER BY 1 LIMIT 500`,
+      );
+      const children = new Map();
+      for (const r of leafTotals) {
+        const r0 = str(r.r0), r1 = str(r.r1);
+        if (!children.has(r0)) children.set(r0, []);
+        children.get(r0).push({ r1, v: num(r.v) });
+      }
+      for (const g of groupTotals) {
+        const r0 = str(g.r0);
+        const gk = `g:${r0}`;
+        rows.push({
+          dims: [r0, ""], cells: groupCellsMap.get(r0) ?? {}, total: [num(g.v)],
+          kind: "group", level: 0, key: gk, parentKey: null,
+        });
+        for (const child of children.get(r0) || []) {
+          const lk = `${r0}\u0001${child.r1}`;
+          rows.push({
+            dims: [r0, child.r1], cells: cellsByKey.get(lk) ?? {}, total: [child.v],
+            kind: "leaf", level: 1, key: `l:${lk}`, parentKey: gk,
+          });
+        }
+      }
+    } else {
+      for (const r of leafTotals) {
+        const r0 = str(r.r0);
+        rows.push({
+          dims: [r0], cells: cellsByKey.get(r0) ?? {}, total: [totalByLeaf.get(r0) ?? null],
+          kind: "leaf", level: 0, key: `l:${r0}`, parentKey: null,
+        });
+      }
+    }
+    return {
+      kind,
+      pivot: {
+        row_dims: rowDims.map((d) => d.key), col_dim: colDim.key, measures: [mf],
+        col_values: colValues, rows, total: rows.length,
+      },
+    };
+  }
+
+  if (kind === "splom" || kind === "parallel") {
+    const picked = cols.slice(0, 8);
+    if (!picked.length) return { kind, empty: true, records: [] };
+    const limit = kind === "splom" ? (compact ? 260 : 800) : (compact ? 220 : 400);
+    const select = picked.map((f) => `${f.key === picked[0].key ? "" : ""}${qIdent(f.key)} AS ${qIdent(f.key)}`).join(",");
+    const rows = await query(
+      ds,
+      `SELECT ${select} FROM ${sampledSource("src", false, limit)}${where} LIMIT ${limit}`,
+    );
+    return {
+      kind,
+      records: rows.map((r) => {
+        const rec = {};
+        for (const f of picked) rec[f.key] = plain(r[f.key] ?? null);
+        return rec;
+      }),
+    };
+  }
+
+  return { kind, empty: true };
+}
+
+/** DuckDB 把当前筛选结果导出为 CSV（主进程写盘，不经过渲染层内存）。
+ *  带 edits（当前会话的跨页修改）时：用临时表按原始行值 LEFT JOIN，命中行替换单元格后再 COPY。 */
+export async function duckExportCsv({ id, filters, path: out, edits = [] } = {}) {
   const ds = datasets.get(String(id || ""));
   if (!ds) throw new Error("DuckDB 数据集已关闭，请重新打开文件");
   const target = path.resolve(String(out || ""));
   if (!out || target === ds.path) throw new Error("导出路径无效");
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const where = filtersSql(ds, filters);
-  const sql = `COPY (SELECT * FROM src${where}) TO ${qLit(target)} (HEADER, DELIMITER ',')`;
-  const task = ds.tail.then(() => ds.connection.run(sql));
+  const list = (Array.isArray(edits) ? edits : []).slice(0, 5000).filter((e) => e && Array.isArray(e.base) && e.changes && typeof e.changes === "object");
+  let sql = `COPY (SELECT * FROM src${where}) TO ${qLit(target)} (HEADER, DELIMITER ',')`;
+  let editSql = null;
+  if (list.length) {
+    const cols = ds.columns;
+    const typeOf = (c) => {
+      const t = String(c.duckType || "VARCHAR");
+      return /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC|VARCHAR|BOOLEAN|DATE|TIMESTAMP|TIME|UUID)/i.test(t) ? t : "VARCHAR";
+    };
+    const litFor = (value, type) => (value == null ? `CAST(NULL AS ${type})` : `TRY_CAST(${qLit(String(value))} AS ${type})`);
+    const colNames = [qIdent("__i"), ...cols.map((c) => qIdent(`o_${c.key}`)), ...cols.map((c) => qIdent(`r_${c.key}`))];
+    const tuples = list.map((e, idx) => {
+      const base = e.base || [];
+      const changes = e.changes || {};
+      const orig = cols.map((c, ci) => litFor(base[ci], typeOf(c)));
+      const repl = cols.map((c, ci) => {
+        const has = Object.prototype.hasOwnProperty.call(changes, c.key);
+        const raw = has ? changes[c.key] : base[ci];
+        return litFor(raw, typeOf(c));
+      });
+      return `(${idx}, ${[...orig, ...repl].join(", ")})`;
+    });
+    editSql = `CREATE OR REPLACE TEMP TABLE __cockpit_edits AS SELECT * FROM (VALUES ${tuples.join(", ")}) t(${colNames.join(", ")})`;
+    const match = cols.map((c) => `s.${qIdent(c.key)} IS NOT DISTINCT FROM e.${qIdent(`o_${c.key}`)}`).join(" AND ");
+    const selectCols = cols.map((c) => `CASE WHEN e.${qIdent("__i")} IS NOT NULL THEN e.${qIdent(`r_${c.key}`)} ELSE s.${qIdent(c.key)} END AS ${qIdent(c.key)}`).join(", ");
+    sql = `COPY (SELECT ${selectCols} FROM src s LEFT JOIN __cockpit_edits e ON ${match}${where}) TO ${qLit(target)} (HEADER, DELIMITER ',')`;
+  }
+  const task = ds.tail.then(async () => {
+    if (editSql) await ds.connection.run(editSql);
+    try {
+      await ds.connection.run(sql);
+    } finally {
+      if (editSql) { try { await ds.connection.run("DROP TABLE IF EXISTS __cockpit_edits"); } catch { /* ignore */ } }
+    }
+  });
   ds.tail = task.catch(() => {});
   await task;
-  return { path: target, bytes: fs.existsSync(target) ? fs.statSync(target).size : 0 };
+  return { path: target, bytes: fs.existsSync(target) ? fs.statSync(target).size : 0, edits: list.length };
 }
 
 /** 大文件后台精确统计行数（独立 connection，不堵主查询队列）；带筛选 / 搜索时走缓存。 */

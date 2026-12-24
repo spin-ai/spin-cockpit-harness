@@ -401,13 +401,24 @@ export function drawRecipeChart(
       drawTickLabels(ctx, frame, xTicks.map((t) => ({ x: xOf(t), label: fmtCompact(t) })), H - 10)
       for (const rv of recipe.refX ?? []) line(ctx, xOf(rv), plot.y, xOf(rv), plot.y + plot.h, th.amber, 1, [4, 3])
       for (const rv of recipe.refY ?? []) line(ctx, plot.x, yOf(rv), plot.x + plot.w, yOf(rv), th.amber, 1, [4, 3])
+      const jitterOf = (idx: number, axis: number) => {
+        if (!recipe.jitter || recipe.scatterMode === 'density') return 0
+        const v = Math.sin((idx + 1) * (axis ? 78.233 : 12.9898)) * 43758.5453
+        return (v - Math.floor(v) - 0.5) * 5
+      }
+      const plotted = pts.map((p, idx) => {
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null
+        if (recipe.xScale === 'log' && p.x <= 0) return null
+        if (recipe.yScale === 'log' && p.y <= 0) return null
+        return { p, idx, x: xOf(p.x) + jitterOf(idx, 0), y: yOf(p.y) + jitterOf(idx, 1) }
+      }).filter(Boolean) as { p: (typeof pts)[number]; idx: number; x: number; y: number }[]
+
       if (recipe.scatterMode === 'density') {
         const cols = 28, rows = 18
         const grid = new Float64Array(cols * rows)
-        for (const p of pts) {
-          if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue
-          const cx = Math.min(cols - 1, Math.max(0, Math.floor(((xOf(p.x) - plot.x) / plot.w) * cols)))
-          const cy = Math.min(rows - 1, Math.max(0, Math.floor(((yOf(p.y) - plot.y) / plot.h) * rows)))
+        for (const item of plotted) {
+          const cx = Math.min(cols - 1, Math.max(0, Math.floor(((item.x - plot.x) / plot.w) * cols)))
+          const cy = Math.min(rows - 1, Math.max(0, Math.floor(((item.y - plot.y) / plot.h) * rows)))
           grid[cy * cols + cx] += 1
         }
         const max = Math.max(1, ...grid)
@@ -419,28 +430,38 @@ export function drawRecipeChart(
           ctx.globalAlpha = 1
         }
       } else {
+        // 误差棒（Error ±）
+        for (const item of plotted) {
+          const err = item.p.error?.y
+          if (err == null || !Number.isFinite(err) || err <= 0) continue
+          const ya = yOf(item.p.y + err)
+          const yb = yOf(Math.max(0, item.p.y - err))
+          if (!Number.isFinite(ya) || !Number.isFinite(yb)) continue
+          line(ctx, item.x, ya, item.x, yb, th.ink4, 1)
+          line(ctx, item.x - 3.5, ya, item.x + 3.5, ya, th.ink4, 1)
+          line(ctx, item.x - 3.5, yb, item.x + 3.5, yb, th.ink4, 1)
+        }
         // 批量按颜色画圆（单条 path + 一次 fill），4000 点比逐点 save/restore 快一个量级
         const byColor = new Map<string, { x: number; y: number; p: (typeof pts)[number] }[]>()
-        pts.forEach((p) => {
-          if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return
-          if (recipe.xScale === 'log' && p.x <= 0) return
-          if (recipe.yScale === 'log' && p.y <= 0) return
-          const x = xOf(p.x), y = yOf(p.y)
+        for (const item of plotted) {
+          const { p, x, y } = item
           const color = p.color || th.primary
           const arr = byColor.get(color) || []
           arr.push({ x, y, p })
           byColor.set(color, arr)
           addHit(hits, {
             x: x - 7, y: y - 7, w: 14, h: 14, value: p.label ?? fmtNum(p.x),
+            data: { x: p.x, y: p.y, value: p.label ?? fmtNum(p.x) },
             tip: {
               title: p.label ?? '点',
               rows: [
                 { label: data.xLabel || 'X', value: fmtNum(p.x) },
                 { label: data.yLabel || 'Y', value: fmtNum(p.y) },
+                ...(p.error?.y != null ? [{ label: '误差 ±', value: fmtNum(p.error.y) }] : []),
               ],
             },
           })
-        })
+        }
         for (const [color, list] of byColor) {
           ctx.beginPath()
           for (const item of list) {
@@ -452,6 +473,28 @@ export function drawRecipeChart(
           ctx.strokeStyle = th.surface
           ctx.lineWidth = 1
           ctx.stroke()
+        }
+      }
+      // 回归趋势线（最小二乘 + R²）
+      if (recipe.trendline) {
+        const fitPts = pts.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && (recipe.xScale !== 'log' || p.x > 0) && (recipe.yScale !== 'log' || p.y > 0))
+        if (fitPts.length >= 2) {
+          const n = fitPts.length
+          const mx = fitPts.reduce((a, p) => a + p.x, 0) / n
+          const my = fitPts.reduce((a, p) => a + p.y, 0) / n
+          let sxx = 0, sxy = 0, syy = 0
+          for (const p of fitPts) { const dx = p.x - mx, dy = p.y - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy }
+          if (sxx > 0) {
+            const slope = sxy / sxx
+            const intercept = my - slope * mx
+            const r2 = syy > 0 ? (sxy * sxy) / (sxx * syy) : 1
+            const xlo = Math.min(...fitPts.map((p) => p.x)), xhi = Math.max(...fitPts.map((p) => p.x))
+            const yA = intercept + slope * xlo, yB = intercept + slope * xhi
+            if (Number.isFinite(yA) && Number.isFinite(yB)) {
+              line(ctx, xOf(xlo), yOf(yA), xOf(xhi), yOf(yB), th.violet, 1.8, [6, 4])
+              text(ctx, `趋势 y=${fmtNum(slope, 4)}x${intercept >= 0 ? '+' : ''}${fmtNum(intercept, 4)} · R²=${fmtNum(r2, 4)}`, plot.x + 4, plot.y + 12, th.violet, { size: 10 })
+            }
+          }
         }
       }
       break
@@ -484,6 +527,27 @@ export function drawRecipeChart(
         ctx.globalAlpha = 1
         line(ctx, x, yOf(g.median), x + bw, yOf(g.median), th.ink, 2)
         circle(ctx, cx, yOf(g.mean), 2.5, th.surface, th.red, 1.4)
+        if (recipe.showCI && g.count > 1 && g.std > 0) {
+          const half = (1.96 * g.std) / Math.sqrt(g.count)
+          const ya = yOf(g.mean + half), yb = yOf(g.mean - half)
+          if (Number.isFinite(ya) && Number.isFinite(yb)) {
+            line(ctx, cx, ya, cx, yb, th.green, 1.3)
+            line(ctx, cx - 4, ya, cx + 4, ya, th.green, 1.3)
+            line(ctx, cx - 4, yb, cx + 4, yb, th.green, 1.3)
+          }
+        }
+        const ptsRaw = (g as { points?: number[] }).points
+        if (recipe.showPoints && Array.isArray(ptsRaw) && ptsRaw.length) {
+          const step = Math.max(1, Math.floor(ptsRaw.length / 240))
+          ctx.save()
+          ctx.globalAlpha = 0.35
+          for (let k = 0; k < ptsRaw.length; k += step) {
+            const j = (Math.sin((k + 1) * 12.9898) * 43758.5453)
+            const jx = cx + ((j - Math.floor(j)) - 0.5) * Math.max(4, bw * 0.8)
+            circle(ctx, jx, yOf(ptsRaw[k]), 1.7, color)
+          }
+          ctx.restore()
+        }
         const boxStep = Math.max(1, Math.ceil(groups.length / Math.max(1, Math.floor(plot.w / 34))))
         if (i % boxStep === 0) text(ctx, String(g.label), cx, H - 10, th.ink4, { align: 'center', size: 10, maxWidth: Math.max(28, step * boxStep - 4) })
         addHit(hits, {

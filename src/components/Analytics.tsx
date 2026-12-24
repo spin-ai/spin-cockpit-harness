@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ElementContext } from "../types";
 import { SheetTable, type TableColumn, type TableRow } from "../analytics/chartkit/SheetTable";
 import type { SortSpec } from "../analytics/chartkit/tableModel";
+import type { SkiaBrushInfo } from "../analytics/skia/SkiaChart";
+import type { SheetChange, SheetEditValue } from "../analytics/chartkit/sheetOverlay";
 import { RecipeChart } from "../analytics/chartkit/RecipeChart";
 import { normalizeRecipeTable, suggestRecipe, type ChartRecipe, type RecipeChartData, type RecipeChartType, type RecipeField, type RecipeTable } from "../analytics/chartkit/recipe";
 import { RECIPE_SCHEMAS, RECIPE_TYPES, channelOptions, makeRecipe, type OptionSpec } from "../analytics/chartkit/recipeSchema";
@@ -12,10 +14,10 @@ import { downloadCsv } from "../analytics/utils/csv";
 import { copyText } from "../analytics/utils/clipboard";
 import { chartImageToDataUrl } from "../analytics/chartImage";
 import { parseYmfig, buildYmfig, ymfigToTable } from "../analytics/ymfig";
-import { SpecialChart, SPECIAL_CARDS, type SpecialCardData, type SpecialKind } from "./AnalyticsSpecial";
+import { SpecialChart, SPECIAL_CARDS, type SpecialCardData, type SpecialKind, type SpecialPrecomputed } from "./AnalyticsSpecial";
 import { EmptyState } from "./EmptyState";
 import { Segmented } from "./Tabs";
-import { ChevronDownIcon, EllipsisIcon, SheetIcon, XIcon } from "./Icons";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, EllipsisIcon, SheetIcon, XIcon } from "./Icons";
 import "../analytics/analytics.css";
 
 const PLUGIN_ID = "ai.cockpit.analytics";
@@ -98,6 +100,22 @@ function rowMatchesSpec(value: string | number | null | undefined, spec: FilterS
   return String(value ?? "").toLowerCase().includes(spec.text.trim().toLowerCase());
 }
 
+/** 稳定行键（DuckDB 分页/排序/筛选后仍能对上同一行；按单元格内容做 64 位双哈希） */
+function stableRowKey(row: (string | number | null)[]): string {
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for (let i = 0; i < row.length; i += 1) {
+    const s = row[i] == null ? "∅" : `${typeof row[i]}:${String(row[i])}`;
+    for (let j = 0; j < s.length; j += 1) {
+      const c = s.charCodeAt(j);
+      h1 = Math.imul(h1 ^ c, 16777619);
+      h2 = Math.imul(h2 ^ c, 2246822519);
+    }
+    h1 = Math.imul(h1 ^ 0x1f, 16777619);
+    h2 = Math.imul(h2 ^ 0x1f, 3266489917);
+  }
+  return `k${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}
+
 /**
  * 图表分析：挂在插件工作台右栏（Chat 在左、分析面板在右），跟对话联动。
  *
@@ -135,10 +153,23 @@ export function Analytics({ act, onContext, context, openRequest }: {
   const [chartHeight, setChartHeight] = useState(300);
   const [picked, setPicked] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  /** 框选缩放前的坐标范围；非 null = 当前处于缩放态，显示平移/复位控件 */
+  const [zoomBackup, setZoomBackup] = useState<{
+    xMin?: number | null; xMax?: number | null; yMin?: number | null; yMax?: number | null;
+  } | null>(null);
   /** DuckDB 数据集：样本表（概览 / 特殊图 / 表格预览）、聚合图数据、筛选取值 */
   const [duckSample, setDuckSample] = useState<RecipeTable | null>(null);
   const [duckChart, setDuckChart] = useState<{ data: RecipeChartData | null; facets: { label: string; data: RecipeChartData }[] } | null>(null);
   const [duckOverview, setDuckOverview] = useState<Record<string, RecipeChartData | null>>({});
+  const [duckSpecialData, setDuckSpecialData] = useState<SpecialPrecomputed | null>(null);
+  /** SheetTable 的编辑会话提升到面板层：切到图表/概览再切回表格仍保留修改与撤销栈 */
+  const [sheetSession, setSheetSession] = useState<{
+    overrides: Map<string, SheetEditValue>;
+    undoStack: SheetChange[][];
+    redoStack: SheetChange[][];
+  }>(() => ({ overrides: new Map(), undoStack: [], redoStack: [] }));
+  /** DuckDB 待导出修改的原始行值：rowKey → 该行原始 fields 顺序值（只存被改过的行） */
+  const [duckEditBases, setDuckEditBases] = useState<Map<string, (string | number | boolean | null)[]>>(() => new Map());
   const [duckFilterChoices, setDuckFilterChoices] = useState<FilterChoice[]>([]);
   const [duckFilteredTotal, setDuckFilteredTotal] = useState<number | null>(null);
   const [duckTableData, setDuckTableData] = useState<RecipeTable | null>(null);
@@ -276,6 +307,14 @@ export function Analytics({ act, onContext, context, openRequest }: {
     setFilterQuery((prev) => { const out = { ...prev }; delete out[key]; return out; });
     setPicked(null);
   }, []);
+
+  const sheetDataKey = dataset
+    ? (isDuck ? (dataset.duckId || dataset.path || dataset.name) : `${dataset.name}:${dataset.source}:${(dataset.head || []).join("|")}`)
+    : "";
+  useEffect(() => {
+    setSheetSession({ overrides: new Map(), undoStack: [], redoStack: [] });
+    setDuckEditBases(new Map());
+  }, [sheetDataKey]);
 
   /* 恢复上次的数据集、配方与筛选：面板关掉再打开接着看，不用再导入一次 */
   useEffect(() => {
@@ -434,6 +473,8 @@ export function Analytics({ act, onContext, context, openRequest }: {
 
   const recipeKey = useMemo(() => (recipe ? JSON.stringify(recipe) : ""), [recipe]);
 
+  useEffect(() => { setZoomBackup(null); }, [dataset?.duckId, dataset?.name, recipe?.type, special]);
+
   /* DuckDB 主图：把 recipe 下推到 DuckDB，返回聚合后的 RecipeChartData。
      60ms 防抖合并连续改选项（输入框 / 下拉快速切换），主进程还有结果缓存。 */
   useEffect(() => {
@@ -467,6 +508,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
     if (!isDuck || !dataset?.duckId || view !== "overview" || !overviewCards.length) {
       if (!isDuck) return;
       setDuckOverview({});
+      setDuckSpecialData(null);
       return;
     }
     let cancelled = false;
@@ -487,6 +529,28 @@ export function Analytics({ act, onContext, context, openRequest }: {
     }, 70);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [isDuck, dataset?.duckId, view, filterKey, fields, act]);
+
+  /* DuckDB「更多组件」：仪表 / 构成 / 透视走完整 src 聚合；散点矩阵 / 平行坐标用 reservoir 抽样。 */
+  useEffect(() => {
+    if (!isDuck || !dataset?.duckId || view !== "chart" || !special) { setDuckSpecialData(null); return; }
+    let cancelled = false;
+    setDuckSpecialData(null);
+    const timer = window.setTimeout(() => {
+      act("analyticsDuckSpecial", {
+        id: dataset.duckId, kind: special,
+        fields: fields.map((f) => ({ key: f.key, label: f.label, type: f.type })),
+        filters: filterParam,
+      }).then((res: SpecialPrecomputed | null) => {
+        if (cancelled) return;
+        setDuckSpecialData(res || null);
+      }).catch((err: Error) => {
+        if (cancelled) return;
+        setDuckError(`DuckDB 更多组件查询失败：${String(err?.message || err)}`);
+        setDuckSpecialData(null);
+      });
+    }, 80);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [isDuck, dataset?.duckId, view, special, fields, filterKey, act]);
 
   /* 自动保存（防抖）：数据本身只在内存，落盘的是快照 */
   useEffect(() => {
@@ -523,6 +587,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
     setDuckSample(null);
     setDuckChart(null);
     setDuckOverview({});
+      setDuckSpecialData(null);
     setDuckFilterChoices([]);
     setDuckFilteredTotal(null);
     setDuckTableData(null);
@@ -544,9 +609,17 @@ export function Analytics({ act, onContext, context, openRequest }: {
   };
 
   const loadText = (text: string, name: string, source: Dataset["source"]) => {
+    if (text.length > 64 * 1024 * 1024) {
+      setError("文本数据超过 64MB：请保存为本地 CSV / Parquet 后用「打开大文件（DuckDB）」打开，避免把千万行读进渲染层。");
+      return;
+    }
     const parsed = parseTable(text, name);
     if (!parsed.head.length || !parsed.rows.length) {
       setError("没认出表格：需要一行表头 + 至少一行数据（支持 CSV / TSV / 分号 / JSON 数组）。");
+      return;
+    }
+    if (parsed.rows.length > 2_000_000) {
+      setError(`行数过多（${parsed.rows.length.toLocaleString()} 行）：请保存为本地 CSV / Parquet，用「打开大文件（DuckDB）」打开（DataTable 会分页/下推查询）。`);
       return;
     }
     applyDataset({ name, source, head: parsed.head, rows: parsed.rows });
@@ -598,6 +671,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
       setDuckSample(null);
       setDuckChart(null);
       setDuckOverview({});
+      setDuckSpecialData(null);
       setDuckFilterChoices([]);
       setDuckFilteredTotal(null);
       setDuckTableData(null);
@@ -639,7 +713,9 @@ export function Analytics({ act, onContext, context, openRequest }: {
   /** .ymfig（YieldMind figure 规格）：recipe + inline dataRef → 表 + 当前配方 */  /** .ymfig（YieldMind figure 规格）：recipe + inline dataRef → 表 + 当前配方 */
   const loadYmfig = (text: string, fileName: string) => {
     try {
+      if (text.length > 64 * 1024 * 1024) throw new Error("文件超过 64MB：请先把数据存为 CSV / Parquet，用 DuckDB 打开");
       const parsed = parseYmfig(text, fileName);
+      if (parsed.rows.length > 2_000_000) throw new Error(`行数过多（${parsed.rows.length.toLocaleString()} 行）：请保存为 CSV / Parquet 用 DuckDB 打开`);
       const raw = parsed.recipe || {};
       const type = String(raw.type || "");
       if (!type || !(type in RECIPE_SCHEMAS) || HIDDEN_TYPES.has(type as RecipeChartType)) {
@@ -689,7 +765,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
       try {
         const meta = await invoke("analytics.localFile", { path: file.path, name: file.name });
         const name = String(meta?.name || file.name || "file");
-        if (meta?.duck || /\.(parquet|pq|ndjson|jsonl)$/i.test(name) || Number(meta?.size || 0) > 40 * 1024 * 1024) {
+        if (meta?.duck || /\.(parquet|pq|ndjson|jsonl)$/i.test(name) || Number(meta?.size || 0) > 8 * 1024 * 1024) {
           await openDuckPath(String(meta?.path || file.path), name);
         } else if (/\.ymfig$/i.test(name)) {
           loadYmfig(String(meta?.text || ""), name);
@@ -731,6 +807,35 @@ export function Analytics({ act, onContext, context, openRequest }: {
 
   const baseName = () => (dataset?.name || "chart").replace(/\.[a-z0-9]+$/i, "");
 
+  /** 把当前会话的跨页修改整理成 DuckDB 导出补丁（只含真正改过的单元格） */
+  const duckExportEdits = useMemo(() => {
+    if (!isDuck || !sheetSession.overrides.size || !duckEditBases.size) return [];
+    const byRow = new Map<string, Record<string, SheetEditValue>>();
+    for (const [k, v] of sheetSession.overrides) {
+      const at = k.indexOf("\u0001");
+      if (at < 0) continue;
+      const rk = k.slice(0, at), ck = k.slice(at + 1);
+      const rec = byRow.get(rk) ?? {};
+      rec[ck] = v;
+      byRow.set(rk, rec);
+    }
+    const out: { base: (string | number | boolean | null)[]; changes: Record<string, SheetEditValue> }[] = [];
+    for (const [rk, changes] of byRow) {
+      const base = duckEditBases.get(rk);
+      if (!base) continue;
+      const real: Record<string, SheetEditValue> = {};
+      for (const [col, val] of Object.entries(changes)) {
+        const idx = fields.findIndex((f) => f.key === col);
+        if (idx < 0) continue;
+        const orig = base[idx];
+        if ((orig == null ? null : String(orig)) === (val == null ? null : String(val))) continue;
+        real[col] = val;
+      }
+      if (Object.keys(real).length) out.push({ base, changes: real });
+    }
+    return out;
+  }, [isDuck, sheetSession.overrides, duckEditBases, fields]);
+
   /** 导出 .ymfig：当前配方 + inline 数据；DuckDB 大数据集导出抽样预览（最多 1000 行） */
   const exportYmfig = () => {
     if (!dataset || !recipe) return;
@@ -758,8 +863,8 @@ export function Analytics({ act, onContext, context, openRequest }: {
     if (!dataset) return;
     if (isDuck) {
       try {
-        const res = await act("analyticsDuckExportCsv", { id: dataset.duckId, filters: filterParam, name: baseName() });
-        if (res?.path) notify("已导出 CSV");
+        const res = await act("analyticsDuckExportCsv", { id: dataset.duckId, filters: filterParam, name: baseName(), edits: duckExportEdits });
+        if (res?.path) notify(duckExportEdits.length ? `已导出 CSV（含 ${duckExportEdits.length} 行修改）` : "已导出 CSV");
       } catch (err) {
         setError(`导出 CSV 失败：${String((err as Error)?.message || err)}`);
       }
@@ -782,6 +887,20 @@ export function Analytics({ act, onContext, context, openRequest }: {
     a.click();
     a.remove();
     notify("已导出 PNG（1600×900）");
+  };
+
+  /** 复制当前图表 PNG 到剪贴板（走主进程 ClipboardItem，微信/飞书/文档可直接粘贴） */
+  const copyChartPng = async () => {
+    if (!dataset) return;
+    const url = await chartImageToDataUrl(chartRef.current);
+    if (!url) { setError("当前视图没有可复制的 Skia 图表（透视表请用表格导出）"); return; }
+    try {
+      const res = await window.harness?.clipboardWriteImage?.(url);
+      if (res && res.ok === false) throw new Error(res.error || "剪贴板不可用");
+      notify("已复制图表 PNG 到剪贴板（1600×900）");
+    } catch (err) {
+      setError(`复制图表失败：${String((err as Error)?.message || err)}`);
+    }
   };
 
   /** 复制当前数据（TSV）：DuckDB 复制当前预览（最多 1000 行），小表复制当前筛选后的行 */
@@ -835,6 +954,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
     setDuckSample(null);
     setDuckChart(null);
     setDuckOverview({});
+      setDuckSpecialData(null);
     setDuckFilterChoices([]);
     setDuckFilteredTotal(null);
     setDuckTableData(null);
@@ -896,6 +1016,103 @@ export function Analytics({ act, onContext, context, openRequest }: {
       source: { file: dataset.name },
     });
   };
+
+  /** 图表拖拽框选：散点 → 按框内点坐标缩放；类目图 / 表格 → 多值联动标记 */
+  const applyChartBrush = useCallback((info: SkiaBrushInfo) => {
+    if (!recipe) return;
+    if (recipe.type === "wafermap" || recipe.type === "trellis" || recipe.type === "radar" || recipe.type === "corrmatrix" || recipe.type === "genealogy") {
+      notify("这张图请点击单个元素带入对话；框选联动支持柱 / 线 / 散点 / 热图等图");
+      return;
+    }
+    const points = (info.points || []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+    const xField = fields.find((f) => f.key === recipe.x);
+    const yField = fields.find((f) => f.key === recipe.y);
+    if (points.length && recipe.type === "scatter" && xField?.type === "number" && yField?.type === "number") {
+      const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+      let xlo = Math.min(...xs), xhi = Math.max(...xs), ylo = Math.min(...ys), yhi = Math.max(...ys);
+      if (xlo === xhi) { xlo -= 1; xhi += 1; }
+      if (ylo === yhi) { ylo -= 1; yhi += 1; }
+      const padX = (xhi - xlo) * 0.05, padY = (yhi - ylo) * 0.05;
+      let nxMin = xlo - padX, nxMax = xhi + padX, nyMin = ylo - padY, nyMax = yhi + padY;
+      if (recipe.xScale === "log") { nxMin = Math.max(1e-9, xlo) / 1.1; nxMax = xhi * 1.1; }
+      if (recipe.yScale === "log") { nyMin = Math.max(1e-9, ylo) / 1.1; nyMax = yhi * 1.1; }
+      setZoomBackup((prev) => prev ?? { xMin: recipe.xMin, xMax: recipe.xMax, yMin: recipe.yMin, yMax: recipe.yMax });
+      setRecipe((prev) => (prev ? { ...prev, xMin: nxMin, xMax: nxMax, yMin: nyMin, yMax: nyMax } : prev));
+      setPicked(null);
+      notify(`已框选 ${points.length} 个点 · 缩放至该范围（可平移 / 复位）`);
+      return;
+    }
+    const values = [...new Set((info.values || []).filter((v) => v !== ""))];
+    if (!values.length) { notify("框选范围内没有可标记的数据点"); return; }
+    let fieldKey = recipe.x || recipe.value || recipe.y;
+    if (recipe.type === "histogram" || recipe.type === "distribution_alt" || recipe.type === "capability" || recipe.type === "imr") {
+      fieldKey = recipe.value || recipe.x;
+    }
+    const clauses: Record<string, string[]> = {};
+    if (recipe.type === "heatmap" || recipe.type === "scorecard") {
+      const rowsSet = new Set<string>(), colsSet = new Set<string>();
+      for (const v of values) {
+        const at = v.indexOf(" · ");
+        if (at > 0) { rowsSet.add(v.slice(0, at)); colsSet.add(v.slice(at + 3)); }
+      }
+      if (recipe.y && rowsSet.size) clauses[recipe.y] = [...rowsSet];
+      if (recipe.x && colsSet.size) clauses[recipe.x] = [...colsSet];
+    } else if (fieldKey) {
+      clauses[fieldKey] = values;
+    }
+    if (!Object.keys(clauses).length) { notify("框选范围内没有可标记的数据点"); return; }
+    const labelKey = Object.keys(clauses)[0];
+    setMark({
+      clauses,
+      keys: [],
+      label: `${labelOfField(labelKey)} = ${values.length <= 2 ? values.join(" / ") : `${values.slice(0, 2).join(" / ")} +${values.length - 2}`}（框选 ${values.length} 项）`,
+    });
+    setPicked(values.length === 1 ? values[0] : null);
+    notify(`已框选 ${values.length} 项 · 表格与其他视图已联动标记`);
+  }, [recipe, fields, labelOfField, notify]);
+
+  const panChart = useCallback((dx: number, dy: number) => {
+    setRecipe((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev };
+      const shift = (lo?: number | null, hi?: number | null): [number | undefined, number | undefined] => {
+        if (lo == null || hi == null || !Number.isFinite(Number(lo)) || !Number.isFinite(Number(hi))) return [undefined, undefined];
+        const a = Number(lo), b = Number(hi), span = (b - a) * 0.15;
+        return [a + span * dx, b + span * dx];
+      };
+      const shiftY = (lo?: number | null, hi?: number | null): [number | undefined, number | undefined] => {
+        if (lo == null || hi == null || !Number.isFinite(Number(lo)) || !Number.isFinite(Number(hi))) return [undefined, undefined];
+        const a = Number(lo), b = Number(hi), span = (b - a) * 0.15;
+        return [a - span * dy, b - span * dy];
+      };
+      if (dx) {
+        const [lo, hi] = shift(prev.xMin, prev.xMax);
+        if (lo != null && hi != null) { next.xMin = lo; next.xMax = hi; }
+      }
+      if (dy) {
+        const [lo, hi] = shiftY(prev.yMin, prev.yMax);
+        if (lo != null && hi != null) { next.yMin = lo; next.yMax = hi; }
+      }
+      return next;
+    });
+  }, []);
+
+  const resetChartZoom = useCallback(() => {
+    if (!zoomBackup) return;
+    setRecipe((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev };
+      const keys = ["xMin", "xMax", "yMin", "yMax"] as const;
+      for (const k of keys) {
+        const v = zoomBackup[k];
+        if (v == null) delete (next as unknown as Record<string, unknown>)[k];
+        else (next as unknown as Record<string, unknown>)[k] = v;
+      }
+      return next;
+    });
+    setZoomBackup(null);
+    notify("已复位缩放");
+  }, [zoomBackup, notify]);
 
   /** 表格视图点一行：把这一行的字段值作为上下文交给 Chat */
   const pickRow = (row: TableRow, index: number) => {
@@ -1051,11 +1268,16 @@ export function Analytics({ act, onContext, context, openRequest }: {
     const source = isDuck
       ? (view === "table" ? (duckTableData?.rows ?? []) : (duckSample?.rows ?? []))
       : normalized.rows;
-    return (source as (string | number | null)[][]).map((row, idx): TableRow => ({
-      ...Object.fromEntries(fields.map((field, index) => [field.key, row[index] as string | number | null])),
-      // 编辑回写用原始行序号（筛选后 normalized.rows 是子集，不能用显示序号）
-      __src: isDuck ? (view === "table" ? tableOffset + idx : idx) : (normalized.rowIds?.[idx] ?? idx),
-    }));
+    return (source as (string | number | null)[][]).map((row, idx): TableRow => {
+      const src = isDuck ? (view === "table" ? tableOffset + idx : idx) : (normalized.rowIds?.[idx] ?? idx);
+      // DuckDB 分页/排序/筛选后行号会变：表格视图用内容哈希做稳定行键，跨页编辑/选中仍能对上同一行
+      const key = isDuck && view === "table" ? stableRowKey(row) : String(src);
+      return {
+        ...Object.fromEntries(fields.map((field, index) => [field.key, row[index] as string | number | null])),
+        __src: src,
+        __key: key,
+      };
+    });
   }, [normalized, fields, isDuck, duckSample, duckTableData, view, tableOffset]);
 
   const tableColumns = useMemo<TableColumn[]>(
@@ -1068,7 +1290,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
     })),
     [fields],
   );
-  const tableRowKey = useCallback((row: TableRow) => String(row.__src ?? ""), []);
+  const tableRowKey = useCallback((row: TableRow) => String(row.__key ?? row.__src ?? ""), []);
 
   const editCell = useCallback((row: TableRow, column: TableColumn, value: string | number | null) => {
     const src = Number(row.__src);
@@ -1079,8 +1301,19 @@ export function Analytics({ act, onContext, context, openRequest }: {
     ));
     if (isDuck) {
       if (view === "table") {
-        const local = src - tableOffset;
-        setDuckTableData((prev) => (prev ? { ...prev, rows: replace(prev.rows as (string | number | null)[][], local) } : prev));
+        // 服务端表格的修改由 SheetTable 跨页覆盖层承载（按稳定行键保存）；不改本地样本，翻页后仍能命中
+        const key = String(row.__key ?? "");
+        if (key) {
+          setDuckEditBases((prev) => {
+            if (prev.has(key)) return prev;
+            const next = new Map(prev);
+            next.set(key, fields.map((f) => {
+              const v = row[f.key];
+              return typeof v === "number" || typeof v === "string" || typeof v === "boolean" ? v : null;
+            }));
+            return next;
+          });
+        }
       } else {
         setDuckSample((prev) => (prev ? { ...prev, rows: replace(prev.rows as (string | number | null)[][], src) } : prev));
       }
@@ -1096,7 +1329,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
       clauses: { [fieldKey]: [strVal] },
       keys: tableRows
         .filter((r) => String(r[fieldKey] ?? "") === strVal)
-        .map((r) => String(r.__src)),
+        .map((r) => String(r.__key ?? r.__src)),
       label: `${labelOfField(fieldKey)} = ${strVal}`,
     });
   }, [tableRows, labelOfField]);
@@ -1126,7 +1359,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
     if (mark && Object.keys(mark.clauses).length) {
       for (const row of tableRows) {
         if (Object.entries(mark.clauses).every(([field, vals]) => vals.includes(String(row[field] ?? "")))) {
-          keys.add(String(row.__src));
+          keys.add(String(row.__key ?? row.__src));
         }
       }
     }
@@ -1134,7 +1367,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
   }, [mark, tableRows]);
   const markActive = markedRowKeys.length > 0 || (!!mark && Object.keys(mark.clauses).length > 0);
   const duckSampledView = isDuck && view !== "table"
-    && (view === "overview" || Boolean(special) || (recipe != null && ["scatter", "distribution_alt", "genealogy"].includes(recipe.type)));
+    && (view === "overview" || (Boolean(special) && ["splom", "parallel"].includes(special!)) || (recipe != null && ["scatter", "distribution_alt", "genealogy"].includes(recipe.type)));
 
   return (
     <div className="analytics">
@@ -1204,7 +1437,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
             title="更多"
             aria-label="更多"
             onClick={(e) => openContextMenu(e, [
-              { id: "import", label: "导入文件…", hint: "CSV / TSV / JSON / .ymfig（≤ 40MB）", onClick: () => fileRef.current?.click() },
+              { id: "import", label: "导入文件…", hint: "CSV / TSV / JSON / .ymfig（>8MB 自动走 DuckDB）", onClick: () => fileRef.current?.click() },
               { id: "import-duck", label: "打开大文件（DuckDB）…", hint: "优先 Parquet · CSV / JSON 亿级行下推", onClick: () => void openDuckFile() },
               ...(isDuck && dataset.format !== "parquet" ? [{
                 id: "to-parquet",
@@ -1221,6 +1454,13 @@ export function Analytics({ act, onContext, context, openRequest }: {
                 hint: view !== "chart" ? "先切到图表视图" : special === "pivot" ? "透视表请用表格导出" : "1600×900 · Skia",
                 disabled: view !== "chart" || !(recipe || special) || special === "pivot",
                 onClick: () => void exportChartPng(),
+              },
+              {
+                id: "copy-png",
+                label: "复制图表 PNG",
+                hint: view !== "chart" ? "先切到图表视图" : special === "pivot" ? "透视表请用表格导出" : "1600×900 · 剪贴板",
+                disabled: view !== "chart" || !(recipe || special) || special === "pivot",
+                onClick: () => void copyChartPng(),
               },
               {
                 id: "copy-data",
@@ -1478,8 +1718,17 @@ export function Analytics({ act, onContext, context, openRequest }: {
             </div>
           ) : view === "chart" ? (
             <div className="analytics-chart" style={{ height: chartHeight }} ref={chartRef}>
+              {zoomBackup && recipe && !special ? (
+                <div className="an-zoom-bar" role="group" aria-label="图表缩放与平移">
+                  <button type="button" className="btn tiny" title="向左平移" aria-label="向左平移" onClick={() => panChart(-1, 0)}><ChevronLeftIcon size={12} /></button>
+                  <button type="button" className="btn tiny" title="向右平移" aria-label="向右平移" onClick={() => panChart(1, 0)}><ChevronRightIcon size={12} /></button>
+                  <button type="button" className="btn tiny" title="向上平移" aria-label="向上平移" onClick={() => panChart(0, 1)}><ChevronUpIcon size={12} /></button>
+                  <button type="button" className="btn tiny" title="向下平移" aria-label="向下平移" onClick={() => panChart(0, -1)}><ChevronDownIcon size={12} /></button>
+                  <button type="button" className="btn tiny" title="复位缩放" onClick={resetChartZoom}>复位</button>
+                </div>
+              ) : null}
               {special ? (
-                <SpecialChart kind={special} table={table} fields={fields} height={Math.max(140, chartHeight - 12)} />
+                <SpecialChart kind={special} table={table} fields={fields} height={Math.max(140, chartHeight - 12)} precomputed={isDuck ? duckSpecialData : undefined} />
               ) : recipe ? (
                 <RecipeChart
                   table={table}
@@ -1487,6 +1736,8 @@ export function Analytics({ act, onContext, context, openRequest }: {
                   height={Math.max(140, chartHeight - 46)}
                   selectedValue={picked}
                   onPickValue={pickChartValue}
+                  onBrush={applyChartBrush}
+                  zoomable
                   hidden={hidden}
                   onToggleLegend={(key) => setHidden((prev) => {
                     const next = new Set(prev);
@@ -1506,12 +1757,34 @@ export function Analytics({ act, onContext, context, openRequest }: {
                 rows={tableRows}
                 onRowClick={(row, index) => pickRow(row, index)}
                 onCellEdit={(row, column, value) => editCell(row, column, value)}
+                onCellEditKey={(rowKey, columnKey, value) => {
+                  const fieldIndex = fields.findIndex((f) => f.key === columnKey);
+                  const src = Number(rowKey);
+                  if (!Number.isFinite(src) || fieldIndex < 0) return;
+                  if (!isDuck) {
+                    setDataset((prev) => prev ? {
+                      ...prev,
+                      rows: prev.rows.map((r, i) => (i === src ? r.map((cell, j) => (j === fieldIndex ? value : cell)) : r)),
+                    } : prev);
+                  }
+                }}
+                dataKey={sheetDataKey}
+                initialOverrides={sheetSession.overrides}
+                initialUndoStack={sheetSession.undoStack}
+                initialRedoStack={sheetSession.redoStack}
+                onOverridesChange={(overrides) => setSheetSession((prev) => (prev.overrides === overrides ? prev : { ...prev, overrides }))}
+                onHistoryChange={(undoStack, redoStack) => setSheetSession((prev) => (
+                  prev.undoStack === undoStack && prev.redoStack === redoStack ? prev : { ...prev, undoStack, redoStack }
+                ))}
                 rowKey={tableRowKey}
                 mode={isDuck ? "server" : "client"}
                 pageSize={isDuck ? (tableQueryState.pageSize || TABLE_PAGE_SIZE) : 0}
                 totalRows={isDuck ? Number(duckTableTotal ?? (filterCount ? 0 : dataset.rowCount ?? 0)) : undefined}
                 onQueryChange={isDuck ? handleTableQuery : undefined}
                 loading={isDuck && duckTableBusy && !duckTableData}
+                busy={isDuck && duckTableBusy && !!duckTableData}
+                pageSizeOptions={isDuck ? [200, 500, 1000, 2000] : undefined}
+                onPageSizeChange={isDuck ? (n) => setTableQueryState((prev) => ({ ...prev, page: 0, pageSize: Math.max(1, n) })) : undefined}
                 searchable
                 virtual={!isDuck}
                 columnPicker
@@ -1522,7 +1795,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
                 selected={markedRowKeys}
                 onSelectionChange={(keys) => markRows(keys)}
                 marks={markedRowKeys}
-                markKey="__src"
+                markKey="__key"
                 exportName={dataset.name}
                 stateKey="cockpit.analytics.table"
                 maxHeight="100%"

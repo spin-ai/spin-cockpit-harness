@@ -45,6 +45,33 @@ export const BOT_READ_TOOLS = [
     query: str("检索词"),
     limit: int("返回条数，默认 5，最多 10"),
   }, ["query"]),
+  fn("knowledge_list", "看知识库里有哪些已导入资料（id / 标题 / 状态 / 页数 / 引擎）。回答「资料库有什么 / 有没有某份文档」先用它。", {
+    query: str("可选：按标题 / URI 过滤"),
+    limit: int("最多返回条数，默认 20，最多 50"),
+  }),
+  fn("knowledge_read", "读一份知识库资料的解析正文（按页分页，可指定页码），用来引用原文细节；回答具体页内容前先用它，不要猜。", {
+    id: str("资料 id（knowledge_list / knowledge_search 返回）"),
+    page: int("可选：只看某一页"),
+    max_chars: int("每页最多字符，默认 3000，最多 8000"),
+  }, ["id"]),
+  fn("knowledge_ask", "基于知识库资料和 Wiki 页面回答问题，返回带来源编号的答案与结构化引用；比单看 search 片段更完整，适合需要结论 + 出处的问题。", {
+    question: str("问题"),
+    scope: str("all（默认）/ docs（只查资料）/ pages（只查 Wiki 页面）"),
+    limit: int("候选片段数，默认 6，最多 12"),
+  }, ["question"]),
+  fn("wiki_search", "检索 Wiki 页面 / Source（标题 + 命中片段）；回答「Wiki 里有没有记录过…」先用它。", {
+    query: str("检索词"),
+    limit: int("返回条数，默认 5，最多 10"),
+  }, ["query"]),
+  fn("wiki_read", "读一个 Wiki 页面全文、状态、摘要和引用；回答某页面写了什么先用它。", {
+    id: str("页面 id 或 slug（wiki_search 返回）"),
+  }, ["id"]),
+  fn("wiki_list_sources", "列出 Wiki 的原始资料（Source）标题与 id，便于进一步 wiki_read_source。", {
+    limit: int("最多返回条数，默认 12，最多 30"),
+  }),
+  fn("wiki_read_source", "读一份 Wiki Source 的正文（标题 / 类型 / URI / 内容）。", {
+    id: str("Source id（wiki_list_sources 返回）"),
+  }, ["id"]),
   fn("todo_list", "看当前项目的任务清单（编号 / 标题 / 状态 / 负责人），用来回答“现在有什么活儿”。", {
     status: str("可选：todo / in_progress / in_review / done / all，默认 all"),
     limit: int("默认 20，最多 50"),
@@ -106,6 +133,19 @@ export const BOT_READ_TOOLS = [
 
 /** 自己那一份记忆的写入口：只写 owner=bot:<id>，不是共享层，也不能自封 L4 */
 export const BOT_SELF_TOOLS = [
+  fn("knowledge_ingest_text", "把一段文本 / Markdown 存进共享知识库（资料），之后所有 bot 都能检索；适合用户让你记住一份材料时。", {
+    title: str("资料标题"),
+    text: str("资料正文"),
+    url: str("可选：来源链接 / URI"),
+  }, ["title", "text"]),
+  fn("knowledge_ingest_url", "抓取一个 http(s) 网页，抽取正文后存进共享知识库（资料）；适合用户丢来一个链接让你记住 / 查。", {
+    url: str("http(s) 链接"),
+    title: str("可选标题；空 = 网页标题"),
+  }, ["url"]),
+  fn("knowledge_ingest_file", "把当前项目 / 已交接工作区里的文件（PDF/Office/Markdown/文本/图片）解析并导入共享知识库；只能读当前工作区根内的文件。", {
+    path: str("相对当前项目根的路径（或工作区内绝对路径）"),
+    engine: str("可选解析引擎名"),
+  }, ["path"]),
   fn("memory_write", "把一条值得长期记住的事实写进**你自己的**记忆（不是共享记忆）。一句话一条，最多 400 字；密钥/令牌会被拒绝。", {
     body: str("一条事实，短句，例如：发票统一放 finance/ 目录"),
     kind: str("可选：decision / preference / gotcha / rule，默认 decision"),
@@ -230,6 +270,13 @@ export const BOT_WRITE_TOOLS = [
 export const BOT_TOOL_META = Object.freeze({
   memory_search: { risk: "read", label: "查记忆", timeoutMs: 5000, maxResultChars: 8000 },
   knowledge_search: { risk: "read", label: "查资料", timeoutMs: 8000, maxResultChars: 8000 },
+  knowledge_list: { risk: "read", label: "看资料库", timeoutMs: 5000, maxResultChars: 8000 },
+  knowledge_read: { risk: "read", label: "读资料页", timeoutMs: 5000, maxResultChars: 12000 },
+  knowledge_ask: { risk: "read", label: "资料问答", timeoutMs: 20000, maxResultChars: 10000 },
+  wiki_search: { risk: "read", label: "查 Wiki", timeoutMs: 8000, maxResultChars: 8000 },
+  wiki_read: { risk: "read", label: "读 Wiki 页", timeoutMs: 8000, maxResultChars: 12000 },
+  wiki_list_sources: { risk: "read", label: "看 Wiki 资料", timeoutMs: 5000, maxResultChars: 8000 },
+  wiki_read_source: { risk: "read", label: "读 Wiki 资料", timeoutMs: 8000, maxResultChars: 12000 },
   todo_list: { risk: "read", label: "看任务", timeoutMs: 3000, maxResultChars: 8000 },
   todo_get: { risk: "read", label: "任务详情", timeoutMs: 3000, maxResultChars: 8000 },
   bot_list: { risk: "read", label: "看同事", timeoutMs: 3000, maxResultChars: 8000 },
@@ -244,6 +291,9 @@ export const BOT_TOOL_META = Object.freeze({
   git_log: { risk: "read", label: "看提交", timeoutMs: 10000, maxResultChars: 12000 },
   git_diff: { risk: "read", label: "看改动", timeoutMs: 15000, maxResultChars: 12000 },
   run_log: { risk: "read", label: "读运行结果", timeoutMs: 5000, maxResultChars: 12000 },
+  knowledge_ingest_text: { risk: "self", label: "导入文本资料", timeoutMs: 20000, maxResultChars: 4000 },
+  knowledge_ingest_url: { risk: "self", label: "导入网页资料", timeoutMs: 40000, maxResultChars: 4000 },
+  knowledge_ingest_file: { risk: "self", label: "导入文件资料", timeoutMs: 120000, maxResultChars: 4000 },
   memory_write: { risk: "self", label: "记一条", timeoutMs: 3000, maxResultChars: 2000 },
   memory_forget: { risk: "self", label: "忘一条", timeoutMs: 3000, maxResultChars: 2000 },
   handoff_to_bot: { risk: "self", label: "交给同事", timeoutMs: 3000, maxResultChars: 2000 },

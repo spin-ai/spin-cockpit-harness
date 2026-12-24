@@ -29,17 +29,13 @@ import {
   type TableViewSnapshot,
 } from './DataTable'
 import { parseClipboardTable, serializeClipboardTable } from './tableModel'
+import { applySheetOverlay, invertSheetChanges, sheetCellKey, type SheetChange, type SheetEditValue } from './sheetOverlay'
 
 export type { TableColumn, TableRow } from './DataTable'
 
-export type SheetEditValue = string | number | null
+export type { SheetEditValue } from './sheetOverlay'
 
-interface CellChange {
-  key: string
-  col: string
-  before: SheetEditValue
-  after: SheetEditValue
-}
+type CellChange = SheetChange
 
 export interface SheetTableProps
   extends Omit<DataTableProps, 'onCellEdit' | 'renderCell' | 'getCellProps' | 'onViewChange' | 'rowMenuExtra'> {
@@ -47,6 +43,16 @@ export interface SheetTableProps
   editable?: boolean
   /** 提交一个或一批单元格修改（粘贴 / 清空会逐个调用；返回 Promise 时组件等待） */
   onCellEdit?: (row: TableRow, column: TableColumn, value: SheetEditValue, rowIndex: number) => void | Promise<void>
+  /** 跨页撤销/重做：目标行不在当前页时仍可回写（rowKey / columnKey / value / 原值） */
+  onCellEditKey?: (rowKey: string, columnKey: string, value: SheetEditValue, before: SheetEditValue) => void | Promise<void>
+  /** 数据集标识；变化时清空跨页编辑覆盖层与撤销栈 */
+  dataKey?: string
+  /** 受控恢复：父级在视图切换后重新挂载时传回上次的会话 */
+  initialOverrides?: Map<string, SheetEditValue>
+  initialUndoStack?: SheetChange[][]
+  initialRedoStack?: SheetChange[][]
+  onOverridesChange?: (overrides: Map<string, SheetEditValue>) => void
+  onHistoryChange?: (undoStack: SheetChange[][], redoStack: SheetChange[][]) => void
 }
 
 function colAddress(r: number, c: number): string {
@@ -64,6 +70,13 @@ export function SheetTable({
   columns,
   rows,
   onCellEdit,
+  onCellEditKey,
+  dataKey,
+  initialOverrides,
+  initialUndoStack,
+  initialRedoStack,
+  onOverridesChange,
+  onHistoryChange,
   editable = true,
   rowKey,
   virtual = false,
@@ -87,10 +100,39 @@ export function SheetTable({
     draftRef.current = next
     setDraftRaw(next)
   }
-  const [undoStack, setUndoStack] = useState<CellChange[][]>([])
-  const [redoStack, setRedoStack] = useState<CellChange[][]>([])
+  const [undoStack, setUndoStack] = useState<CellChange[][]>(() => initialUndoStack ?? [])
+  const [redoStack, setRedoStack] = useState<CellChange[][]>(() => initialRedoStack ?? [])
   const [editingBusy, setEditingBusy] = useState(false)
   const dragSelectRef = useRef(false)
+  /** 跨页编辑覆盖层：rowKey + colKey → 值；DataTable 每次翻页拿回原始行也先套这层 */
+  const [overrides, setOverrides] = useState<Map<string, SheetEditValue>>(() => new Map(initialOverrides ?? []))
+  const dataKeyRef = useRef(dataKey)
+  const onOverridesChangeRef = useRef(onOverridesChange)
+  onOverridesChangeRef.current = onOverridesChange
+  const onHistoryChangeRef = useRef(onHistoryChange)
+  onHistoryChangeRef.current = onHistoryChange
+
+  useEffect(() => { onOverridesChangeRef.current?.(overrides) }, [overrides])
+  useEffect(() => { onHistoryChangeRef.current?.(undoStack, redoStack) }, [undoStack, redoStack])
+
+  useEffect(() => {
+    if (dataKeyRef.current === dataKey) return
+    dataKeyRef.current = dataKey
+    const empty = new Map<string, SheetEditValue>()
+    setOverrides(empty)
+    setUndoStack([])
+    setRedoStack([])
+    setSel(null)
+    setEditing(null)
+    onOverridesChangeRef.current?.(empty)
+    onHistoryChangeRef.current?.([], [])
+  }, [dataKey])
+
+  const displayRows = useMemo(
+    () => applySheetOverlay(rows, (row, i) => String(rowKey ? rowKey(row, i) : i), overrides),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, rowKey, overrides],
+  )
 
   const onViewChange = useCallback((next: TableViewSnapshot) => setView(next), [])
 
@@ -202,17 +244,24 @@ export function SheetTable({
   }
 
   const applyChanges = async (changes: CellChange[], { record = true }: { record?: boolean } = {}) => {
-    if (!onCellEdit || !changes.length) return
+    if (!changes.length) return
     setEditingBusy(true)
     const applied: CellChange[] = []
     try {
       for (const ch of changes) {
         const item = rowsView.find((x) => x.key === ch.key)
-        const col = colsView.find((c) => c.key === ch.col)
-        if (!item || !col || !canEditCell(col)) continue
-        const before = rawValueOf(item.row, col)
+        const col = colsView.find((c) => c.key === ch.col) ?? columns.find((c) => c.key === ch.col)
+        if (!col || !canEditCell(col)) continue
+        const before = item ? rawValueOf(item.row, col) : ch.before
         if (before === ch.after) continue
-        await onCellEdit(item.row, col, ch.after, item.index)
+        const ovKey = sheetCellKey(ch.key, ch.col)
+        setOverrides((prev) => {
+          const next = new Map(prev)
+          next.set(ovKey, ch.after)
+          return next
+        })
+        if (item && onCellEdit) await onCellEdit(item.row, col, ch.after, item.index)
+        else if (onCellEditKey) await onCellEditKey(ch.key, ch.col, ch.after, before)
         applied.push({ ...ch, before })
       }
     } finally {
@@ -228,7 +277,7 @@ export function SheetTable({
     const batch = undoStack[undoStack.length - 1]
     if (!batch?.length) return
     setUndoStack((prev) => prev.slice(0, -1))
-    const inverse = batch.map((ch) => ({ key: ch.key, col: ch.col, before: ch.after, after: ch.before }))
+    const inverse = invertSheetChanges(batch)
     await applyChanges(inverse, { record: false })
     setRedoStack((prev) => [...prev.slice(-99), batch])
   }
@@ -530,6 +579,7 @@ export function SheetTable({
       {sheet ? (
         <div className="cf-sheet-bar">
           <span className="cf-sheet-ref" title="当前单元格 / 选区">{selLabel}</span>
+          {overrides.size ? <span className="cf-sheet-dirty" title="修改按行主键保存在当前会话，翻页/排序后仍保留">{overrides.size} 格已改</span> : null}
           <input
             className="cf-sheet-input"
             value={editing ? draft : focusValue}
@@ -581,7 +631,7 @@ export function SheetTable({
       <DataTable
         {...rest}
         columns={columns}
-        rows={rows}
+        rows={displayRows}
         rowKey={rowKey}
         virtual={virtual}
         rowHeight={rowHeight}

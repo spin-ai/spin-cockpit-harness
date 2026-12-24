@@ -1947,3 +1947,61 @@
 .analytics .pn-param-binding .cf-btn{ flex: none; align-self: flex-start; }
 .analytics .skill-card .skill-tools .tag{ font-size: 8.8px; }
 .analytics .pn-market-card-grid > .chart-note{ grid-column: 1 / -1; }
+/* DataTable：超大表页码跳转（跳到任意行） */
+.analytics .cf-page-jump{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-4);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.analytics .cf-page-input{
+  width: 70px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.analytics .cf-page-input:focus{
+  border-color: var(--primary-line);
+  background: var(--surface);
+}
+
+/* SkiaChart 拖拽框选矩形 */
+.skia-chart .skia-brush{
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--primary);
+  background: var(--primary-weak);
+  border-radius: 2px;
+  z-index: 2;
+}
+
+/* SheetTable：跨页编辑覆盖层计数 */
+.analytics .cf-sheet-dirty{
+  font-size: 10px;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+/* DataTable：server 每页行数选择器 & 后台刷新态 */
+.analytics .cf-page-size{
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 10px;
+  outline: none;
+}
+.analytics .cf-table-wrap.is-busy .cf-table-scroll{
+  opacity: .72;
+  transition: opacity .12s ease;
+}

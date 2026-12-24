@@ -11,6 +11,32 @@
 - 工作台纯聊天空态改为按本地时段问候（早上 / 上午 / 中午 / 下午 / 晚上 / 夜深），推荐提示词移到 composer 下方（草稿且无消息时显示）
 - 新增 `src/components/chat/ComposerModelPicker.tsx`、`ComposerPlusMenu.tsx`；`src/shortcuts.ts` 新增 `chat.modelMenu` / `chat.thinkCycle`
 
+### Added（图表分析：统计增强 / 服务端表格选项 / 剪贴板 PNG / 更多口径对照）
+- **散点统计**：`trendline` 最小二乘回归线（虚线 + 斜率/R² 标注）、`jitter` 重叠点抖动、`errorField` 误差棒（tooltip 带「误差 ±」）；DuckDB 散点同步下推误差字段
+- **箱线图**：`showPoints` 叠加原始点（前端最多 800 点/组、绘制按 240 点抽样）、`showCI` 均值 95% 置信区间（1.96·σ/√n）
+- **服务端表格**：footer 支持每页 200/500/1000/2000 行切换；刷新时保留旧页并标「查询中…」（`busy`），不再闪空态
+- **复制图表 PNG**：`⋯ → 复制图表 PNG` 通过主进程 `clipboard:writeImage` 写入 ClipboardItem（1600×900）
+- **口径修正与对照测试**：DuckDB `control` 不再按 X 分组（与前端逐行顺序一致）、`xbar_r` 直接读子组均值/极差列、`imr` 上限 5000 点对齐；`analytics-parity` 新增控制图 / XBar-R / I-MR / 晶圆图 / 小倍数 / 雷达 / 相关矩阵 / 组合图 / 散点误差范围对照
+
+### Added（图表分析：编辑会话跨视图 / 画布缩放平移 / 计算列与透视层级下推）
+- **编辑会话跨视图 + 导出带修改**：SheetTable 的跨页覆盖层与撤销栈提升到 Analytics 面板层，切图表/概览再切回仍保留；DuckDB 导出 CSV 新增 `edits` 补丁（临时表按原始行值 LEFT JOIN 替换命中行），导出文件名标 `-edited`
+- **SkiaChart 滚轮缩放 / 拖拽平移**：主图滚轮围绕指针缩放 1–8×，Shift+拖拽 / 中键拖拽平移，双击复位；纯几何抽到 `skia/chartView.ts` 并加测试；导出 PNG 仍用未缩放原始绘制
+- **DuckDB 计算列下推**：`recipe.computed` 表达式在白名单翻译器里转 SQL，按顺序包 CTE；`filters` / 分组 / 聚合都能引用计算列（坏表达式跳过与前端一致）
+- **透视表 server 行层级**：3+ 分类字段时 DuckDB 返回两级行维（组行小计 + 叶行）与列维；`PivotTable` server 模式支持组行展开/收起、展开全部/收起全部，行合计走 SQL 聚合；单行维 / 无列维仍保持扁平兼容
+- 测试补充：`tests/chart-view.test.mjs`；`tests/analytics-parity.test.mjs` 增加计算列柱图、导出修改、三级字段透视层级用例
+
+### Added（图表分析：刷选缩放联动 / DuckDB 全图下推 / 跨页表格编辑）
+- **图表刷选与缩放联动**：`SkiaChart` 支持拖拽框选并返回命中的类目值/散点坐标；散点图框选后按选中点范围缩放（自动写 `xMin/xMax/yMin/yMax`），并出现平移（四向）与复位浮层；柱/线/帕累托/热图/指标卡等框选写入共享 Marking，表格与其它视图同步高亮
+- **DuckDB 更多图表下推**：`scatter` / `distribution_alt` / `genealogy` 主图改从完整 `src` 做 reservoir 抽样（不再固定读 sample 表前 20k 行）；新增 `analyticsDuckSpecial`，`gauge` / `stacked` / `pivot` 在完整 `src` 上 SQL 聚合，`splom` / `parallel` 用 reservoir 抽样；修复 DuckDB scorecard 行/列方向与 recipeSchema 定义不一致、箱线图改用 `QUANTILE_CONT` 与前端线性分位对齐、帕累托百分比四舍五入口径
+- **SheetTable 跨页编辑**：编辑覆盖层按「稳定行主键 + 列 key」保存（`chartkit/sheetOverlay.ts`），翻页/排序/筛选后仍显示修改；撤销/重做支持目标行不在当前页；DuckDB 表格用内容哈希稳定行键，表格勾选/标记跨页保留；数据源切换时重置覆盖层与撤销栈
+- 测试补充：`tests/analytics-parity.test.mjs`（客户端 recipe ↔ DuckDB SQL 聚合对照 + 更多组件下推）、`tests/sheet-overlay.test.mjs`（跨页覆盖层 / 撤销逆批次）
+
+### Added（图表分析：DataTable 超大表支持 1000 万行）
+- **DataTable 压缩滚动条**：虚拟滚动不再直接把 `行数 × 行高` 当 spacer 高度；超过 `MAX_VIRTUAL_PX = 8,000,000px` 自动压缩原生滚动条（比例映射到虚拟行），滚轮按虚拟像素逐行移动，1000 万行也能滚到首行/末行，不会卡在浏览器 ~33.5M px 的元素高度上限
+- **DataTable 分页跳转**：server 分页底部显示当前行区间 / 总行数 / 页数，新增「跳到行」输入框（回车/失焦直接跳到该行所在页），千万行不用点 5 万次下一页；`DataTable` 虚拟渲染去掉每次滚动全量 `sorted.map` 的 `displayedKeys` / `posByKey` 计算
+- **大文件入口统一走 DuckDB**：`analytics_open` / 插件 `analytics.localFile` 的阈值从 40MB 对齐到 8MB（与文件选择器一致）；渲染层 `loadText` 超过 64MB 或 200 万行直接提示改走 DuckDB，避免 1000 万行 CSV 被读进渲染层解析
+- 测试补充：`tests/data-table-virtual.test.mjs`（1000 万行压缩滚动几何 / 首尾可达 / 原生↔虚拟位置往返 / 小表行为不变）
+
 ### Added（图表分析：Marking / 筛选升级 / DuckDB 表格分页）
 - **统一 Marking（Spotfire 式标记）**：图表点类目、表格点行 / 勾选行共用一份标记状态；表格行高亮、图表高亮同一选区；footer 显示标记标签，支持「仅看已标记」（内存表按行号、DuckDB 按字段值下推筛选）与「清除标记」
 - **筛选升级**：分类字段支持全取值多选 + 找值 + 按内容包含；数值字段支持最小值 / 最大值区间；DuckDB 取值枚举改从全量 `src` 查并排除自身字段筛选（级联），但重查询走主进程缓存；筛选状态随快照保存并在重开面板时恢复
