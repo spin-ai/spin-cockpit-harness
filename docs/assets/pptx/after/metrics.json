@@ -73,7 +73,7 @@
   },
   "deckcraft": {
     "ok": true,
-    "file": "/Users/spin/orca/workspaces/spin-cockpit-harness/spiderfish/docs/assets/pptx/after/deckcraft.pptx",
+    "file": "docs/assets/pptx/after/deckcraft.pptx",
     "bytes": 29422,
     "ms": 16,
     "commands": 9

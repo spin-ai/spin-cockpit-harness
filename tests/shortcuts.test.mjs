@@ -112,7 +112,7 @@ assert.equal(shortcutKeys(shortcutDef("app.reopenTab"), true), "⌘ ⇧ T");
 assert.equal(shortcutKeys(shortcutDef("app.reopenTab"), false), "Ctrl+Alt+T");
 assert.equal(shortcutKeys(shortcutDef("app.projectByIndex"), true), "⌘ 1…9");
 assert.equal(shortcutKeys(shortcutDef("terminal.paste"), true), "", "macOS 没有替代粘贴键");
-assert.equal(keyHint("app.reopenTab"), "⌘ ⇧ T");
+assert.equal(keyHint("app.reopenTab"), shortcutKeys(shortcutDef("app.reopenTab")), "keyHint 跟随当前平台的键帽（macOS ⌘ ⇧ T / 其它 Ctrl+Alt+T）");
 
 assert.equal(keyHint("no.such.id"), "");
 const groups = shortcutRows(true);

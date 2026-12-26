@@ -24,8 +24,8 @@ console.log("agent-session · pi 接管\n");
   const realTmp = fs.existsSync("/tmp") ? fs.realpathSync("/tmp") : "/tmp";
   const dir = piSessionDir("/tmp", "/agent");
   check("cwd → sessions 目录（软链先解到 realpath）", dir.endsWith(path.join("sessions", `--${realTmp.slice(1).replace(/[/\\]/g, "-")}--`)), dir);
-  const nested = piSessionDir("/Users/spin/a.b/c", "/agent");
-  check("内部斜杠换 -，点保留", nested.endsWith(path.join("sessions", "--Users-spin-a.b-c--")), nested);
+  const nested = piSessionDir("/opt/semi/a.b/c", "/agent");
+  check("内部斜杠换 -，点保留", nested.endsWith(path.join("sessions", "--opt-semi-a.b-c--")), nested);
 }
 
 // ── 2. 会话发现与历史解析 ────────────────────────────────────────────────

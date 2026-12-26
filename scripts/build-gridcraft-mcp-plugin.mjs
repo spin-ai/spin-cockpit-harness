@@ -5,7 +5,7 @@
  * MCP bridge so selection can be read back for Chat context.
  *
  * node scripts/build-gridcraft-mcp-plugin.mjs \
- *   --dist "/Users/spin/.zcode/cli/plugins/cache/zcode-plugins-official/gridcraft/0.2.4/dist" \
+ *   --dist "$HOME/.zcode/cli/plugins/cache/zcode-plugins-official/gridcraft/0.2.4/dist" \
  *   --out release/plugins/gridcraft.cockpit-plugin
  */
 import fs from "node:fs";
