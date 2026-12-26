@@ -94,6 +94,10 @@ wade implement <issue>
 ## 4. 验证
 
 ```bash
+# 一键门禁：typecheck → build → verify:*（scripts/verify-*.mjs 自动发现）→ tests
+npm run gate              # 全量；--list 列步骤，--skip-build 跳过构建，--e2e 追加端到端，--fail-fast 遇错即停
+npm run ship              # gate → push 当前分支；-- --tag vX.Y.Z 再打 tag（必须与 package.json 版本一致）
+
 # 前端 / 静态检查
 npm run typecheck
 npm run build

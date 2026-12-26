@@ -13,6 +13,8 @@
     "build:stdf": "node scripts/build-stdf-plugin.mjs",
     "start": "electron .",
     "typecheck": "tsc --noEmit",
+    "gate": "node scripts/gate.mjs",
+    "ship": "node scripts/ship.mjs",
     "test": "node tests/run.mjs",
     "test:list": "node tests/run.mjs --list",
     "test:e2e": "node scripts/e2e/run.mjs",
