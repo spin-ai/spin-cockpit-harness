@@ -1,0 +1,16 @@
+[package]
+name = "cockpit-boardviewcraft-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "Rust WASM kernel for the Cockpit Harness BoardViewCraft plugin: Allegro .brd + OrCAD Capture .DSN/.DCN"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

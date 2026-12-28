@@ -1,0 +1,68 @@
+{
+  "id": "com.artcraft.boardviewcraft",
+  "name": "BoardViewCraft",
+  "slug": "boardviewcraft",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "engines": {
+    "cockpit": ">=0.4.0"
+  },
+  "main": "main.mjs",
+  "icon": "icon.svg",
+  "activation": [
+    "onStartup",
+    "onView:boardviewcraft",
+    "onCommand:bvc.open",
+    "onCommand:bvc.last",
+    "onCommand:bvc.review",
+    "onCommand:bvc.context"
+  ],
+  "permissions": [
+    "ui:view",
+    "ui:context"
+  ],
+  "contributes": {
+    "views": [
+      {
+        "id": "boardviewcraft",
+        "title": "BoardViewCraft",
+        "location": "workbench.panel",
+        "entry": "ui/index.html",
+        "icon": "board"
+      }
+    ],
+    "skills": [
+      {
+        "path": "skills/boardviewcraft"
+      }
+    ],
+    "commands": [
+      {
+        "id": "bvc.open",
+        "title": "打开 BoardViewCraft",
+        "description": "打开版图 / 原理图查看面板（支持 Allegro .brd 与 OrCAD .DSN / .SCH.DCN）"
+      },
+      {
+        "id": "bvc.last",
+        "title": "打开最近一次 BoardViewCraft 文件",
+        "description": "把最近一次解析的版图 / 原理图重新载入 BoardViewCraft 面板"
+      },
+      {
+        "id": "bvc.context",
+        "title": "把最近一次 PCB / 原理图概要带入输入框",
+        "description": "把器件 / 网络 / 铜线统计与选中信息挂到 Chat 输入框，方便接着问"
+      },
+      {
+        "id": "bvc.review",
+        "title": "打开 BoardViewCraft 设计审查",
+        "description": "打开 LLD / CheckList / SCH / BRD 设计审查面板（LLD 内部检查 → SCH → BRD）"
+      }
+    ],
+    "extensions": [
+      {
+        "path": "extensions/boardviewcraft-tools.ts"
+      }
+    ]
+  },
+  "description": "PCB 版图与原理图查看（社区插件）：Allegro .brd 与 OrCAD Capture .DSN / .SCH.DCN，Rust WASM 本地解析，原生画布面板。"
+}

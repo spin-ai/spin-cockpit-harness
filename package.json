@@ -69,7 +69,8 @@
     "build:tui": "node scripts/build-tui.mjs",
     "install:tui": "node scripts/install-tui.mjs",
     "install:mac:tui": "node scripts/install-mac.mjs --variant tui",
-    "install:mac:both": "node scripts/install-mac.mjs --variant both"
+    "install:mac:both": "node scripts/install-mac.mjs --variant both",
+    "build:boardviewcraft": "node scripts/build-boardviewcraft-plugin.mjs"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",

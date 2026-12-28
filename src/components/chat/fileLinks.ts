@@ -5,6 +5,8 @@ export type FileRef = { path: string; name: string; ext: string; line?: number }
 
 export const ANALYTICS_FILE_EXT = new Set(["ymfig", "csv", "tsv", "parquet", "pq", "ndjson", "jsonl"]);
 export const STDF_FILE_EXT = new Set(["stdf", "std"]);
+export const BOARDVIEW_FILE_EXT = new Set(["brd", "dsn", "dcn"]);
+const BOARDVIEW_PLUGIN_ID = "com.artcraft.boardviewcraft";
 export const PREVIEW_FILE_EXT = new Set([
   "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "pdf", "stdf", "std",
   "md", "markdown", "txt", "log", "json", "xml", "yaml", "yml", "toml",
@@ -26,7 +28,7 @@ export function parseFileRef(raw: string): FileRef | null {
   const extMatch = name.match(/\.([A-Za-z0-9]{1,12})$/);
   if (!extMatch || !/^[^.\s/]/.test(name)) return null;
   const ext = extMatch[1].toLowerCase();
-  if (!ANALYTICS_FILE_EXT.has(ext) && !PREVIEW_FILE_EXT.has(ext)) return null;
+  if (!ANALYTICS_FILE_EXT.has(ext) && !PREVIEW_FILE_EXT.has(ext) && !BOARDVIEW_FILE_EXT.has(ext)) return null;
   return { path: clean, name, ext, line };
 }
 
@@ -45,13 +47,14 @@ export function parseAnyFilePath(raw: string): FileRef | null {
 }
 
 export async function openFileRef(ref: Pick<FileRef, "path" | "name" | "ext">, ctx: FileLinkCtx = {}) {
-  if (ANALYTICS_FILE_EXT.has(ref.ext) || STDF_FILE_EXT.has(ref.ext)) {
+  if (ANALYTICS_FILE_EXT.has(ref.ext) || STDF_FILE_EXT.has(ref.ext) || BOARDVIEW_FILE_EXT.has(ref.ext)) {
     const stdf = STDF_FILE_EXT.has(ref.ext);
+    const bvc = BOARDVIEW_FILE_EXT.has(ref.ext);
     try {
       const res = await window.harness.action("pluginOpenFile", {
         path: ref.path,
-        pluginId: stdf ? "ai.cockpit.stdf" : "ai.cockpit.analytics",
-        viewId: stdf ? "stdf" : "analytics",
+        pluginId: bvc ? BOARDVIEW_PLUGIN_ID : stdf ? "ai.cockpit.stdf" : "ai.cockpit.analytics",
+        viewId: bvc ? "boardviewcraft" : stdf ? "stdf" : "analytics",
         root: ctx.root || undefined,
         noCard: true,
       }) as { ok?: boolean };

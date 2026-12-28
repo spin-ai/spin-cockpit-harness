@@ -85,7 +85,7 @@ export function PluginWorkbench({ chat, panels, activeKey, onActivate, onClose, 
                 </Suspense>
               </div>
             ) : (
-              <PluginPanel view={active} onContext={onContext} onClear={onClear} onOpenView={onOpenView} />
+              <PluginPanel view={active} onContext={onContext} onClear={onClear} onOpenView={onOpenView} openRequest={openRequest && openRequest.id === active.id && (!openRequest.pluginId || openRequest.pluginId === active.pluginId) ? openRequest : null} />
             )
           ) : <div className="plugin-frame-empty">没有打开的面板。</div>}
         </div>
