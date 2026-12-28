@@ -8,7 +8,7 @@
  * 增量按帧合并（requestAnimationFrame）：每个 delta 都 setState 会把长会话
  * 拖成幻灯片。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 
 export type ChatStreamPhase = "idle" | "thinking" | "tool" | "done";
 
@@ -38,7 +38,7 @@ export function useChatStream(botId: string | null) {
         raf.current = 0;
         const next = buf.current;
         buf.current = "";
-        if (next) setStream((prev) => prev + next);
+        if (next) startTransition(() => setStream((prev) => prev + next));
       });
     });
     const offTool = window.harness.onBotTool?.((payload) => {

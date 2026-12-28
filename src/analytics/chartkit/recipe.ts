@@ -91,6 +91,7 @@ export interface ChartRecipe {
   usl?: number | null
   subgroupSize?: number
   lineStyle?: 'line' | 'area' | 'bar'
+  missingMode?: 'break' | 'zero' | 'skip'
   sortRows?: 'none' | 'label' | 'total'
   sortCols?: 'none' | 'label' | 'total'
   cluster?: 'none' | 'rows' | 'cols' | 'both'

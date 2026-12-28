@@ -24,7 +24,7 @@ export type OptionKind = 'select' | 'boolean' | 'number' | 'text' | 'numbers' | 
 export type OptionKey =
   | 'agg' | 'topN' | 'vertical' | 'sort' | 'scatterMode'
   | 'showPoints' | 'annotate' | 'scaleMode' | 'diverging' | 'trendline' | 'jitter'
-  | 'showRank' | 'guardrail' | 'showRules' | 'lineSuffix' | 'view' | 'colorMode' | 'sortBy' | 'method' | 'unitSuffix' | 'limit' | 'subgroupSize' | 'lineStyle' | 'sortRows' | 'sortCols' | 'cluster' | 'showCI' | 'xMin' | 'xMax' | 'yMin' | 'yMax' | 'xScale' | 'yScale' | 'y2Min' | 'y2Max' | 'y2Scale' | 'yColor' | 'y2Color' | 'palette' | 'refX' | 'refY' | 'bins' | 'lsl' | 'usl' | 'scaleMin' | 'scaleMax' | 'mode' | 'showGrid' | 'clipCells' | 'showEdge' | 'onlyFail' | 'boxDim' | 'notchDeg'
+  | 'showRank' | 'guardrail' | 'showRules' | 'lineSuffix' | 'view' | 'colorMode' | 'sortBy' | 'method' | 'unitSuffix' | 'limit' | 'subgroupSize' | 'lineStyle' | 'missingMode' | 'sortRows' | 'sortCols' | 'cluster' | 'showCI' | 'xMin' | 'xMax' | 'yMin' | 'yMax' | 'xScale' | 'yScale' | 'y2Min' | 'y2Max' | 'y2Scale' | 'yColor' | 'y2Color' | 'palette' | 'refX' | 'refY' | 'bins' | 'lsl' | 'usl' | 'scaleMin' | 'scaleMax' | 'mode' | 'showGrid' | 'clipCells' | 'showEdge' | 'onlyFail' | 'boxDim' | 'notchDeg'
 
 export interface OptionSpec {
   key: OptionKey
@@ -92,7 +92,7 @@ export const RECIPE_SCHEMAS: Record<RecipeChartType, TypeSpec> = {
       { key: 'colorBy', label: '颜色分组（Color By）', kind: 'field' },
       { key: 'facetBy', label: '分面（Facet By）', kind: 'category' },
     ],
-    options: [AGG, { key: 'lineStyle', label: '线条样式', kind: 'select', choices: [{ value: 'line', label: '折线' }, { value: 'area', label: '面积' }, { value: 'bar', label: '柱状' }] }, { key: 'unitSuffix', label: '单位后缀', kind: 'text' }, { key: 'yMin', label: '纵轴最小值', kind: 'number' }, { key: 'yMax', label: '纵轴最大值', kind: 'number' }, SCALE('yScale', '纵轴刻度'), { key: 'yColor', label: '折线颜色', kind: 'color' }, { key: 'refY', label: '参考线', kind: 'numbers' }, TOPN],
+    options: [AGG, { key: 'lineStyle', label: '线条样式', kind: 'select', choices: [{ value: 'line', label: '折线' }, { value: 'area', label: '面积' }, { value: 'bar', label: '柱状' }] }, { key: 'missingMode', label: '缺失值', kind: 'select', choices: [{ value: 'break', label: '断开（不画 0）' }, { value: 'zero', label: '置零' }, { value: 'skip', label: '跳过并连线' }] }, { key: 'unitSuffix', label: '单位后缀', kind: 'text' }, { key: 'yMin', label: '纵轴最小值', kind: 'number' }, { key: 'yMax', label: '纵轴最大值', kind: 'number' }, SCALE('yScale', '纵轴刻度'), { key: 'yColor', label: '折线颜色', kind: 'color' }, { key: 'refY', label: '参考线', kind: 'numbers' }, TOPN],
   },
   pareto: {
     group: '统计图',

@@ -8,6 +8,7 @@ import { DownloadIcon, SearchIcon } from "./Icons";
 import { PluginIcon } from "./PluginIcon";
 import { RowMenu } from "./RowMenu";
 import { isOpenablePluginView } from "./pluginViews";
+import { PluginDetail } from "./PluginDetail";
 
 /** first-party 视图 → 渲染层已注册组件；workbench.panel/page 走 plugin:// iframe。 */
 const VIEW_TARGETS: Record<string, "notes" | "zhulong"> = { notes: "notes", zhulong: "zhulong" };
@@ -35,14 +36,15 @@ const toneOf = (id: string, slug: string): Tone => {
  * 布局按「应用插件」列表：两列、图标 + 名称/描述 + 打开/安装 + 启用开关；
  * 内置和社区用 tab + 行内 tag 同时区分。安装走目录（URL / 本地包），卸载与权限在设置。
  */
-export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunity, onInstallFile, onTogglePlugin, onOpenSettings }: {
+export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunity, onInstallFile, onTogglePlugin, onUninstallPlugin, onOpenSettings }: {
   state: State;
   onOpenView: (view: "notes" | "zhulong") => void;
   onOpenPanel: (view: PluginView) => void;
   onInstallCommunity: (entry: PluginCatalogEntry) => Promise<unknown>;
   onInstallFile: () => Promise<unknown>;
   onTogglePlugin: (id: string, enabled: boolean) => Promise<unknown>;
-  onOpenSettings: () => void;
+  onUninstallPlugin?: (id: string) => Promise<unknown>;
+  onOpenSettings: (pluginId?: string) => void;
 }) {
   const t = useT();
   const plugins = state.plugins || [];
@@ -54,6 +56,9 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
+  const [selected, setSelected] = useState<{ kind: "plugin" | "catalog"; id: string } | null>(null);
+  const openDetail = (kind: "plugin" | "catalog", id: string) => setSelected({ kind, id });
+  const openView = (view: PluginView) => (VIEW_TARGETS[view.id] ? onOpenView(VIEW_TARGETS[view.id]) : onOpenPanel(view));
 
   const match = (id: string, slug: string, name: string, description: string) => {
     const q = query.trim().toLowerCase();
@@ -85,7 +90,19 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
     return (
       <div className={`plugin-row tone-${tone}`} key={plugin.id}>
         <span className="plugin-icon"><PluginIcon id={plugin.id} slug={slug} icon={plugin.manifest?.icon} installed /></span>
-        <div className="plugin-copy">
+        <div
+          className="plugin-copy plugin-copy-click"
+          role="button"
+          tabIndex={0}
+          title="查看插件详情"
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("button,select,a,input")) return;
+            openDetail("plugin", plugin.id);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDetail("plugin", plugin.id); }
+          }}
+        >
           <div className="plugin-title">
             <b>{slug}</b>
             <span className="plugin-name">{name}</span>
@@ -144,7 +161,19 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
     return (
       <div className={`plugin-row tone-${tone}`} key={entry.id}>
         <span className="plugin-icon"><PluginIcon id={entry.id} slug={slug} icon={entry.icon} installed={false} /></span>
-        <div className="plugin-copy">
+        <div
+          className="plugin-copy plugin-copy-click"
+          role="button"
+          tabIndex={0}
+          title="查看插件详情"
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("button,select,a,input")) return;
+            openDetail("catalog", entry.id);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDetail("catalog", entry.id); }
+          }}
+        >
           <div className="plugin-title">
             <b>{slug}</b>
             <span className="plugin-name">{entry.name}</span>
@@ -174,6 +203,38 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
   const otherCommunity = showCommunity ? communityInstalled.filter((plugin) => !catalog.some((entry) => entry.id === plugin.id)).map(pluginRow).filter(Boolean) : [];
   const empty = builtinRows.length === 0 && catalogRows.length === 0 && otherCommunity.length === 0;
 
+  if (selected) {
+    const installed = plugins.find((p) => p.id === selected.id);
+    const entry = catalog.find((e) => e.id === selected.id);
+    if (!installed && !entry) {
+      // 已卸载 / 目录更新后找不到：回到列表
+      setSelected(null);
+    } else {
+      const target = installed || null;
+      const detail = (
+        <PluginDetail
+          plugin={target || undefined}
+          catalog={entry}
+          commands={state.pluginCommands || []}
+          views={(state.pluginViews || []).filter((v) => v.pluginId === selected.id)}
+          busy={busy === selected.id}
+          onBack={() => setSelected(null)}
+          onOpen={openView}
+          onInstall={entry ? async () => { await install(entry); } : undefined}
+          onToggle={onTogglePlugin}
+          onUninstall={onUninstallPlugin}
+          onOpenSettings={(pluginId) => onOpenSettings(pluginId)}
+        />
+      );
+      return (
+        <div className="page plugins-page">
+          {notice ? <div className="plugins-notice" role="status">{notice}</div> : null}
+          {detail}
+        </div>
+      );
+    }
+  }
+
   return (
     <div className="page plugins-page">
       <PageHeader
@@ -182,7 +243,7 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
         actions={(
           <>
             <button className="btn tiny" onClick={() => void onInstallFile()}><DownloadIcon size={13} />安装</button>
-            <button className="btn tiny primary" onClick={onOpenSettings}>{t("plugins.manage", "插件管理")}</button>
+            <button className="btn tiny primary" onClick={() => onOpenSettings()}>{t("plugins.manage", "插件管理")}</button>
           </>
         )}
         tabs={(

@@ -347,6 +347,92 @@ export function shrinkSvgText(svg, factor) {
     .replace(/font-size:\s*(\d+(?:\.\d+)?)px/g, (_, size) => `font-size:${scale(size)}px`);
 }
 
+function editSvgTextNode(svg, ordinal, fn) {
+  let index = 0;
+  return String(svg || "").replace(/<text\b[^>]*>[\s\S]*?<\/text>/gi, (block) => {
+    if (index !== ordinal) { index += 1; return block; }
+    index += 1;
+    return fn(block);
+  });
+}
+
+function setSvgTextSize(block, size) {
+  const rounded = Math.round(Math.max(1, Number(size) || 18) * 10) / 10;
+  let out = block
+    .replace(/(font-size\s*=\s*["'])([0-9.]+)(["'])/gi, (_m, a, _v, c) => `${a}${rounded}${c}`)
+    .replace(/(font-size\s*:\s*)([0-9.]+)px/gi, (_m, a) => `${a}${rounded}px`);
+  if (!/font-size\s*=/i.test(out) && !/font-size\s*:/i.test(out)) {
+    out = out.replace(/^<text\b/i, `<text font-size="${rounded}"`);
+  }
+  return out;
+}
+
+function shiftSvgTextBlock(block, dx, dy) {
+  const shiftAttr = (text, name, delta) => {
+    if (!delta) return text;
+    return text.replace(new RegExp(`(\\b${name}\\s*=\\s*["'])(-?[0-9.]+)(["'])`, "g"), (_m, a, value, c) => `${a}${Math.round((Number(value) + delta) * 10) / 10}${c}`);
+  };
+  return shiftAttr(shiftAttr(block, "x", dx), "y", dy);
+}
+
+/**
+ * 模型 SVG 的定向修版：只动出问题的那一个 <text> 节点，尽量保留其余设计。
+ * 能修的先缩字号（最小 18px）或抬字号；修不动的留给调用方回落。
+ */
+export function repairSvgGeometry(svg, { maxPasses = 3, minFont = GATE.minFont } = {}) {
+  let working = String(svg || "");
+  const fixes = [];
+  let check = checkSvgGeometry(working, { boxes: [] });
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    const errors = check.issues.filter((issue) => issue.level === "error");
+    if (!errors.length) break;
+    let changed = false;
+    const seen = new Set();
+    for (const issue of errors) {
+      const match = /^svg-text#(\d+)$/.exec(String(issue.itemId || ""));
+      if (!match || seen.has(issue.itemId)) continue;
+      seen.add(issue.itemId);
+      const ordinal = Number(match[1]) - 1;
+      const item = check.items[ordinal];
+      if (!item) continue;
+      if (issue.code === "MIN_FONT" && item.size < minFont) {
+        working = editSvgTextNode(working, ordinal, (block) => setSvgTextSize(block, minFont));
+        fixes.push({ action: "raise-font", item: issue.itemId, from: item.size, to: minFont, pass });
+        changed = true;
+        continue;
+      }
+      if (issue.code === "GEOMETRY_BOUNDS" && issue.box) {
+        // 先尝试把出界文本推回安全区（保留字号和设计），推完下一轮再检查是否仍超宽
+        const margin = FRAME.safeMargin || { x: 64, y: 56 };
+        const box = issue.box;
+        let dx = 0;
+        let dy = 0;
+        if (box.x + box.width > CANVAS.width - margin.x) dx = CANVAS.width - margin.x - (box.x + box.width);
+        else if (box.x < margin.x) dx = margin.x - box.x;
+        if (box.y + box.height > CANVAS.height - margin.y) dy = CANVAS.height - margin.y - (box.y + box.height);
+        else if (box.y < margin.y) dy = margin.y - box.y;
+        if (dx || dy) {
+          working = editSvgTextNode(working, ordinal, (block) => shiftSvgTextBlock(block, dx, dy));
+          fixes.push({ action: "nudge-svg-text", item: issue.itemId, dx: Math.round(dx), dy: Math.round(dy), code: issue.code, pass });
+          changed = true;
+          continue;
+        }
+      }
+      if (["GEOMETRY_BOUNDS", "TEXT_OVERLAP", "TEXT_OVERFLOW_WIDTH", "TEXT_OVERFLOW_HEIGHT"].includes(issue.code)) {
+        const nextSize = Math.max(minFont, item.size * 0.9);
+        if (nextSize < item.size) {
+          working = editSvgTextNode(working, ordinal, (block) => setSvgTextSize(block, nextSize));
+          fixes.push({ action: "shrink-svg-text", item: issue.itemId, from: item.size, to: Number(nextSize.toFixed(1)), code: issue.code, pass });
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+    check = checkSvgGeometry(working, { boxes: [] });
+  }
+  return { svg: working, fixes, check, ok: check.ok, errors: check.errors, issues: check.issues };
+}
+
 /**
  * DeckCraft `slide.inspect` 复核：box 单位是 960×540 点，换算到 1920×1080 画布。
  * 只做第三方能独立判断的事：文本盒越界 / 文本盒互相压住 / 文本框为空。

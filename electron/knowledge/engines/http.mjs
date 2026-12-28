@@ -154,12 +154,14 @@ export function normalizePages(input) {
   else if (input && Array.isArray(input.pages)) pages = input.pages;
   else if (input && typeof input.markdown === "string") pages = [{ page_no: 1, markdown: input.markdown }];
   else if (typeof input === "string") pages = [{ page_no: 1, markdown: input }];
+  // 保留空白页（扫描页 / 纯图页）：交给 ingest 的 VLM / zhulong 兜底，不能在这里提前丢掉
   return pages
+    .filter((page) => page && typeof page === "object")
     .map((page, i) => ({
       page_no: Number(page?.page_no) || i + 1,
       markdown: trim(page?.markdown ?? page?.text ?? page?.content ?? ""),
+      ...(page?.notes ? { notes: String(page.notes) } : {}),
     }))
-    .filter((page) => page.markdown)
     .sort((a, b) => a.page_no - b.page_no);
 }
 

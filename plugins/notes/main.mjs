@@ -20,7 +20,7 @@ const indexQueue = new Map();
 let indexTimer = null;
 function queueSync(kind, item, removed = false) {
   if (!item?.id || (kind !== "page" && kind !== "source")) return;
-  if (!ctx?.knowledge?.syncWikiSource) return;
+  if (!ctx?.knowledge?.syncSource) return;
   indexQueue.set(`${kind}:${item.id}`, { kind, id: item.id, title: item.title || "", removed });
   if (indexTimer) return;
   indexTimer = setTimeout(() => { indexTimer = null; void flushSync(); }, 800);
@@ -30,13 +30,13 @@ async function flushSync() {
   indexQueue.clear();
   for (const entry of entries) {
     try {
-      if (entry.removed) await ctx.knowledge.removeWikiSource({ kind: entry.kind, id: entry.id });
+      if (entry.removed) await ctx.knowledge.removeSource({ kind: entry.kind, id: entry.id });
       else {
         const page = entry.kind === "page"
           ? data.pages.find((p) => p.id === entry.id)
           : data.sources.find((x) => x.id === entry.id);
-        if (!page) { await ctx.knowledge.removeWikiSource({ kind: entry.kind, id: entry.id }); continue; }
-        await ctx.knowledge.syncWikiSource({
+        if (!page) { await ctx.knowledge.removeSource({ kind: entry.kind, id: entry.id }); continue; }
+        await ctx.knowledge.syncSource({
           kind: entry.kind,
           id: entry.id,
           title: page.title || "",
@@ -482,6 +482,18 @@ function pageRevision(page, reason) {
   } catch { /* 历史记录失败不影响页面保存 */ }
 }
 
+function revisionsOf(pageId) {
+  try {
+    const raw = fsSync.readFileSync(path.join(revisionDir(), `${safeFile(pageId)}.ndjson`), "utf8");
+    const out = [];
+    for (const line of raw.split("\n")) {
+      if (!line.trim()) continue;
+      try { out.push(JSON.parse(line)); } catch { /* 跳过坏行 */ }
+    }
+    return out.filter((rev) => rev && rev.pageId === pageId).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  } catch { return []; }
+}
+
 // ── 建议队列（不是直接写入）─────────────────────────────────────────────
 // 整理只对 draft 直接落盘；reviewed / stale 的改动一律先变成一条建议，人点头才写。
 // 建议里存的是**渲染好的完整正文**，批准时纯字节拷贝 —— 审核者读到的就是发布的字节。
@@ -750,6 +762,61 @@ function searchAll(q, limit = 40) {
   return out.sort((a, b) => (b.rank || 0) - (a.rank || 0)).slice(0, limit);
 }
 
+/**
+ * 图谱扩展检索：关键词先召回种子页面 / 资料，再沿双链 `[[页面]]`、引用、反向链接补一跳关联结果。
+ * 关联结果分数低于直接命中（×0.45），只在种子有图关系时出现；让「图谱」真的参与检索，而不只是画图。
+ */
+function graphSearch(q, limit = 40) {
+  const query = String(q || "").trim();
+  if (!query) return [];
+  const seeds = searchAll(query, limit);
+  const out = seeds.map((hit) => ({ ...hit, hop: 0 }));
+  const seen = new Set(out.map((hit) => `${hit.kind}:${hit.id}`));
+  const maxOut = Math.max(limit, seeds.length + 12);
+  const add = (kind, id, title, status, snippet, baseRank, hop = 1) => {
+    if (!id || out.length >= maxOut) return;
+    const key = `${kind}:${id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      kind, id, title: String(title || ""), status: status || (kind === "source" ? "source" : "draft"),
+      snippet: String(snippet || "").replace(/\s+/g, " ").slice(0, 240),
+      at: 0, rank: Math.max(1, Number(baseRank || 1) * 0.45), hop,
+    });
+  };
+  loadSearchSync();
+  const textById = new Map((searchCache || []).filter((entry) => entry.kind === "page").map((entry) => [entry.id, String(entry.text || "")]));
+  const pageById = new Map(data.pages.map((page) => [page.id, page]));
+  const pageByTitle = new Map(data.pages.map((page) => [page.title.toLowerCase(), page]));
+  for (const seed of seeds.slice(0, 3)) {
+    const base = seed.rank || 1;
+    if (seed.kind === "page") {
+      const page = pageById.get(seed.id);
+      if (!page) continue;
+      for (const match of String(page.content || "").matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g)) {
+        const title = match[1].trim().toLowerCase();
+        const target = pageByTitle.get(title) || data.pages.find((p) => p.slug === slugify(title));
+        if (target && target.id !== page.id) {
+          add("page", target.id, target.title, target.status, textById.get(target.id) || target.summary || "", base, 1);
+        }
+      }
+      for (const citation of citationsOf(page.id)) {
+        const source = data.sources.find((item) => item.id === citation.sourceId);
+        if (source) add("source", source.id, source.title, "source", source.content || citation.quote || "", base, 1);
+      }
+      for (const back of backlinksOf(page)) {
+        add("page", back.id, back.title, back.status, back.snippet || textById.get(back.id) || "", base * 0.8, 1);
+      }
+    } else if (seed.kind === "source") {
+      for (const citation of data.citations.filter((item) => item.sourceId === seed.id)) {
+        const page = pageById.get(citation.pageId);
+        if (page) add("page", page.id, page.title, page.status, citation.quote || page.summary || textById.get(page.id) || "", base, 1);
+      }
+    }
+  }
+  return out.sort((a, b) => (b.rank || 0) - (a.rank || 0)).slice(0, limit);
+}
+
 /** 所有页面里出现过的 #标签，供编辑器补全；附使用次数 */
 function allTags() {
   const counts = new Map();
@@ -883,6 +950,38 @@ export async function activate(context) {
     vaultPath: data.vaultPath,
   }));
   ctx.api.handle("wiki.getPage", async ({ id: pageId }) => pageView(data.pages.find((p) => p.id === pageId || p.slug === pageId)));
+  ctx.api.handle("wiki.revisions", async ({ id: pageId } = {}) => {
+    const page = data.pages.find((p) => p.id === pageId || p.slug === pageId);
+    if (!page) return [];
+    return revisionsOf(page.id).slice(0, 120).map((rev) => ({
+      id: rev.id, reason: rev.reason || "edit", status: rev.status || "draft",
+      createdAt: rev.createdAt || 0, chars: String(rev.content || "").length,
+      preview: String(rev.content || "").slice(0, 160),
+    }));
+  });
+  ctx.api.handle("wiki.revision", async ({ id: pageId, revId } = {}) => {
+    const page = data.pages.find((p) => p.id === pageId || p.slug === pageId);
+    if (!page || !revId) return null;
+    return revisionsOf(page.id).find((rev) => rev.id === revId) || null;
+  });
+  ctx.api.handle("wiki.restoreRevision", async ({ id: pageId, revId } = {}) => {
+    const page = data.pages.find((p) => p.id === pageId || p.slug === pageId);
+    if (!page) throw new Error("page not found");
+    const rev = revisionsOf(page.id).find((r) => r.id === revId);
+    if (!rev) throw new Error("历史版本不存在");
+    // 恢复前先把当前内容留一版，恢复本身也可以再回滚
+    pageRevision(page, "before-restore");
+    page.content = String(rev.content || "");
+    // 历史版本不直接等于已审核：恢复后回到草稿，人工再确认
+    page.status = "draft";
+    page.reviewedAt = null;
+    page.updatedAt = now();
+    pageRevision(page, `restore:${rev.id}`);
+    updateSearchEntry("page", page);
+    addLog("page.restore", `${page.title} ← ${rev.id}`);
+    await persist();
+    return pageView(page);
+  });
   ctx.api.handle("wiki.pin", async ({ id: pageId, pinned } = {}) => {
     const page = data.pages.find((p) => p.id === pageId || p.slug === pageId);
     if (!page) throw new Error("page not found");
@@ -955,7 +1054,7 @@ export async function activate(context) {
     const q = String(query || "").trim();
     if (!q) return { hits: [], engine: "local" };
     const sourceTypes = scope === "all" ? ["page", "source", "doc"] : scope === "sources" ? ["source"] : ["page"];
-    const res = await ctx.knowledge.searchWiki(q, { limit, sourceTypes });
+    const res = await ctx.knowledge.search(q, { limit, sourceTypes });
     if (res?.ok && Array.isArray(res.hits)) {
       return {
         engine: "rust",
@@ -970,13 +1069,13 @@ export async function activate(context) {
         })),
       };
     }
-    return { engine: "local", hits: searchAll(q, limit).map((hit) => ({ kind: hit.kind, id: hit.id, title: hit.title, snippet: hit.snippet })) };
+    return { engine: "local", hits: graphSearch(q, limit).map((hit) => ({ kind: hit.kind, id: hit.id, title: hit.title, snippet: hit.snippet, hop: hit.hop || 0 })) };
   });
   /** Wiki 统一索引的规模；engine=node 时返回 available=false，UI 据此不显示。 */
-  ctx.api.handle("wiki.indexStats", async () => ctx.knowledge.wikiIndexStats());
+  ctx.api.handle("wiki.indexStats", async () => ctx.knowledge.stats());
   /** 把全部页面 / 资料推一遍（切换检索内核或首次启用时调用）。 */
   ctx.api.handle("wiki.reindexAll", async () => {
-    const res = await ctx.knowledge.syncWikiAll({
+    const res = await ctx.knowledge.syncAll({
       pages: data.pages.map((page) => ({ id: page.id, title: page.title, content: `${page.title}\n${page.content}` })),
       sources: data.sources.map((source) => ({ id: source.id, title: source.title, content: `${source.title}\n${source.content}` })),
     });
@@ -1246,7 +1345,28 @@ export async function activate(context) {
     return pageView(page);
   });
   ctx.api.handle("wiki.reviewQueue", async () => data.pages.filter((p) => p.status === "draft").map(pageSummary));
-  ctx.api.handle("wiki.search", async ({ query, limit = 40 } = {}) => searchAll(query, limit));
+  ctx.api.handle("wiki.search", async ({ query, limit = 40 } = {}) => graphSearch(query, limit));
+  ctx.api.handle("wiki.graphSearch", async ({ query, limit = 8 } = {}) => graphSearch(query, limit));
+  /** 检索自检：用页面标题当固定查询，看能否在 Top1/Top5 找回原页面（图谱扩展也参与） */
+  ctx.api.handle("wiki.selfTest", async ({ limit = 60 } = {}) => {
+    const pages = data.pages.filter((page) => page.title && page.title !== INDEX_TITLE).slice(0, Math.max(1, Math.min(200, Number(limit) || 60)));
+    let hit1 = 0;
+    let hit5 = 0;
+    const misses = [];
+    for (const page of pages) {
+      const hits = graphSearch(page.title, 8);
+      const rank = hits.findIndex((hit) => hit.kind === "page" && hit.id === page.id);
+      if (rank === 0) hit1 += 1;
+      if (rank >= 0 && rank < 5) hit5 += 1;
+      else misses.push({ title: page.title, top: hits.slice(0, 3).map((hit) => `${hit.title}${hit.hop ? `（关联）` : ""}`) });
+    }
+    const total = pages.length || 1;
+    return {
+      total: pages.length, hit1, hit5,
+      recall1: Number((hit1 / total).toFixed(4)), recall5: Number((hit5 / total).toFixed(4)),
+      misses: misses.slice(0, 10),
+    };
+  });
   ctx.api.handle("wiki.tags", async () => allTags());
   /**
    * 自动整理 Wiki：统一大纲 + 补「相关」链接 + 重建索引页（确定性，不需要模型）。

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, dialog, clipboard, ClipboardItem, Menu, globalShortcut, screen, session, nativeImage, webContents, protocol } from "electron";
+import { app, BrowserWindow, ipcMain, shell, dialog, clipboard, ClipboardItem, Menu, globalShortcut, screen, session, nativeImage, nativeTheme, webContents, protocol } from "electron";
 import path from "node:path";
 import { createChatDeltaBatcher } from "./chat-stream.mjs";
 import fs from "node:fs";
@@ -18,13 +18,14 @@ protocol.registerSchemesAsPrivileged([{
 import { fileURLToPath } from "node:url";
 import { formatToolContent, normalizeToolStatus, toolFamily, toolOutputText } from "./tool-format.mjs";
 import { openDb, DEFAULT_SETTINGS } from "./db.mjs";
-import { openDuckDataset, closeDuckDataset, duckChart, duckRows, duckDistinct, duckCount, duckExportCsv, duckExportParquet, duckSpecial } from "./analytics-duckdb.mjs";
+import { openDuckDataset, closeDuckDataset, duckChart, duckRows, duckDistinct, duckCount, duckExportCsv, duckExportParquet, duckSpecial, cancelDuck } from "./analytics-duckdb.mjs";
 import { openStdfCache, stdfCacheDutRows, stdfCacheDieValues, stdfCacheTrend, stdfCacheWaferMap } from "./stdf-duckdb.mjs";
 import { levelsOf, normalizeAcceptance, normalizeLevel, keyPrefix, nextRequirementKey, statusGate, validateParent } from "./requirements/core.mjs";
 import { REPORT_TEMPLATE_LABEL, buildEml, buildHtmlReport, buildMarkdown, buildXlsxBuffer, reportFileName } from "./reports/weekly.mjs";
 import { safeStorage } from "electron";
 import { AcpClient, dshPathEnv } from "./acp.mjs";
 import { createKnowledge } from "./knowledge/index.mjs";
+import { deckcraftConvert } from "./knowledge/deckcraft.mjs";
 import { CHAT_MODEL_CATALOG, MODELS, chat as arkChat, chatStream as arkChatStream, resolveArkKey as resolveArkKeyFor } from "./knowledge/ark.mjs";
 import { BOT_INJECT_CHARS, createBots, soulMarkdown } from "./bot/index.mjs";
 import { createTurnReservations, crossTopicDigest, groupAudience, groupContextLines, groupMarkdown, replyMentions, settleGroupAsks } from "./bot/group.mjs";
@@ -1118,9 +1119,42 @@ function terminalSnapshot() {
   });
 }
 
-function snapshot() {
+/** 全局广播只带变化的 messages：按消息 rev 差量发送，渲染层按 id 合并 */
+let trackedMessageRevs = new Map();
+let hasMessageTracker = false;
+
+function trimTerminalsForSnapshot(list) {
+  const rows = Array.isArray(list) ? list : [];
+  if (rows.length <= 260) {
+    return rows.map((t) => {
+      const tail = String(t.tail || "");
+      return tail.length > 1200 ? { ...t, tail: tail.slice(-1200) } : t;
+    });
+  }
+  const activeRunTerms = new Set((store.state.runs || [])
+    .filter((r) => r.terminalId && ["queued", "running", "waiting_input"].includes(r.status))
+    .map((r) => r.terminalId));
+  const seen = new Set();
+  const priority = [];
+  const rest = [];
+  for (const t of rows) {
+    if (!t || !t.id || seen.has(t.id)) continue;
+    if (t.status === "running" || activeRunTerms.has(t.id) || t.controlBy) {
+      seen.add(t.id);
+      priority.push(t);
+    } else rest.push(t);
+  }
+  rest.sort((a, b) => (b.endedAt || b.createdAt || 0) - (a.endedAt || a.createdAt || 0));
+  const picked = [...priority, ...rest.slice(0, 240)];
+  return picked.map((t) => {
+    const tail = String(t.tail || "");
+    return tail.length > 1200 ? { ...t, tail: tail.slice(-1200) } : t;
+  });
+}
+
+function snapshot({ slim = false } = {}) {
   const current = activeProject();
-  return {
+  const out = {
     ...store.state,
     summary: {
       activeRuns: store.state.runs.filter((r) => ["queued", "running", "waiting_input"].includes(r.status)).length,
@@ -1155,11 +1189,56 @@ function snapshot() {
     workspacePath: current?.path || store.state.projectPath || workspaceRoot,
     projectPath: current?.path || store.state.projectPath || workspaceRoot,
   };
+  // pluginKv 只有主进程 / 插件宿主在用，渲染层从不读它（STDF 上次结果约 200KB）
+  delete out.pluginKv;
+  out.terminals = trimTerminalsForSnapshot(out.terminals);
+  if (slim) {
+    const currentMessages = Array.isArray(out.messages) ? out.messages : [];
+    const changed = [];
+    const removed = [];
+    const next = new Map();
+    for (const m of currentMessages) {
+      const rev = Number(m.rev) || 0;
+      next.set(m.id, rev);
+      const prev = trackedMessageRevs.get(m.id);
+      if (!hasMessageTracker || prev === undefined || prev !== rev) changed.push(m);
+    }
+    if (hasMessageTracker) {
+      for (const id of trackedMessageRevs.keys()) if (!next.has(id)) removed.push(id);
+    }
+    trackedMessageRevs = next;
+    hasMessageTracker = true;
+    out.messages = changed;
+    out.messagesDiff = true;
+    out.removedMessageIds = removed;
+    out.messageTotal = currentMessages.length;
+  } else {
+    trackedMessageRevs = new Map((out.messages || []).map((m) => [m.id, Number(m.rev) || 0]));
+    hasMessageTracker = true;
+  }
+  return out;
 }
 
-function broadcast() {
-  if (win && !win.isDestroyed()) win.webContents.send("harness:state", snapshot());
+let stateBroadcastTimer = 0;
+function sendStateSnapshot() {
+  if (win && !win.isDestroyed()) win.webContents.send("harness:state", snapshot({ slim: true }));
   store.persist();
+}
+/**
+ * 广播按帧合并：一屏里并行发 8 个 action（打开人物 / 资料 / 设置时很常见）时，
+ * 不再每个 action 都序列化整份 state + persist + 让整棵树重渲染，只发最后一帧。
+ */
+function broadcast() {
+  if (stateBroadcastTimer) return;
+  stateBroadcastTimer = setTimeout(() => {
+    stateBroadcastTimer = 0;
+    sendStateSnapshot();
+  }, 16);
+}
+/** 必须立刻同步送达的少数收尾点（流式结束 / 退出前） */
+function broadcastNow() {
+  if (stateBroadcastTimer) { clearTimeout(stateBroadcastTimer); stateBroadcastTimer = 0; }
+  sendStateSnapshot();
 }
 
 /**
@@ -1187,7 +1266,7 @@ function broadcastStream() {
   if (!streamBroadcastTimer) {
     streamBroadcastTimer = setTimeout(() => {
       streamBroadcastTimer = 0;
-      if (win && !win.isDestroyed()) win.webContents.send("harness:state", snapshot());
+      if (win && !win.isDestroyed()) win.webContents.send("harness:state", snapshot({ slim: true }));
     }, STREAM_BROADCAST_MS);
   }
   if (!streamPersistTimer) {
@@ -1200,7 +1279,7 @@ function flushStream() {
   chatDeltaBatcher.flush();
   if (streamBroadcastTimer) { clearTimeout(streamBroadcastTimer); streamBroadcastTimer = 0; }
   if (streamPersistTimer) { clearTimeout(streamPersistTimer); streamPersistTimer = 0; }
-  broadcast();
+  broadcastNow();
 }
 
 /**
@@ -1344,9 +1423,8 @@ function repairEditedThreads() {
 function seed() {
   const { state } = store;
   ensureProjects();
-  const bins = ["dsh", "pi", "claude", "codex", "opencode"];
-  const searchEnv = dshPathEnv();
-  state.cliCapabilities = bins.filter((bin) => spawnSync("which", [bin], { encoding: "utf8", env: searchEnv }).status === 0);
+  // 先用上次落库的 CLI 能力，真实探测（which + --version）挪到窗口显示后，避免同步 spawn 拖慢打开
+  state.cliCapabilities = Array.isArray(state.cliCapabilities) ? [...state.cliCapabilities] : [];
   // 内置 dsh 即使不在 PATH 里也算可用
   if (bundledDshPath() && !state.cliCapabilities.includes("dsh")) state.cliCapabilities.unshift("dsh");
   // 内置 pi（Resources/pi）同理：打包后不带全局 pi 也能直接聊
@@ -1374,17 +1452,13 @@ function seed() {
   if (repairEditedThreads()) store.addEvent("message.supersede", "message.supersede 修复历史编辑顺序");
   ensureThreads();
   if (state.hosts.length) {
-    // 每次启动刷新本机 caps：CLI 在装机/升级后会变，主机页不该长期显示旧版本
-    const local = state.hosts.find((h) => h.kind === "local");
-    if (local) { try { probeLocalHost(local); } catch { /* 探测失败不影响启动 */ } }
-    store.persist();
+    // 本机 CLI 探测（which + --version）放到窗口之后异步补，启动先把界面亮出来
     return;
   }
   const local = { id: "h-local", name: "local", kind: "local", addr: "127.0.0.1", status: "online", heartbeat: 0, version: app.getVersion(), port: 22, user: "", caps: [], lastProbe: null, latencyMs: null, maxConcurrency: 0, defaultCwd: "", probeError: null };
   state.hosts.push(local);
-  try { probeLocalHost(local); } catch { /* ignore */ }
   fs.mkdirSync(activeProjectPath(), { recursive: true });
-  store.addEvent("host.online", `local host ready · ${(local.caps || []).length} CLI(s) available`);
+  store.addEvent("host.online", "local host ready");
   store.persist();
 }
 
@@ -6838,6 +6912,58 @@ function setProposalState(messageId, patch) {
 
 /** 知识索引：懒加载，首次使用时才建 userData/knowledge/kb.db（删掉即可重建）。 */
 let knowledgeStore = null;
+/** zhulong 视觉解析插件 → 知识库扫描页/图片兜底；未启用 / 探测不通返回 null，由 Ark VLM 或报错接管 */
+let zhulongProbeCache = { at: 0, ok: false };
+async function zhulongVisualParse({ base64, mime, scene = "pdf" } = {}) {
+  if (!pluginHost || !base64) return null;
+  let rec;
+  try { rec = pluginHost.record?.("ai.cockpit.zhulong"); } catch { rec = null; }
+  if (!rec || !rec.enabled) return null;
+  const values = {};
+  try {
+    for (const row of pluginHost.settingsFor?.("ai.cockpit.zhulong") || []) values[row.key] = row.value;
+  } catch { return null; }
+  const backend = String(values.backend || "zhulong");
+  if (backend === "openai" && !String(values.model || "").trim()) return null;
+  if (!String(values.endpoint || "").trim()) return null;
+  const now = Date.now();
+  if (!zhulongProbeCache.at || now - zhulongProbeCache.at > 60_000) {
+    try {
+      const probe = await pluginHost.invoke("ai.cockpit.zhulong", "zhulong.probe", {});
+      zhulongProbeCache = { at: now, ok: Boolean(probe?.ok) };
+    } catch {
+      zhulongProbeCache = { at: now, ok: false };
+    }
+  }
+  if (!zhulongProbeCache.ok) return null;
+  try {
+    const res = await pluginHost.invoke("ai.cockpit.zhulong", "zhulong.parse", {
+      image: `data:${mime || "image/png"};base64,${base64}`,
+      scene,
+    });
+    const blocks = (Array.isArray(res?.blocks) ? res.blocks : [])
+      .filter((block) => String(block?.text || "").trim());
+    if (!blocks.length) return null;
+    blocks.sort((a, b) => {
+      const ay = Number(a.bbox?.[1] ?? 0);
+      const by = Number(b.bbox?.[1] ?? 0);
+      if (Math.abs(ay - by) > 4) return ay - by;
+      return Number(a.bbox?.[0] ?? 0) - Number(b.bbox?.[0] ?? 0);
+    });
+    const markdown = blocks.map((block) => {
+      const text = String(block.text || "").replace(/\s+/g, " ").trim();
+      const type = String(block.type || "").toLowerCase();
+      if (/title|heading/.test(type)) return `## ${text}`;
+      if (type === "table") return `\n${text}\n`;
+      return text;
+    }).join("\n");
+    return { markdown, blocks: res.blocks, relations: res.relations || [], backend: res.backend, scene };
+  } catch (error) {
+    console.warn(`[knowledge] zhulong visual fallback failed: ${String(error?.message || error)}`);
+    return null;
+  }
+}
+
 function knowledge() {
   if (!knowledgeStore) {
     knowledgeStore = createKnowledge({
@@ -6863,6 +6989,7 @@ function knowledge() {
         if (raw.startsWith("enc2:") || raw.startsWith("enc:")) return secretCrypto().open(raw);
         try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(raw, "base64")) : ""; } catch { return ""; }
       },
+      visualParse: zhulongVisualParse,
     });
   }
   return knowledgeStore;
@@ -7237,10 +7364,48 @@ const actions = {
    * 页面 / 资料进同一份 SAG2 索引，写入由 Notes 触发、Rust 执行；Node 只转发。
    */
   knowledge: {
-    search: (query, options = {}) => knowledge().searchWiki(String(query || ""), {
-      limit: Number(options.limit) || 6,
-      sourceTypes: Array.isArray(options.sourceTypes) ? options.sourceTypes.map(String) : ["page"],
-    }),
+    search: async (query, options = {}) => {
+      const q = String(query || "").trim();
+      const limit = Number(options.limit) || 6;
+      const sourceTypes = Array.isArray(options.sourceTypes) ? options.sourceTypes.map(String) : ["page", "source", "doc"];
+      if (!q) return { ok: true, hits: [] };
+      // 统一索引（Rust）可用时直接用；engine=node 或 Rust 为空时回退 Notes 本地图检索 + 资料 FTS
+      let res = await knowledge().searchWiki(q, { limit, sourceTypes });
+      let hits = Array.isArray(res?.hits) ? res.hits : [];
+      if (!hits.length && pluginHost) {
+        try {
+          // 直接调 Notes 本地检索（含图谱一跳扩展）；不要调 wiki.searchUnified，避免绕回 knowledge.search 递归
+          const localHits = await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: q, limit });
+          hits = (Array.isArray(localHits) ? localHits : []).map((hit) => ({
+            ...hit,
+            source_type: hit.kind === "source" ? "source" : "page",
+            source_id: hit.id,
+            text: String(hit.snippet || hit.text || ""),
+            heading: hit.title || "",
+          }));
+          if (hits.length) res = { ok: true, engine: "local", hits };
+        } catch { /* 插件侧失败继续尝试资料索引 */ }
+      }
+      if (hits.length < limit && sourceTypes.some((type) => type === "doc" || type === "all")) {
+        try {
+          const docs = await knowledge().search(q, { limit: limit - hits.length });
+          const docHits = (docs?.hits || []).map((hit) => ({
+            ...hit,
+            source_type: "doc",
+            source_id: hit.doc_id,
+            heading: hit.heading || "",
+            title: hit.title || "",
+            text: String(hit.text || ""),
+          }));
+          if (docHits.length) {
+            const seen = new Set(hits.map((h) => `${h.source_type}:${h.source_id}:${h.chunk_id ?? ""}`));
+            hits = [...hits, ...docHits.filter((h) => !seen.has(`${h.source_type}:${h.source_id}:${h.chunk_id ?? ""}`))];
+            res = { ...(res || {}), ok: true, hits };
+          }
+        } catch { /* ignore */ }
+      }
+      return { ...(res || { ok: true }), hits };
+    },
     syncSource: (input = {}) => knowledge().syncWikiSource({
       kind: String(input.kind || "page"),
       id: String(input.id || ""),
@@ -7500,7 +7665,22 @@ const actions = {
         const pageHits = unified?.hits?.length
           ? unified.hits
           : await pluginHost.invoke("ai.cockpit.notes", "wiki.search", { query: String(question), limit: 4 });
-        for (const hit of (pageHits || []).slice(0, 4)) {
+        // 图谱一跳关联也参与候选：关键词命中的页面 / 资料沿双链与引用补召回
+        let graphHits = [];
+        try {
+          graphHits = await pluginHost.invoke("ai.cockpit.notes", "wiki.graphSearch", { query: String(question), limit: 4 }) || [];
+        } catch { /* 图谱扩展失败不影响直接命中 */ }
+        const mergedHits = [];
+        const mergedSeen = new Set();
+        for (const hit of [...(pageHits || []), ...graphHits]) {
+          if (!hit || hit.kind === "source") continue;
+          const key = `${hit.kind || "page"}:${hit.id}`;
+          if (!key || mergedSeen.has(key)) continue;
+          mergedSeen.add(key);
+          mergedHits.push(hit);
+          if (mergedHits.length >= 4) break;
+        }
+        for (const hit of mergedHits) {
           const page = await pluginHost.invoke("ai.cockpit.notes", "wiki.getPage", { id: hit.id });
           if (!page?.content) continue;
           extra.push({ id: page.id, title: page.title || hit.title, text: String(page.content) });
@@ -7520,7 +7700,7 @@ const actions = {
       properties: ["openFile", "multiSelections"],
       title: "导入资料",
       filters: [
-        { name: "资料", extensions: ["pdf", "doc", "docx", "xlsx", "xls", "pptx", "epub", "md", "markdown", "txt", "csv", "html"] },
+        { name: "资料", extensions: ["pdf", "doc", "docx", "xlsx", "xls", "xlsm", "pptx", "pptm", "ppt", "odt", "ods", "odp", "rtf", "epub", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "md", "markdown", "txt", "csv", "html"] },
         { name: "全部文件", extensions: ["*"] },
       ],
     });
@@ -7583,6 +7763,11 @@ const actions = {
     }
     return res;
   },
+  knowledgeChunks: async ({ id } = {}) => knowledge().chunks(String(id || "")),
+  knowledgeChunkUpdate: async ({ docId, chunkId, text, heading } = {}) => knowledge().updateChunk({ docId, chunkId, text, heading }),
+  knowledgeChunkHistory: async ({ docId, chunkId } = {}) => knowledge().chunkHistory({ docId, chunkId }),
+  knowledgeChunkRestore: async ({ docId, historyId } = {}) => knowledge().restoreChunk({ docId, historyId }),
+  knowledgeRename: async ({ id, title } = {}) => knowledge().renameDocument({ docId: id, title }),
   knowledgeDocBlocks: async ({ id } = {}) => knowledge().blocks(String(id || "")),
   knowledgePageImage: async ({ id, page } = {}) => knowledge().pageImage(String(id || ""), Number(page) || 1),
   /** worktree 现状：扫所有项目仓库（不只是当前活动的），只列 harness 自己建的 */
@@ -8765,6 +8950,27 @@ const actions = {
     const row = knowledge().cite({ pageId, docId: doc.id, chunkId, pageNo: Number(page) || 1, quote, locator: where });
     return { sourceId: source.id, citationId: row.id, page: pageView };
   },
+  knowledgeToWiki: async ({ id } = {}) => {
+    const doc = knowledge().listDocuments({ limit: 1000 }).find((d) => d.id === String(id || ""));
+    if (!doc) throw new Error("资料不存在");
+    if (!pluginHost) throw new Error("插件宿主未就绪");
+    const pv = knowledge().preview(doc.id, { maxChars: 12000 });
+    const content = (pv?.pages || [])
+      .map((p) => `## p${p.page_no}${p.heading ? ` · ${p.heading}` : ""}\n${p.text}`)
+      .join("\n\n")
+      .slice(0, 20000) || `${doc.title}\n\n（该资料没有可抽取的文本）`;
+    const source = await pluginHost.invoke("ai.cockpit.notes", "wiki.importSource", {
+      title: doc.title, content, kind: doc.kind || "file", uri: doc.uri,
+    });
+    const gen = await pluginHost.invoke("ai.cockpit.notes", "wiki.generate", { sourceIds: [source.id], limit: 1 });
+    let page = gen?.pages?.[0] || null;
+    if (!page) {
+      const listed = await pluginHost.invoke("ai.cockpit.notes", "wiki.list", {});
+      const want = String(doc.title || "").trim().toLowerCase();
+      page = (listed?.pages || []).find((p) => String(p.title || "").trim().toLowerCase() === want) || null;
+    }
+    return { sourceId: source.id, created: Number(gen?.created) || 0, page };
+  },
   knowledgeRemove: async ({ id } = {}) => {
     const docId = String(id || "");
     const doc = knowledge().listDocuments({ limit: 1000 }).find((d) => d.id === docId) || null;
@@ -9345,6 +9551,32 @@ const actions = {
     return { candidates: drafts.length, picked: picked.length, updated, queued: updated, skipped, calls, tokens, errors };
   },
 
+  knowledgeExport: async ({ id, format = "pdf" } = {}) => {
+    const doc = knowledge().listDocuments({ limit: 1000 }).find((d) => d.id === String(id || ""));
+    if (!doc) throw new Error("资料不存在");
+    const want = String(format) === "md" ? "md" : "pdf";
+    const ext = path.extname(String(doc.uri || "")).toLowerCase();
+    const baseName = String(doc.title || "document").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80) || "document";
+    const picked = await dialog.showSaveDialog(win, {
+      title: "导出资料",
+      defaultPath: `${baseName}.${want}`,
+      filters: want === "pdf" ? [{ name: "PDF", extensions: ["pdf"] }] : [{ name: "Markdown", extensions: ["md"] }],
+    });
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    let target = picked.filePath;
+    if (!target.toLowerCase().endsWith(`.${want}`)) target += `.${want}`;
+    if ([".pptx", ".pptm", ".ppt", ".odp", ".deckcraft"].includes(ext)) {
+      await deckcraftConvert(doc.uri, target);
+      return { ok: true, path: target, via: "deckcraft" };
+    }
+    if (want === "md") {
+      const pv = knowledge().preview(doc.id, { maxChars: 200000 });
+      const md = (pv?.pages || []).map((p) => `## p${p.page_no}${p.heading ? ` · ${p.heading}` : ""}\n\n${p.text}`).join("\n\n");
+      fs.writeFileSync(target, `${md}\n`, "utf8");
+      return { ok: true, path: target, via: "text" };
+    }
+    throw new Error("PDF 导出目前支持 PPT / DeckCraft；其他资料可先导出 Markdown");
+  },
   knowledgeReparse: async ({ id, engine } = {}) => {
     const doc = knowledge().listDocuments({ limit: 1000 }).find((d) => d.id === String(id || ""));
     if (!doc) throw new Error("文档不存在");
@@ -9384,7 +9616,8 @@ const actions = {
   },
 
   analyticsDuckRows: async ({ id, filters, limit, offset, preview, sorts, query } = {}) => duckRows({ id, filters, limit, offset, preview: Boolean(preview), sorts, query }),
-  analyticsDuckSpecial: async ({ id, kind, fields, filters, compact } = {}) => duckSpecial({ id, kind, fields, filters, compact: Boolean(compact) }),
+  analyticsDuckSpecial: async ({ id, kind, fields, filters, compact, config } = {}) => duckSpecial({ id, kind, fields, filters, compact: Boolean(compact), config }),
+  analyticsDuckCancel: async ({ id } = {}) => cancelDuck(id),
   analyticsDuckDistinct: async ({ id, field, limit, filters } = {}) => duckDistinct({ id, field, limit, filters }),
   analyticsDuckClose: async ({ id } = {}) => closeDuckDataset(id),
   analyticsDuckCount: async ({ id, filters, query } = {}) => duckCount({ id, filters, query }),
@@ -11678,7 +11911,7 @@ const actions = {
   },
 };
 
-ipcMain.handle("harness:state", () => snapshot());
+ipcMain.handle("harness:state", () => snapshot({ slim: false }));
 
 async function pickProjectFolder() {
   const res = await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"] });
@@ -13019,9 +13252,13 @@ async function createWindow() {
     ...bounds,
     // minWidth 必须跟着屏幕收，不然 1280 宽的屏上窗口本身就被挤到屏幕外
     minWidth: Math.min(1180, bounds.width), minHeight: Math.min(760, bounds.height),
-    backgroundColor: "#f2f5f7", title: "Cockpit Harness",
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#121318" : "#eef0f4",
+    title: "Cockpit Harness",
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, webviewTag: true },
   });
+  const w0 = win;
+  w0.once("ready-to-show", () => { if (w0 && !w0.isDestroyed() && !w0.isVisible()) w0.show(); });
   // 预览用 <webview>：强制去掉 preload / nodeIntegration，并禁止弹新窗口
   win.webContents.on("will-attach-webview", (_event, webPreferences) => {
     delete webPreferences.preload;
@@ -13084,6 +13321,12 @@ async function createWindow() {
   screen.on("display-removed", () => refreshAutoUiScale());
   if (devUrl) await win.loadURL(devUrl);
   else await win.loadFile(path.join(__dirname, "../dist/index.html"));
+  // 页面首帧已画好再显示，避免窗口先闪一块空白；万一 ready-to-show 没来，1.2s 后兜底
+  const w = win;
+  if (w && !w.isDestroyed() && !w.isVisible()) {
+    const fallback = setTimeout(() => { if (w && !w.isDestroyed() && !w.isVisible()) w.show(); }, 1200);
+    w.once("closed", () => clearTimeout(fallback));
+  }
 }
 
 /** 给 TUI 的紧凑快照：只带终端里会展示/操作的字段，不把整库扔过去 */
@@ -13420,6 +13663,14 @@ app.whenReady().then(async () => {
   installMenu();
   // 多实例 / E2E 隔离：显式指定 userData 目录，避免与正在使用的窗口抢同一个 harness.db
   if (!isolatedDataDir) migrateUserData("YieldMind Harness"); // 产品名改为 Cockpit Harness：老数据目录一次性搬过来
+  // 知识库页图 / 图片型 PPT OCR 复用社区插件的 DeckCraft 原生 CLI 渲染
+  try {
+    process.env.COCKPIT_HARNESS_USER_DATA = app.getPath("userData");
+    const deckDir = path.join(app.getPath("userData"), "plugins", "com.artcraft.deckcraft");
+    if (!process.env.COCKPIT_DECKCRAFT_PLUGIN_DIR && fs.existsSync(path.join(deckDir, "bin", "deckcraft-cli"))) {
+      process.env.COCKPIT_DECKCRAFT_PLUGIN_DIR = deckDir;
+    }
+  } catch { /* ignore */ }
   store = await openDb(app.getPath("userData"), {
     // L1 索引：消息 / 事件落库时同步进 mem.db 的 bigram 索引
     onTranscript: (row) => { memory().transcriptPut(row); },
@@ -13429,28 +13680,8 @@ app.whenReady().then(async () => {
   try { installMenu(); } catch { /* ignore */ }
   // 钥匙串 → 本机密钥文件（一次性；失败就保持原样，不影响启动）
   try { migrateLegacySecrets(); } catch (err) { console.warn(`[secrets] 迁移失败：${String(err?.message || err)}`); }
-  // 启动时扫一次到期事实（只标 stale，不删）：否则复核队列要等进「人物」页才出现。
-  // 注入本来就按 expires_at 排除了过期项，这次扫描只是让人一打开就能看到待复核。
-  try { persona().sweep(); } catch { /* 人物库不可用不影响启动 */ }
   // Rust 检索预热：放在后台，不阻塞首屏；失败只记日志（设置里 engine=node 时直接跳过）
   setTimeout(() => { void knowledge().warmUp().catch(() => {}); }, 1500);
-  // 索引与 harness.db 对不上（首次 / 删过会话 / 事件滚动淘汰过）就补差量
-  try {
-    const res = ensureTranscriptIndex();
-    if (res.filled || res.pruned) store.addEvent("memory.index", `memory.index L1 索引同步 +${res.filled} / -${res.pruned}`);
-  } catch (err) {
-    console.error("[memory] transcript index failed:", String(err?.message || err));
-  }
-  // 归因回填：旧版本按错字段取文本，cited 全空；能补的补一遍
-  try {
-    const back = backfillCitations();
-    if (back.touched) store.addEvent("memory.index", `memory.index 归因回填 ${back.touched} 轮，命中 ${back.cited} 条`);
-  } catch (err) {
-    console.error("[memory] citation backfill failed:", String(err?.message || err));
-  }
-  startMissionMcpServer();
-  startWikiMcpServer();
-  startDeckMcpServer();
   // 预览会话必须在使用前配好（持久分区 / 站点权限 / 证书策略）
   configurePreviewSession();
   // 插件静态资源协议必须在窗口加载前挂上：渲染层早一步请求 plugin://（图标 / 面板 UI）
@@ -13505,6 +13736,39 @@ app.whenReady().then(async () => {
   } else {
     await createWindow();
   }
+  // MCP / 索引 / 归因 / CLI 探测都放到窗口之后：先把工作台亮出来，后台再补
+  startMissionMcpServer();
+  startWikiMcpServer();
+  startDeckMcpServer();
+  // 本机 CLI 能力探测放到窗口之后；探测完把新 caps 广播给渲染层
+  setTimeout(() => {
+    try {
+      const local = (store.state.hosts || []).find((h) => h.kind === "local");
+      if (local) {
+        probeLocalHost(local);
+        store.persist();
+        if (win && !win.isDestroyed()) broadcast();
+      }
+    } catch { /* 探测失败不影响启动 */ }
+    // 启动时扫一次到期事实（只标 stale，不删）：否则复核队列要等进「人物」页才出现。
+    try { persona().sweep(); } catch { /* 人物库不可用不影响启动 */ }
+  }, 30);
+  setTimeout(() => {
+    // 索引与 harness.db 对不上（首次 / 删过会话 / 事件滚动淘汰过）就补差量
+    try {
+      const res = ensureTranscriptIndex();
+      if (res.filled || res.pruned) store.addEvent("memory.index", `memory.index L1 索引同步 +${res.filled} / -${res.pruned}`);
+    } catch (err) {
+      console.error("[memory] transcript index failed:", String(err?.message || err));
+    }
+    // 归因回填：旧版本按错字段取文本，cited 全空；能补的补一遍
+    try {
+      const back = backfillCitations();
+      if (back.touched) store.addEvent("memory.index", `memory.index 归因回填 ${back.touched} 轮，命中 ${back.cited} 条`);
+    } catch (err) {
+      console.error("[memory] citation backfill failed:", String(err?.message || err));
+    }
+  }, 300);
   // 全局快速记录（app.quickCapture，见 src/shortcuts.ts）：不切主窗口，直接把剪贴板内容变成 Wiki draft。
   // 原来是 ⇧⌘K：既和终端「清屏」同名，又因为是系统级注册会把别的应用里的 ⇧⌘K 一起吞掉，所以挪到 ⌃⌥⌘K。
   // 这里是主进程，拿不到渲染层的绑定表，改键时两处都要改（verify:shortcuts 会核对这条注释）。

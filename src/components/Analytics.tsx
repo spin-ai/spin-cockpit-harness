@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ElementContext } from "../types";
 import { SheetTable, type TableColumn, type TableRow } from "../analytics/chartkit/SheetTable";
-import type { SortSpec } from "../analytics/chartkit/tableModel";
+import type { ColFilter, SortSpec } from "../analytics/chartkit/tableModel";
 import type { SkiaBrushInfo } from "../analytics/skia/SkiaChart";
 import type { SheetChange, SheetEditValue } from "../analytics/chartkit/sheetOverlay";
 import { RecipeChart } from "../analytics/chartkit/RecipeChart";
@@ -14,7 +14,7 @@ import { downloadCsv } from "../analytics/utils/csv";
 import { copyText } from "../analytics/utils/clipboard";
 import { chartImageToDataUrl } from "../analytics/chartImage";
 import { parseYmfig, buildYmfig, ymfigToTable } from "../analytics/ymfig";
-import { SpecialChart, SPECIAL_CARDS, type SpecialCardData, type SpecialKind, type SpecialPrecomputed } from "./AnalyticsSpecial";
+import { SpecialChart, SPECIAL_CARDS, defaultSpecialConfig, type SpecialCardData, type SpecialKind, type SpecialPrecomputed, type SpecialConfig } from "./AnalyticsSpecial";
 import { EmptyState } from "./EmptyState";
 import { Segmented } from "./Tabs";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, EllipsisIcon, SheetIcon, XIcon } from "./Icons";
@@ -52,6 +52,8 @@ const AGG_LABEL: Record<string, string> = { sum: "求和", avg: "平均", count:
 type FilterSpec =
   | string[]
   | { kind: "range"; min?: number; max?: number }
+  | { kind: "number"; op?: string; min?: number; max?: number }
+  | { kind: "enum"; values: string[]; includeEmpty?: boolean }
   | { kind: "text"; text: string };
 
 interface FilterChoice {
@@ -72,7 +74,8 @@ const TABLE_PAGE_SIZE = 200;
 function filterSpecActive(spec: FilterSpec | undefined): boolean {
   if (!spec) return false;
   if (Array.isArray(spec)) return spec.length > 0;
-  if (spec.kind === "range") return spec.min != null || spec.max != null;
+  if (spec.kind === "enum") return spec.values.length > 0 || Boolean(spec.includeEmpty);
+  if (spec.kind === "range" || spec.kind === "number") return spec.min != null || spec.max != null;
   return Boolean(spec.text.trim());
 }
 
@@ -80,9 +83,21 @@ function filterSpecSummary(spec: FilterSpec): string {
   if (Array.isArray(spec)) {
     return spec.length <= 2 ? spec.join(" / ") : `${spec.slice(0, 2).join(" / ")} +${spec.length - 2}`;
   }
-  if (spec.kind === "range") {
+  if (spec.kind === "enum") {
+    const vals = spec.values;
+    return `${vals.length <= 2 ? vals.join(" / ") : `${vals.slice(0, 2).join(" / ")} +${vals.length - 2}`}${spec.includeEmpty ? " + 空" : ""}`;
+  }
+  if (spec.kind === "range" || spec.kind === "number") {
     const lo = spec.min != null ? String(spec.min) : "-∞";
     const hi = spec.max != null ? String(spec.max) : "∞";
+    const op = spec.kind === "number" ? spec.op || "between" : "between";
+    if (op === "eq") return `= ${lo}`;
+    if (op === "ne") return `≠ ${lo}`;
+    if (op === "lt") return `< ${lo}`;
+    if (op === "lte") return `≤ ${lo}`;
+    if (op === "gt") return `> ${lo}`;
+    if (op === "gte") return `≥ ${lo}`;
+    if (op === "outside") return `区间外 ${lo} ~ ${hi}`;
     return `${lo} ~ ${hi}`;
   }
   return `包含 “${spec.text.trim()}”`;
@@ -90,14 +105,60 @@ function filterSpecSummary(spec: FilterSpec): string {
 
 function rowMatchesSpec(value: string | number | null | undefined, spec: FilterSpec): boolean {
   if (Array.isArray(spec)) return spec.includes(String(value ?? "（空）"));
-  if (spec.kind === "range") {
+  if (spec.kind === "enum") {
+    const t = String(value ?? "");
+    return spec.values.includes(t) || (Boolean(spec.includeEmpty) && t === "");
+  }
+  if (spec.kind === "range" || spec.kind === "number") {
     const n = typeof value === "number" ? value : Number(String(value ?? "").replace(/[%,\s]/g, ""));
     if (!Number.isFinite(n)) return false;
+    const op = spec.kind === "number" ? spec.op || "between" : "between";
+    if (op === "eq") return spec.min != null && n === spec.min;
+    if (op === "ne") return spec.min != null && n !== spec.min;
+    if (op === "lt") return spec.min != null && n < spec.min;
+    if (op === "lte") return spec.min != null && n <= spec.min;
+    if (op === "gt") return spec.min != null && n > spec.min;
+    if (op === "gte") return spec.min != null && n >= spec.min;
+    if (op === "outside") return (spec.min != null && n < spec.min) || (spec.max != null && n > spec.max);
     if (spec.min != null && n < spec.min) return false;
     if (spec.max != null && n > spec.max) return false;
     return true;
   }
   return String(value ?? "").toLowerCase().includes(spec.text.trim().toLowerCase());
+}
+
+/** DataTable 列级筛选（ColFilter）→ DuckDB 下推 FilterSpec */
+function colFilterToSpec(cf: ColFilter | undefined): FilterSpec | null {
+  if (!cf) return null;
+  if ((cf.text ?? "").trim()) return { kind: "text", text: String(cf.text).trim() };
+  if ((cf.values?.length ?? 0) > 0 || cf.includeEmpty) {
+    return { kind: "enum", values: cf.values ?? [], includeEmpty: Boolean(cf.includeEmpty) };
+  }
+  const hasMin = (cf.min ?? "").trim() !== "";
+  const hasMax = (cf.max ?? "").trim() !== "";
+  if (!hasMin && !hasMax) return null;
+  return {
+    kind: "number",
+    op: cf.op || "between",
+    ...(hasMin ? { min: Number(cf.min) } : {}),
+    ...(hasMax ? { max: Number(cf.max) } : {}),
+  };
+}
+
+interface SavedView {
+  id: string;
+  name: string;
+  at: number;
+  datasetKey: string;
+  datasetName: string;
+  duckPath?: string | null;
+  recipe: ChartRecipe | null;
+  filters: Record<string, FilterSpec>;
+  view: "overview" | "chart" | "table";
+  special: SpecialKind | null;
+  specialCfg: SpecialConfig;
+  hidden: string[];
+  mark: MarkState | null;
 }
 
 /** 稳定行键（DuckDB 分页/排序/筛选后仍能对上同一行；按单元格内容做 64 位双哈希） */
@@ -137,9 +198,10 @@ export function Analytics({ act, onContext, context, openRequest }: {
   const [view, setView] = useState<"overview" | "chart" | "table">("overview");
   /** 「更多组件」里选中的专用图（不走 ChartRecipe） */
   const [special, setSpecial] = useState<SpecialKind | null>(null);
+  const [specialCfg, setSpecialCfg] = useState<SpecialConfig>({});
   /** 概览里按类别看（全部 / 基础图 / 统计图 / 领域图 / 专用图 / 更多组件） */
   const [category, setCategory] = useState("全部");
-  const [sheet, setSheet] = useState<"fields" | "options" | "filters" | null>(null);
+  const [sheet, setSheet] = useState<"fields" | "options" | "filters" | "views" | null>(null);
   /** 数据筛选：字段 key → 多选值 / 数值区间 / 文本包含；概览 / 图表 / 表格一起生效 */
   const [filters, setFilters] = useState<Record<string, FilterSpec>>({});
   const [filterQuery, setFilterQuery] = useState<Record<string, string>>({});
@@ -148,6 +210,14 @@ export function Analytics({ act, onContext, context, openRequest }: {
   const [markOnly, setMarkOnly] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
+  const [savedViews, setSavedViews] = useState<SavedView[]>(() => {
+    try {
+      const raw = window.localStorage.getItem("cockpit.analytics.views");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, 30) : [];
+    } catch { return []; }
+  });
+  const [viewName, setViewName] = useState("");
   const [error, setError] = useState("");
   const [restored, setRestored] = useState(false);
   const [chartHeight, setChartHeight] = useState(300);
@@ -178,6 +248,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
   const [tableQueryState, setTableQueryState] = useState<{ sorts: SortSpec[]; query: string; page: number; pageSize: number }>({
     sorts: [], query: "", page: 0, pageSize: TABLE_PAGE_SIZE,
   });
+  const [tableColFilters, setTableColFilters] = useState<Record<string, FilterSpec>>({});
   const [duckBusy, setDuckBusy] = useState(false);
   const [duckError, setDuckError] = useState("");
   const [notice, setNotice] = useState("");
@@ -434,14 +505,24 @@ export function Analytics({ act, onContext, context, openRequest }: {
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [isDuck, dataset?.duckId, filterKey, act]);
 
-  const handleTableQuery = useCallback((q: { sorts: SortSpec[]; query: string; page: number; pageSize: number }) => {
+  const handleTableQuery = useCallback((q: { sorts: SortSpec[]; filters?: Record<string, ColFilter>; query: string; page: number; pageSize: number }) => {
     setTableQueryState({
       sorts: Array.isArray(q.sorts) ? q.sorts : [],
       query: String(q.query || ""),
       page: Math.max(0, Number(q.page) || 0),
       pageSize: Math.max(1, Number(q.pageSize) || TABLE_PAGE_SIZE),
     });
+    const nextFilters: Record<string, FilterSpec> = {};
+    for (const [key, cf] of Object.entries(q.filters || {})) {
+      const spec = colFilterToSpec(cf);
+      if (spec && filterSpecActive(spec)) nextFilters[key] = spec;
+    }
+    setTableColFilters(nextFilters);
   }, []);
+
+  const tableFilterKey = JSON.stringify(tableColFilters);
+  /** 表格查询 = 全局字段筛选 + 表格列级筛选（列筛选只影响表格视图） */
+  const tableMergedFilters = useMemo(() => ({ ...filterParam, ...tableColFilters }), [filterKey, tableFilterKey]);
 
   /* DuckDB 表格 server 分页：排序 / 搜索 / 翻页都下推；大表不再只显示前 1000 行 */
   useEffect(() => {
@@ -453,10 +534,10 @@ export function Analytics({ act, onContext, context, openRequest }: {
     const timer = window.setTimeout(() => {
       Promise.all([
         act("analyticsDuckRows", {
-          id: dataset.duckId, filters: filterParam, limit, offset, preview: false,
+          id: dataset.duckId, filters: tableMergedFilters, limit, offset, preview: false,
           sorts: tableQueryState.sorts, query: tableQueryState.query,
         }),
-        act("analyticsDuckCount", { id: dataset.duckId, filters: filterParam, query: tableQueryState.query }).catch(() => null),
+        act("analyticsDuckCount", { id: dataset.duckId, filters: tableMergedFilters, query: tableQueryState.query }).catch(() => null),
       ]).then(([res, total]: [{ head: string[]; keys: string[]; rows: (string | number | null)[][] }, number | null]) => {
         if (cancelled) return;
         setDuckTableData({ head: res.head, keys: res.keys, rows: res.rows });
@@ -469,7 +550,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
       });
     }, 80);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [isDuck, dataset?.duckId, view, filterKey, tableQueryState, act]);
+  }, [isDuck, dataset?.duckId, view, filterKey, tableFilterKey, tableQueryState, act]);
 
   const recipeKey = useMemo(() => (recipe ? JSON.stringify(recipe) : ""), [recipe]);
 
@@ -530,6 +611,16 @@ export function Analytics({ act, onContext, context, openRequest }: {
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [isDuck, dataset?.duckId, view, filterKey, fields, act]);
 
+  const specialCfgKey = useMemo(() => JSON.stringify(specialCfg), [specialCfg]);
+  const specialQueryFields = useMemo(() => {
+    if (!special) return fields;
+    if (special === "pivot") return fields;
+    const keys = specialCfg.fields?.length ? specialCfg.fields : (defaultSpecialConfig(special, fields).fields ?? []);
+    const ordered = keys.map((k) => fields.find((f) => f.key === k)).filter((f): f is RecipeField => Boolean(f));
+    return ordered.length ? ordered : fields;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [special, specialCfgKey, fields]);
+
   /* DuckDB「更多组件」：仪表 / 构成 / 透视走完整 src 聚合；散点矩阵 / 平行坐标用 reservoir 抽样。 */
   useEffect(() => {
     if (!isDuck || !dataset?.duckId || view !== "chart" || !special) { setDuckSpecialData(null); return; }
@@ -538,8 +629,9 @@ export function Analytics({ act, onContext, context, openRequest }: {
     const timer = window.setTimeout(() => {
       act("analyticsDuckSpecial", {
         id: dataset.duckId, kind: special,
-        fields: fields.map((f) => ({ key: f.key, label: f.label, type: f.type })),
+        fields: specialQueryFields.map((f) => ({ key: f.key, label: f.label, type: f.type })),
         filters: filterParam,
+        config: specialCfg,
       }).then((res: SpecialPrecomputed | null) => {
         if (cancelled) return;
         setDuckSpecialData(res || null);
@@ -550,7 +642,11 @@ export function Analytics({ act, onContext, context, openRequest }: {
       });
     }, 80);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [isDuck, dataset?.duckId, view, special, fields, filterKey, act]);
+  }, [isDuck, dataset?.duckId, view, special, specialQueryFields, specialCfgKey, filterKey, act]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem("cockpit.analytics.views", JSON.stringify(savedViews.slice(0, 30))); } catch { /* 存储不可用 */ }
+  }, [savedViews]);
 
   /* 自动保存（防抖）：数据本身只在内存，落盘的是快照 */
   useEffect(() => {
@@ -594,6 +690,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
     setDuckTableTotal(null);
     setDuckTableBusy(false);
     setTableQueryState({ sorts: [], query: "", page: 0, pageSize: TABLE_PAGE_SIZE });
+      setTableColFilters({});
     setDuckError("");
     setDataset(next);
     setRecipe((prev) => (prev ? makeRecipe(prev.type, normalizeRecipeTable(parse).fields) ?? suggestRecipe(parse) : suggestRecipe(parse)));
@@ -678,6 +775,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
       setDuckTableTotal(null);
       setDuckTableBusy(false);
       setTableQueryState({ sorts: [], query: "", page: 0, pageSize: TABLE_PAGE_SIZE });
+      setTableColFilters({});
       setFilters({});
       setFilterQuery({});
       setMark(null);
@@ -903,6 +1001,81 @@ export function Analytics({ act, onContext, context, openRequest }: {
     }
   };
 
+  /** 导出当前图表 PDF（把 1600×900 PNG 嵌入 A4 HTML，走主进程 printToPDF） */
+  const exportChartPdf = async () => {
+    if (!dataset) return;
+    const url = await chartImageToDataUrl(chartRef.current);
+    if (!url) { setError("当前视图没有可导出的 Skia 图表（透视表请用表格导出）"); return; }
+    const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] || c));
+    const title = `${dataset.name} · ${recipe ? (RECIPE_SCHEMAS[recipe.type]?.label || recipe.type) : (special ? (SPECIAL_CARDS.find((c) => c.kind === special)?.label || special) : "分析图")}`;
+    const meta = `${rowCount.toLocaleString()} 行 × ${fields.length} 列${isDuck ? " · DuckDB" : ""}${filterCount ? ` · ${activeFilters.map((f) => `${f.label} ${f.summary}`).join(" · ")}` : ""}`;
+    const html = `<!doctype html><meta charset="utf-8"><style>body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:20px;color:#111}.t{font-size:16px;font-weight:700;margin:0 0 4px}p{font-size:11px;color:#666;margin:0 0 14px}img{width:100%;height:auto;border:1px solid #ddd;border-radius:4px}</style><div class="t">${esc(title)}</div><p>${esc(meta)}</p><img src="${url}" alt="${esc(title)}">`;
+    try {
+      const saved = await window.harness?.exportPdf?.(html, title.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 50) || baseName());
+      if (saved) notify(`已导出 PDF：${saved}`);
+    } catch (err) {
+      setError(`导出 PDF 失败：${String((err as Error)?.message || err)}`);
+    }
+  };
+
+  const saveCurrentView = () => {
+    if (!dataset) return;
+    const name = viewName.trim() || `${dataset.name} · ${new Date().toLocaleString("zh-CN", { hour12: false })}`;
+    const item: SavedView = {
+      id: (crypto as unknown as { randomUUID?: () => string }).randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name, at: Date.now(), datasetKey: sheetDataKey, datasetName: dataset.name,
+      duckPath: isDuck ? (dataset.path || null) : null,
+      recipe, filters, view, special, specialCfg, hidden: [...hidden], mark,
+    };
+    setSavedViews((prev) => [item, ...prev].slice(0, 30));
+    setViewName("");
+    notify(`已保存视图「${name}」`);
+  };
+
+  const applySavedView = (item: SavedView) => {
+    setRecipe(item.recipe ?? null);
+    setFilters(item.filters ?? {});
+    setFilterQuery({});
+    setView(item.view || "chart");
+    setSpecial(item.special ?? null);
+    setSpecialCfg(item.specialCfg ?? {});
+    setHidden(new Set(item.hidden ?? []));
+    setMark(item.mark ?? null);
+    setMarkOnly(false);
+    setPicked(null);
+    setSheet(null);
+  };
+
+  const openSavedView = async (item: SavedView) => {
+    if (item.datasetKey === sheetDataKey) {
+      applySavedView(item);
+      notify(`已打开视图「${item.name}」`);
+      return;
+    }
+    if (item.duckPath) {
+      await openDuckPath(item.duckPath, item.datasetName);
+      applySavedView(item);
+      notify(`已重新打开 ${item.datasetName} 并应用视图「${item.name}」`);
+      return;
+    }
+    setError("这个视图绑定的是内存数据集：请重新导入原文件后再打开，或保存为 DuckDB 大文件 / .ymfig");
+  };
+
+  const copyCurrentViewJson = async () => {
+    if (!dataset) return;
+    const text = JSON.stringify({
+      dataset: dataset.name, duckPath: isDuck ? dataset.path : undefined,
+      recipe, filters, view, special, specialCfg, hidden: [...hidden], mark,
+    }, null, 2);
+    try {
+      if (window.harness?.clipboardWrite) await window.harness.clipboardWrite(text);
+      else await copyText(text);
+      notify("已复制当前视图 JSON");
+    } catch (err) {
+      setError(`复制失败：${String((err as Error)?.message || err)}`);
+    }
+  };
+
   /** 复制当前数据（TSV）：DuckDB 复制当前预览（最多 1000 行），小表复制当前筛选后的行 */
   const copyDataTsv = async () => {
     if (!dataset) return;
@@ -946,6 +1119,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
     setRecipe(null);
     setPicked(null);
     setSpecial(null);
+    setSpecialCfg({});
     setFilters({});
     setFilterQuery({});
     setMark(null);
@@ -1175,6 +1349,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
 
   const openSpecial = (card: SpecialCardData) => {
     setSpecial(card.kind);
+    setSpecialCfg(defaultSpecialConfig(card.kind, fields));
     setSheet(null);
     setPicked(null);
     setView("chart");
@@ -1286,6 +1461,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
       label: field.label,
       align: field.type === "number" ? "r" as const : undefined,
       summary: field.type === "number" ? "sum" as const : undefined,
+      filter: field.type === "number" ? "number" as const : "text" as const,
       editable: true,
     })),
     [fields],
@@ -1384,6 +1560,12 @@ export function Analytics({ act, onContext, context, openRequest }: {
           {view === "chart" && (special ? (
             <>
               <span className="an-special-name">{SPECIAL_CARDS.find((c) => c.kind === special)?.label || special}</span>
+              <button
+                className={`btn tiny${sheet === "fields" ? " on" : ""}`}
+                aria-expanded={sheet === "fields"}
+                onClick={() => setSheet((cur) => (cur === "fields" ? null : "fields"))}
+                title="选择这个组件的字段 / 度量 / 行列维度"
+              >字段 <ChevronDownIcon size={11} className={sheet === "fields" ? "rot-180" : ""} /></button>
               <button className="btn tiny" onClick={() => { setSpecial(null); setPicked(null); }} title="回到配方图表">返回图表</button>
             </>
           ) : (
@@ -1463,6 +1645,13 @@ export function Analytics({ act, onContext, context, openRequest }: {
                 onClick: () => void copyChartPng(),
               },
               {
+                id: "export-pdf",
+                label: "导出当前图表 PDF",
+                hint: view !== "chart" ? "先切到图表视图" : special === "pivot" ? "透视表请用表格导出" : "1600×900 图嵌入 A4",
+                disabled: view !== "chart" || !(recipe || special) || special === "pivot",
+                onClick: () => void exportChartPdf(),
+              },
+              {
                 id: "copy-data",
                 label: "复制数据（TSV）",
                 hint: isDuck ? "当前预览（≤1000 行）" : `当前筛选 ${rowCount.toLocaleString()} 行`,
@@ -1494,6 +1683,12 @@ export function Analytics({ act, onContext, context, openRequest }: {
                 hint: "恢复默认字段与选项",
                 onClick: resetChart,
               }] : []),
+              {
+                id: "saved-views",
+                label: "保存的视图 / 书签…",
+                hint: savedViews.length ? `已保存 ${savedViews.length} 个 · 打开或保存当前视图` : "保存当前配方 / 筛选 / 图表配置",
+                onClick: () => setSheet((cur) => (cur === "views" ? null : "views")),
+              },
               { id: "sep", separator: true },
               { id: "clear", label: "清空数据", danger: true, hint: "不删除源文件", onClick: clear },
             ], dataset.name, `${isDuck ? (countPending ? "行数统计中…" : `${rowCount.toLocaleString()} 行`) : `${dataset.rows.length.toLocaleString()} 行`} × ${fields.length} 列${isDuck ? ` · DuckDB${dataset.format ? ` · ${dataset.format.toUpperCase()}` : ""}` : ""}`)}
@@ -1636,6 +1831,182 @@ export function Analytics({ act, onContext, context, openRequest }: {
         </div>
       )}
 
+      {sheet === "views" && dataset && (
+        <div className="analytics-panel" role="group" aria-label="保存的视图" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
+          <div className="analytics-filter-head">
+            <b>保存的视图 / 书签</b>
+            <span className="meta">保存当前数据集下的配方、筛选、图表配置；最多 30 个</span>
+            <span className="spacer" />
+            <button className="btn tiny" onClick={() => void copyCurrentViewJson()}>复制当前视图 JSON</button>
+          </div>
+          <div className="analytics-field">
+            <label htmlFor="an-view-name">视图名称</label>
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                id="an-view-name"
+                className="analytics-filter-search"
+                value={viewName}
+                placeholder="例如：LOT-A 良率异常"
+                onChange={(e) => setViewName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveCurrentView(); } }}
+              />
+              <button className="btn tiny primary" onClick={saveCurrentView}>保存当前视图</button>
+            </div>
+          </div>
+          {savedViews.length ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              {savedViews.map((item) => (
+                <div key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderTop: "1px solid var(--border)" }}>
+                  <span className="ellipsis" style={{ flex: 1, minWidth: 0 }} title={item.name}>
+                    <b>{item.name}</b>
+                    <span className="meta"> · {item.datasetName} · {new Date(item.at).toLocaleString("zh-CN", { hour12: false })}</span>
+                  </span>
+                  <button className="btn tiny" onClick={() => void openSavedView(item)}>打开</button>
+                  <button
+                    className="btn tiny ghost"
+                    title="删除这个视图"
+                    aria-label={`删除视图 ${item.name}`}
+                    onClick={() => setSavedViews((prev) => prev.filter((x) => x.id !== item.id))}
+                  ><XIcon size={11} /></button>
+                </div>
+              ))}
+            </div>
+          ) : <div className="inline-empty">还没有保存的视图；配置好图表后在这里命名保存。</div>}
+        </div>
+      )}
+
+      {view === "chart" && special && sheet === "fields" && dataset && (() => {
+        const scfg = { ...defaultSpecialConfig(special, fields), ...specialCfg };
+        const nums = fields.filter((f) => f.type === "number");
+        const cats = fields.filter((f) => f.type === "category");
+        const selectedKeys = scfg.fields?.length ? scfg.fields : [];
+        const setKeys = (keys: string[]) => setSpecialCfg({ ...specialCfg, fields: keys });
+        if (special === "gauge") {
+          return (
+            <div className="analytics-panel" role="group" aria-label="组件字段">
+              <div className="analytics-field">
+                <label htmlFor="an-sp-field">数值字段</label>
+                <select id="an-sp-field" value={selectedKeys[0] || ""} onChange={(e) => setKeys(e.target.value ? [e.target.value] : [])}>
+                  {nums.length ? nums.map((f) => <option key={f.key} value={f.key}>{f.label}</option>) : <option value="">（没有数值字段）</option>}
+                </select>
+              </div>
+            </div>
+          );
+        }
+        if (special === "stacked") {
+          return (
+            <div className="analytics-panel" role="group" aria-label="组件字段">
+              <div className="analytics-field">
+                <label htmlFor="an-sp-field">分类字段</label>
+                <select id="an-sp-field" value={selectedKeys[0] || ""} onChange={(e) => setKeys(e.target.value ? [e.target.value] : [])}>
+                  {cats.length ? cats.map((f) => <option key={f.key} value={f.key}>{f.label}</option>) : <option value="">（没有分类字段）</option>}
+                </select>
+              </div>
+            </div>
+          );
+        }
+        if (special === "splom" || special === "parallel") {
+          return (
+            <div className="analytics-panel" role="group" aria-label="组件字段">
+              <div className="analytics-field">
+                <label>数值字段（最多 6 个，按勾选顺序参与）</label>
+                <div className="analytics-fields">
+                  {nums.map((f) => {
+                    const on = selectedKeys.includes(f.key);
+                    return (
+                      <label key={f.key}>
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          onChange={(e) => {
+                            const next = e.target.checked ? [...selectedKeys, f.key].slice(0, 6) : selectedKeys.filter((k) => k !== f.key);
+                            setKeys(next);
+                          }}
+                        />
+                        <span>{f.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          );
+        }
+        if (special === "pivot") {
+          const rowDims = scfg.rowDims?.length ? scfg.rowDims : [cats[0]?.key ?? fields[0]?.key].filter(Boolean);
+          const row1 = rowDims[0] ?? "";
+          const row2 = rowDims[1] ?? "";
+          const col = scfg.colDim ?? "";
+          const measure = scfg.measure ?? "";
+          const setPivot = (patch: Partial<SpecialConfig>) => setSpecialCfg({ ...specialCfg, ...patch });
+          const setRow = (index: 0 | 1, key: string) => {
+            const next = [index === 0 ? key : row1, index === 1 ? key : row2].filter(Boolean);
+            setPivot({ rowDims: next });
+          };
+          return (
+            <div className="analytics-panel" role="group" aria-label="透视表字段">
+              <div className="analytics-field">
+                <label htmlFor="an-pv-r1">行维度 1</label>
+                <select id="an-pv-r1" value={row1} onChange={(e) => setRow(0, e.target.value)}>
+                  {fields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </select>
+              </div>
+              <div className="analytics-field">
+                <label htmlFor="an-pv-r2">行维度 2（可选）</label>
+                <select id="an-pv-r2" value={row2} onChange={(e) => setRow(1, e.target.value)}>
+                  <option value="">（无）</option>
+                  {fields.filter((f) => f.key !== row1).map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </select>
+              </div>
+              <div className="analytics-field">
+                <label htmlFor="an-pv-col">列维度（可选）</label>
+                <select id="an-pv-col" value={col} onChange={(e) => setPivot({ colDim: e.target.value || null })}>
+                  <option value="">（无）</option>
+                  {cats.filter((f) => f.key !== row1 && f.key !== row2).map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </select>
+              </div>
+              <div className="analytics-field">
+                <label htmlFor="an-pv-m">度量（均值；不选 = 行数）</label>
+                <select id="an-pv-m" value={measure} onChange={(e) => setPivot({ measure: e.target.value || null })}>
+                  <option value="">行数</option>
+                  {nums.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </select>
+              </div>
+            </div>
+          );
+        }
+        if (special === "graphical") {
+          const rowKey = selectedKeys[0] ?? cats[0]?.key ?? fields[0]?.key ?? "";
+          const metricKeys = selectedKeys.slice(1).filter((k) => nums.some((f) => f.key === k));
+          const toggleMetric = (key: string, on: boolean) => {
+            const next = on ? [...metricKeys, key].slice(0, 5) : metricKeys.filter((k) => k !== key);
+            setKeys([rowKey, ...next].filter(Boolean));
+          };
+          return (
+            <div className="analytics-panel" role="group" aria-label="Graphical Table 字段">
+              <div className="analytics-field">
+                <label htmlFor="an-gt-row">行字段</label>
+                <select id="an-gt-row" value={rowKey} onChange={(e) => setKeys([e.target.value, ...metricKeys])}>
+                  {fields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </select>
+              </div>
+              <div className="analytics-field">
+                <label>数值指标（最多 5 个；按行取均值）</label>
+                <div className="analytics-fields">
+                  {nums.filter((f) => f.key !== rowKey).map((f) => (
+                    <label key={f.key}>
+                      <input type="checkbox" checked={metricKeys.includes(f.key)} onChange={(e) => toggleMetric(f.key, e.target.checked)} />
+                      <span>{f.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        }
+        return null;
+      })()}
+
       {(error || duckError) && (
         <div className="analytics-bar">
           <span className="dot red" />
@@ -1728,7 +2099,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
                 </div>
               ) : null}
               {special ? (
-                <SpecialChart kind={special} table={table} fields={fields} height={Math.max(140, chartHeight - 12)} precomputed={isDuck ? duckSpecialData : undefined} />
+                <SpecialChart kind={special} table={table} fields={fields} height={Math.max(140, chartHeight - 12)} precomputed={isDuck ? duckSpecialData : undefined} config={specialCfg} />
               ) : recipe ? (
                 <RecipeChart
                   table={table}
@@ -1814,6 +2185,14 @@ export function Analytics({ act, onContext, context, openRequest }: {
                 {filterCount || markOnly ? `${normalized.rows.length.toLocaleString()} / ${dataset.rows.length.toLocaleString()}` : dataset.rows.length.toLocaleString()} 行 × {dataset.head.length} 列
               </span>
             )}
+            {isDuck && (duckBusy || duckTableBusy) ? (
+              <button
+                type="button"
+                className="btn tiny"
+                title="中断当前 DuckDB 查询"
+                onClick={() => void act("analyticsDuckCancel", { id: dataset?.duckId }).catch(() => undefined)}
+              >取消查询</button>
+            ) : null}
             {duckSampledView ? (
               <span className="an-sample-note" title="DuckDB 下该视图读取 sample 抽样表（≤20,000 行）做形状预览；柱状 / 折线 / 热图等聚合图仍扫全量 src">
                 抽样预览{duckSample?.rows?.length != null ? ` ${duckSample.rows.length.toLocaleString()} 行` : ""}

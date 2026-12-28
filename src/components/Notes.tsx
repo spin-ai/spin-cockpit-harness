@@ -24,6 +24,8 @@ type PageSummary = {
 type Citation = { id: string; pageId: string; sourceId: string; quote?: string; locator?: string; source?: Source };
 type Page = Omit<PageSummary, "citations" | "backlinks"> & { content: string; citations: Citation[]; backlinks: PageSummary[] };
 type Source = { id: string; title: string; kind: string; uri?: string; createdAt: number; citations: number; content?: string };
+type Revision = { id: string; reason: string; status: string; createdAt: number; chars: number; preview?: string };
+type RevisionView = { id: string; reason: string; status: string; createdAt: number; content: string };
 /** 人工结论：人改过的一句话，整理时必须逐条校验，不能静默丢 */
 type Claim = { id: string; pageId: string; quote: string; status: "active" | "conflict" | "orphan"; kind: string; provenance?: { by: string; at: number; from?: string } | null; checkedAt?: number | null };
 type ClaimIssue = { pageId: string; title: string; status: string; claims: { id: string; quote: string; status: string }[] };
@@ -176,6 +178,11 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
   const [graphData, setGraphData] = useState<GraphData | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
   const [sourceView, setSourceView] = useState<Source | null>(null);
+  const [history, setHistory] = useState<{ docId: string; title: string } | null>(null);
+  const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [revView, setRevView] = useState<RevisionView | null>(null);
+  const [histBusy, setHistBusy] = useState(false);
+  const [evalReport, setEvalReport] = useState<{ total: number; hit1: number; hit5: number; recall1: number; recall5: number; misses: { title: string; top: string[] }[] } | null>(null);
   const [sourceDraft, setSourceDraft] = useState<SourceDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -702,6 +709,51 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
     } catch (err) { fail(err); } finally { setBusy(false); }
   };
 
+  /** 版本历史：保存 / 审核 / 恢复都会留下 revision；可查看全文并恢复为草稿 */
+  const openHistory = async (doc: Doc) => {
+    if (doc.local) return;
+    setHistory({ docId: doc.id, title: doc.title });
+    setRevisions([]);
+    setRevView(null);
+    try {
+      const list = await invoke("wiki.revisions", { id: doc.id });
+      setRevisions(Array.isArray(list) ? list : []);
+    } catch (err) { fail(err); }
+  };
+
+  const viewRevision = async (docId: string, revId: string) => {
+    try {
+      const rev = await invoke("wiki.revision", { id: docId, revId });
+      setRevView(rev || null);
+    } catch (err) { fail(err); }
+  };
+
+  const restoreRevision = async () => {
+    if (!history || !revView) return;
+    if (!(await confirmDialog(`恢复「${history.title}」到这个版本？\n\n当前内容会先留一条历史版本；恢复后页面回到草稿状态，需要重新审核。`))) return;
+    setHistBusy(true);
+    try {
+      const page = await invoke("wiki.restoreRevision", { id: history.docId, revId: revView.id });
+      if (page) {
+        setDocs((current) => ({ ...current, [page.id]: { ...page, dirty: false } }));
+        setNotice("已恢复历史版本（记为草稿）");
+        await refresh();
+        const list = await invoke("wiki.revisions", { id: history.docId });
+        setRevisions(Array.isArray(list) ? list : []);
+        setRevView(null);
+      }
+    } catch (err) { fail(err); } finally { setHistBusy(false); }
+  };
+
+  /** 检索自检：用现有页面标题跑固定查询，看 Top1 / Top5 找回率（确定性，不调模型） */
+  const runSelfTest = async () => {
+    setBusy(true);
+    try {
+      const res = await invoke("wiki.selfTest", { limit: 60 });
+      if (res) setEvalReport(res);
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
+
   const openSource = async (sourceId: string) => {
     try {
       const source = sources.find((s) => s.id === sourceId) || await invoke("wiki.source", { id: sourceId });
@@ -787,6 +839,13 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
     () => pages.filter((p) => p.status === "draft" && p.title !== "Wiki 索引").length,
     [pages],
   );
+
+  /** 预览 HTML 只随文档内容变化，状态广播 / 侧栏操作不重新解析 Markdown */
+  const previewHtml = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const d of Object.values(docs)) out[d.id] = renderMarkdown(wikiMarkdown(d.content));
+    return out;
+  }, [docs]);
 
   const filteredSources = useMemo(() => sources.filter((s) => !query || `${s.title} ${s.uri || ""}`.toLowerCase().includes(query.toLowerCase())), [sources, query]);
   // 顺序沿用插件给的原顺序（新建的在前），不再插入「最近打开」——那会让点选和自动保存把行挪位。
@@ -919,6 +978,7 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
                   ) : (
                     <>
                       {doc.status === "draft" && <button onClick={() => void reviewPage(doc.id, "reject")} disabled={busy}>退回</button>}
+                      <button onClick={() => void openHistory(doc)} disabled={busy}>版本历史…</button>
                       <button onClick={() => void createTask()} disabled={busy}>创建任务</button>
                       <button onClick={() => void exportPdf()}>导出 PDF</button>
                     </>
@@ -928,7 +988,7 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
               </div>
             </div>
             {mode === "preview" ? (
-              <div className="notes-preview markdown-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(wikiMarkdown(doc.content)) }} onClick={(e) => {
+              <div className="notes-preview markdown-body" dangerouslySetInnerHTML={{ __html: previewHtml[doc.id] || "" }} onClick={(e) => {
                 const anchor = (e.target as HTMLElement).closest("a");
                 const href = anchor?.getAttribute("href") || "";
                 if (!href) return;
@@ -1285,6 +1345,7 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
               <button onClick={() => void exportMarkdown()} disabled={busy || pages.length === 0}>导出 Markdown…</button>
               <button onClick={() => void exportPdf()} disabled={!activeDoc}>导出当前页 PDF…</button>
               <div className="row-menu-label">状态</div>
+              <button onClick={() => void runSelfTest()} disabled={busy || pages.length === 0} title="用页面标题当固定查询，检查 Top1 / Top5 能否找回原页面">检索自检…</button>
               <button onClick={() => void refresh()}>刷新</button>
             </RowMenu>
           </>
@@ -1734,6 +1795,62 @@ export function Notes({ state, act, onOpenTodo, openRequest, initialTab }: {
             <div className="notes-source-head"><div><b>{sourceView.title}</b><span className="mono">{sourceView.kind} {sourceView.uri ? `· ${sourceView.uri}` : ""}</span></div><button className="icon-btn" title="关闭" aria-label="关闭来源" onClick={() => setSourceView(null)}><XIcon size={14} /></button></div>
             <div className="notes-source-read">{sourceView.content || "（source 内容未加载）"}</div>
             <div className="notes-source-actions"><button className="btn tiny" onClick={() => sendSourceToChat(sourceView)}>发送到 Chat 整理</button></div>
+          </div>
+        </div>
+      )}
+
+      {evalReport && (
+        <div className="notes-source-modal" onClick={() => setEvalReport(null)}>
+          <div className="notes-source-card" onClick={(e) => e.stopPropagation()}>
+            <div className="notes-source-head">
+              <div><b>检索自检</b><span>固定查询（页面标题）× {evalReport.total} 个页面 · 含图谱一跳关联</span></div>
+              <button className="icon-btn" title="关闭" aria-label="关闭检索自检" onClick={() => setEvalReport(null)}><XIcon size={14} /></button>
+            </div>
+            <div className="notes-source-read">
+              <p>Top1 命中：{evalReport.hit1}/{evalReport.total}（{(evalReport.recall1 * 100).toFixed(1)}%）</p>
+              <p>Top5 命中：{evalReport.hit5}/{evalReport.total}（{(evalReport.recall5 * 100).toFixed(1)}%）</p>
+              {evalReport.misses.length > 0 && (
+                <>
+                  <p style={{ marginTop: 12 }}>没进 Top5 的页面：</p>
+                  {evalReport.misses.map((miss) => (
+                    <p key={miss.title}>· {miss.title}　→ 返回：{miss.top.join(" / ") || "无结果"}</p>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {history && (
+        <div className="notes-source-modal" onClick={() => setHistory(null)}>
+          <div className="notes-source-card notes-history-card" onClick={(e) => e.stopPropagation()}>
+            <div className="notes-source-head">
+              <div><b>{history.title} · 版本历史</b><span>每次保存 / 审核 / 恢复都会留一条；恢复前会自动留底当前版本</span></div>
+              <button className="icon-btn" title="关闭" aria-label="关闭版本历史" onClick={() => setHistory(null)}><XIcon size={14} /></button>
+            </div>
+            <div className="notes-history-grid">
+              <div className="notes-history-list">
+                {revisions.length === 0 && <p className="inline-empty">还没有历史版本，保存一次后会出现。</p>}
+                {revisions.map((rev) => (
+                  <button key={rev.id} className={`notes-rev ${revView?.id === rev.id ? "on" : ""}`} onClick={() => void viewRevision(history.docId, rev.id)}>
+                    <b>{rev.reason === "edit" ? "保存" : rev.reason.startsWith("review:") ? `审核 → ${rev.reason.split(":")[1] === "reviewed" ? "已接受" : "草稿"}` : rev.reason === "before-restore" ? "恢复前留底" : rev.reason.startsWith("restore:") ? "恢复版本" : rev.reason}</b>
+                    <span>{new Date(rev.createdAt).toLocaleString()} · {rev.status} · {rev.chars} 字</span>
+                  </button>
+                ))}
+              </div>
+              <div className="notes-history-preview">
+                {revView ? (
+                  <>
+                    <div className="notes-history-bar">
+                      <span>{new Date(revView.createdAt).toLocaleString()} · {revView.reason} · {String(revView.content || "").length} 字</span>
+                      <button className="btn tiny primary" disabled={histBusy} onClick={() => void restoreRevision()}>{histBusy ? "恢复中…" : "恢复此版本"}</button>
+                    </div>
+                    <pre className="notes-source-read notes-rev-read">{revView.content}</pre>
+                  </>
+                ) : <p className="inline-empty">左侧选一个版本查看全文，确认后可以恢复。</p>}
+              </div>
+            </div>
           </div>
         </div>
       )}

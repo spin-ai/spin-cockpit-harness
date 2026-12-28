@@ -19,7 +19,7 @@ export const THEMES = {
   paper: {
     label: "纸白",
     bg: "#F7F7F5", panel: "#FFFFFF", fg: "#14161A", muted: "#5B6472",
-    line: "#E2E4E8", accent: "#2F6FED", accent2: "#12A594", onAccent: "#FFFFFF",
+    line: "#E2E4E8", accent: "#2A63D6", accent2: "#12A594", onAccent: "#FFFFFF",
   },
   graphite: {
     label: "石墨",
@@ -29,7 +29,7 @@ export const THEMES = {
   clay: {
     label: "陶土",
     bg: "#FBF7F2", panel: "#FFFFFF", fg: "#241E1A", muted: "#6B5D52",
-    line: "#E8DED3", accent: "#C26B3F", accent2: "#2F6F6A", onAccent: "#FFFFFF",
+    line: "#E8DED3", accent: "#A9522A", accent2: "#2F6F6A", onAccent: "#FFFFFF",
   },
   ink: {
     label: "墨蓝",
@@ -50,7 +50,7 @@ const M = FRAME.margin;
 
 const SECTION_LABEL = {
   cover: "封面", agenda: "目录", section: "章节", bullets: "要点", "two-column": "对照",
-  quote: "观点", metrics: "指标", timeline: "路径", image: "图示", closing: "收尾",
+  quote: "观点", metrics: "指标", timeline: "路径", image: "图示", table: "表格", closing: "收尾",
 };
 
 /** 背景块：整页大小，标成装饰，门禁不拿它当越界对象 */
@@ -396,6 +396,67 @@ function image(theme, page, ctx) {
   ];
 }
 
+function tableLayout(theme, page, ctx) {
+  const head = header(theme, page, ctx);
+  const band = contentBand(head.fitted.lines.length);
+  const raw = page.table && (page.table.headers?.length || page.table.rows?.length) ? page.table : null;
+  const fallbackRows = (page.bullets || []).slice(0, 8).map((bullet, index) => [String(index + 1), bullet]);
+  const headers = raw?.headers?.length ? raw.headers.slice(0, 6) : ["#", "要点"];
+  const bodyRows = (raw?.rows?.length ? raw.rows : fallbackRows.length ? fallbackRows : [["", "暂无表格数据"]]).slice(0, 8);
+  const cols = Math.max(headers.length, ...bodyRows.map((row) => row.length), 1);
+  const headersNorm = Array.from({ length: cols }, (_, i) => String(headers[i] ?? ""));
+  const rowsNorm = bodyRows.map((row) => Array.from({ length: cols }, (_, i) => String(row[i] ?? "")));
+  const width = FRAME.contentWidth;
+  const totalRows = rowsNorm.length + 1;
+  const rowHeight = Math.max(44, Math.min(72, Math.floor((band.height - SPACE.xs) / Math.max(1, totalRows))));
+  const tableHeight = rowHeight * totalRows;
+  const colWidth = width / cols;
+  const padX = SPACE.sm;
+  const items = [
+    background(theme),
+    ...decor(theme, ctx.index),
+    ...head.items,
+    rectItem({ x: M, y: band.top, width, height: tableHeight, fill: theme.panel, stroke: theme.line, rx: 12, role: "panel" }),
+    rectItem({ x: M, y: band.top, width, height: rowHeight, fill: theme.accent, rx: 12, role: "panel" }),
+  ];
+  for (let r = 1; r < totalRows; r += 1) {
+    if (r % 2 === 0) {
+      items.push(rectItem({ x: M + 1, y: band.top + r * rowHeight, width: width - 2, height: rowHeight, fill: theme.bg, opacity: 0.35, role: "panel" }));
+    }
+    items.push(lineItem({ x1: M, y1: band.top + r * rowHeight, x2: M + width, y2: band.top + r * rowHeight, stroke: theme.line, width: 1, opacity: 0.9 }));
+  }
+  for (let c = 1; c < cols; c += 1) {
+    items.push(lineItem({ x1: M + c * colWidth, y1: band.top, x2: M + c * colWidth, y2: band.top + tableHeight, stroke: theme.line, width: 1, opacity: 0.7 }));
+  }
+  const allRows = [headersNorm, ...rowsNorm];
+  allRows.forEach((row, rowIndex) => {
+    const isHeader = rowIndex === 0;
+    row.forEach((cell, colIndex) => {
+      const cellX = M + colIndex * colWidth + padX;
+      const cellY = band.top + rowIndex * rowHeight;
+      const cellWidth = colWidth - padX * 2;
+      const fitted = fitText(cell, { maxWidth: cellWidth, maxLines: 2, preferred: TYPE.label, minSize: TYPE.caption });
+      if (!fitted.lines.length) return;
+      const textHeight = (fitted.lines.length - 1) * fitted.size * LINE.normal + fitted.size * 1.2;
+      const top = cellY + Math.max(SPACE.xxs, (rowHeight - textHeight) / 2);
+      items.push(textItem({
+        id: `table-${rowIndex}-${colIndex}`,
+        role: isHeader ? "label" : "body",
+        x: cellX,
+        y: top + fitted.size * 0.85,
+        size: fitted.size,
+        lineHeight: LINE.normal,
+        weight: isHeader ? 600 : 400,
+        fill: isHeader ? theme.onAccent : theme.fg,
+        lines: fitted.lines,
+        maxWidth: cellWidth,
+        container: { x: cellX, y: cellY, width: cellWidth, height: rowHeight },
+      }));
+    });
+  });
+  return [...items, ...footer(theme, ctx)];
+}
+
 function closing(theme, page, ctx) {
   const head = header(theme, page, ctx);
   const band = contentBand(head.fitted.lines.length);
@@ -411,7 +472,7 @@ function closing(theme, page, ctx) {
   ];
 }
 
-const LAYOUTS = { cover, agenda, section, bullets, "two-column": twoColumn, quote, metrics, timeline, image, closing };
+const LAYOUTS = { cover, agenda, section, bullets, "two-column": twoColumn, quote, metrics, timeline, image, table: tableLayout, closing };
 
 const SAFE_LAYOUTS = new Set(["bullets", "agenda", "closing"]);
 

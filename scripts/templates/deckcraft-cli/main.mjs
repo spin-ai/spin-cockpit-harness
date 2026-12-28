@@ -70,6 +70,16 @@ async function render(index) {
   return { png, slide: index, rel: current.rel, inspect: info };
 }
 
+async function applyCommand(command) {
+  if (!current.full) throw new Error("先打开一份 deck");
+  const temp = path.join(ctxRef.dataDir, `edit-${Date.now()}.pptx`);
+  await run(["run", "--in", current.full, "--cmd", command, "--save", temp]);
+  const backup = `${current.full}.bak`;
+  try { await fs.copyFile(current.full, backup); } catch { /* ignore */ }
+  await fs.rename(temp, current.full);
+  return render(slideIndex);
+}
+
 async function open({ rel = "", index = 0 } = {}) {
   const found = await resolveDeck(rel);
   current = found;
@@ -82,13 +92,8 @@ async function setText({ id, text } = {}) {
   if (!id) throw new Error("缺少 shape id");
   const value = String(text ?? "");
   if (value.length > 4000) throw new Error("文本太长");
-  const temp = path.join(ctxRef.dataDir, `edit-${Date.now()}.pptx`);
   const command = `text.set=${JSON.stringify({ id: Number(id), text: value })}`;
-  await run(["run", "--in", current.full, "--cmd", command, "--save", temp]);
-  const backup = `${current.full}.bak`;
-  try { await fs.copyFile(current.full, backup); } catch { /* ignore */ }
-  await fs.rename(temp, current.full);
-  return render(slideIndex);
+  return applyCommand(command);
 }
 
 export async function activate(ctx) {
@@ -105,13 +110,55 @@ export async function activate(ctx) {
   ctx.api.handle("deck.replace", async ({ text = "", with: withText = "" } = {}) => {
     if (!current.full) throw new Error("先打开一份 deck");
     if (!String(text)) throw new Error("缺少要替换的文字");
-    const temp = path.join(ctxRef.dataDir, `replace-${Date.now()}.pptx`);
     const command = `text.replace=${JSON.stringify({ text: String(text), with: String(withText) })}`;
-    await run(["run", "--in", current.full, "--cmd", command, "--save", temp]);
-    const backup = `${current.full}.bak`;
-    try { await fs.copyFile(current.full, backup); } catch { /* ignore */ }
-    await fs.rename(temp, current.full);
-    return render(slideIndex);
+    return applyCommand(command);
+  });
+  ctx.api.handle("deck.newSlide", async ({ index, title = "", body = "", layout = "titleAndContent" } = {}) => {
+    const payload = { layout, ...(title ? { title: String(title) } : {}), ...(body ? { body: String(body) } : {}) };
+    if (index !== undefined && Number.isFinite(Number(index))) payload.at = Number(index);
+    const out = await applyCommand(`slide.new=${JSON.stringify(payload)}`);
+    if (index !== undefined && Number.isFinite(Number(index))) slideIndex = Number(index);
+    return out;
+  });
+  ctx.api.handle("deck.deleteSlide", async ({ index } = {}) => {
+    if (!current.full) throw new Error("先打开一份 deck");
+    const target = index !== undefined && Number.isFinite(Number(index)) ? Number(index) : slideIndex;
+    const out = await applyCommand(`slide.delete=${JSON.stringify({ index: target })}`);
+    slideIndex = Math.max(0, Math.min(slideIndex, target > 0 ? target - 1 : 0));
+    return out;
+  });
+  ctx.api.handle("deck.moveSlide", async ({ from, to } = {}) => {
+    if (!current.full) throw new Error("先打开一份 deck");
+    const out = await applyCommand(`slide.move=${JSON.stringify({ from: Number(from) || 0, to: Number(to) || 0 })}`);
+    return out;
+  });
+  ctx.api.handle("deck.notes", async ({ index, text = "" } = {}) => {
+    if (!current.full) throw new Error("先打开一份 deck");
+    const payload = { text: String(text), ...(index !== undefined && Number.isFinite(Number(index)) ? { index: Number(index) } : {}) };
+    return applyCommand(`slide.notes=${JSON.stringify(payload)}`);
+  });
+  ctx.api.handle("deck.renameSlide", async ({ index, name = "" } = {}) => {
+    if (!current.full) throw new Error("先打开一份 deck");
+    const payload = { name: String(name), ...(index !== undefined && Number.isFinite(Number(index)) ? { index: Number(index) } : {}) };
+    return applyCommand(`slide.rename=${JSON.stringify(payload)}`);
+  });
+  ctx.api.handle("deck.outline", async ({ text = "", markdown = true } = {}) => {
+    if (!current.full) throw new Error("先打开一份 deck");
+    if (!String(text).trim()) throw new Error("大纲内容不能为空");
+    return applyCommand(`slide.fromOutline=${JSON.stringify({ text: String(text), markdown: Boolean(markdown) })}`);
+  });
+  ctx.api.handle("deck.export", async ({ format = "pdf", path: relPath = "" } = {}) => {
+    if (!current.full) throw new Error("先打开一份 deck");
+    const root = await ctxRef.fs.projectRoot();
+    const formatExt = ({ pdf: "pdf", md: "md", markdown: "md", txt: "txt", png: "png", jpg: "jpg", gif: "gif", pptx: "pptx", deckcraft: "deckcraft" })[String(format || "pdf").toLowerCase()] || "";
+    if (!formatExt) throw new Error(`不支持的导出格式：${format}`);
+    const base = current.rel ? path.basename(current.rel, path.extname(current.rel)) : "deck";
+    const rel = String(relPath || `deck-export/${base}.${formatExt}`).replace(/^\/+/, "");
+    const full = path.resolve(root, rel);
+    if (full !== root && !full.startsWith(root + path.sep)) throw new Error("导出路径越出项目目录");
+    await fs.mkdir(path.dirname(full), { recursive: true });
+    await run(["convert", current.full, full]);
+    return { ok: true, path: full, rel: path.relative(root, full), format: formatExt };
   });
   ctx.api.handle("deck.save", async () => ({ ok: true, path: current.full, rel: current.rel }));
   ctx.api.handle("deck.info", async () => {

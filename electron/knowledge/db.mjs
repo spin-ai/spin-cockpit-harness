@@ -43,8 +43,21 @@ CREATE TABLE IF NOT EXISTS chunks (
   heading TEXT,
   char_start INTEGER,
   char_end INTEGER,
-  text TEXT NOT NULL
+  text TEXT NOT NULL,
+  edited INTEGER DEFAULT 0
 );
+-- 分块手改历史：每次编辑 / 恢复前留一版，可按块回滚
+CREATE TABLE IF NOT EXISTS chunk_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id TEXT NOT NULL,
+  chunk_id INTEGER NOT NULL,
+  page_no INTEGER,
+  heading TEXT,
+  text TEXT NOT NULL,
+  reason TEXT DEFAULT 'edit',
+  created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS chunk_history_lookup ON chunk_history(doc_id, chunk_id, id DESC);
 CREATE INDEX IF NOT EXISTS chunks_doc ON chunks(doc_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(bigram, tokenize='unicode61');
@@ -81,6 +94,7 @@ export function openKnowledgeDb(file) {
   db.exec("PRAGMA foreign_keys = ON");
   db.exec(SCHEMA);
   ensureColumn(db, "documents", "engine", "TEXT");
+  ensureColumn(db, "chunks", "edited", "INTEGER DEFAULT 0");
   migrate(db);
   return db;
 }

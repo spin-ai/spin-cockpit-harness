@@ -2,11 +2,11 @@
  * RecipeChart 的 Skia 2D 绘制实现（所有图共用 Canvas2D / Skia 后端）。
  * 只负责画和登记点击热区；标题 / 图例 / 导出工具栏仍在 React 外壳。
  */
-import type { ChartRecipe, RecipeChartData } from '../chartkit/recipe'
-import type { SkiaFrame, SkiaHit } from './SkiaChart'
-import { fmtNum, fmtPct, fmtCompact, clipText } from './theme'
-import { binColor } from '../chartkit/theme'
-import { dedupeCells, seqColor } from '../chartkit/wafer'
+import type { ChartRecipe, RecipeChartData } from '../chartkit/recipe.ts'
+import type { SkiaFrame, SkiaHit } from './SkiaChart.ts'
+import { fmtNum, fmtPct, fmtCompact, clipText } from './theme.ts'
+import { binColor } from '../chartkit/theme.ts'
+import { dedupeCells, seqColor } from '../chartkit/wafer.ts'
 
 const FONT_SIZE = 10.5
 
@@ -309,7 +309,9 @@ export function drawRecipeChart(
     case 'line': {
       const { labels, series } = data
       if (!labels.length || !series.length) { drawEmpty(ctx, frame); break }
-      const all = series.flatMap((s) => s.values.filter(Number.isFinite))
+      const missingMode = recipe.missingMode ?? 'break'
+      const effValues = (s: (typeof series)[number]) => s.values.map((v) => (Number.isFinite(v) ? v : missingMode === 'zero' ? 0 : NaN))
+      const all = series.flatMap((s) => effValues(s).filter(Number.isFinite))
       if (!all.length) { drawEmpty(ctx, frame); break }
       let lo = recipe.yMin != null ? Number(recipe.yMin) : Math.min(...all)
       let hi = recipe.yMax != null ? Number(recipe.yMax) : Math.max(...all)
@@ -331,44 +333,87 @@ export function drawRecipeChart(
       }
       series.forEach((s, si) => {
         const color = recipe.yColor || s.color || th.series[si % th.series.length]
-        const pts = s.values.map((v, i) => (Number.isFinite(v) ? { i, v, x: xOf(i), y: yOf(v) } : null)).filter(Boolean) as { i: number; v: number; x: number; y: number }[]
+        const vals = effValues(s)
+        const pts = vals.map((v, i) => (Number.isFinite(v) ? { i, v, x: xOf(i), y: yOf(v) } : null)).filter(Boolean) as { i: number; v: number; x: number; y: number }[]
         if (!pts.length) return
+        // break：缺失值处断开；skip：跳过缺失点直接连线；zero：缺失当 0
+        const segments: { i: number; v: number; x: number; y: number }[][] = []
+        let cur: { i: number; v: number; x: number; y: number }[] = []
+        for (let i = 0; i < vals.length; i += 1) {
+          const v = vals[i]
+          if (Number.isFinite(v)) cur.push({ i, v, x: xOf(i), y: yOf(v) })
+          else if (missingMode === 'break') { if (cur.length) segments.push(cur); cur = [] }
+        }
+        if (cur.length) segments.push(cur)
+        const drawPts = segments.flat()
         if (recipe.lineStyle === 'area') {
-          ctx.save()
-          ctx.beginPath()
-          ctx.moveTo(pts[0].x, plot.y + plot.h)
-          for (const p of pts) ctx.lineTo(p.x, p.y)
-          ctx.lineTo(pts[pts.length - 1].x, plot.y + plot.h)
-          ctx.closePath()
-          ctx.globalAlpha = 0.15
-          ctx.fillStyle = color
-          ctx.fill()
-          ctx.restore()
+          for (const seg of segments) {
+            ctx.save()
+            ctx.beginPath()
+            ctx.moveTo(seg[0].x, plot.y + plot.h)
+            for (const p of seg) ctx.lineTo(p.x, p.y)
+            ctx.lineTo(seg[seg.length - 1].x, plot.y + plot.h)
+            ctx.closePath()
+            ctx.globalAlpha = 0.15
+            ctx.fillStyle = color
+            ctx.fill()
+            ctx.restore()
+          }
         }
         if (recipe.lineStyle === 'bar') {
           const bw = Math.max(2, plot.w / Math.max(1, labels.length) * 0.55)
-          for (const p of pts) roundRect(ctx, p.x - bw / 2, p.y, bw, plot.y + plot.h - p.y, 1.5, color)
+          for (const p of drawPts) roundRect(ctx, p.x - bw / 2, p.y, bw, plot.y + plot.h - p.y, 1.5, color)
         } else {
-          ctx.save()
-          ctx.beginPath()
-          ctx.strokeStyle = color
-          ctx.lineWidth = 2
-          pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))
-          ctx.stroke()
-          ctx.restore()
-          if (pts.length <= 30 || opts.selected != null) {
-            for (const p of pts) circle(ctx, p.x, p.y, 2.3, color)
+          for (const seg of segments) {
+            ctx.save()
+            ctx.beginPath()
+            ctx.strokeStyle = color
+            ctx.lineWidth = 2
+            seg.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))
+            ctx.stroke()
+            ctx.restore()
+          }
+          if (drawPts.length <= 30 || opts.selected != null) {
+            for (const p of drawPts) circle(ctx, p.x, p.y, 2.3, color)
           }
         }
-        for (const p of pts) {
-          addHit(hits, {
-            x: p.x - 8, y: p.y - 8, w: 16, h: 16, value: labels[p.i],
-            tip: { title: labels[p.i], rows: [{ label: s.label, value: `${fmtNum(p.v)}${recipe.unitSuffix ?? ''}`, color }] },
+      })
+      // 每个 X 类目一条透明竖带命中：hover 时 tooltip 汇总所有系列，并画十字准星
+      const bandW = labels.length > 1 ? plot.w / (labels.length - 1) : plot.w
+      const maxBands = labels.length <= 400 ? labels.length : 0
+      if (!maxBands) {
+        // 类目很多时退回逐点命中，避免热区数量爆炸
+        for (const s of series) {
+          const color = recipe.yColor || s.color || th.primary
+          const vals = effValues(s)
+          vals.forEach((v, i) => {
+            if (!Number.isFinite(v)) return
+            addHit(hits, {
+              x: xOf(i) - 8, y: yOf(v) - 8, w: 16, h: 16, value: labels[i],
+              tip: { title: String(labels[i]), rows: [{ label: s.label, value: `${fmtNum(v)}${recipe.unitSuffix ?? ''}`, color }] },
+            })
           })
         }
-      })
-      if (opts.selected != null) {
-        const idx = labels.findIndex((l) => l === opts.selected)
+      }
+      for (let i = 0; i < maxBands; i += 1) {
+        const cx = xOf(i)
+        const x = Math.max(plot.x, cx - bandW / 2)
+        const w = Math.min(plot.x + plot.w - x, bandW)
+        addHit(hits, {
+          x, y: plot.y, w: Math.max(2, w), h: plot.h, value: labels[i],
+          tip: {
+            title: String(labels[i]),
+            rows: series.map((s, si) => {
+              const v = effValues(s)[i]
+              const color = recipe.yColor || s.color || th.series[si % th.series.length]
+              return { label: s.label, value: Number.isFinite(v) ? `${fmtNum(v)}${recipe.unitSuffix ?? ''}` : '—', color }
+            }),
+          },
+        })
+      }
+      const marker = frame.hover ?? opts.selected ?? null
+      if (marker != null) {
+        const idx = labels.findIndex((l) => l === marker)
         if (idx >= 0) line(ctx, xOf(idx), plot.y, xOf(idx), plot.y + plot.h, th.ink4, 1, [3, 3])
       }
       break

@@ -692,6 +692,10 @@ export interface BotChatSummary {
 
 export interface State {
   hosts: Host[]; agents: Agent[]; todos: Todo[]; runs: Run[]; threads: Thread[]; messages: Message[];
+  /** 全局广播的差量标记：messages 只包含有变化的消息，按 id 合并进上一份 state */
+  messagesDiff?: boolean;
+  removedMessageIds?: string[];
+  messageTotal?: number;
   missionPlans?: MissionPlanRecord[]; delegations?: Delegation[];
   plugins?: PluginRecord[]; pluginCommands?: PluginCommand[]; pluginViews?: PluginView[]; pluginCatalog?: PluginCatalogEntry[]; todoLinks?: TodoLink[];
   artifacts: Artifact[]; events: Event[]; context: ContextState;

@@ -13,7 +13,9 @@ type Doc = {
   pages_total: number; status: string; indexed_at: number; index_mode?: string | null;
   error_code?: string | null; error_text?: string | null;
 };
-type Hit = { doc_id: string; title: string; page_no: number | null; heading: string | null; text: string; score?: number };
+type Hit = { doc_id: string; title: string; page_no: number | null; heading: string | null; text: string; score?: number; chunk_id?: number };
+type Chunk = { id: number; page_no: number; heading: string; char_start: number; char_end: number; text: string; edited?: number };
+type ChunkHistoryRow = { id: number; chunkId: number; pageNo: number; heading: string; text: string; reason: string; createdAt: number };
 type Cite = {
   ref: number;
   kind?: "doc" | "page";
@@ -26,7 +28,7 @@ type Cite = {
   locator: string;
   title?: string;
 };
-type WikiHit = { kind: string; id: string; title: string; snippet: string };
+type WikiHit = { kind: string; id: string; title: string; snippet: string; hop?: number };
 type EngineConfig = Record<string, unknown> & {
   endpoint?: string; baseUrl?: string; apiKeySet?: boolean; tokenSet?: boolean; timeoutMs?: number;
 };
@@ -111,8 +113,18 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
   /** 提问范围：页面 / 资料 / 全部（默认全部，一次检索两侧） */
   const [scope, setScope] = useState<"all" | "pages" | "docs">("all");
   const [pasting, setPasting] = useState(false);
+  const [pasteMode, setPasteMode] = useState<"text" | "url">("text");
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
+  const [pasteUrl, setPasteUrl] = useState("");
+  const [docQuery, setDocQuery] = useState("");
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"pages" | "chunks">("pages");
+  const [chunks, setChunks] = useState<Chunk[]>([]);
+  const [editChunk, setEditChunk] = useState<{ id: number; heading: string; text: string } | null>(null);
+  const [chunkBusy, setChunkBusy] = useState(false);
+  const [highlightChunk, setHighlightChunk] = useState<{ id: number; quote: string } | null>(null);
+  const [chunkHistory, setChunkHistory] = useState<{ docId: string; chunkId: number; rows: ChunkHistoryRow[] } | null>(null);
   const [notice, setNotice] = useState("");
   const [engineState, setEngineState] = useState<EngineState | null>(null);
   const [selectedEngine, setSelectedEngine] = useState<string>("");
@@ -134,11 +146,13 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
   }), [docs]);
 
   const visibleDocs = useMemo(() => {
-    if (range === "all") return docs;
-    if (range === "ready") return docs.filter((d) => d.status === "ready");
-    if (range === "busy") return docs.filter((d) => ["queued", "parsing", "indexing"].includes(d.status));
-    return docs.filter((d) => ["failed", "stale"].includes(d.status));
-  }, [docs, range]);
+    const q = docQuery.trim().toLowerCase();
+    const byRange = range === "all" ? docs
+      : range === "ready" ? docs.filter((d) => d.status === "ready")
+        : range === "busy" ? docs.filter((d) => ["queued", "parsing", "indexing"].includes(d.status))
+          : docs.filter((d) => ["failed", "stale"].includes(d.status));
+    return q ? byRange.filter((d) => `${d.title} ${d.uri}`.toLowerCase().includes(q)) : byRange;
+  }, [docs, range, docQuery]);
 
   const docIds = () => (checked.size ? [...checked] : undefined);
   const toggleDoc = (id: string) => setChecked((prev) => {
@@ -159,11 +173,28 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
     } catch (err) { fail(err); } finally { setShotBusy(false); }
   };
 
-  const openPreview = async (doc: Doc, page?: number) => {
+  const openPreview = async (doc: Doc, page?: number, chunkId?: number, quote = "") => {
     try {
-      const res = await act("knowledgePreview", { id: doc.id });
+      const [res, ch] = await Promise.all([
+        act("knowledgePreview", { id: doc.id }),
+        act("knowledgeChunks", { id: doc.id }).catch(() => null),
+      ]);
       if (!res) return;
+      const nextChunks: Chunk[] = Array.isArray(ch?.chunks) ? ch.chunks : [];
       setPreview({ doc: res.doc || doc, pages: res.pages || [], chunks: res.chunks || 0 });
+      setChunks(nextChunks);
+      setEditChunk(null);
+      const targetChunk = chunkId ? nextChunks.find((c) => c.id === chunkId) : null;
+      if (targetChunk) {
+        setPreviewMode("chunks");
+        setHighlightChunk({ id: targetChunk.id, quote });
+        window.setTimeout(() => {
+          document.querySelector(`#kv-chunk-${targetChunk.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+        }, 60);
+        return;
+      }
+      setHighlightChunk(null);
+      setPreviewMode("pages");
       if (page) {
         window.setTimeout(() => {
           document.querySelector(`#kv-page-${page}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -178,8 +209,8 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
   const selectCitation = (c: Cite) => {
     setSelectedCite(c.ref);
     if (c.kind === "page" && c.page_id) { onOpenPage?.(c.page_id); return; }
-    const doc = docs.find((d) => d.id === c.doc_id);
-    if (doc) void openPreview(doc, c.page_no || 1);
+    const doc = docs.find((d) => d.id === c.doc_id) || (preview?.doc.id === c.doc_id ? preview.doc : null);
+    if (doc) void openPreview(doc, c.page_no || 1, c.chunk_id || undefined, c.quote || "");
     else setPreview((p) => p);
   };
 
@@ -228,6 +259,7 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
 
   const runSearch = async (value: string) => {
     if (!value.trim()) { setHits([]); setPages([]); return; }
+    setSearchBusy(true);
     try {
       const res = await act("knowledgeSearch", { query: value, limit: 12, docIds: docIds() });
       setHits(res?.hits || []);
@@ -236,7 +268,7 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
         const wiki = await act("pluginInvoke", { pluginId: "ai.cockpit.notes", method: "wiki.search", args: { query: value, limit: 8 } });
         setPages((wiki || []).map((h: WikiHit) => ({ ...h })));
       } catch { setPages([]); }
-    } catch (err) { fail(err); }
+    } catch (err) { fail(err); } finally { setSearchBusy(false); }
   };
 
   const runAsk = async () => {
@@ -285,6 +317,80 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
     } catch (err) { fail(err); } finally { setBusy(false); }
   };
 
+  const ingestUrl = async () => {
+    const url = pasteUrl.trim();
+    if (!/^https?:\/\//i.test(url)) { setError("请输入 http(s) 网页链接"); return; }
+    setBusy(true);
+    try {
+      const res = await act("knowledgeIngestUrl", { url, title: pasteTitle || undefined });
+      if (!res) throw new Error("网页导入失败");
+      setNotice(res.indexMode === "cloud-vector" ? "已抓取网页并存入资料库（云端向量）" : "已抓取网页并存入资料库（本地索引）");
+      setPasting(false); setPasteUrl(""); setPasteTitle("");
+      await load();
+      await loadEmbedding();
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
+
+  const saveChunk = async () => {
+    if (!editChunk || !preview) return;
+    setChunkBusy(true);
+    try {
+      const res = await act("knowledgeChunkUpdate", {
+        docId: preview.doc.id, chunkId: editChunk.id, heading: editChunk.heading, text: editChunk.text,
+      });
+      if (!res?.chunk) throw new Error("保存片段失败");
+      const ch = await act("knowledgeChunks", { id: preview.doc.id });
+      setChunks(Array.isArray(ch?.chunks) ? ch.chunks : []);
+      setEditChunk(null);
+      setNotice(res.embedded === false ? "已保存片段并重建关键词索引（向量未重算）" : "已保存片段并重建该片段索引");
+    } catch (err) { fail(err); } finally { setChunkBusy(false); }
+  };
+
+  const toWiki = async (doc: Doc) => {
+    setBusy(true);
+    try {
+      const res = await act("knowledgeToWiki", { id: doc.id });
+      if (res?.page?.id) {
+        setNotice(res.created ? `已生成 Wiki 草稿「${res.page.title}」` : `Wiki 已有同名页面「${res.page.title}」，已为你打开`);
+        onOpenPage?.(res.page.id);
+      } else {
+        setNotice(res?.created ? "已生成 Wiki 草稿，去 Wiki → 页面 查看" : "Wiki 里已有同名页面，可去 Wiki → 页面 查看");
+      }
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
+
+  const openChunkHistory = async (chunkId: number) => {
+    if (!preview) return;
+    try {
+      const rows = await act("knowledgeChunkHistory", { docId: preview.doc.id, chunkId });
+      setChunkHistory({ docId: preview.doc.id, chunkId, rows: Array.isArray(rows) ? rows : [] });
+    } catch (err) { fail(err); }
+  };
+
+  const restoreChunkHistory = async (historyId: number) => {
+    if (!preview) return;
+    setChunkBusy(true);
+    try {
+      const res = await act("knowledgeChunkRestore", { docId: preview.doc.id, historyId });
+      if (!res?.chunk) throw new Error("恢复片段失败");
+      const ch = await act("knowledgeChunks", { id: preview.doc.id });
+      setChunks(Array.isArray(ch?.chunks) ? ch.chunks : []);
+      setEditChunk(null);
+      const rows = await act("knowledgeChunkHistory", { docId: preview.doc.id, chunkId: res.chunk.id });
+      setChunkHistory((cur) => cur ? { ...cur, rows: Array.isArray(rows) ? rows : [] } : cur);
+      setNotice("已恢复片段到历史版本（当前内容已留底）");
+    } catch (err) { fail(err); } finally { setChunkBusy(false); }
+  };
+
+  const exportDoc = async (doc: Doc, format: "pdf" | "md") => {
+    setBusy(true);
+    try {
+      const res = await act("knowledgeExport", { id: doc.id, format });
+      if (res?.canceled) return;
+      if (res?.path) setNotice(`已导出 ${format.toUpperCase()}：${String(res.path).split("/").pop()}`);
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
+
   const remove = async (doc: Doc) => {
     if (!(await confirmDialog(`删除资料「${doc.title}」？引用它的页面会被标为过期。`))) return;
     setBusy(true);
@@ -300,7 +406,7 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
     try {
       const res = await act("knowledgeReparse", { id: doc.id });
       if (res?.ok === false) throw new Error(res.message || "重新解析失败");
-      setNotice(`已重新解析：${doc.title}${res?.engine ? ` · ${res.engine}` : ""}`);
+      setNotice(`已重新解析：${doc.title}${res?.engine ? ` · ${res.engine}` : ""}${res?.preservedChunks ? ` · 保留 ${res.preservedChunks} 个手改片段` : ""}`);
       await load();
       await loadEmbedding();
     } catch (err) { fail(err); } finally { setBusy(false); }
@@ -434,12 +540,24 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
       )}
       {pasting && (
         <div className="kv-block kv-paste">
-          <div className="notes-meta-title">粘贴文本</div>
-          <input className="kv-input" value={pasteTitle} placeholder="标题（可选）" onChange={(e) => setPasteTitle(e.target.value)} />
-          <textarea className="kv-ask" rows={5} value={pasteText} placeholder="粘贴网页正文 / Markdown / 报告，索引后可被检索与引用" onChange={(e) => setPasteText(e.target.value)} />
           <div className="row gap6">
-            <button className="btn tiny" onClick={() => { setPasting(false); setPasteText(""); }}>取消</button>
-            <button className="btn tiny primary" disabled={busy || !pasteText.trim()} onClick={() => void ingestText()}>存入资料库</button>
+            <div className="notes-meta-title">导入内容</div>
+            <div className="notes-mode">
+              <button className={pasteMode === "text" ? "on" : ""} onClick={() => setPasteMode("text")}>粘贴文本</button>
+              <button className={pasteMode === "url" ? "on" : ""} onClick={() => setPasteMode("url")}>网页 URL</button>
+            </div>
+          </div>
+          <input className="kv-input" value={pasteTitle} placeholder={pasteMode === "url" ? "标题（留空用网页标题）" : "标题（可选）"} onChange={(e) => setPasteTitle(e.target.value)} />
+          {pasteMode === "url" ? (
+            <input className="kv-input" value={pasteUrl} placeholder="https://…（抓取正文后入资料库，可被检索与引用）" onChange={(e) => setPasteUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void ingestUrl(); } }} />
+          ) : (
+            <textarea className="kv-ask" rows={5} value={pasteText} placeholder="粘贴网页正文 / Markdown / 报告，索引后可被检索与引用" onChange={(e) => setPasteText(e.target.value)} />
+          )}
+          <div className="row gap6">
+            <button className="btn tiny" onClick={() => { setPasting(false); setPasteText(""); setPasteUrl(""); }}>取消</button>
+            {pasteMode === "url"
+              ? <button className="btn tiny primary" disabled={busy || !pasteUrl.trim()} onClick={() => void ingestUrl()}>{busy ? "抓取中…" : "抓取并入库"}</button>
+              : <button className="btn tiny primary" disabled={busy || !pasteText.trim()} onClick={() => void ingestText()}>存入资料库</button>}
           </div>
         </div>
       )}
@@ -463,6 +581,9 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
               {checked.size > 0 && <span className="tiny faint">已选 {checked.size}</span>}
               {docs.length > 0 && <button className="link tiny" onClick={toggleAll}>{allChecked ? "取消全选" : "全选"}</button>}
             </div>
+            {docs.length > 0 && (
+              <input className="kv-input" value={docQuery} placeholder="筛选资料标题 / 路径" onChange={(e) => setDocQuery(e.target.value)} />
+            )}
             <div className="pr-docs">
               {visibleDocs.map((d) => (
                 <div key={d.id} className={`pr-doc ${preview?.doc.id === d.id ? "on" : ""}`}>
@@ -483,8 +604,9 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
                     <div className="row-menu-label">查看</div>
                     <button onClick={() => void openPreview(d)}>解析预览</button>
                     <button onClick={() => { setAskQ(`这份资料讲了什么？${d.title}`); void runAsk(); }}>就这份提问</button>
-                    <div className="row-menu-label">索引</div>
+                    <div className="row-menu-label">索引与整理</div>
                     <button onClick={() => void reparse(d)}>重新解析</button>
+                    <button onClick={() => void toWiki(d)} disabled={busy}>整理成 Wiki 草稿</button>
                     <button onClick={() => toggleDoc(d.id)}>{checked.has(d.id) ? "从检索范围移除" : "加入检索范围"}</button>
                     <div className="row-menu-label">危险</div>
                     <button className="danger" onClick={() => void remove(d)}>删除资料</button>
@@ -492,7 +614,7 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
                 </div>
               ))}
               {docs.length === 0 && <p className="inline-empty">还没有资料。导入 PDF / Word / Markdown / 网页。</p>}
-              {docs.length > 0 && visibleDocs.length === 0 && <p className="inline-empty">这个范围里没有资料。</p>}
+              {docs.length > 0 && visibleDocs.length === 0 && <p className="inline-empty">没有匹配的资料。</p>}
             </div>
             <p className="inline-empty">只有勾选的资料参与检索与引用；未勾选的仍可单独打开后提问。</p>
           </div>
@@ -509,19 +631,73 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
                     {engines.find((e) => e.name === (preview.doc.engine || preview.doc.parser))?.label || preview.doc.engine || preview.doc.parser} · {preview.doc.pages_total || preview.pages.length} 页 · {statusOf(preview.doc.status)} · {preview.chunks} 个片段
                   </span>
                 </div>
-                <button className="link" onClick={() => setPreview(null)}>返回提问</button>
-              </div>
-              <div className="pr-pages">
-                {preview.pages.slice(0, 80).map((pg) => (
-                  <div key={pg.page_no} id={`kv-page-${pg.page_no}`} className={`pr-pageblock ${pg.warn ? "warn" : ""}`}>
-                    <div className="pr-ph">
-                      <span>p{pg.page_no}{pg.heading ? ` · ${pg.heading}` : ""}</span>
-                      <button className="link tiny" onClick={() => void openPageImage(preview.doc, pg.page_no)} disabled={shotBusy}>看原页</button>
-                    </div>
-                    <p>{pg.warn ? "该页只有图像，当前引擎未输出文本。可「按当前默认重新解析」或换 OCR 引擎。" : pg.text.slice(0, 900)}</p>
+                <div className="row gap6">
+                  <div className="notes-mode">
+                    <button className={previewMode === "pages" ? "on" : ""} onClick={() => setPreviewMode("pages")}>按页</button>
+                    <button className={previewMode === "chunks" ? "on" : ""} onClick={() => setPreviewMode("chunks")}>按片段</button>
                   </div>
-                ))}
+                  <button className="link tiny" onClick={() => void toWiki(preview.doc)} disabled={busy}>整理成 Wiki 草稿</button>
+                  <RowMenu title="导出资料" popClassName="notes-menu">
+                    <button onClick={() => void exportDoc(preview.doc, "pdf")} disabled={busy}>导出 PDF</button>
+                    <button onClick={() => void exportDoc(preview.doc, "md")} disabled={busy}>导出 Markdown</button>
+                  </RowMenu>
+                  <button className="link" onClick={() => setPreview(null)}>返回提问</button>
+                </div>
               </div>
+              {previewMode === "pages" ? (
+                <div className="pr-pages">
+                  {preview.pages.slice(0, 80).map((pg) => (
+                    <div key={pg.page_no} id={`kv-page-${pg.page_no}`} className={`pr-pageblock ${pg.warn ? "warn" : ""}`}>
+                      <div className="pr-ph">
+                        <span>p{pg.page_no}{pg.heading ? ` · ${pg.heading}` : ""}</span>
+                        <button className="link tiny" onClick={() => void openPageImage(preview.doc, pg.page_no)} disabled={shotBusy}>看原页</button>
+                      </div>
+                      <p>{pg.warn ? "该页只有图像，当前引擎未输出文本。可「按当前默认重新解析」或换 OCR 引擎。" : pg.text.slice(0, 900)}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="pr-pages">
+                  {chunks.length === 0 && <p className="inline-empty">这份资料还没有可编辑的片段，先重新解析一次。</p>}
+                  {chunks.map((c) => (
+                    <div key={c.id} id={`kv-chunk-${c.id}`} className={`pr-pageblock ${editChunk?.id === c.id ? "editing" : ""}`}>
+                      <div className="pr-ph">
+                        <span>p{c.page_no}{c.heading ? ` · ${c.heading}` : ""} · #{c.id} · {c.text.length} 字{c.edited ? " · 手改" : ""}</span>
+                        {editChunk?.id === c.id ? (
+                          <span className="row gap6">
+                            <button className="link tiny" onClick={() => setEditChunk(null)} disabled={chunkBusy}>取消</button>
+                            <button className="btn tiny primary" onClick={() => void saveChunk()} disabled={chunkBusy || !editChunk.text.trim()}>{chunkBusy ? "保存中…" : "保存片段"}</button>
+                          </span>
+                        ) : (
+                          <span className="row gap6">
+                            <button className="link tiny" onClick={() => void openChunkHistory(c.id)}>历史</button>
+                            <button className="link tiny" onClick={() => setEditChunk({ id: c.id, heading: c.heading || "", text: c.text })}>编辑</button>
+                          </span>
+                        )}
+                      </div>
+                      {editChunk?.id === c.id ? (
+                        <div className="kv-chunk-edit">
+                          <input className="kv-input" value={editChunk.heading} placeholder="小节名（可选）" onChange={(e) => setEditChunk({ ...editChunk, heading: e.target.value })} />
+                          <textarea className="kv-ask" rows={5} value={editChunk.text} onChange={(e) => setEditChunk({ ...editChunk, text: e.target.value })} />
+                          <span className="tiny faint">只改这一块的正文与关键词索引；重新解析会保留手改内容（按同页同位置匹配）。</span>
+                        </div>
+                      ) : (() => {
+                        const quote = highlightChunk?.id === c.id ? highlightChunk.quote : "";
+                        let marked: React.ReactNode = c.text;
+                        if (quote) {
+                          const needle = quote.length > 80 ? quote.slice(0, 80) : quote;
+                          const at = c.text.indexOf(needle);
+                          if (at >= 0) {
+                            const end = Math.min(c.text.length, at + quote.length);
+                            marked = <>{c.text.slice(0, at)}<mark className="pr-chunk-mark">{c.text.slice(at, end)}</mark>{c.text.slice(end)}</>;
+                          }
+                        }
+                        return <p className={highlightChunk?.id === c.id ? "pr-chunk-hit" : ""}>{marked}</p>;
+                      })()}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -543,7 +719,8 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
                 <div className="pr-ask-row">
                   <span className="tiny faint">只基于勾选的 {checked.size || docs.length} 份资料回答 · ⌘Enter 提问</span>
                   <button className="link tiny" onClick={() => { setAskQ(""); setAsk(null); setHits([]); setPages([]); }}>清空</button>
-                  <button className="btn tiny primary" onClick={() => void runAsk()} disabled={busy || !askQ.trim()}>{busy ? "检索中…" : "提问 ⌘Enter"}</button>
+                  <button className="btn tiny" onClick={() => void runSearch(askQ)} disabled={searchBusy || !askQ.trim()}>{searchBusy ? "检索中…" : "检索片段"}</button>
+                  <button className="btn tiny primary" onClick={() => void runAsk()} disabled={busy || !askQ.trim()}>{busy ? "回答中…" : "提问 ⌘Enter"}</button>
                 </div>
               </div>
 
@@ -581,7 +758,7 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
                         className="pr-hit"
                         onClick={() => {
                           const doc = docs.find((d) => d.id === h.doc_id);
-                          if (doc) void openPreview(doc, h.page_no || 1);
+                          if (doc) void openPreview(doc, h.page_no || 1, h.chunk_id, h.text.slice(0, 200));
                         }}
                       >
                         <span className="kv-type">资料</span>
@@ -595,7 +772,7 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
                     {pages.map((h) => (
                       <button className="pr-hit" key={h.id} onClick={() => onOpenPage?.(h.id)}>
                         <span className="kv-type page">页面</span>
-                        <span className="pr-hit-main"><b className="ellipsis">{h.title}</b><p>{h.snippet}</p></span>
+                        <span className="pr-hit-main"><b className="ellipsis">{h.title}{h.hop ? " · 关联" : ""}</b><p>{h.snippet}</p></span>
                       </button>
                     ))}
                   </div>
@@ -657,6 +834,30 @@ export function Knowledge({ act, onOpenPage, embedded = false }: {
           </div>
         </aside>
       </div>
+
+      {chunkHistory && (
+        <div className="modal-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) setChunkHistory(null); }}>
+          <div className="modal kv-chunk-history-modal" role="dialog" aria-modal="true" aria-label="片段历史">
+            <div className="pr-block-head">
+              片段 #{chunkHistory.chunkId} 历史
+              <button className="icon-btn" title="关闭" aria-label="关闭片段历史" onClick={() => setChunkHistory(null)}><XIcon size={14} /></button>
+            </div>
+            <div className="kv-chunk-history-list">
+              {chunkHistory.rows.length === 0 && <p className="inline-empty">这个片段还没有历史版本，编辑保存一次后会出现。</p>}
+              {chunkHistory.rows.map((row) => (
+                <div key={row.id} className="kv-chunk-rev">
+                  <div className="kv-chunk-rev-head">
+                    <span>{new Date(row.createdAt).toLocaleString()} · {row.reason === "restore" ? "恢复前留底" : row.reason === "before-restore" ? "恢复前留底" : "编辑前"} · {row.text.length} 字</span>
+                    <button className="btn tiny" disabled={chunkBusy} onClick={() => void restoreChunkHistory(row.id)}>{chunkBusy ? "恢复中…" : "恢复此版本"}</button>
+                  </div>
+                  {row.heading && <b>{row.heading}</b>}
+                  <p>{row.text.slice(0, 1200)}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {shot && (
         <div className="modal-mask kv-shot-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) setShot(null); }}>

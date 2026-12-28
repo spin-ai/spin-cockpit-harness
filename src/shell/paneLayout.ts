@@ -41,6 +41,8 @@ export interface PaneLayoutInput {
   pluginPanelOpen: boolean;
   /** 网格第一列是否是 rail（ZCode 外壳没有 rail 元素，不能留空列） */
   withRail?: boolean;
+  /** 实际 rail 宽度（Rail 64 / ORCA 40 / ZCode 0） */
+  railW?: number;
 }
 
 export interface PaneLayout {
@@ -66,7 +68,8 @@ export interface PaneLayout {
  * 助手抽屉开着时可用宽度变窄：固定列要更早开始收缩，否则终端会被挤到最小宽之外。
  */
 function usableWidth(input: PaneLayoutInput): number {
-  return Math.max(420, input.viewportW - 64 - 300 - 18 - (input.assistantOpen ? input.assistantW : 0));
+  const railW = input.railW ?? (input.withRail === false ? 0 : 64);
+  return Math.max(420, input.viewportW - railW - 300 - 18 - (input.assistantOpen ? input.assistantW : 0));
 }
 
 export function computePaneLayout(input: PaneLayoutInput): PaneLayout {

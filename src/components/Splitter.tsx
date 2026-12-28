@@ -49,18 +49,34 @@ export function Splitter({ orientation = "vertical", onDelta }: {
   useEffect(() => {
     if (!dragging) return;
     const bodyClass = orientation === "vertical" ? "resizing-col" : "resizing-row";
+    // 拖拽按帧合并：mousemove 频率高于刷新率时，别让整棵工作台每个事件都重排一次
+    let pending = 0;
+    let raf = 0;
+    const flush = () => {
+      raf = 0;
+      if (!pending) return;
+      const delta = pending;
+      pending = 0;
+      onDeltaRef.current(delta);
+    };
     const move = (e: MouseEvent) => {
       const current = orientation === "vertical" ? e.clientX : e.clientY;
       const delta = current - last.current;
       if (!delta) return;
       last.current = current;
-      onDeltaRef.current(delta);
+      pending += delta;
+      if (!raf) raf = requestAnimationFrame(flush);
     };
-    const up = () => setDragging(false);
+    const up = () => {
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      flush();
+      setDragging(false);
+    };
     document.body.classList.add(bodyClass);
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       document.body.classList.remove(bodyClass);

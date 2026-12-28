@@ -6,7 +6,11 @@ import {
   ChevronRightIcon,
   FolderPlusIcon,
   PlusIcon,
+  SearchIcon,
+  SlidersIcon,
+  QuestionIcon,
 } from "./Icons";
+import { keyHint } from "../shortcuts";
 
 /**
  * Pilot 工作台左栏：项目 → 工作区（ORCA 的左侧项目树）。
@@ -27,6 +31,10 @@ export function WorkbenchSidebar({
   onSwitchProject,
   onAddProject,
   onNewWorkspace,
+  shell = "rail",
+  onOpenSearch,
+  onOpenSettings,
+  onOpenGuide,
 }: {
   state: State;
   now: number;
@@ -38,9 +46,15 @@ export function WorkbenchSidebar({
   onSwitchProject: (projectId: string) => void;
   onAddProject: () => void;
   onNewWorkspace: () => void;
+  shell?: "rail" | "compact" | "topbar";
+  onOpenSearch?: () => void;
+  onOpenSettings?: () => void;
+  onOpenGuide?: () => void;
 }) {
   const [tab, setTab] = useState<SideTab>("projects");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const compact = shell === "compact";
+  const currentTab: SideTab = compact ? "projects" : tab;
 
   const openTodos = useMemo(
     () => state.todos.filter((todo) => todo.status !== "done" && todo.status !== "cancelled"),
@@ -92,48 +106,77 @@ export function WorkbenchSidebar({
 
   return (
     <aside className="wb-side" aria-label="工作台项目">
-      <div className="wb-side-head">
-        <div className="wb-tabs">
-          <button
-            className={`wb-tab ${tab === "projects" ? "on" : ""}`}
-            onClick={() => setTab("projects")}
-            title="按项目显示"
-          >
-            项目
-          </button>
-          <button
-            className={`wb-tab ${tab === "activity" ? "on" : ""}`}
-            onClick={() => setTab("activity")}
-            title="查看活动"
-          >
-            活动
-          </button>
-          <button
-            className={`wb-tab ${tab === "workspaces" ? "on" : ""}`}
-            onClick={() => setTab("workspaces")}
-            title="工作区选项"
-          >
-            工作区
-          </button>
+      {compact ? (
+        <>
+          <div className="wb-orca-nav">
+            <button className="wb-orca-search" onClick={onOpenSearch} title="搜索工作区">
+              <SearchIcon size={14} />
+              <span>搜索工作区</span>
+              <kbd>{keyHint("app.palette")}</kbd>
+            </button>
+          </div>
+          <div className="wb-side-head wb-orca-head">
+            <span className="wb-orca-title">工作区</span>
+            <div className="wb-side-actions">
+              <button className="icon-btn" title="添加项目" aria-label="添加项目" onClick={onAddProject}>
+                <FolderPlusIcon size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                title={activeProjectId ? "新工作区" : "先选择一个项目"}
+                aria-label="新工作区"
+                disabled={!activeProjectId}
+                onClick={onNewWorkspace}
+              >
+                <PlusIcon size={14} />
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="wb-side-head">
+          <div className="wb-tabs">
+            <button
+              className={`wb-tab ${tab === "projects" ? "on" : ""}`}
+              onClick={() => setTab("projects")}
+              title="按项目显示"
+            >
+              项目
+            </button>
+            <button
+              className={`wb-tab ${tab === "activity" ? "on" : ""}`}
+              onClick={() => setTab("activity")}
+              title="查看活动"
+            >
+              活动
+            </button>
+            <button
+              className={`wb-tab ${tab === "workspaces" ? "on" : ""}`}
+              onClick={() => setTab("workspaces")}
+              title="工作区选项"
+            >
+              工作区
+            </button>
+          </div>
+          <div className="wb-side-actions">
+            <button className="icon-btn" title="添加项目" aria-label="添加项目" onClick={onAddProject}>
+              <FolderPlusIcon size={15} />
+            </button>
+            <button
+              className="icon-btn"
+              title={activeProjectId ? "新工作区" : "先选择一个项目"}
+              aria-label="新工作区"
+              disabled={!activeProjectId}
+              onClick={onNewWorkspace}
+            >
+              <PlusIcon size={15} />
+            </button>
+          </div>
         </div>
-        <div className="wb-side-actions">
-          <button className="icon-btn" title="添加项目" aria-label="添加项目" onClick={onAddProject}>
-            <FolderPlusIcon size={15} />
-          </button>
-          <button
-            className="icon-btn"
-            title={activeProjectId ? "新工作区" : "先选择一个项目"}
-            aria-label="新工作区"
-            disabled={!activeProjectId}
-            onClick={onNewWorkspace}
-          >
-            <PlusIcon size={15} />
-          </button>
-        </div>
-      </div>
+      )}
 
       <div className="wb-scroll">
-        {tab === "projects" && (
+        {currentTab === "projects" && (
           <>
             {state.projects.length === 0 && <div className="inline-empty">还没有项目。点右上角「添加项目」。</div>}
             {state.projects.map((project) => {
@@ -212,7 +255,7 @@ export function WorkbenchSidebar({
           </>
         )}
 
-        {tab === "projects" && (() => {
+        {currentTab === "projects" && (() => {
           // 全局对话（没有项目作用域）也要能点到：单独一段，不混进项目树
           const globals = state.threads.filter((t) => !t.todoId && (t.kind || "chat") === "chat" && !t.projectId);
           if (!globals.length) return null;
@@ -233,7 +276,7 @@ export function WorkbenchSidebar({
           );
         })()}
 
-        {tab === "activity" && (
+        {currentTab === "activity" && (
           <>
             {recentRuns.length === 0 && <div className="inline-empty">还没有活动记录。</div>}
             {recentRuns.map((run) => {
@@ -262,7 +305,7 @@ export function WorkbenchSidebar({
           </>
         )}
 
-        {tab === "workspaces" && (
+        {currentTab === "workspaces" && (
           <>
             {openTodos.length === 0 && <div className="inline-empty">还没有工作区。</div>}
             {openTodos.map((todo) => {
@@ -285,6 +328,21 @@ export function WorkbenchSidebar({
           </>
         )}
       </div>
+      {compact && (
+        <div className="wb-orca-foot">
+          {onOpenSettings && (
+            <button className="icon-btn" title="设置" aria-label="设置" onClick={onOpenSettings}>
+              <SlidersIcon size={14} />
+            </button>
+          )}
+          {onOpenGuide && (
+            <button className="icon-btn" title="使用说明" aria-label="使用说明" onClick={onOpenGuide}>
+              <QuestionIcon size={14} />
+            </button>
+          )}
+          <span className="spacer" />
+        </div>
+      )}
     </aside>
   );
 }

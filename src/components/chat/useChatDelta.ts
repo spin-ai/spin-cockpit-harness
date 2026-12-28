@@ -8,7 +8,7 @@
  *   新正文 = 去掉已包含的部分后，把还没进 state 的那段拼上去。
  * 所以无论 state 广播和 delta 谁先到，结果都一致。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import type { Message } from "../../types";
 
 export interface ChatDeltaItem {
@@ -67,7 +67,8 @@ export function useChatDelta(threadId: string | null) {
       if (!touched || rafRef.current) return;
       rafRef.current = requestAnimationFrame(() => {
         rafRef.current = 0;
-        setVersion((v) => v + 1);
+        // 流式增量是低优先级：让输入法的按键 / 滚动先上屏，再合并这一帧正文
+        startTransition(() => setVersion((v) => v + 1));
       });
     });
     return () => {

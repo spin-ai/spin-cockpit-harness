@@ -15,7 +15,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { openKnowledgeDb, stats, unpackVector } from "./db.mjs";
+import { openKnowledgeDb, stats, unpackVector, packVector } from "./db.mjs";
+import { bigramText } from "./bigram.mjs";
 import { pageImage } from "./pageimage.mjs";
 import { ingestFile, ingestText, removeDocument, markStale, hashFile } from "./ingest.mjs";
 import { search as runSearch } from "./search.mjs";
@@ -44,6 +45,8 @@ export function createKnowledge({
   decisionChat, decisionModel, decisionDivinaFetch, decisionDivinaTimeoutMs,
   // 向量补齐：测试注入假 embedding；生产留空走 Ark
   embedImpl,
+  // 视觉解析兜底（如 zhulong 插件 / 自部署解析服务）：({ base64, mime, scene, file, page }) => { markdown, ... } | null
+  visualParse,
 } = {}) {
   const root = dir || path.join(process.cwd(), ".knowledge");
   fs.mkdirSync(root, { recursive: true });
@@ -356,7 +359,7 @@ export function createKnowledge({
 
   /** 文档解析预览：按页给出片段；缺口页标 warn（多是纯图/扫描件未识别） */
   function preview(docId, { maxChars = 4000 } = {}) {
-    const doc = db.prepare("SELECT id, title, uri, parser, pages_total, status, indexed_at, error_text FROM documents WHERE id = ?").get(docId);
+    const doc = db.prepare("SELECT id, title, uri, kind, parser, engine, index_mode, pages_total, status, indexed_at, error_text FROM documents WHERE id = ?").get(docId);
     if (!doc) return null;
     const rows = db.prepare("SELECT page_no, heading, text FROM chunks WHERE doc_id = ? ORDER BY COALESCE(page_no,0), COALESCE(char_start,0)").all(docId);
     const byPage = new Map();
@@ -442,6 +445,113 @@ export function createKnowledge({
     };
   }
 
+  /** 片段列表：按页 / 偏移排序，给预览与「分块编辑」用 */
+  function listChunks(docId) {
+    const id = String(docId || "");
+    const doc = db.prepare("SELECT id, title, status FROM documents WHERE id = ? AND deleted_at IS NULL").get(id);
+    if (!doc) return null;
+    const chunks = db.prepare(
+      "SELECT id, page_no, heading, char_start, char_end, text, edited FROM chunks WHERE doc_id = ? ORDER BY COALESCE(page_no,0), COALESCE(char_start,0), id"
+    ).all(id);
+    return { docId: id, title: doc.title || "", chunks };
+  }
+
+  /** 把当前片段内容留进历史（手改 / 恢复前都调用） */
+  function recordChunkHistory(chunk, reason = "edit") {
+    db.prepare(
+      "INSERT INTO chunk_history(doc_id, chunk_id, page_no, heading, text, reason, created_at) VALUES(?,?,?,?,?,?,?)"
+    ).run(chunk.doc_id, chunk.id, chunk.page_no, chunk.heading || "", chunk.text || "", reason, Date.now());
+    // 每个块只留最近 60 版
+    try {
+      db.prepare(`DELETE FROM chunk_history WHERE doc_id = ? AND chunk_id = ? AND id NOT IN (
+        SELECT id FROM chunk_history WHERE doc_id = ? AND chunk_id = ? ORDER BY id DESC LIMIT 60
+      )`).run(chunk.doc_id, chunk.id, chunk.doc_id, chunk.id);
+    } catch { /* 清理历史失败不影响当前编辑 */ }
+  }
+
+  function listChunkHistory({ docId, chunkId } = {}) {
+    const id = String(docId || "");
+    const cid = Number(chunkId);
+    if (!id || !Number.isFinite(cid)) return [];
+    return db.prepare(
+      "SELECT id, chunk_id, page_no, heading, text, reason, created_at FROM chunk_history WHERE doc_id = ? AND chunk_id = ? ORDER BY id DESC LIMIT 60"
+    ).all(id, cid).map((row) => ({
+      id: row.id, chunkId: row.chunk_id, pageNo: row.page_no, heading: row.heading || "",
+      text: row.text || "", reason: row.reason || "edit", createdAt: row.created_at || 0,
+    }));
+  }
+
+  /** 改一个片段：更新正文 / 小节名，重建该片段关键词索引；云向量可用时只重算这一块 */
+  async function updateChunk({ docId, chunkId, text, heading, reason = "edit" } = {}) {
+    const id = String(docId || "");
+    const cid = Number(chunkId);
+    if (!id || !Number.isFinite(cid)) throw new Error("缺少 docId 或 chunkId");
+    const chunk = db.prepare("SELECT id, doc_id, page_no, heading, char_start, char_end, text FROM chunks WHERE id = ? AND doc_id = ?").get(cid, id);
+    if (!chunk) throw new Error("片段不存在");
+    const nextText = String(text ?? chunk.text).replace(/\r\n/g, "\n").trim();
+    if (!nextText) throw new Error("片段正文不能为空");
+    const nextHeading = heading === undefined ? (chunk.heading || "") : String(heading || "").trim().slice(0, 200);
+    db.exec("BEGIN");
+    try {
+      recordChunkHistory(chunk, reason);
+      db.prepare("UPDATE chunks SET text = ?, heading = ?, edited = 1 WHERE id = ?").run(nextText, nextHeading, cid);
+      db.prepare("DELETE FROM chunk_fts WHERE rowid = ?").run(cid);
+      db.prepare("INSERT INTO chunk_fts(rowid, bigram) VALUES(?, ?)").run(cid, bigramText(`${nextHeading}\n${nextText}`));
+      db.exec("COMMIT");
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch { /* ignore */ }
+      throw error;
+    }
+    let embedded = false;
+    if (canEmbed()) {
+      try {
+        const res = await arkEmbed([`${nextHeading}\n${nextText}`], { key: keyOf(), model: MODELS.embed });
+        if (res?.vectors?.[0]) {
+          db.prepare("INSERT OR REPLACE INTO chunk_vec(chunk_id, dim, vec) VALUES(?,?,?)").run(cid, res.dim, packVector(res.vectors[0]));
+          db.prepare("INSERT INTO meta(k, v) VALUES('embedding_model', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(res.model || MODELS.embed);
+          db.prepare("INSERT INTO meta(k, v) VALUES('embedding_dim', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(String(res.dim));
+          embedded = true;
+        }
+      } catch (error) {
+        // 重算失败就删掉旧向量，避免继续召回旧正文；关键词索引仍然可用
+        db.prepare("DELETE FROM chunk_vec WHERE chunk_id = ?").run(cid);
+        logger?.warn?.(`[knowledge] 片段向量重算失败：${String(error?.message || error)}`);
+      }
+    } else {
+      db.prepare("DELETE FROM chunk_vec WHERE chunk_id = ?").run(cid);
+    }
+    await mirrorDocument(id);
+    return {
+      ok: true,
+      chunk: { id: cid, page_no: chunk.page_no, heading: nextHeading, char_start: chunk.char_start, char_end: chunk.char_end, text: nextText, edited: 1 },
+      embedded,
+    };
+  }
+
+  /** 把某个片段恢复到历史版本（当前内容会再留一版，可反复回滚） */
+  async function restoreChunk({ docId, historyId } = {}) {
+    const id = String(docId || "");
+    const hid = Number(historyId);
+    if (!id || !Number.isFinite(hid)) throw new Error("缺少 docId 或 historyId");
+    const row = db.prepare("SELECT * FROM chunk_history WHERE id = ? AND doc_id = ?").get(hid, id);
+    if (!row) throw new Error("历史版本不存在");
+    const res = await updateChunk({ docId: id, chunkId: row.chunk_id, text: row.text, heading: row.heading || "", reason: "restore" });
+    return { ...res, historyId: hid };
+  }
+
+  /** 重命名资料（不改源文件 / 不改正文） */
+  async function renameDocument({ docId, title } = {}) {
+    const id = String(docId || "");
+    const next = String(title || "").trim().slice(0, 160);
+    if (!id) throw new Error("缺少 docId");
+    if (!next) throw new Error("标题不能为空");
+    const doc = db.prepare("SELECT id FROM documents WHERE id = ? AND deleted_at IS NULL").get(id);
+    if (!doc) throw new Error("资料不存在");
+    db.prepare("UPDATE documents SET title = ? WHERE id = ?").run(next, id);
+    await mirrorDocument(id);
+    return { ok: true, id, title: next };
+  }
+
   return {
     root,
     db,
@@ -452,6 +562,11 @@ export function createKnowledge({
     filesDir,
     saveBlocks: saveDocumentBlocks,
     blocks: documentBlocks,
+    chunks: listChunks,
+    updateChunk,
+    chunkHistory: listChunkHistory,
+    restoreChunk,
+    renameDocument,
     get hasKey() { return Boolean(keyOf()); },
     /** 索引模式：UI 用它显示「本地 / 云端」并决定是否给上传提示 */
     embeddingInfo: () => ({
@@ -478,10 +593,56 @@ export function createKnowledge({
       return db.prepare(sql).all(...params);
     },
     ingestFile: async (file, opts = {}) => {
+      const vlm = async (pages, sourceFile) => {
+        const key = keyOf();
+        if (!key && typeof visualParse !== "function") return { pages, used: false };
+        const out = [];
+        let used = false;
+        const slideSource = /\.(pptx|pptm|ppt|odp)$/i.test(String(sourceFile || ""));
+        for (const page of pages) {
+          const chars = String(page.markdown || "").replace(/\s/g, "").length;
+          if (chars >= (slideSource ? 8 : 40)) { out.push(page); continue; }
+          try {
+            const img = await pageImage(sourceFile, Number(page.page_no) || 1, { scale: 1.4 });
+            const mime = img.mime || "image/png";
+            const base64 = img.buffer.toString("base64");
+            // 优先用已配置的视觉解析插件（zhulong：本地服务 / 外部多模态 API），失败再回退 Ark 视觉模型
+            if (typeof visualParse === "function") {
+              try {
+                const parsed = await visualParse({ base64, mime, scene: "pdf", file: sourceFile, page: Number(page.page_no) || 1 });
+                const md = String(parsed?.markdown || "").trim();
+                if (md) {
+                  out.push({ ...page, markdown: md });
+                  used = true;
+                  continue;
+                }
+              } catch (error) {
+                logger?.warn?.(`[knowledge] zhulong 视觉解析失败 p${page.page_no}: ${String(error?.message || error)}`);
+              }
+            }
+            if (!key) { out.push(page); continue; }
+            const dataUrl = `data:${mime};base64,${base64}`;
+            const res = await arkChat([
+              { role: "system", content: "你是文档 OCR 与版式还原助手。把页面图片转成 Markdown，保留标题层级、列表、表格（Markdown 表格）和关键数字；只输出图上存在的内容，不要编造。" },
+              { role: "user", content: [
+                { type: "text", text: "请输出这一页的 Markdown。" },
+                { type: "image_url", image_url: { url: dataUrl } },
+              ] },
+            ], { key, model: MODELS.chat, maxTokens: 2400, temperature: 0, timeoutMs: 120000 });
+            const md = String(res.text || "").trim();
+            if (md) { out.push({ ...page, markdown: md }); used = true; }
+            else out.push(page);
+          } catch (error) {
+            logger?.warn?.(`[knowledge] 页面 VLM 识别失败 p${page.page_no}: ${String(error?.message || error)}`);
+            out.push(page);
+          }
+        }
+        return { pages: out, used };
+      };
       const res = await ingestFile(
         db,
         { ...file, source: file.source },
-        { embed: canEmbed(), arkKey: keyOf(), parse: parseDocument, ...opts }
+        { embed: canEmbed(), arkKey: keyOf(), parse: parseDocument, vlm, ...opts }
       );
       await mirrorDocument(res?.docId, { vectors: opts.vectors });
       return res;

@@ -11,6 +11,32 @@
 - 工作台纯聊天空态改为按本地时段问候（早上 / 上午 / 中午 / 下午 / 晚上 / 夜深），推荐提示词移到 composer 下方（草稿且无消息时显示）
 - 新增 `src/components/chat/ComposerModelPicker.tsx`、`ComposerPlusMenu.tsx`；`src/shortcuts.ts` 新增 `chat.modelMenu` / `chat.thinkCycle`
 
+### Added（插件：类似 ZCode 的插件详情页）
+- 插件市场点击插件行（或键盘 Enter/Space）进入内联详情：Hero（图标 / 名称 / slug / 版本 / 内置或社区 / 状态 / 描述 / 来源）、打开视图、配置、启用开关、卸载（社区）、未安装条目直接安装
+- 详情分区：能力清单（视图 / 对话命令 `/id` / Agent 技能与扩展 / 订阅事件 / 可配置项）、权限（key + 人话说明）、信息（id / 版本 / 引擎 / API / 来源 / 地址 / 安装路径 / 安装时间 / 最近运行 / 激活时机）与 `lastError`
+- 设置 → 插件每行新增「详情」按钮，复用同一个 `PluginDetail` 组件；catalog 中未安装社区插件也可先看详情再安装
+- 样式复用设计 token，适配窄屏；`verify:design` / `verify:plugins` 通过
+
+### Added（图表分析：可访问性 / 绘制回归 / DuckDB 箱线原始点）
+- **键盘可达性**：Skia canvas 可聚焦，←/→ 循环浏览命中点并显示 tooltip + hover 准星，Enter 触发选取，Esc 关闭；`aria-label` 带图表口径说明
+- **绘制几何回归测试**：`tests/chart-render.test.mjs` 用记录式假 Canvas2D 跑通 28 种配方（含折线缺失值三档 / hover 十字准星 / 散点回归线误差棒抖动 / 箱线 CI 与原始点 / 暗色主题 / 1600×900 导出）
+- **DuckDB 箱线原始点**：`showPoints` 时后端加一次 reservoir 抽样（每组 ≤240 点）给前端叠加原始点
+- 折线类目 >400 时退回逐点命中，避免热区数量膨胀
+
+### Added（图表分析：折线缺失值/十字准星 + 服务端列筛选/取消查询）
+- **折线图缺失值策略**：`missingMode = break（默认断开）/ zero（置零）/ skip（跳过连线）`；语义同时作用于客户端与 DuckDB 数据
+- **折线多系列联动提示 + 十字准星**：hover 按 X 类目汇总所有系列 tooltip，并在画布上绘制竖线准星；类目 >400 自动退回逐点命中
+- **服务端表格列级筛选**：表头列筛选（文本包含 / 数值算子 eq/ne/lt/lte/gt/gte/outside/between / 枚举多选）下推 DuckDB，与全局筛选合并但只影响表格视图；`DataTable` 列筛选条件变更即触发 server 查询
+- **DuckDB 查询取消**：`analyticsDuckCancel` 调用 connection `interrupt()`；查询中 footer 出现「取消查询」按钮
+- 测试补充：DuckDB 列级数值算子 / 枚举 / 取消查询自检
+
+### Added（图表分析：更多组件可配置 + GraphicalTable + 保存视图 / PDF）
+- **更多组件字段配置**：仪表 / 构成条 / 散点矩阵 / 平行坐标 / 透视表 / GraphicalTable 打开后可在「字段」面板选字段；透视表可选 1–2 个行维、列维、度量（不选 = 行数），前后端同一套 `SpecialConfig`（`defaultSpecialConfig` + `analyticsDuckSpecial.config`）
+- **GraphicalTable**：新增 `chartkit/GraphicalTable.tsx`（行实体 × 指标卡，数值 + 相对条 + 语义色），加入「更多组件」；DuckDB 用 `analyticsDuckSpecial kind=graphical` 按行聚合均值
+- **保存视图 / 分享**：`⋯ → 保存的视图 / 书签…`（localStorage，最多 30 个）保存/打开当前 recipe + filters + view + special 配置 + hidden + mark；DuckDB 视图带路径可自动重开；支持「复制当前视图 JSON」
+- **导出图表 PDF**：`⋯ → 导出当前图表 PDF`，把 1600×900 PNG 嵌入 A4 HTML，用主进程 `wiki:exportPdf` 落盘
+- **DuckDB 口径补齐**：`corrmatrix` 支持 `method=spearman`（平均秩窗口函数）与 `mode=partial`（矩阵求逆）；`genealogy` 后端输出与前端同构（trunk / lanes / nodes），补 parity 对照；`tests/analytics-parity.test.mjs` 增加 Spearman / 偏相关 / 谱系 / GraphicalTable / 透视表显式配置用例
+
 ### Added（图表分析：统计增强 / 服务端表格选项 / 剪贴板 PNG / 更多口径对照）
 - **散点统计**：`trendline` 最小二乘回归线（虚线 + 斜率/R² 标注）、`jitter` 重叠点抖动、`errorField` 误差棒（tooltip 带「误差 ±」）；DuckDB 散点同步下推误差字段
 - **箱线图**：`showPoints` 叠加原始点（前端最多 800 点/组、绘制按 240 点抽样）、`showCI` 均值 95% 置信区间（1.96·σ/√n）

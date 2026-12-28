@@ -12,7 +12,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
-import { planOutline, generateDeck, normalizeMode, repackage, producePage, summarizeIssues } from "./lib/runner.mjs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { planOutline, generateDeck, normalizeMode, repackage, producePage, summarizeIssues, pageSignature } from "./lib/runner.mjs";
 import { normalizeOutline } from "./lib/outline.mjs";
 import { applyMode } from "./lib/gates.mjs";
 import { createLlm } from "./lib/llm.mjs";
@@ -21,6 +23,8 @@ import { createDeckcraftVerifier, discoverDeckcraftCli } from "./lib/verify.mjs"
 
 const MAX_RUNS = 12;
 const runs = new Map();
+const deckVerifyCache = new Map();
+const execFileAsync = promisify(execFile);
 let ctxRef = null;
 
 const slug = (value, fallback = "deck") => {
@@ -53,6 +57,7 @@ async function readConfig() {
     endpoint: String(await setting("endpoint", "")),
     apiKey: String(await setting("apiKey", "")),
     model: String(await setting("model", "")),
+    outlineModel: String(await setting("outlineModel", "")),
     concurrency: Math.max(1, Math.min(12, Number(await setting("concurrency", 5)) || 5)),
     theme: String(await setting("theme", "paper")),
     pageCount: Math.max(3, Math.min(20, Number(await setting("pageCount", 12)) || 12)),
@@ -62,8 +67,13 @@ async function readConfig() {
   };
 }
 
-function makeLlm(config) {
-  return createLlm({ endpoint: config.endpoint, apiKey: config.apiKey, model: config.model, timeoutMs: config.timeoutMs });
+function makeLlm(config, modelOverride = "") {
+  return createLlm({
+    endpoint: config.endpoint,
+    apiKey: config.apiKey,
+    model: modelOverride || config.model,
+    timeoutMs: config.timeoutMs,
+  });
 }
 
 /** DeckCraft 只在「装了就校验」：没装就是空校验器，插件行为与以前一致 */
@@ -73,21 +83,59 @@ function makeVerifier() {
     const roots = dataDir ? [path.resolve(dataDir, "..", "..", "plugins"), path.resolve(dataDir, "..", "..", "..")] : [];
     const cli = discoverDeckcraftCli({ roots });
     if (!cli) return null;
-    return createDeckcraftVerifier({ cli, workDir: "", renderScale: 1 });
+    return createDeckcraftVerifier({ cli, workDir: "", renderScale: 1, cache: deckVerifyCache });
   } catch (err) {
     ctxRef?.log?.warn?.(`deckcraft 校验不可用：${String(err?.message || err)}`);
     return null;
   }
 }
 
+function deckcraftCli() {
+  const dataDir = String(ctxRef?.dataDir || "");
+  const roots = dataDir ? [path.resolve(dataDir, "..", "..", "plugins"), path.resolve(dataDir, "..", "..", "..")] : [];
+  return discoverDeckcraftCli({ roots });
+}
+
+async function exportRun({ runId = "", format = "pdf" } = {}) {
+  const run = runId
+    ? runs.get(String(runId))
+    : [...runs.values()].filter((item) => item.output).sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (!run?.output?.absolute) throw new Error("还没有可导出的产物");
+  const cli = deckcraftCli();
+  if (!cli) throw new Error("没找到 deckcraft-cli：请先在插件市场安装 DeckCraft 插件");
+  const abs = run.output.absolute;
+  const dir = run.output.absoluteDir || path.dirname(abs);
+  const fmt = String(format || "pdf").toLowerCase();
+  if (fmt === "png") {
+    const outDir = path.join(dir, "png");
+    await fs.mkdir(outDir, { recursive: true });
+    await execFileAsync(cli, ["render", abs, "--all", "--scale", "1", outDir], { timeout: 180000, maxBuffer: 64 * 1024 * 1024 });
+    const files = (await fs.readdir(outDir)).filter((name) => name.endsWith(".png")).sort();
+    return { ok: true, format: "png", dir: outDir, files, count: files.length };
+  }
+  const ext = ({ pdf: "pdf", md: "md", markdown: "md", txt: "txt", pptx: "pptx" })[fmt];
+  if (!ext) throw new Error(`不支持的导出格式：${format}`);
+  if (ext === "pptx") return { ok: true, format: "pptx", path: abs, file: run.output.file || abs };
+  const outPath = abs.replace(/\.pptx$/i, `.${ext}`);
+  await execFileAsync(cli, ["convert", abs, outPath], { timeout: 180000, maxBuffer: 64 * 1024 * 1024 });
+  const rel = run.output.dir ? `${run.output.dir}/${path.basename(outPath)}` : outPath;
+  return { ok: true, format: ext, path: outPath, file: rel };
+}
+
 function makeImageLoader() {
   const hasNet = (ctxRef?.manifest?.permissions || []).includes("net");
+  // 一次运行内同一张远程/本地图片只拉一次（多页复用；失败不缓存，便于重试）
+  const remoteCache = new Map();
+  const localCache = new Map();
   return {
     fetchBuffer: async (url) => {
       if (!hasNet) throw new Error("permission denied: net");
+      if (remoteCache.has(url)) return remoteCache.get(url);
       const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return { data: Buffer.from(await res.arrayBuffer()), mime: String(res.headers.get("content-type") || "application/octet-stream") };
+      const item = { data: Buffer.from(await res.arrayBuffer()), mime: String(res.headers.get("content-type") || "application/octet-stream") };
+      remoteCache.set(url, item);
+      return item;
     },
     readFile: async (href) => {
       let target = String(href);
@@ -97,7 +145,10 @@ function makeImageLoader() {
         target = path.resolve(root, target);
         if (!target.startsWith(path.resolve(root) + path.sep)) throw new Error("图片路径越出项目目录");
       }
-      return fs.readFile(target);
+      if (localCache.has(target)) return localCache.get(target);
+      const data = await fs.readFile(target);
+      localCache.set(target, data);
+      return data;
     },
   };
 }
@@ -241,8 +292,18 @@ async function persist(run) {
 }
 
 async function execute(run) {
+  const reuse = run.reuseArtifacts || null;
+  run.reuseArtifacts = null;
   run.status = "running";
   run.startedAt = new Date().toISOString();
+  if (reuse) {
+    run.pages.clear();
+    run.report = null;
+    run.rendered = null;
+    run.svgs = [];
+    run.previews = [];
+  }
+
   emit("pptx.progress", { runId: run.id, type: "run", state: "running", mode: run.mode, total: run.outline.pages.length });
   try {
     const result = await generateDeck({
@@ -257,6 +318,7 @@ async function execute(run) {
       styleHint: run.styleHint,
       runId: run.id,
       verifier: String(await setting("verify", "auto")) === "off" ? null : makeVerifier(),
+      reuse,
       onProgress: (event) => {
         if (event.type === "page" && event.page_id) {
           const previous = run.pages.get(event.page_id) || {};
@@ -270,6 +332,7 @@ async function execute(run) {
     run.svgs = result.svgs;
     run.rendered = result.rendered;
     run.report = result.report;
+    if (run.sourceTitles?.length) run.report.sources = run.sourceTitles;
     run.warnings = [...(run.warnings || []), ...result.warnings];
     for (const page of result.pages) run.pages.set(page.page_id, { ...(run.pages.get(page.page_id) || {}), ...page });
     run.output = await persist(run);
@@ -288,12 +351,51 @@ async function execute(run) {
 
 async function startRun(args = {}, { forceMode = "" } = {}) {
   const config = await readConfig();
+  let markdown = String(args.markdown || "");
+  const knowledgeQuery = String(args.knowledgeQuery || args.wikiQuery || "").trim();
+  const knowledgeSources = Array.isArray(args.sources) ? args.sources : [];
+  const sourceTitles = [];
+  if (knowledgeSources.length) {
+    for (const item of knowledgeSources) {
+      const title = String(item?.title || "").trim();
+      if (title) sourceTitles.push(title);
+    }
+    const parts = knowledgeSources
+      .map((item, index) => {
+        const title = String(item?.title || `资料 ${index + 1}`);
+        return `## ${title}\n\n> 来源：${title}\n\n${String(item?.content || item?.text || "").slice(0, 4000)}`;
+      })
+      .filter((part) => part.trim().length > 12);
+    if (parts.length) markdown = `${markdown ? `${markdown}\n\n` : ""}${parts.join("\n\n")}`;
+  }
+  if (knowledgeQuery) {
+    try {
+      const res = await ctxRef.knowledge.search(knowledgeQuery, {
+        limit: Math.min(12, Number(args.knowledgeLimit) || 8),
+        sourceTypes: Array.isArray(args.sourceTypes) ? args.sourceTypes.map(String) : ["page", "source", "doc"],
+      });
+      const hits = Array.isArray(res?.hits) ? res.hits : Array.isArray(res) ? res : [];
+      const parts = hits
+        .map((hit, index) => {
+          const title = String(hit?.heading || hit?.title || `资料 ${index + 1}`);
+          if (title) sourceTitles.push(title);
+          const body = String(hit?.text || hit?.snippet || "").trim().slice(0, 1800);
+          return body ? `## ${title}\n\n> 来源：${title}\n\n${body}` : "";
+        })
+        .filter(Boolean);
+      if (parts.length) markdown = `${markdown ? `${markdown}\n\n` : ""}${parts.join("\n\n")}`;
+      args = { ...args, _knowledgeHits: parts.length };
+    } catch (err) {
+      args = { ...args, _knowledgeError: String(err?.message || err) };
+    }
+  }
   const mode = normalizeMode(forceMode || args.mode || config.mode);
   const engine = String(args.engine || config.engine);
   const pageCount = Math.max(3, Math.min(20, Number(args.pageCount || config.pageCount) || 12));
   const theme = THEME_NAMES.includes(String(args.theme || config.theme)) ? String(args.theme || config.theme) : "paper";
   const concurrency = Math.max(1, Math.min(12, Number(args.concurrency || config.concurrency) || 5));
   const llm = makeLlm(config);
+  const outlineLlm = config.outlineModel ? makeLlm(config, config.outlineModel) : llm;
   const run = {
     id: `pptx-${crypto.randomUUID().slice(0, 8)}`,
     status: "planning",
@@ -309,6 +411,7 @@ async function startRun(args = {}, { forceMode = "" } = {}) {
     llmUrl: config.endpoint,
     model: llm.available ? config.model : "",
     imageLoader: makeImageLoader(),
+    sourceTitles: [...new Set(sourceTitles)],
     styleHint: String(args.styleHint || config.styleHint || ""),
     outline: null,
     report: null,
@@ -320,14 +423,23 @@ async function startRun(args = {}, { forceMode = "" } = {}) {
 
   try {
     const planned = await planOutline({
-      input: { topic: args.topic || "", markdown: args.markdown || "" },
+      input: { topic: args.topic || knowledgeQuery || "", markdown },
       pageCount,
-      llm,
+      llm: outlineLlm,
       engine,
       signal: run.controller.signal,
     });
     run.outline = planned.outline;
+    if (run.sourceTitles?.length) {
+      const last = run.outline.pages[run.outline.pages.length - 1];
+      if (last) {
+        const line = `素材来源：${run.sourceTitles.slice(0, 8).join("、")}`;
+        last.notes = `${String(last.notes || "").trim()}${last.notes ? "\n" : ""}${line}`;
+      }
+    }
     run.warnings.push(...planned.warnings);
+    if (args._knowledgeError) run.warnings.push(`知识库检索失败：${args._knowledgeError}`);
+    else if (knowledgeQuery && !args._knowledgeHits) run.warnings.push(`知识库没有检索到与「${knowledgeQuery}」相关的素材`);
     if (!run.outline.theme) run.outline.theme = theme;
     run.status = mode.outlineConfirm ? "awaiting_outline" : "running";
     emit("pptx.progress", { runId: run.id, type: "run", state: run.status, outline: run.outline, warnings: run.warnings });
@@ -341,12 +453,34 @@ async function startRun(args = {}, { forceMode = "" } = {}) {
   }
 }
 
+function reuseArtifactsFromRun(run) {
+  if (!run?.outline?.pages?.length || !Array.isArray(run.report?.pages) || !Array.isArray(run.rendered)) return [];
+  const out = [];
+  run.outline.pages.forEach((page, index) => {
+    const rendered = run.rendered[index];
+    const reportPage = run.report.pages[index];
+    if (!rendered?.slide || !reportPage || ["failed", "canceled"].includes(reportPage.state)) return;
+    out.push({ signature: pageSignature(page), slide: rendered.slide, page: reportPage });
+  });
+  return out;
+}
+
 async function confirmRun({ runId, outline } = {}) {
   const run = runs.get(String(runId));
   if (!run) throw new Error("运行不存在或已过期");
-  if (!["awaiting_outline", "planning"].includes(run.status)) throw new Error(`当前状态不能确认：${run.status}`);
+  if (!["awaiting_outline", "planning", "done", "done_with_errors", "failed"].includes(run.status)) {
+    throw new Error(`当前状态不能确认：${run.status}`);
+  }
+  const canReuse = Boolean(run.report && run.rendered?.length && run.outline?.pages?.length);
+  const reuse = canReuse ? reuseArtifactsFromRun(run) : [];
   if (outline) run.outline = normalizeOutline(outline, { title: run.outline?.title || "未命名演示" });
   if (!run.outline) throw new Error("还没有大纲");
+  if (canReuse) {
+    run.reuseArtifacts = reuse;
+    run.controller = new AbortController();
+    run.finishedAt = null;
+    run.error = "";
+  }
   void execute(run);
   return snapshot(run);
 }
@@ -387,6 +521,7 @@ async function retryPage({ runId, pageId } = {}) {
     ms: value.ms,
     attempts: value.attempts,
     gates,
+    textBoxes: (value.translated.boxes || []).filter((box) => box.kind === "text" && !box.decor),
     objects: value.translated.shapes.length,
     texts: value.translated.stats.texts,
     images: value.translated.stats.images,
@@ -398,6 +533,25 @@ async function retryPage({ runId, pageId } = {}) {
   run.buffer = repackage({ outline: run.outline, rendered: run.rendered, theme: run.theme });
   run.svgs = run.rendered.filter((entry) => entry.slide).map((entry) => run.report.pages.find((item) => item.page_id === entry.page_id)?.svg || "");
   refreshReport(run);
+  if (!blocked && String(await setting("verify", "auto")) !== "off") {
+    const verifier = makeVerifier();
+    if (verifier) {
+      const slides = run.rendered.filter((entry) => entry.slide).map((entry) => entry.slide);
+      const checked = await verifier({
+        buffer: run.buffer, slides, pages: run.report.pages, outline: run.outline, rendered: run.rendered,
+        background: resolveTheme(run.theme).bg, onlyIndexes: [index],
+      }).catch(() => null);
+      if (checked?.available) {
+        if (!run.report.verify) run.report.verify = { available: true, tool: checked.tool || null, reason: "", repairedPages: [], pages: [] };
+        const byIndex = new Map((run.report.verify.pages || []).map((entry) => [entry.index, entry]));
+        for (const entry of checked.pages || []) byIndex.set(entry.index, entry);
+        run.report.verify.pages = [...byIndex.values()].sort((a, b) => a.index - b.index);
+        const previewByIndex = new Map((run.previews || []).map((entry) => [entry.index, entry]));
+        for (const preview of checked.previews || []) previewByIndex.set(preview.index, preview);
+        run.previews = [...previewByIndex.values()].sort((a, b) => a.index - b.index);
+      }
+    }
+  }
   run.output = await persist(run);
   run.status = run.report.failedPages.length ? "done_with_errors" : "done";
   emit("pptx.progress", { runId: run.id, type: "page", page_id: pageId, index, state: blocked ? "failed" : "done", gates, total: run.outline.pages.length });
@@ -495,6 +649,15 @@ export async function activate(ctx) {
     if (!run?.output) throw new Error("还没有可打开的输出");
     await ctx.fs.reveal(run.output.absoluteDir);
     return true;
+  });
+  ctx.api.handle("pptx.export", (args) => exportRun(args || {}));
+  ctx.api.handle("pptx.openInDeckcraft", async ({ runId = "" } = {}) => {
+    const run = runId
+      ? runs.get(String(runId))
+      : [...runs.values()].filter((item) => item.output).sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (!run?.output) throw new Error("还没有可打开的产物");
+    try { await ctxRef.ui.openView("deckcraft"); } catch { /* 没有 DeckCraft 视图时仍返回文件路径 */ }
+    return { ok: true, view: "deckcraft", file: run.output.file || "", absolute: run.output.absolute || "", rel: run.output.file || "" };
   });
   ctx.api.handle("pptx.probe", async () => {
     const config = await readConfig();

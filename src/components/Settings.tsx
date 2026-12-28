@@ -9,6 +9,7 @@ import { ChevronDownIcon } from "./Icons";
 import { Segmented } from "./Tabs";
 import { SHELLS, ShellThumb } from "../shell/shellMeta";
 import { matchShortcut, shortcutRows } from "../shortcuts";
+import { PluginDetail } from "./PluginDetail";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 export type SettingsSection = "general" | "appearance" | "execution" | "terminal" | "preview" | "im" | "hosts" | "stats" | "plugins" | "data" | "shortcuts" | "about";
@@ -140,6 +141,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
   }, [initialSection]);
   const [query, setQuery] = useState("");
   const [focusPluginId, setFocusPluginId] = useState("");
+  const [pluginDetailId, setPluginDetailId] = useState("");
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -860,7 +862,25 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
           </>
         )}
 
-        {section === "plugins" && (
+        {section === "plugins" && pluginDetailId && (state.plugins || []).some((p) => p.id === pluginDetailId) ? (
+          <Card title="插件详情">
+            {(() => {
+              const plugin = (state.plugins || []).find((p) => p.id === pluginDetailId)!;
+              return (
+                <PluginDetail
+                  plugin={plugin}
+                  catalog={(state.pluginCatalog || []).find((entry) => entry.id === plugin.id)}
+                  commands={state.pluginCommands || []}
+                  views={(state.pluginViews || []).filter((v) => v.pluginId === plugin.id)}
+                  onBack={() => setPluginDetailId("")}
+                  onToggle={(id, enabled) => act(enabled ? "pluginEnable" : "pluginDisable", { id })}
+                  onUninstall={(id) => act("pluginRemove", { id })}
+                  onOpenSettings={(id) => setFocusPluginId(id)}
+                />
+              );
+            })()}
+          </Card>
+        ) : section === "plugins" && (
           <>
             <Card title="已安装插件">
               {(!state.plugins || state.plugins.length === 0) && <Row title="还没有插件"><span className="muted small">Notes 会作为内置 first-party 插件自动出现</span></Row>}
@@ -878,6 +898,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                     <PluginSettings act={act} plugin={plugin} autoOpen={focusPluginId === plugin.id} />
                   </div>
                   <div className="settings-plugin-actions">
+                    <button className="btn tiny" onClick={() => setPluginDetailId(plugin.id)}>详情</button>
                     <button className="btn tiny" onClick={() => void act(plugin.enabled ? "pluginDisable" : "pluginEnable", { id: plugin.id })}>{plugin.enabled ? "禁用" : "启用"}</button>
                     {!plugin.builtin && <button className="btn tiny danger" onClick={async () => { if (await confirmDialog(`卸载插件「${plugin.manifest?.name || plugin.id}」？`)) void act("pluginRemove", { id: plugin.id }); }}>卸载</button>}
                   </div>

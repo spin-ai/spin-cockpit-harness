@@ -10,9 +10,10 @@ import { itemsToSvg } from "./layout.mjs";
 import { translateSvg } from "./svg/translate.mjs";
 import { collectImageHrefs, loadImages } from "./images.mjs";
 import { gatePage, applyMode, STRUCTURAL_CODES } from "./gates.mjs";
-import { checkSvgGeometry, fitItems, shrinkSvgText } from "./geometry.mjs";
+import { checkSvgGeometry, fitItems, shrinkSvgText, repairSvgGeometry } from "./geometry.mjs";
 import { runPool } from "./pool.mjs";
 import { buildPptx } from "./ooxml/deck.mjs";
+import { checkThemeContrast } from "./contrast.mjs";
 
 export const MODES = {
   quick: { id: "quick", label: "极速", outlineConfirm: false, retries: 1, blockOnError: false },
@@ -109,13 +110,19 @@ async function producePage({ page, index, total, outline, mode, llm, theme, sign
       onProgress?.({ type: "page", page_id: page.page_id, index, state: "generating", engine: "model", attempt, total });
       const { svg } = await llm.pageSvg({ outline, page, index, total, theme, styleHint, signal });
       let candidate = svg;
-      // 模型稿的几何修版：整页缩字号，最多三档；仍不过就交给本地版式
+      // 模型稿的几何修版：先按出问题的文本块定向缩字号；仍不过再整页兜底缩一档
       let geometry = null;
-      for (const step of [1, 0.92, 0.84]) {
-        if (step !== 1) candidate = shrinkSvgText(candidate, step);
-        const boxes = translateSvg(candidate, {}).boxes;
-        geometry = checkSvgGeometry(candidate, { boxes });
-        if (step !== 1 && geometry.errors) fixes.push({ action: "shrink-model-svg", to: step, page: page.page_id, engine: "model" });
+      for (let round = 0; round < 2; round += 1) {
+        const repaired = repairSvgGeometry(candidate, { maxPasses: 3 });
+        if (repaired.fixes.length) {
+          candidate = repaired.svg;
+          fixes.push(...repaired.fixes.map((fix) => ({ ...fix, page: page.page_id, engine: "model" })));
+        }
+        geometry = checkSvgGeometry(candidate, { boxes: translateSvg(candidate, {}).boxes });
+        if (geometry.ok) break;
+        candidate = shrinkSvgText(candidate, 0.9);
+        fixes.push({ action: "shrink-model-svg", to: 0.9, page: page.page_id, engine: "model" });
+        geometry = checkSvgGeometry(candidate, { boxes: translateSvg(candidate, {}).boxes });
         if (geometry.ok) break;
       }
       const produced = await translateAndGate(candidate, "model");
@@ -157,6 +164,20 @@ async function producePage({ page, index, total, outline, mode, llm, theme, sign
   return { ok: true, ...produced, engine: "template", attempts, ms: Date.now() - started, index, fixes, lastError: lastError ? String(lastError?.message || lastError) : "" };
 }
 
+/** 单页内容签名：确认大纲 / 局部修改时用来判断哪些页没变、可以直接复用。 */
+export function pageSignature(page = {}) {
+  return JSON.stringify({
+    layout_hint: page.layout_hint || "bullets",
+    title: page.title || "",
+    subtitle: page.subtitle || "",
+    bullets: page.bullets || [],
+    table: page.table || null,
+    notes: page.notes || "",
+    visual_instruction: page.visual_instruction || "",
+    image_href: page.image_href || "",
+  });
+}
+
 /**
  * @returns {Promise<{slides: object[], pages: object[], report: object, svgs: string[], warnings: string[]}>}
  */
@@ -174,6 +195,7 @@ export async function generateDeck({
   runId = "",
   verifier = null,
   verifyRepair = true,
+  reuse = null,
 } = {}) {
   const settings = normalizeMode(mode);
   const resolvedTheme = resolveTheme(theme || outline.theme || "paper");
@@ -182,19 +204,46 @@ export async function generateDeck({
   const allowModel = engine !== "template" && Boolean(llm?.available);
   const globalWarnings = [];
   if (engine === "model" && !llm?.available) globalWarnings.push("选择了模型版式，但模型未配置：已用本地版式生成");
+  const themeContrast = checkThemeContrast(resolvedTheme);
+  if (!themeContrast.ok) {
+    for (const item of themeContrast.results.filter((entry) => !entry.ok)) {
+      globalWarnings.push(`主题对比度不足：${item.label} ${item.ratio}（需要 ≥ ${themeContrast.minRatio}）`);
+    }
+  }
   const startedAt = new Date();
   const started = Date.now();
 
   onProgress?.({ type: "phase", phase: "pages", state: "start", total, concurrency });
 
-  const { results, peak } = await runPool(outline.pages, (page, index) => producePage({
-    page, index, total, outline, mode: settings.id, llm, theme: resolvedTheme, signal, imageLoader, styleHint, allowModel, onProgress,
-  }), {
+  // 复用队列：只有内容签名完全一致的页面才跳过模型/版式生成
+  const reuseQueues = new Map();
+  for (const item of Array.isArray(reuse) ? reuse : []) {
+    if (!item?.signature || !item?.slide || !item?.page) continue;
+    const list = reuseQueues.get(item.signature) || [];
+    list.push(item);
+    reuseQueues.set(item.signature, list);
+  }
+  const takeReuse = (page) => {
+    const queue = reuseQueues.get(pageSignature(page));
+    return queue?.length ? queue.shift() : null;
+  };
+
+  const { results, peak } = await runPool(outline.pages, (page, index) => {
+    const cached = takeReuse(page);
+    if (cached) {
+      onProgress?.({ type: "page", page_id: page.page_id, index, state: "done", engine: cached.page?.engine || "reused", ms: 0, gates: cached.page?.gates || null, reused: true, total });
+      return { reused: true, slide: cached.slide, page: cached.page };
+    }
+    return producePage({
+      page, index, total, outline, mode: settings.id, llm, theme: resolvedTheme, signal, imageLoader, styleHint, allowModel, onProgress,
+    });
+  }, {
     concurrency,
     signal,
     onStart: (page, index) => onProgress?.({ type: "page", page_id: page.page_id, index, state: "queued", total }),
     onSettle: (page, result, index) => {
       const value = result.ok ? result.value : null;
+      if (value?.reused) return;
       const gates = value?.gates ? summarizeGates(applyMode(value.gates.issues, settings.id)) : null;
       onProgress?.({
         type: "page",
@@ -214,6 +263,22 @@ export async function generateDeck({
   const rendered = [];
   results.forEach((result, index) => {
     const page = outline.pages[index];
+    if (result.ok && result.value?.reused) {
+      const stampPage = result.value.page || {};
+      const slide = result.value.slide;
+      rendered.push({ page_id: page.page_id, index, slide });
+      pages.push({
+        ...stampPage,
+        page_id: page.page_id,
+        index,
+        title: page.title,
+        layout_hint: page.layout_hint,
+        state: "done",
+        reused: true,
+        note: String(page.notes || stampPage.note || ""),
+      });
+      return;
+    }
     if (result.ok) {
       const value = result.value;
       const issues = applyMode(value.gates.issues, settings.id);
@@ -294,15 +359,31 @@ export async function generateDeck({
         }
         const rebuilt = rendered.filter((entry) => entry.slide).map((entry) => entry.slide);
         buffer = buildPptx({ slides: rebuilt, title: outline.title, background: resolvedTheme.bg });
-        verify = await verifier({ buffer, slides: rebuilt, pages, outline, rendered, background: resolvedTheme.bg }).catch((err) => ({ available: false, reason: String(err?.message || err) }));
-        if (verify?.available) verify.repairedPages = [...overflowPages];
+        // 只复核被修复的页面；其余页直接复用第一轮结果与缓存 PNG
+        const patched = await verifier({
+          buffer, slides: rebuilt, pages, outline, rendered, background: resolvedTheme.bg,
+          onlyIndexes: [...overflowPages],
+        }).catch((err) => ({ available: false, reason: String(err?.message || err) }));
+        if (patched?.available) {
+          const byIndex = new Map((verify.pages || []).map((entry) => [entry.index, entry]));
+          for (const entry of patched.pages || []) byIndex.set(entry.index, entry);
+          verify.pages = [...byIndex.values()].sort((a, b) => a.index - b.index);
+          const previewMap = new Map((verify.previews || []).map((entry) => [entry.index, entry]));
+          for (const entry of patched.previews || []) previewMap.set(entry.index, entry);
+          verify.previews = [...previewMap.values()].sort((a, b) => a.index - b.index);
+          verify.stats = { ...(verify.stats || {}), ...(patched.stats || {}) };
+          verify.tool = patched.tool || verify.tool;
+          verify.repairedPages = [...overflowPages];
+        }
       }
     }
   }
   const durationMs = Date.now() - started;
+  const reusedPages = pages.filter((page) => page.reused).map((page) => page.page_id);
   const report = {
     runId,
     mode: settings.id,
+    reusedPages,
     theme: themeName,
     engine: engine === "template" ? "template" : allowModel ? "model+template" : "template",
     model: allowModel ? llm?.model || "" : "",
@@ -314,6 +395,7 @@ export async function generateDeck({
     pages,
     failedPages,
     warnings: globalWarnings,
+    themeContrast,
     totals: {
       slides: slides.length,
       objects: pages.reduce((sum, page) => sum + page.objects, 0),
@@ -326,6 +408,7 @@ export async function generateDeck({
       unrepaired: pages.reduce((sum, page) => sum + (page.gates?.issues || []).filter((issue) => issue.unrepaired).length, 0),
       renderChecks: verify?.available ? (verify.pages || []).length : 0,
       renderErrors: verify?.available ? (verify.pages || []).reduce((sum, entry) => sum + (entry.issues || []).filter((issue) => issue.level === "error").length, 0) : 0,
+      reused: reusedPages.length,
     },
     verify: verify
       ? {

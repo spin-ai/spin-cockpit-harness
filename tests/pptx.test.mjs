@@ -17,14 +17,15 @@ import zlib from "node:zlib";
 import { CANVAS, EMU_PER_PX, fontPt, lineEmu, px } from "../plugins/pptx/lib/ooxml/units.mjs";
 import { estimateTextWidth, wrapText } from "../plugins/pptx/lib/svg/metrics.mjs";
 import { fitText, itemBox, itemsToSvg, textBox, textItem, rectItem, circleItem } from "../plugins/pptx/lib/layout.mjs";
-import { checkItems, repairItems, checkSvgGeometry, shrinkSvgText, checkInspectShapes } from "../plugins/pptx/lib/geometry.mjs";
+import { checkItems, repairItems, checkSvgGeometry, shrinkSvgText, repairSvgGeometry, checkInspectShapes } from "../plugins/pptx/lib/geometry.mjs";
 import { renderPageLayout, renderPageSvg, resolveTheme, THEME_NAMES } from "../plugins/pptx/lib/designer.mjs";
 import { buildDeterministicOutline, LAYOUTS } from "../plugins/pptx/lib/outline.mjs";
-import { generateDeck, producePage } from "../plugins/pptx/lib/runner.mjs";
+import { generateDeck, producePage, pageSignature } from "../plugins/pptx/lib/runner.mjs";
 import { translateSvg } from "../plugins/pptx/lib/svg/translate.mjs";
 import { decodePng, diffMask, maskBounds, maskOutsideBoxes } from "../plugins/pptx/lib/png.mjs";
 import { createDeckcraftVerifier, stripTextShapes } from "../plugins/pptx/lib/verify.mjs";
 import { buildPptx } from "../plugins/pptx/lib/ooxml/deck.mjs";
+import { checkThemeContrast, contrastRatio } from "../plugins/pptx/lib/contrast.mjs";
 
 let failures = 0;
 const check = (name, ok, detail = "") => {
@@ -64,6 +65,14 @@ check("fitText 在阶梯里退字号而不是硬撑", (() => {
   const fitted = fitText("这是一个很长的标题，需要退到下一档字号并且换行", { maxWidth: 420, maxLines: 2, preferred: 56 });
   return fitted.lines.length <= 2 && fitted.lines.every((line) => estimateTextWidth(line, fitted.size) <= 421);
 })());
+
+/* ------------------------------ 2.5 主题对比度 ------------------------------ */
+console.log("主题对比度");
+check("WCAG 对比度计算：黑白 21", Math.abs(contrastRatio("#000000", "#FFFFFF") - 21) < 0.01);
+for (const name of THEME_NAMES) {
+  const result = checkThemeContrast(resolveTheme(name));
+  check(`主题 ${name} 文字对比度 ≥ 4.5`, result.ok, result.results.filter((item) => !item.ok).map((item) => `${item.label}=${item.ratio}`).join(" · "));
+}
 
 /* ------------------------------ 3. 几何门禁 ------------------------------ */
 console.log("几何门禁");
@@ -141,22 +150,51 @@ check("缩字号后墨迹变窄（单靠缩字号救不回贴边的文字，所�
   return itemBox(after).width < itemBox(before).width && after.size < before.size;
 })());
 
-// 模型稿修不动时，必须整页回落本地版式（不能把越界页交出去）
+const repairedSvg = repairSvgGeometry(modelSvg, { maxPasses: 4 });
+check("模型 SVG 定向修版：越界可修且保留正常文本", repairedSvg.ok && repairedSvg.fixes.some((fix) => ["nudge-svg-text", "shrink-svg-text"].includes(fix.action)), JSON.stringify(repairedSvg.fixes.map((fix) => fix.action)));
+check("模型 SVG 定向修版：不动无关文本", /font-size="12"/.test(repairedSvg.svg) || /font-size="18"/.test(repairedSvg.svg), repairedSvg.svg.match(/font-size="[^"]+"/g)?.join(","));
+
+// 模型稿可修时保留模型设计（不再一律回落本地模板）
 const fakeLlm = {
   available: true,
   model: "fake-model",
   pageSvg: async () => ({ svg: modelSvg }),
 };
 const modelRun = await generateDeck({
-  outline: buildDeterministicOutline({ topic: "回落实测", pageCount: 3 }),
+  outline: buildDeterministicOutline({ topic: "修版实测", pageCount: 3 }),
   mode: "precise",
   engine: "model",
   concurrency: 2,
   llm: fakeLlm,
 });
-check("模型稿越界 → 整页回落本地版式", modelRun.pages.every((page) => page.engine === "template"), JSON.stringify(modelRun.pages.map((page) => page.engine)));
-check("回落动作写进报告", modelRun.pages.every((page) => (page.fixes || []).some((fix) => fix.action === "fallback-template") || page.attempts.some((attempt) => attempt.engine === "model")));
-check("回落页照样交付（不是失败页）", modelRun.report.failedPages.length === 0);
+check("模型稿越界 → 定向修版保留模型设计", modelRun.pages.every((page) => page.engine === "model"), JSON.stringify(modelRun.pages.map((page) => page.engine)));
+check("修版动作写进报告", modelRun.pages.every((page) => (page.fixes || []).some((fix) => ["nudge-svg-text", "shrink-svg-text"].includes(fix.action))));
+check("修版页照样交付（不是失败页）", modelRun.report.failedPages.length === 0);
+
+// 模型稿怎么修都放不下时，仍必须回落本地安全版式
+const tinyCanvasOverflowSvg = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"><text x="960" y="540" text-anchor="middle" font-size="300" fill="#111111">${"无论如何都放不下的超长标题文字".repeat(12)}</text></svg>`;
+const hopelessRun = await generateDeck({
+  outline: buildDeterministicOutline({ topic: "回落实测", pageCount: 3 }),
+  mode: "precise",
+  engine: "model",
+  concurrency: 2,
+  llm: { available: true, model: "fake-model", pageSvg: async () => ({ svg: tinyCanvasOverflowSvg }) },
+});
+check("模型稿修不动 → 整页回落本地版式", hopelessRun.pages.every((page) => page.engine === "template"), JSON.stringify(hopelessRun.pages.map((page) => page.engine)));
+check("回落页照样交付（不是失败页）", hopelessRun.report.failedPages.length === 0);
+
+/* ------------------------------ 5.5 增量复用 ------------------------------ */
+console.log("增量生成");
+const baseOutline = buildDeterministicOutline({ topic: "增量测试", pageCount: 5 });
+const baseRun = await generateDeck({ outline: baseOutline, mode: "quick", engine: "template", concurrency: 2 });
+const reuseArtifacts = baseOutline.pages.map((page, index) => ({
+  signature: pageSignature(page), slide: baseRun.rendered[index].slide, page: baseRun.report.pages[index],
+})).filter((item) => item.slide);
+const revisedOutline = JSON.parse(JSON.stringify(baseOutline));
+revisedOutline.pages[1].title = "只改这一页";
+const revisedRun = await generateDeck({ outline: revisedOutline, mode: "quick", engine: "template", concurrency: 2, reuse: reuseArtifacts });
+check("改一页只重生成 1 页，其余复用", revisedRun.report.reusedPages.length === baseOutline.pages.length - 1 && revisedRun.pages[1].title === "只改这一页" && !revisedRun.pages[1].reused, `reused=${revisedRun.report.reusedPages.length}/${baseOutline.pages.length}`);
+check("复用的页面仍打包进新文件", revisedRun.buffer.length > 1000 && revisedRun.slides.length === baseOutline.pages.length);
 
 /* ------------------------------ 6. 十种版式 ------------------------------ */
 console.log("版式");
@@ -184,6 +222,16 @@ check("长标题会退字号且不出画布", (() => {
   const checked = checkItems(items);
   return checked.errors === 0;
 })());
+check("Markdown 表格 → 表格页（保留表头 / 行）", (() => {
+  const parsed = buildDeterministicOutline({ topic: "报表", markdown: "# 报表\n\n## 收入\n\n| 季度 | 收入 |\n| --- | --- |\n| Q1 | 120 |\n| Q2 | 150 |" });
+  const table = parsed.pages.find((page) => page.layout_hint === "table");
+  return Boolean(table?.table) && table.table.headers.join(",") === "季度,收入" && table.table.rows.length === 2;
+})());
+check("表格版式四套主题零几何错误", THEME_NAMES.every((name) => {
+  const page = { page_id: "p", layout_hint: "table", title: "收入", table: { headers: ["季度", "收入", "备注"], rows: [["Q1", "120", "增长"], ["Q2", "150", "稳定"]] } };
+  const { items } = renderPageLayout(page, { theme: resolveTheme(name), index: 0, total: 10, deckTitle: "演示" });
+  return checkItems(items).errors === 0;
+}));
 check("SVG 带 data-decor，翻译器能标出装饰", (() => {
   const page = { page_id: "p", layout_hint: "cover", title: "封面", bullets: [] };
   const svg = renderPageSvg(page, { theme: resolveTheme("paper"), index: 0, total: 10, deckTitle: "演示" });

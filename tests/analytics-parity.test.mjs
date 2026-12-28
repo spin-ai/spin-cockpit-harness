@@ -292,6 +292,53 @@ try {
     );
   }
 
+  // 8e) 相关矩阵 Spearman / 偏相关 + 谱系图前后端一致
+  {
+    for (const recipe of [
+      { type: "corrmatrix", x: "lot", y: "temp", axes: ["temp", "pressure", "yield"], method: "spearman" },
+      { type: "corrmatrix", x: "lot", y: "temp", axes: ["temp", "pressure", "yield"], method: "pearson", mode: "partial" },
+    ]) {
+      const c = buildRecipeChart(table, recipe);
+      const d = await chart(recipe);
+      assert.deepEqual(d.names, c.names);
+      c.matrix.forEach((row, i) => row.forEach((v, j) => approx(d.matrix[i][j], v, 1e-5)));
+    }
+    const gen = { type: "genealogy", x: "lot", y: "temp", unit: "lot", die: "wafer", lot: "lot", wafer: "wafer", topN: 20 };
+    const c = buildRecipeChart(table, gen);
+    const d = await chart(gen);
+    assert.deepEqual(d.trunk, c.trunk);
+    const norm = (g) => g.lanes.map((l) => ({ id: l.id, label: l.label, nodes: l.nodes.map((n) => n.id).sort() })).sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(norm(d), norm(c));
+  }
+
+  // 8f) 更多组件配置：GraphicalTable 聚合 + 透视表显式行列/度量
+  {
+    const gFields = [
+      { key: "lot", label: "Lot", type: "category" },
+      { key: "temp", label: "Temp", type: "number" },
+      { key: "pressure", label: "Pressure", type: "number" },
+    ];
+    const gt = await duckSpecial({ id: meta.id, kind: "graphical", fields: gFields, filters: {} });
+    assert.equal(gt.columns.length, 2);
+    assert.equal(gt.records.length, 4);
+    const l0 = gt.records.find((r) => r.__row === "L0");
+    const l0temps = rows.filter((r) => r[0] === "L0").map((r) => r[3]);
+    approx(l0.m0, l0temps.reduce((a, b) => a + b, 0) / l0temps.length);
+
+    const pFields = [
+      { key: "lot", label: "Lot", type: "category" },
+      { key: "wafer", label: "Wafer", type: "category" },
+      { key: "step", label: "Step", type: "category" },
+      { key: "temp", label: "Temp", type: "number" },
+    ];
+    const pc = await duckSpecial({ id: meta.id, kind: "pivot", fields: pFields, filters: {}, config: { rowDims: ["wafer"], colDim: "lot", measure: null } });
+    assert.deepEqual(pc.pivot.row_dims, ["wafer"]);
+    assert.equal(pc.pivot.col_dim, "lot");
+    assert.equal(pc.pivot.measures[0].agg, "count");
+    assert.equal(pc.pivot.rows.length, 3);
+    assert.equal(pc.pivot.rows[0].total[0], 800);
+  }
+
   // 9) DuckDB 导出携带会话修改：只替换命中行，其余行保持不变
   {
     const out = path.join(dir, "edited.csv");

@@ -13,6 +13,7 @@
  * 找不到 deckcraft-cli 时整层自动关闭（available:false），插件行为与以前一致。
  */
 import fs from "node:fs/promises";
+import crypto from "node:crypto";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -80,8 +81,14 @@ export function stripTextShapes(slides = []) {
   return slides.map((slide) => ({ ...slide, shapes: (slide.shapes || []).filter((xml) => !String(xml).includes("<a:t>")) }));
 }
 
-function inspectCommands(count) {
-  return Array.from({ length: count }, (_, index) => `slide.inspect={"index":${index}}`).join("\n");
+function inspectCommands(indices) {
+  return indices.map((index) => `slide.inspect={"index":${index}}`).join("\n");
+}
+
+function pageCacheKey(slide, page, background = "") {
+  return crypto.createHash("sha1")
+    .update(JSON.stringify({ shapes: slide?.shapes || [], media: slide?.media || [], notes: slide?.notes || "", boxes: page?.textBoxes || [], background }))
+    .digest("hex");
 }
 
 /**
@@ -89,11 +96,12 @@ function inspectCommands(count) {
  *   ({ buffer, slides, pages }) → { available, pages, previews, stats, issues }
  */
 export function createDeckcraftVerifier({
-  cli = "", workDir = "", renderScale = 1, timeoutMs = 180000, render = true, keepPng = true,
+  cli = "", workDir = "", renderScale = 1, timeoutMs = 180000, render = true, keepPng = true, cache = null,
 } = {}) {
   let background = "";
   let cached = null;
-  return async function verify({ buffer, slides = [], pages = [], background: deckBackground = "" } = {}) {
+  const pageCache = cache instanceof Map ? cache : new Map();
+  return async function verify({ buffer, slides = [], pages = [], background: deckBackground = "", onlyIndexes = null } = {}) {
     if (deckBackground) background = deckBackground;
     if (!cli) return { available: false, reason: "没找到 deckcraft-cli（COCKPIT_DECKCRAFT_CLI 未设置）" };
     if (!cached) cached = { version: await version(cli) };
@@ -101,50 +109,89 @@ export function createDeckcraftVerifier({
     const dir = workDir || await fs.mkdtemp(path.join(os.tmpdir(), "pptx-verify-"));
     await fs.mkdir(dir, { recursive: true });
     const deckPath = path.join(dir, "verify.pptx");
-    const results = pages.map((page) => ({ index: page.index, page_id: page.page_id, issues: [] }));
+    const allIndexes = pages.map((_, index) => index);
+    const selected = Array.isArray(onlyIndexes) && onlyIndexes.length
+      ? [...new Set(onlyIndexes.map(Number).filter((index) => index >= 0 && index < pages.length))].sort((a, b) => a - b)
+      : allIndexes;
+    const results = selected.map((index) => ({ index, page_id: pages[index]?.page_id, issues: [] }));
+    const resultByIndex = new Map(results.map((entry) => [entry.index, entry]));
+    const keys = new Map(selected.map((index) => [index, pageCacheKey(slides[index], pages[index], background)]));
+    const missing = selected.filter((index) => !pageCache.has(keys.get(index)));
     try {
-      await fs.writeFile(deckPath, buffer);
-      const inspect = await inspectDeck(cli, deckPath, dir, pages.length, timeoutMs);
-      inspect.forEach((entry, index) => {
-        const checked = checkInspectShapes(entry);
-        results[index].issues.push(...checked.issues);
-        results[index].shapes = (entry.shapes || []).length;
-      });
-
-      const previews = [];
-      if (render) {
-        const full = await renderDeck(cli, deckPath, path.join(dir, "full"), renderScale, timeoutMs);
-        const bareBuffer = buildPptx({
-          slides: stripTextShapes(slides),
-          title: "verify-bare",
-          background: background || "FFFFFF",
-        });
-        const barePath = path.join(dir, "verify-bare.pptx");
-        await fs.writeFile(barePath, bareBuffer);
-        const bare = await renderDeck(cli, barePath, path.join(dir, "bare"), renderScale, timeoutMs);
-        for (let index = 0; index < pages.length; index += 1) {
-          const page = pages[index];
-          const fullPng = full[index];
-          const barePng = bare[index];
-          if (!fullPng || !barePng) {
-            results[index].issues.push({ level: "warn", code: "RENDER_MISSING", message: `DeckCraft 没有渲出第 ${index + 1} 页` });
+      if (missing.length) {
+        await fs.writeFile(deckPath, buffer);
+        const inspect = await inspectDeck(cli, deckPath, dir, missing, pages.length, timeoutMs);
+        const inspectByIndex = new Map(inspect.map((entry) => [Number(entry.index), entry]));
+        for (const index of missing) {
+          const entry = inspectByIndex.get(index);
+          if (!entry) {
+            resultByIndex.get(index).issues.push({ level: "warn", code: "INSPECT_MISSING", message: `DeckCraft 没有返回第 ${index + 1} 页的检查结果` });
             continue;
           }
-          previews.push({ index, data: fullPng });
-          const analyzed = await analyzeRender(fullPng, barePng, page);
-          results[index].issues.push(...analyzed.issues);
-          results[index].render = analyzed.stats;
+          const checked = checkInspectShapes(entry);
+          resultByIndex.get(index).issues.push(...checked.issues);
+          resultByIndex.get(index).shapes = (entry.shapes || []).length;
+        }
+        if (render) {
+          const full = await renderDeck(cli, deckPath, path.join(dir, "full"), renderScale, timeoutMs, missing, pages.length);
+          const bareBuffer = buildPptx({
+            slides: stripTextShapes(slides),
+            title: "verify-bare",
+            background: background || "FFFFFF",
+          });
+          const barePath = path.join(dir, "verify-bare.pptx");
+          await fs.writeFile(barePath, bareBuffer);
+          const bare = await renderDeck(cli, barePath, path.join(dir, "bare"), renderScale, timeoutMs, missing, pages.length);
+          for (const index of missing) {
+            const page = pages[index];
+            const fullPng = full.get(index);
+            const barePng = bare.get(index);
+            const result = resultByIndex.get(index);
+            if (!fullPng || !barePng) {
+              result.issues.push({ level: "warn", code: "RENDER_MISSING", message: `DeckCraft 没有渲出第 ${index + 1} 页` });
+              continue;
+            }
+            const analyzed = await analyzeRender(fullPng, barePng, page);
+            result.issues.push(...analyzed.issues);
+            result.render = analyzed.stats;
+            if (render) pageCache.set(keys.get(index), { png: fullPng, issues: result.issues.map((i) => ({ ...i })), render: result.render, shapes: result.shapes });
+          }
+        }
+      }
+      // 缓存命中：直接复用上次该页的核对结果与 PNG 预览
+      const previews = [];
+      for (const index of selected) {
+        const result = resultByIndex.get(index);
+        const cachedPage = pageCache.get(keys.get(index));
+        if (cachedPage && !missing.includes(index)) {
+          result.issues = cachedPage.issues.map((i) => ({ ...i }));
+          result.render = cachedPage.render || result.render;
+          result.shapes = cachedPage.shapes ?? result.shapes;
+          if (keepPng && cachedPage.png) previews.push({ index, data: cachedPage.png });
+        } else {
+          if (keepPng) {
+            const cachedNow = pageCache.get(keys.get(index));
+            if (cachedNow?.png) previews.push({ index, data: cachedNow.png });
+            else {
+              // render=false 或没有缓存 PNG：从临时渲染结果里找
+              const p = path.join(dir, "full", `${String(index + 1).padStart(2, "0")}.png`);
+              try { previews.push({ index, data: await fs.readFile(p) }); } catch { /* ignore */ }
+            }
+          }
         }
       }
 
-      const issues = results.flatMap((entry) => entry.issues);
+      const orderedResults = selected.map((index) => resultByIndex.get(index));
+      const issues = orderedResults.flatMap((entry) => entry.issues);
       return {
         available: true,
         tool: { cli, version: cached.version },
-        pages: results,
-        previews: keepPng ? previews : [],
+        pages: orderedResults,
+        previews: keepPng ? previews.sort((a, b) => a.index - b.index) : [],
         stats: {
-          inspected: results.length,
+          inspected: orderedResults.length,
+          checked: missing.length,
+          cached: selected.length - missing.length,
           renderMs: Date.now() - started,
           issues: issues.length,
           errors: issues.filter((issue) => issue.level === "error").length,
@@ -159,21 +206,32 @@ export function createDeckcraftVerifier({
   };
 }
 
-async function inspectDeck(cli, deckPath, dir, count, timeoutMs) {
+async function inspectDeck(cli, deckPath, dir, indices, totalCount, timeoutMs) {
   const cmdFile = path.join(dir, "inspect.txt");
-  await fs.writeFile(cmdFile, inspectCommands(count), "utf8");
+  await fs.writeFile(cmdFile, inspectCommands(indices), "utf8");
   const { stdout } = await execFileAsync(cli, ["run", "--in", deckPath, "--print", "--cmd-file", cmdFile], { timeout: timeoutMs, maxBuffer: 128 * 1024 * 1024 });
   const entries = String(stdout || "").split("\n").filter((line) => line.startsWith("slide.inspect →")).map((line) => JSON.parse(line.slice("slide.inspect →".length).trim()));
-  if (entries.length < count) throw new Error(`slide.inspect 只返回了 ${entries.length}/${count} 页`);
+  if (entries.length < indices.length) throw new Error(`slide.inspect 只返回了 ${entries.length}/${indices.length} 页`);
   return entries;
 }
 
-async function renderDeck(cli, deckPath, into, scale, timeoutMs) {
+async function renderDeck(cli, deckPath, into, scale, timeoutMs, indices = null, totalCount = 0) {
   await fs.mkdir(into, { recursive: true });
-  await execFileAsync(cli, ["render", deckPath, "--all", "--scale", String(scale), into], { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
-  const names = (await fs.readdir(into)).filter((name) => name.endsWith(".png")).sort();
-  const frames = [];
-  for (const name of names) frames.push(await fs.readFile(path.join(into, name)));
+  const frames = new Map();
+  const all = !indices || (totalCount > 0 && indices.length >= totalCount);
+  if (all) {
+    await execFileAsync(cli, ["render", deckPath, "--all", "--scale", String(scale), into], { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+    const names = (await fs.readdir(into))
+      .filter((name) => name.endsWith(".png"))
+      .sort((a, b) => Number(a.match(/\d+/)?.[0] || 0) - Number(b.match(/\d+/)?.[0] || 0));
+    for (let index = 0; index < names.length; index += 1) frames.set(index, await fs.readFile(path.join(into, names[index])));
+    return frames;
+  }
+  for (const index of indices) {
+    const outPath = path.join(into, `slide-${String(index + 1).padStart(2, "0")}.png`);
+    await execFileAsync(cli, ["render", deckPath, "--slide", String(index), "--scale", String(scale), outPath], { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+    frames.set(index, await fs.readFile(outPath));
+  }
   return frames;
 }
 

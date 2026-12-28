@@ -11,6 +11,21 @@ const MIME_EXT = {
   "image/gif": "gif",
   "image/bmp": "bmp",
 };
+const CONVERT_EXT = new Set(["webp", "avif", "svg"]);
+
+/** WebP / AVIF / SVG 用本地 canvas 转成 PNG，PPTX 原生嵌 PNG 更稳。 */
+async function toPng(data) {
+  let canvas;
+  try { canvas = await import("@napi-rs/canvas"); } catch { return null; }
+  try {
+    const image = await canvas.loadImage(data);
+    const width = Math.max(1, Number(image.width) || 1);
+    const height = Math.max(1, Number(image.height) || 1);
+    const c = canvas.createCanvas(width, height);
+    c.getContext("2d").drawImage(image, 0, 0, width, height);
+    return { data: c.toBuffer("image/png"), mime: "image/png", ext: "png", width, height };
+  } catch { return null; }
+}
 
 export function collectImageHrefs(svgText) {
   const hrefs = new Set();
@@ -74,7 +89,13 @@ export async function loadImages(hrefs, { fetchBuffer, readFile } = {}) {
     try {
       if (href.startsWith("data:")) {
         const asset = fromDataUrl(href);
-        if (!asset || asset.unsupported) { warnings.push(`不支持的 data URL 图片：${String(asset?.mime || "未知类型")}`); continue; }
+        if (asset?.unsupported) {
+          const convert = await toPng(href);
+          if (convert) { out.set(href, convert); continue; }
+          warnings.push(`不支持的 data URL 图片：${String(asset.mime || "未知类型")}`);
+          continue;
+        }
+        if (!asset) { warnings.push("无法解析 data URL 图片"); continue; }
         out.set(href, asset);
         continue;
       }
@@ -82,15 +103,25 @@ export async function loadImages(hrefs, { fetchBuffer, readFile } = {}) {
         if (!fetchBuffer) { warnings.push(`没有网络能力，跳过远程图片：${href}`); continue; }
         const res = await fetchBuffer(href);
         const mime = String(res.mime || "").toLowerCase().split(";")[0];
-        const ext = MIME_EXT[mime] || (/\.(png|jpe?g|gif|bmp)(?:[?#]|$)/i.exec(href)?.[1] || "").toLowerCase().replace("jpeg", "jpg");
-        if (!ext || !mime.startsWith("image/")) { warnings.push(`远程资源不是受支持图片：${href}`); continue; }
+        const rawExt = (/\.([a-z0-9]+)(?:[?#]|$)/i.exec(href)?.[1] || "").toLowerCase().replace("jpeg", "jpg");
+        let ext = MIME_EXT[mime] || (MIME_EXT[`image/${rawExt}`] ? rawExt : "");
+        if (!mime.startsWith("image/") && !rawExt) { warnings.push(`远程资源不是受支持图片：${href}`); continue; }
         if (res.data.length > MAX_IMAGE_BYTES) { warnings.push(`图片过大，已跳过：${href}`); continue; }
+        if ((!ext && rawExt) || CONVERT_EXT.has(rawExt)) {
+          const convert = await toPng(res.data);
+          if (convert) { out.set(href, convert); continue; }
+          if (!ext) { warnings.push(`远程资源不是受支持图片：${href}`); continue; }
+        }
         out.set(href, { data: res.data, mime, ext, ...(imageSize(res.data, mime) || {}) });
         continue;
       }
       if (!readFile) { warnings.push(`没有本地文件能力，跳过图片：${href}`); continue; }
       const data = await readFile(href);
       const ext = (/\.([a-z0-9]+)(?:[?#]|$)/i.exec(href)?.[1] || "").toLowerCase().replace("jpeg", "jpg");
+      if (CONVERT_EXT.has(ext)) {
+        const convert = await toPng(data);
+        if (convert) { out.set(href, convert); continue; }
+      }
       if (!MIME_EXT[`image/${ext === "jpg" ? "jpeg" : ext}`]) { warnings.push(`不支持的本地图片格式：${href}`); continue; }
       const mime = Object.keys(MIME_EXT).find((key) => MIME_EXT[key] === ext) || "image/png";
       out.set(href, { data, mime, ext, ...(imageSize(data, mime) || {}) });

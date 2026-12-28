@@ -82,7 +82,7 @@ function describeAxis(recipe: ChartRecipe): string {
 
 /** 晶圆图：画布宽度按图例之外的实际区域测，避免外层总宽被压扁成椭圆 */
 function WaferMapView({
-  data, recipe, width, height, maxRows, selected, onPick, hidden, onToggleLegend, onHover, onBrush, zoomable,
+  data, recipe, width, height, maxRows, selected, onPick, hidden, onToggleLegend, onHover, onBrush, zoomable, description,
 }: {
   data: Extract<RecipeChartData, { kind: 'wafermap' }>
   recipe: ChartRecipe
@@ -96,6 +96,7 @@ function WaferMapView({
   onHover?: (info: unknown) => void
   onBrush?: (info: SkiaBrushInfo) => void
   zoomable?: boolean
+  description?: string
 }) {
   const fallback = Math.max(220, width - 132)
   const { ref, width: areaWidth } = useChartWidth<HTMLDivElement>(fallback)
@@ -117,7 +118,7 @@ function WaferMapView({
           width={drawWidth}
           height={drawHeight}
           maxRows={maxRows}
-          ariaLabel="晶圆图"
+          ariaLabel={`晶圆图${description ? `：${description}` : ''}`}
           selected={selected}
           hidden={hidden}
           onPick={onPick}
@@ -152,6 +153,7 @@ function renderSkia(
   onHover?: (info: unknown) => void,
   onBrush?: (info: SkiaBrushInfo) => void,
   zoomable?: boolean,
+  description?: string,
 ) {
   // 图例仍由 HTML 承担（可点击隐显）；绘图本体走 Skia canvas
   if (data.kind === 'wafermap') {
@@ -169,6 +171,7 @@ function renderSkia(
         onHover={onHover}
         onBrush={onBrush}
         zoomable={zoomable}
+        description={description}
       />
     )
   }
@@ -185,7 +188,7 @@ function renderSkia(
         width={width}
         height={height}
         maxRows={maxRows}
-        ariaLabel={RECIPE_SCHEMAS[recipe.type]?.label || recipe.type}
+        ariaLabel={`${RECIPE_SCHEMAS[recipe.type]?.label || recipe.type}${description ? `：${description}` : ''}`}
         selected={selected}
         hidden={hidden}
         onPick={onPick}
@@ -292,11 +295,11 @@ export function RecipeChart({
           {facets.map((f) => (
             <div className="recipe-facet" key={f.label}>
               <div className="recipe-facet-title">{f.label}</div>
-              {renderSkia(f.data, recipe, Math.max(220, Math.floor((width - 16) / (facets.length > 4 ? 3 : 2))), Math.max(140, Math.round(height / 2)), Math.min(maxRows, 12), selectedValue, onPickValue, hidden, onToggleLegend, onHover, onBrush, zoomable)}
+              {renderSkia(f.data, recipe, Math.max(220, Math.floor((width - 16) / (facets.length > 4 ? 3 : 2))), Math.max(140, Math.round(height / 2)), Math.min(maxRows, 12), selectedValue, onPickValue, hidden, onToggleLegend, onHover, onBrush, zoomable, meta)}
             </div>
           ))}
         </div>
-      ) : data ? renderSkia(data, recipe, width, height, maxRows, selectedValue, onPickValue, hidden, onToggleLegend, onHover, onBrush, zoomable) : null}
+      ) : data ? renderSkia(data, recipe, width, height, maxRows, selectedValue, onPickValue, hidden, onToggleLegend, onHover, onBrush, zoomable, meta) : null}
     </div>
     </FrameWidthCtx.Provider>
   )

@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { confirmDialog } from "./ConfirmHost";
 import { createPortal } from "react-dom";
@@ -786,7 +786,7 @@ function TraceStepRun({ bundle, preview, previewRoot }: {
   );
 }
 
-function BotTrace({ turn, state, preview, previewRoot, now }: { turn: Turn; state?: State | null; preview?: BotPreviewApi; previewRoot?: string; now: number }) {
+const BotTrace = memo(function BotTrace({ turn, state, preview, previewRoot, now }: { turn: Turn; state?: State | null; preview?: BotPreviewApi; previewRoot?: string; now: number }) {
   const t = useT();
   const [showAll, setShowAll] = useState(false);
   const steps = traceStepsOf(turn, state);
@@ -861,10 +861,10 @@ function BotTrace({ turn, state, preview, previewRoot, now }: { turn: Turn; stat
       )}
     </div>
   );
-}
+});
 
 /** 这一句对应的 run 轨迹（tool / thought）；点「在终端查看」落到它的 pty */
-function TraceDetails({ runId, botName, state }: { runId?: string | null; botName?: string; state?: State | null }) {
+const TraceDetails = memo(function TraceDetails({ runId, botName, state }: { runId?: string | null; botName?: string; state?: State | null }) {
   if (!runId) return null;
   const run = state?.runs?.find((r) => r.id === runId) ?? null;
   const trace = (state?.messages ?? []).filter((m) => m.runId === runId && (m.kind === "tool" || m.kind === "thought"));
@@ -897,7 +897,7 @@ function TraceDetails({ runId, botName, state }: { runId?: string | null; botNam
       </div>
     </details>
   );
-}
+});
 type Snapshot = {
   bots: Bot[]; turns: Turn[]; routines?: Routine[]; routineStatus?: Routine[];
   asks?: Ask[];
@@ -1249,16 +1249,27 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     revealLastRef.current = performance.now();
     const step = (now: number) => {
       revealRafRef.current = 0;
+      const st = revealRef.current;
+      const hasMore = st.one.shown < st.one.target.length
+        || Array.from(st.group.values()).some((item) => item.shown < item.target.length);
+      if (!hasMore) return;
+      // 限制在 ~30fps：流式期间整棵 BotConsole 不会每帧重画，输入 / 滚动更跟手
+      if (now - revealLastRef.current < 30) {
+        revealRafRef.current = requestAnimationFrame(step);
+        return;
+      }
       const dt = Math.max(8, Math.min(64, now - revealLastRef.current));
       revealLastRef.current = now;
-      const st = revealRef.current;
       const budget = Math.max(1, Math.round(dt * 0.16)); // ~160 字/秒：只压掉「整段突然出现」，不额外拖慢
       let more = false;
       if (st.one.shown < st.one.target.length) {
         const left = st.one.target.length - st.one.shown;
         const take = left > 600 ? left : Math.max(budget, Math.ceil(left / 60));
         st.one.shown = Math.min(st.one.target.length, st.one.shown + take);
-        setStreaming((prev) => (prev ? { ...prev, text: st.one.target.slice(0, st.one.shown), phase: "streaming" } : prev));
+        const text = st.one.target.slice(0, st.one.shown);
+        startTransition(() => {
+          setStreaming((prev) => (prev ? { ...prev, text, phase: "streaming" } : prev));
+        });
         more = st.one.shown < st.one.target.length;
       }
       if (st.group.size) {
@@ -1271,7 +1282,11 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
           texts.set(botId, item.target.slice(0, item.shown));
           if (item.shown < item.target.length) more = true;
         }
-        if (texts.size) setGroupStream((prev) => prev.map((s) => (texts.has(s.botId) ? { ...s, text: texts.get(s.botId)! } : s)));
+        if (texts.size) {
+          startTransition(() => {
+            setGroupStream((prev) => prev.map((s) => (texts.has(s.botId) ? { ...s, text: texts.get(s.botId)! } : s)));
+          });
+        }
       }
       if (more) revealRafRef.current = requestAnimationFrame(step);
     };
@@ -1294,6 +1309,13 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     programmaticUntilRef.current = performance.now() + 160;
     el.scrollTop = el.scrollHeight;
   }, []);
+  /** 切会话 / 切群话题：强制回到底部，不复用上一条会话的离底状态 */
+  useEffect(() => {
+    stickRef.current = true;
+    setPending(0);
+    const raf = requestAnimationFrame(() => { if (stickRef.current) pinBotBottom(); });
+    return () => cancelAnimationFrame(raf);
+  }, [openThreadId, groupThreadId, botId, pinBotBottom]);
 
   const turnCount = Array.isArray(snapshot?.turns) ? snapshot.turns.length : 0;
   const streamText = streaming?.text?.length ?? 0;

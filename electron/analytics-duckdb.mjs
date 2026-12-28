@@ -95,12 +95,32 @@ function filterClauses(ds, filters = {}) {
       continue;
     }
     if (typeof spec !== "object") continue;
-    if (spec.kind === "range" || spec.min != null || spec.max != null) {
+    if (spec.kind === "enum") {
+      const vals = (Array.isArray(spec.values) ? spec.values : []).slice(0, 200).map((v) => qLit(v));
+      const parts = [];
+      if (vals.length) parts.push(`CAST(${qIdent(key)} AS VARCHAR) IN (${vals.join(",")})`);
+      if (spec.includeEmpty) parts.push(`${qIdent(key)} IS NULL`, `CAST(${qIdent(key)} AS VARCHAR) = ''`);
+      if (parts.length) clauses.push(`(${parts.join(" OR ")})`);
+    } else if (spec.kind === "number" || spec.kind === "range" || spec.min != null || spec.max != null) {
       const min = num(spec.min);
       const max = num(spec.max);
       const cast = `TRY_CAST(${qIdent(key)} AS DOUBLE)`;
-      if (min != null) clauses.push(`${cast} >= ${min}`);
-      if (max != null) clauses.push(`${cast} <= ${max}`);
+      const op = spec.kind === "number" ? String(spec.op || "between") : "between";
+      if (op === "eq" && min != null) clauses.push(`${cast} = ${min}`);
+      else if (op === "ne" && min != null) clauses.push(`${cast} <> ${min}`);
+      else if (op === "lt" && min != null) clauses.push(`${cast} < ${min}`);
+      else if (op === "lte" && min != null) clauses.push(`${cast} <= ${min}`);
+      else if (op === "gt" && min != null) clauses.push(`${cast} > ${min}`);
+      else if (op === "gte" && min != null) clauses.push(`${cast} >= ${min}`);
+      else if (op === "outside") {
+        const parts = [];
+        if (min != null) parts.push(`${cast} < ${min}`);
+        if (max != null) parts.push(`${cast} > ${max}`);
+        if (parts.length) clauses.push(`(${parts.join(" OR ")})`);
+      } else {
+        if (min != null) clauses.push(`${cast} >= ${min}`);
+        if (max != null) clauses.push(`${cast} <= ${max}`);
+      }
     } else if (spec.kind === "text" || typeof spec.text === "string") {
       const text = String(spec.text || "").trim();
       if (text) clauses.push(`contains(lower(CAST(${qIdent(key)} AS VARCHAR)), lower(${qLit(text)}))`);
@@ -132,7 +152,8 @@ function hasActiveFilters(filters) {
   return Object.values(filters || {}).some((spec) => {
     if (Array.isArray(spec)) return spec.length > 0;
     if (!spec || typeof spec !== "object") return false;
-    if (spec.kind === "range") return num(spec.min) != null || num(spec.max) != null;
+    if (spec.kind === "enum") return Array.isArray(spec.values) && spec.values.length > 0 || Boolean(spec.includeEmpty);
+    if (spec.kind === "number" || spec.kind === "range") return num(spec.min) != null || num(spec.max) != null;
     if (spec.kind === "text" || typeof spec.text === "string") return Boolean(String(spec.text || "").trim());
     return false;
   });
@@ -327,6 +348,26 @@ function statsFromRows(groups) {
     mean: num(g.mean) ?? 0,
     std: num(g.std) ?? 0,
   }));
+}
+
+function invertMatrixLocal(m) {
+  const n = m.length;
+  const a = m.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+  for (let col = 0; col < n; col += 1) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r += 1) if (Math.abs(a[r][col]) > Math.abs(a[pivot][col])) pivot = r;
+    if (Math.abs(a[pivot][col]) < 1e-10) return null;
+    [a[col], a[pivot]] = [a[pivot], a[col]];
+    const div = a[col][col];
+    for (let j = 0; j < 2 * n; j += 1) a[col][j] /= div;
+    for (let r = 0; r < n; r += 1) {
+      if (r === col) continue;
+      const f = a[r][col];
+      if (!f) continue;
+      for (let j = 0; j < 2 * n; j += 1) a[r][j] -= f * a[col][j];
+    }
+  }
+  return a.map((row) => row.slice(n));
 }
 
 function quantileTone(matrix, cols) {
@@ -624,17 +665,41 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
   if (type === "corrmatrix") {
     const axes = Array.isArray(recipe.axes) ? recipe.axes.filter(hasCol).slice(0, 8) : [];
     if (axes.length < 2) return { data: null };
+    const rawWhere = where ? where.replace(/^ WHERE /, "") : "";
+    const complete = [rawWhere, ...axes.map((a) => `${numSql(a)} IS NOT NULL`)].filter(Boolean).join(" AND ");
+    const vals = axes.map((a, i) => `${numSql(a)} AS v${i}`).join(", ");
+    const baseCte = `WITH base AS (SELECT ${vals} FROM ${relation}${complete ? ` WHERE ${complete}` : ""})`;
+    const spearman = recipe.method === "spearman";
+    let cte = baseCte;
+    let prefix = "v";
+    if (spearman) {
+      const ranked = axes.map((_, i) => `(RANK() OVER (ORDER BY v${i}) + (COUNT(*) OVER (PARTITION BY v${i}) - 1) / 2.0) AS r${i}`).join(", ");
+      cte = `${baseCte}, ranked AS (SELECT ${ranked} FROM base)`;
+      prefix = "r";
+    }
     const exprs = [];
     for (let i = 0; i < axes.length; i += 1) for (let j = 0; j < axes.length; j += 1) {
-      exprs.push(i === j ? `CAST(1.0 AS DOUBLE) AS c_${i}_${j}` : `CORR(${numSql(axes[i])}, ${numSql(axes[j])}) AS c_${i}_${j}`);
+      exprs.push(i === j ? `CAST(1.0 AS DOUBLE) AS c_${i}_${j}` : `CORR(${prefix}${i}, ${prefix}${j}) AS c_${i}_${j}`);
     }
-    const rows = await query(ds, `SELECT ${exprs.join(",")} FROM ${relation}${where}`);
+    const rows = await query(ds, `${cte} SELECT ${exprs.join(",")} FROM ${spearman ? "ranked" : "base"}`);
     const r = rows[0] || {};
+    const base = axes.map((_, i) => axes.map((__, j) => i === j ? 1 : Number((num(r[`c_${i}_${j}`]) ?? 0).toFixed(6))));
+    let matrix = base;
+    if (recipe.mode === "partial") {
+      const inv = invertMatrixLocal(base);
+      if (inv) {
+        matrix = base.map((row, i) => row.map((__, j) => {
+          if (i === j) return 1;
+          const den = Math.sqrt(Math.max(1e-12, inv[i][i] * inv[j][j]));
+          return Number((-inv[i][j] / den).toFixed(6));
+        }));
+      }
+    }
     return {
       data: {
         kind: "corrmatrix",
         names: axes.map((a) => colsMeta.find((c) => c.key === a)?.label || a),
-        matrix: axes.map((_, i) => axes.map((__, j) => num(r[`c_${i}_${j}`]) ?? 0)),
+        matrix,
       },
     };
   }
@@ -718,20 +783,32 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
     if (!hasCol(unit) || !hasCol(die)) return { data: null };
     const lot = hasCol(recipe.lot) ? recipe.lot : null;
     const wafer = hasCol(recipe.wafer) ? recipe.wafer : null;
-    const source = sampledSource(relation, overview, 500);
-    const rows = await query(ds, `SELECT DISTINCT ${labelSql(unit)} AS u, ${labelSql(die)} AS d${lot ? `, ${labelSql(lot)} AS l` : ""}${wafer ? `, ${labelSql(wafer)} AS w` : ""} FROM ${source} LIMIT 200`);
-    const unitMap = new Map();
+    const source = overview ? "sample" : "src";
+    const rows = await query(
+      ds,
+      `SELECT DISTINCT ${labelSql(unit)} AS u, ${labelSql(die)} AS d${lot ? `, ${labelSql(lot)} AS l` : ""}${wafer ? `, ${labelSql(wafer)} AS w` : ""} FROM ${source}${where} LIMIT 200`,
+    );
+    const units = new Set();
+    const lanes = [];
+    const seenLane = new Set();
     for (const r of rows) {
       const u = str(r.u), d = str(r.d);
       if (!u || !d) continue;
-      if (!unitMap.has(u)) unitMap.set(u, []);
-      unitMap.get(u).push(`${d}${wafer && r.w ? ` · W${str(r.w)}` : ""}${lot && r.l ? ` · ${str(r.l)}` : ""}`);
+      units.add(u);
+      const laneId = `lane:${u}:${d}`;
+      if (seenLane.has(laneId)) continue;
+      seenLane.add(laneId);
+      const nodes = [{ id: `die:${u}:${d}`, title: d, sub: "Die / ECID", kind: "die" }];
+      if (lot && r.l) nodes.push({ id: `lot:${u}:${str(r.l)}`, title: str(r.l), sub: "Lot", kind: "lot" });
+      if (wafer && r.w) nodes.push({ id: `wafer:${u}:${str(r.w)}`, title: str(r.w), sub: "Wafer", kind: "wafer" });
+      lanes.push({ id: laneId, label: d, nodes });
+      if (lanes.length >= topN) break;
     }
-    const trunk = [...unitMap.keys()].slice(0, 12).map((u, i) => ({ id: `u${i}`, title: u, kind: "unit" }));
-    const lanes = [...unitMap.entries()].slice(0, 12).map(([u, dies], i) => ({
-      id: `l${i}`, label: u,
-      nodes: dies.slice(0, 12).map((d, j) => ({ id: `d${i}_${j}`, title: d, kind: "die" })),
-    }));
+    if (!lanes.length) return { data: null };
+    const unitList = [...units];
+    const trunk = unitList.length === 1
+      ? [{ id: `unit:${unitList[0]}`, title: unitList[0], sub: "Unit", kind: "package" }]
+      : [{ id: "root", title: `${unitList.length} 个 Unit`, sub: "谱系", kind: "package" }];
     return { data: { kind: "genealogy", trunk, lanes } };
   }
 
@@ -823,7 +900,22 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
       `FROM ${relation}${where}${where ? " AND" : " WHERE"} ${y} IS NOT NULL GROUP BY 1 ORDER BY 1 LIMIT ${topN}`,
     );
     if (!rows.length) return { data: null };
-    return { data: { kind: type, groups: statsFromRows(rows) } };
+    const groups = statsFromRows(rows);
+    if (recipe.showPoints && relation === "src") {
+      const sampleRows = await query(
+        ds,
+        `SELECT ${labelExpr} AS label, ${y} AS v FROM ${sampledSource("src", false, 4000)}${where}${where ? " AND" : " WHERE"} ${y} IS NOT NULL LIMIT 4000`,
+      );
+      const byLabel = new Map();
+      for (const sr of sampleRows) {
+        const k = str(sr.label);
+        const arr = byLabel.get(k) ?? [];
+        if (arr.length < 240) arr.push(num(sr.v));
+        byLabel.set(k, arr);
+      }
+      for (const g of groups) g.points = (byLabel.get(g.label) ?? []).filter((v) => v != null);
+    }
+    return { data: { kind: type, groups } };
   }
 
   if (type === "stat" || type === "xbar_r" || type === "imr" || type === "control") {
@@ -1044,7 +1136,7 @@ async function runDuckChart({ id, recipe, filters, overview = false, extraWhere 
  * - gauge / stacked / pivot：在完整 src 上聚合（不再读 sample 前 1000 行）
  * - splom / parallel：用 reservoir 抽样返回代表行（只用于形状预览）
  */
-export async function duckSpecial({ id, kind, fields = [], filters = {}, compact = false } = {}) {
+export async function duckSpecial({ id, kind, fields = [], filters = {}, compact = false, config = {} } = {}) {
   const ds = datasets.get(String(id || ""));
   if (!ds) throw new Error("DuckDB 数据集已关闭，请重新打开文件");
   const where = filtersSql(ds, filters);
@@ -1099,12 +1191,20 @@ export async function duckSpecial({ id, kind, fields = [], filters = {}, compact
   }
 
   if (kind === "pivot") {
-    const rowDims = cats.length >= 3 ? cats.slice(0, 2) : [cats[0] ?? cols[0]].filter(Boolean);
-    const colDim = cats.length >= 3 ? cats[2] : (cats[1] ?? null);
+    const pick = (key) => (key ? cols.find((c) => c.key === String(key)) : null);
+    const cfgRows = Array.isArray(config?.rowDims) ? config.rowDims.map(pick).filter(Boolean) : [];
+    const rowDims = cfgRows.length
+      ? cfgRows.slice(0, 2)
+      : (cats.length >= 3 ? cats.slice(0, 2) : [cats[0] ?? cols[0]].filter(Boolean));
+    const colDim = config?.colDim !== undefined
+      ? (config.colDim ? pick(config.colDim) : null)
+      : (cats.length >= 3 ? cats[2] : (cats[1] ?? null));
     const rd0 = rowDims[0];
     const rd1 = rowDims[1] ?? null;
     if (!rd0) return { kind, empty: true };
-    const measure = nums[0] ?? null;
+    const measure = config?.measure !== undefined
+      ? (config.measure ? pick(config.measure) : null)
+      : (nums[0] ?? null);
     const aggKey = measure ? "avg" : "count";
     const label = measure ? `${measure.label} 均值` : "行数";
     const measureSql = measure ? `AVG(${castNum(measure.key)})` : "COUNT(*)";
@@ -1212,6 +1312,30 @@ export async function duckSpecial({ id, kind, fields = [], filters = {}, compact
     };
   }
 
+  if (kind === "graphical") {
+    const rowField = cols[0] ?? cats[0] ?? cols[0];
+    if (!rowField) return { kind, empty: true, records: [] };
+    const metricFields = (cols.slice(1).filter((f) => f.type === "number").length
+      ? cols.slice(1).filter((f) => f.type === "number")
+      : nums.filter((f) => f.key !== rowField.key)).slice(0, 5);
+    if (!metricFields.length) return { kind, empty: true, columns: [], records: [] };
+    const selects = metricFields.map((f, i) => `AVG(${castNum(f.key)}) AS m${i}`).join(", ");
+    const rows = await query(
+      ds,
+      `SELECT ${castStr(rowField.key)} AS __row, ${selects} FROM ${relation}${whereAnd(`${qIdent(rowField.key)} IS NOT NULL`)} GROUP BY 1 ORDER BY 1 LIMIT 24`,
+    );
+    return {
+      kind,
+      rowLabel: rowField.label,
+      columns: metricFields.map((f, i) => ({ key: `m${i}`, label: f.label })),
+      records: rows.map((r) => {
+        const rec = { __row: str(r.__row) };
+        metricFields.forEach((_, i) => { rec[`m${i}`] = num(r[`m${i}`]); });
+        return rec;
+      }),
+    };
+  }
+
   if (kind === "splom" || kind === "parallel") {
     const picked = cols.slice(0, 8);
     if (!picked.length) return { kind, empty: true, records: [] };
@@ -1302,12 +1426,14 @@ export async function duckCount({ id, filters = {}, query: search = "" } = {}) {
   if (!ds.countPromise) {
     ds.countPromise = (async () => {
       const conn = await ds.instance.connect();
+      ds.countConn = conn;
       try {
         const rows = await conn.runAndReadAll("SELECT COUNT(*)::BIGINT AS n FROM src");
         const data = plain(rows.getRowObjects());
         ds.rowCount = Number(data[0]?.n || 0);
         return ds.rowCount;
       } finally {
+        if (ds.countConn === conn) ds.countConn = null;
         try { conn.disconnectSync(); } catch { /* ignore */ }
       }
     })().catch((error) => {
@@ -1330,6 +1456,15 @@ export async function duckExportParquet({ id, path: out } = {}) {
   ds.tail = task.catch(() => {});
   await task;
   return { path: target, bytes: fs.existsSync(target) ? fs.statSync(target).size : 0 };
+}
+
+/** 取消当前 DuckDB 数据集上正在跑的查询（主进程 interrupt，不关连接）。 */
+export function cancelDuck(id) {
+  const ds = datasets.get(String(id || ""));
+  if (!ds) return { ok: false, error: "数据集已关闭" };
+  try { ds.connection.interrupt(); } catch { /* ignore */ }
+  try { if (ds.countConn) ds.countConn.interrupt(); } catch { /* ignore */ }
+  return { ok: true };
 }
 
 export function activeDuckIds() {

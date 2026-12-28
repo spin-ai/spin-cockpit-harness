@@ -79,6 +79,8 @@ function statusText(snapshot: any): string {
 const startArgs = (params: any) => {
   const out: Record<string, unknown> = { topic: String(params.topic || "") };
   if (params.markdown) out.markdown = String(params.markdown);
+  if (params.knowledgeQuery) out.knowledgeQuery = String(params.knowledgeQuery);
+  if (params.knowledgeLimit != null) out.knowledgeLimit = Number(params.knowledgeLimit);
   if (params.pageCount != null) out.pageCount = Number(params.pageCount);
   if (params.theme) out.theme = String(params.theme);
   if (params.engine) out.engine = String(params.engine);
@@ -138,6 +140,8 @@ function registerTools(pi: ExtensionAPI) {
     parameters: Type.Object({
       topic: Type.String({ description: "Deck topic / request" }),
       markdown: Type.Optional(Type.String({ description: "Optional source markdown content" })),
+      knowledgeQuery: Type.Optional(Type.String({ description: "Optional: retrieve source material from Knowledge / Wiki by this query" })),
+      knowledgeLimit: Type.Optional(Type.Number({ description: "How many knowledge hits to include (default 8)" })),
       pageCount: Type.Optional(Type.Number({ description: "3-20 pages" })),
       theme: Type.Optional(Type.String({ description: "paper | graphite | clay | ink" })),
       engine: Type.Optional(Type.String({ description: "auto | model | template" })),
@@ -158,6 +162,8 @@ function registerTools(pi: ExtensionAPI) {
     parameters: Type.Object({
       topic: Type.String({ description: "Deck topic / request" }),
       markdown: Type.Optional(Type.String({ description: "Optional source markdown content" })),
+      knowledgeQuery: Type.Optional(Type.String({ description: "Optional: retrieve source material from Knowledge / Wiki by this query" })),
+      knowledgeLimit: Type.Optional(Type.Number({ description: "How many knowledge hits to include (default 8)" })),
       pageCount: Type.Optional(Type.Number({ description: "3-20 pages" })),
       theme: Type.Optional(Type.String({ description: "paper | graphite | clay | ink" })),
       engine: Type.Optional(Type.String({ description: "auto | model | template" })),
@@ -176,7 +182,7 @@ function registerTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "pptx_confirm",
     label: "PPTX Confirm Outline",
-    description: "Confirm an awaiting-outline presentation run and start generating pages. Optionally pass a modified outline object.",
+    description: "Confirm an awaiting-outline presentation run and start generating pages, or pass a modified outline to an already generated run: unchanged pages are reused (only changed pages regenerate).",
     promptSnippet: "Confirm deck outline and generate",
     parameters: Type.Object({
       runId: Type.String({ description: "Run id from pptx_plan" }),
@@ -219,6 +225,34 @@ function registerTools(pi: ExtensionAPI) {
     async execute(_id, params) {
       const res: any = await invoke("pptx.cancel", { runId: String(params.runId || "") });
       return { content: [{ type: "text", text: statusText(res) }], details: { runId: res?.runId, status: res?.status } };
+    },
+  });
+
+  pi.registerTool({
+    name: "pptx_export",
+    label: "PPTX Export",
+    description: "Export a finished presentation run to PDF / Markdown / TXT / PNG using the DeckCraft CLI. Poll pptx_status until done first.",
+    promptSnippet: "Export finished presentation to PDF/PNG/Markdown",
+    parameters: Type.Object({
+      runId: Type.String({ description: "Run id from pptx_plan / pptx_quick" }),
+      format: Type.Optional(Type.String({ description: "pdf | png | md | txt (default pdf)" })),
+    }),
+    async execute(_id, params) {
+      const res: any = await invoke("pptx.export", { runId: String(params.runId || ""), format: String(params.format || "pdf") });
+      const where = res?.format === "png" ? `${res?.dir || ""}（${res?.count || 0} 张 PNG）` : (res?.file || res?.path || "");
+      return { content: [{ type: "text", text: `已导出 ${String(res?.format || "pdf").toUpperCase()}：${where}` }], details: res };
+    },
+  });
+
+  pi.registerTool({
+    name: "pptx_open_deckcraft",
+    label: "PPTX Open in DeckCraft",
+    description: "Open the DeckCraft panel and return the finished deck path for further editing.",
+    promptSnippet: "Open finished deck in DeckCraft",
+    parameters: Type.Object({ runId: Type.String({ description: "Run id" }) }),
+    async execute(_id, params) {
+      const res: any = await invoke("pptx.openInDeckcraft", { runId: String(params.runId || "") });
+      return { content: [{ type: "text", text: `已打开 DeckCraft，成品文件：${res?.file || res?.absolute || ""}` }], details: res };
     },
   });
 

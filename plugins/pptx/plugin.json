@@ -18,7 +18,8 @@
     "ui:view",
     "net",
     "fs:project",
-    "process:spawn"
+    "process:spawn",
+    "knowledge:search"
   ],
   "contributes": {
     "views": [
@@ -118,9 +119,16 @@
       {
         "key": "model",
         "type": "string",
-        "title": "模型名",
-        "description": "负责写大纲与逐页 SVG 的模型 id",
+        "title": "页面设计模型",
+        "description": "负责逐页 SVG 设计的模型 id",
         "placeholder": "doubao-seed-2.1-turbo"
+      },
+      {
+        "key": "outlineModel",
+        "type": "string",
+        "title": "大纲模型（可选）",
+        "description": "只负责写大纲；留空则与页面设计模型相同。可用更便宜/更快的模型写大纲",
+        "placeholder": "deepseek-v4-flash"
       },
       {
         "key": "concurrency",

@@ -47,19 +47,36 @@ function clearChunks(db, docId) {
   db.prepare("DELETE FROM chunks WHERE doc_id = ?").run(docId);
 }
 
-function insertChunks(db, docId, chunks) {
+function insertChunks(db, docId, chunks, preserved = new Map()) {
   const insert = db.prepare(
-    "INSERT INTO chunks(doc_id, page_no, heading, char_start, char_end, text) VALUES(?,?,?,?,?,?)"
+    "INSERT INTO chunks(doc_id, page_no, heading, char_start, char_end, text, edited) VALUES(?,?,?,?,?,?,?)"
   );
   const insertFts = db.prepare("INSERT INTO chunk_fts(rowid, bigram) VALUES(?, ?)");
   const ids = [];
+  let kept = 0;
   for (const c of chunks) {
-    const info = insert.run(docId, c.page_no, c.heading, c.char_start, c.char_end, c.text);
+    const key = `${c.page_no}|${c.char_start}|${c.char_end}`;
+    const old = preserved.get(key);
+    const heading = old ? old.heading : c.heading;
+    const text = old ? old.text : c.text;
+    const edited = old ? 1 : 0;
+    if (old) kept += 1;
+    const info = insert.run(docId, c.page_no, heading, c.char_start, c.char_end, text, edited);
     const id = Number(info.lastInsertRowid);
-    insertFts.run(id, bigramText(`${c.heading}\n${c.text}`));
+    insertFts.run(id, bigramText(`${heading}\n${text}`));
     ids.push(id);
   }
-  return ids;
+  return { ids, kept };
+}
+
+/** 重解析前记下人工改过的块：同页同字符区间的新块直接沿用旧文本，不被解析器覆盖。 */
+function preservedChunks(db, docId) {
+  const map = new Map();
+  try {
+    const rows = db.prepare("SELECT page_no, heading, char_start, char_end, text FROM chunks WHERE doc_id = ? AND edited = 1").all(docId);
+    for (const row of rows) map.set(`${row.page_no}|${row.char_start}|${row.char_end}`, row);
+  } catch { /* 老库没有 edited 列时忽略 */ }
+  return map;
 }
 
 /**
@@ -103,17 +120,41 @@ export async function ingestFile(db, { id, source, kb = "default", title, engine
     if (!pages?.length) throw Object.assign(new Error("解析结果为空"), { code: "empty" });
 
     // 扫描件 / 图片型 PDF：交给 VLM 兜底（可选）
-    if (needsVlm(pages) && typeof vlm === "function") {
-      pages = await vlm(pages);
-      parser = `${parser}+vlm`;
+    const visualDoc = /\.(pdf|png|jpe?g|webp|bmp|tiff?|pptx|pptm|ppt|odp)$/i.test(String(source || ""));
+    const slideDoc = /\.(pptx|pptm|ppt|odp)$/i.test(String(source || ""));
+    const blankVisualPage = slideDoc
+      ? pages.some((page) => String(page.markdown || "").replace(/\s/g, "").length < 8)
+      : needsVlm(pages);
+    if (visualDoc && blankVisualPage && typeof vlm === "function") {
+      const enhanced = await vlm(pages, source);
+      if (Array.isArray(enhanced)) {
+        pages = enhanced;
+        parser = `${parser}+vlm`;
+      } else if (enhanced && Array.isArray(enhanced.pages)) {
+        pages = enhanced.pages;
+        if (enhanced.used) parser = `${parser}+vlm`;
+      }
     }
 
-    const chunks = chunkPages(pages);
-    if (!chunks.length) throw Object.assign(new Error("没有可索引的分块"), { code: "no-chunks" });
+    // 演讲者备注不是版面文字：空白页先走 VLM，最后再把备注拼回该页正文
+    pages = pages.map((page) => {
+      const notes = String(page.notes || "").trim();
+      if (!notes) return page;
+      const body = String(page.markdown || "").trim();
+      if (body.includes(notes)) return page;
+      return { ...page, markdown: body ? `${body}\n\n### 备注\n\n${notes}` : `### 备注\n\n${notes}` };
+    });
 
+    const chunks = chunkPages(pages);
+    if (!chunks.length) {
+      throw Object.assign(new Error("没有可索引的文字：扫描件 / 图片请配置 Ark 视觉模型（ARK_API_KEY），或改用 MinerU / PaddleOCR-VL 引擎"), { code: "no-chunks" });
+    }
+
+    const preserved = preservedChunks(db, docId);
     db.exec("BEGIN");
     clearChunks(db, docId);
-    const chunkIds = insertChunks(db, docId, chunks);
+    const inserted = insertChunks(db, docId, chunks, preserved);
+    const chunkIds = inserted.ids;
     db.exec("COMMIT");
 
     let indexMode = "local-fts-only";
@@ -146,6 +187,7 @@ export async function ingestFile(db, { id, source, kb = "default", title, engine
     return {
       ok: true, docId, chunks: chunks.length, pages: pages.length,
       parser, engine: usedEngine, indexMode, route: parsed.route || null,
+      preservedChunks: inserted.kept,
     };
   } catch (error) {
     upsertDocument(db, {
@@ -180,9 +222,11 @@ export async function ingestText(db, { id, kb = "default", title, markdown, uri 
   try {
     const pages = [{ page_no: 1, markdown: String(markdown || "") }];
     const chunks = chunkPages(pages);
+    const preserved = preservedChunks(db, docId);
     db.exec("BEGIN");
     clearChunks(db, docId);
-    const chunkIds = insertChunks(db, docId, chunks);
+    const inserted = insertChunks(db, docId, chunks, preserved);
+    const chunkIds = inserted.ids;
     db.exec("COMMIT");
 
     let indexMode = "local-fts-only";
@@ -195,7 +239,7 @@ export async function ingestText(db, { id, kb = "default", title, markdown, uri 
       indexMode = "cloud-vector";
     }
     upsertDocument(db, { ...doc, pages_total: 1, status: "ready", index_mode: indexMode, indexed_at: now() });
-    return { ok: true, docId, chunks: chunks.length, pages: 1, parser: "text", indexMode };
+    return { ok: true, docId, chunks: chunks.length, pages: 1, parser: "text", indexMode, preservedChunks: inserted.kept };
   } catch (error) {
     upsertDocument(db, { ...doc, status: "failed", error_code: error.code || "index-error", error_text: String(error.message).slice(0, 500) });
     return { ok: false, docId, code: error.code || "index-error", message: error.message };

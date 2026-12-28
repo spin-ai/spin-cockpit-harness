@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { openDuckDataset, closeDuckDataset, duckRows, duckDistinct, duckChart, duckExportCsv, duckCount } from "../electron/analytics-duckdb.mjs";
+import { openDuckDataset, closeDuckDataset, duckRows, duckDistinct, duckChart, duckExportCsv, duckCount, cancelDuck } from "../electron/analytics-duckdb.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-duckdb-"));
 const file = path.join(dir, "sample.csv");
@@ -51,6 +51,15 @@ try {
   assert.ok(rangeFiltered.rows.length > 0 && rangeFiltered.rows.every((r) => Number(r[3]) === 180));
   const filteredCount = await duckCount({ id: meta.id, filters: { lot: { kind: "text", text: "L2" } } });
   assert.equal(filteredCount, 600);
+  // 列级筛选下推：数值算子 / 枚举多选 / 空值
+  const gteRows = await duckRows({ id: meta.id, limit: 5000, filters: { temp: { kind: "number", op: "gte", min: 195 } } });
+  assert.ok(gteRows.rows.length > 0 && gteRows.rows.every((r) => Number(r[3]) >= 195));
+  assert.equal(await duckCount({ id: meta.id, filters: { temp: { kind: "number", op: "gte", min: 195 } } }), 600);
+  const eqRows = await duckRows({ id: meta.id, limit: 5000, filters: { temp: { kind: "number", op: "eq", min: 180 } } });
+  assert.ok(eqRows.rows.length > 0 && eqRows.rows.every((r) => Number(r[3]) === 180));
+  const enumRows = await duckRows({ id: meta.id, limit: 5000, filters: { lot: { kind: "enum", values: ["L0", "L1"] } } });
+  assert.equal(enumRows.rows.length, 1200);
+  assert.deepEqual(cancelDuck("missing"), { ok: false, error: "数据集已关闭" });
 
   const bar = await duckChart({ id: meta.id, recipe: { type: "bar", x: "lot", y: "temp", agg: "avg", topN: 20 }, filters: {} });
   assert.equal(bar.data.kind, "bar");

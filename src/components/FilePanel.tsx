@@ -70,9 +70,11 @@ function dayStart(ts: number) {
  * - 会话历史：按时间分组，点击回到对应 Chat 会话
  * - 预览：点击文件后出现，可关闭
  */
-export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify = () => {}, maximized = false, onToggleMaximize }: {
+export function FilePanel({ state, root, active = true, now, onSelectThread, onCollapse, notify = () => {}, maximized = false, onToggleMaximize }: {
   state: State;
   root?: string;
+  /** 工作台是否可见：隐藏时停掉 git 轮询，回来再补一次 */
+  active?: boolean;
   now: number;
   onSelectThread?: (threadId: string) => void;
   onCollapse?: () => void;
@@ -105,16 +107,17 @@ export function FilePanel({ state, root, now, onSelectThread, onCollapse, notify
     } catch { /* git 不可用时静默 */ }
   }, [state.projectPath]);
 
-  useEffect(() => { void refreshGit(); }, [refreshGit]);
+  useEffect(() => { if (active) void refreshGit(); }, [refreshGit, active]);
   useEffect(() => {
+    if (!active) return;
     const onFocus = () => { void refreshGit(); };
     window.addEventListener("focus", onFocus);
-    // 轻量轮询：外部编辑器改文件后，资源管理器的状态点能自己更新
+    // 轻量轮询：外部编辑器改文件后，资源管理器的状态点能自己更新（页面隐藏 / 工作台切走即停）
     const timer = window.setInterval(() => {
       if (tab === "explorer" && document.visibilityState === "visible") void refreshGit();
     }, 12000);
     return () => { window.removeEventListener("focus", onFocus); window.clearInterval(timer); };
-  }, [refreshGit, tab]);
+  }, [refreshGit, tab, active]);
 
   // explorer
   const [children, setChildren] = useState<Record<string, Entry[]>>({});

@@ -44,12 +44,12 @@ SVG 硬性要求：
 1. 画布固定 1920×1080，根元素带 width="1920" height="1080" viewBox="0 0 1920 1080"；
 2. 只能使用这些元素：rect / circle / ellipse / line / polyline / polygon / path / text / tspan / image / g；
 3. 所有文字必须写在 <text> 里（可配 <tspan>），禁止转成 path，禁止 foreignObject；
-4. 颜色用 #RRGGBB 或 none；字体用 font-family="Inter, PingFang SC"；
-5. 左边距 120px、右边距 120px，页脚 48px 高，禁止内容越界；
+4. 颜色只能从用户消息给出的主题色板取（bg / panel / fg / muted / line / accent / accent2 / onAccent）或 none；字体只能写 font-family="Helvetica Neue, PingFang SC"；
+5. 左边距 120px、右边距 120px，页脚 48px 高，禁止内容越界；装饰出血元素标 data-decor="1"；
 6. 不要引用外部 CSS、不要 <style>、不要 <defs><style>、不要 filter / mask / clipPath；
 7. 不要整页贴图：可以没有图片，图片只能是局部 <image>；
-8. 每页至少 3 个文本块；正文 28–34px，标题 56–72px，日期/页码 18–20px；
-9. 只用 4/8/12/16/24/32 的间距节奏；一页只讲一个结论。`;
+8. 字号只能用 18 / 22 / 30 / 40 / 56 / 84 / 200（caption 18、label 22、body 30、title 56、display 84）；正文 30px，标题 56px，每页至少 3 个文本块；
+9. 间距只用 4/8/16/24/32/56/72/96 的节奏；行高 1.16 / 1.28 / 1.4 / 1.55；一页只讲一个结论。`;
 
 export function createLlm({ endpoint = "", apiKey = "", model = "", timeoutMs = 120000, fetchImpl = globalThis.fetch } = {}) {
   const url = chatUrl(endpoint);
@@ -105,7 +105,7 @@ export function createLlm({ endpoint = "", apiKey = "", model = "", timeoutMs = 
       {
         role: "system",
         content: `你是演示文稿架构师。只输出 JSON：{"title":"...","subtitle":"...","theme":"${THEME_NAMES.join("|")}","pages":[{"page_id":"p1","layout_hint":"cover","title":"...","bullets":["..."],"notes":"演讲者备注","visual_instruction":"这一页的视觉意图"}]}。
-layout_hint 只能取：cover / agenda / section / bullets / two-column / quote / metrics / timeline / image / closing。
+layout_hint 只能取：cover / agenda / section / bullets / two-column / quote / metrics / timeline / image / table / closing。table 页可带 table: {headers:[...], rows:[[...]]}。
 要求：页数 ${pageCount}；每页一个结论；bullets 最多 6 条、每条 ≤ 40 字；notes 写 2–3 句讲稿；visual_instruction 描述版式与图形，不要描述“用一张图表示全部内容”。`,
       },
       {
@@ -120,11 +120,16 @@ layout_hint 只能取：cover / agenda / section / bullets / two-column / quote 
   }
 
   async function pageSvg({ outline: deck, page, index, total, theme, styleHint = "", signal }) {
+    const palette = {
+      bg: theme.bg, panel: theme.panel, fg: theme.fg, muted: theme.muted,
+      line: theme.line, accent: theme.accent, accent2: theme.accent2, onAccent: theme.onAccent,
+    };
+    const titles = (deck.pages || []).map((item, i) => `${i + 1}. ${item.title}`).join(" / ");
     const messages = [
       { role: "system", content: `你是资深幻灯片视觉设计师。把一页大纲设计成 1920×1080 的 SVG。${SVG_RULES}` },
       {
         role: "user",
-        content: `整份演示：${deck.title}（第 ${index + 1}/${total} 页，主题色系：${theme}）\n本页大纲：${JSON.stringify(page)}\n版式提示：${page.layout_hint}\n${styleHint ? `风格补充：${styleHint}\n` : ""}请直接设计这一页，文字必须来自大纲里的 title / bullets / notes，不要编造新的事实。`,
+        content: `整份演示：${deck.title}（第 ${index + 1}/${total} 页，主题：${theme.label || ""}）\n整份结构：${titles}\n配色色板（只能用这些）：${JSON.stringify(palette)}\n本页大纲：${JSON.stringify(page)}\n版式提示：${page.layout_hint}\n${styleHint ? `风格补充：${styleHint}\n` : ""}请直接设计这一页，文字必须来自大纲里的 title / bullets / notes，不要编造新的事实；与其他页保持同一套字体、字号阶梯和配色。`,
       },
     ];
     const { text, usage } = await chat(messages, { json: true, maxTokens: 5000, temperature: 0.7, signal });

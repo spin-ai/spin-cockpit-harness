@@ -17,7 +17,7 @@ export const SIMPLE_FILE_TYPES = [
   "java", "c", "h", "cpp", "sh", "zsh", "html", "htm",
 ];
 
-const BUILTIN_FILE_TYPES = ["pdf", "docx", "xlsx", "xls", "pptx", "pptm", "odt", "ods", "odp", "epub"];
+const BUILTIN_FILE_TYPES = ["pdf", "docx", "doc", "xlsx", "xls", "xlsm", "pptx", "pptm", "ppt", "odt", "ods", "odp", "rtf", "epub", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
 
 export const simpleEngine = {
   name: "simple",
@@ -43,7 +43,7 @@ export const simpleEngine = {
 export const builtinEngine = {
   name: "builtin",
   label: "本地文档",
-  description: "PDF / Word / Excel / PPT / EPUB，用本地库解析；扫描件仍会走 VLM 兜底。",
+  description: "PDF / Word / Excel / PPT / EPUB / 图片，用本地库解析；扫描件与图片走 VLM 兜底（需 Ark key），复杂版式可切 MinerU / PaddleOCR-VL。",
   local: true,
   fileTypes: BUILTIN_FILE_TYPES,
   checkAvailable: (config) => (config?.enabled === false

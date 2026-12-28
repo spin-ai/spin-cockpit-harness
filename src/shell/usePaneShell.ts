@@ -29,11 +29,19 @@ function readMaximized(): PaneId | null {
   } catch { return null; }
 }
 
-export function usePaneShell() {
+export function usePaneShell(shellStyle: "rail" | "compact" | "topbar" = "rail") {
   /** 助手抽屉（小龙侧栏）：任何页面都能拉开，不切页面、不打断终端 */
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantW, setAssistantW] = useStoredSize("cmh.layout.assistantW", 380, 320, 560);
-  const [todoW, setTodoW] = useStoredSize("cmh.layout.todoW.v2", 360, 240, 560);
+  // 三套外壳各自保存左栏宽度：Rail 自定义 / ORCA 默认 280 / ZCode 默认 264（参考源码实测值）
+  const [todoRail, setTodoRail] = useStoredSize("cmh.layout.todoW.v2", 360, 240, 560);
+  const [todoCompact, setTodoCompact] = useStoredSize("cmh.layout.todoW.compact", 280, 220, 500);
+  const [todoTopbar, setTodoTopbar] = useStoredSize("cmh.layout.todoW.topbar", 264, 264, 1200);
+  const [todoW, setTodoW] = shellStyle === "compact"
+    ? [todoCompact, setTodoCompact] as const
+    : shellStyle === "topbar"
+      ? [todoTopbar, setTodoTopbar] as const
+      : [todoRail, setTodoRail] as const;
   const [filesW, setFilesW] = useStoredSize("cmh.layout.filesW", 280, 180, 640);
 
   const [collapsed, setCollapsed] = useState<Record<PaneId, boolean>>(readCollapsed);
@@ -50,9 +58,13 @@ export function usePaneShell() {
   // 窗口变窄（或整窗放大）时，固定宽度的侧栏要跟着收，否则工作区会横向溢出
   const [viewportW, setViewportW] = useState(() => window.innerWidth);
   useEffect(() => {
-    const onResize = () => setViewportW(window.innerWidth);
+    let raf = 0;
+    const onResize = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; setViewportW(window.innerWidth); });
+    };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => { if (raf) cancelAnimationFrame(raf); window.removeEventListener("resize", onResize); };
   }, []);
 
   useEffect(() => {
@@ -74,10 +86,13 @@ export function usePaneShell() {
     setCollapsed((current) => ({ ...current, [id]: !current[id] }));
   }, []);
 
-  // 拖拽时按窗口宽度限制，避免把中间 / 右侧面板挤出可视区。
+  // 拖拽时按窗口宽度限制，避免把中间 / 右侧面板挤出可视区；ZCode 左栏最大 50% 窗口。
   const resizeTodo = useCallback((delta: number) => {
-    setTodoW((w) => resizePaneWidth("todo", w, delta, { viewportW: window.innerWidth, todoW: w, filesW }));
-  }, [setTodoW, filesW]);
+    setTodoW((w) => {
+      const next = resizePaneWidth("todo", w, delta, { viewportW: window.innerWidth, todoW: w, filesW });
+      return shellStyle === "topbar" ? Math.min(next, Math.max(264, Math.floor(window.innerWidth * 0.5))) : next;
+    });
+  }, [setTodoW, filesW, shellStyle]);
 
   const resizeFiles = useCallback((delta: number) => {
     setFilesW((w) => resizePaneWidth("files", w, delta, { viewportW: window.innerWidth, todoW, filesW: w }));

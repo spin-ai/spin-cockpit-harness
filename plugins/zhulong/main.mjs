@@ -613,6 +613,11 @@ export async function activate(ctx) {
   }));
   ctx.cancel?.register(() => currentAbort?.abort());
   ctx.api.handle("zhulong.scenes", () => SCENES);
+  ctx.api.handle("zhulong.probe", () => probe());
+  ctx.api.handle("zhulong.parse", async (args = {}) => {
+    try { return await parse(args); }
+    finally { currentAbort = null; }
+  });
   ctx.api.handle("zhulong.brief", ({ result }) => ({ text: buildBrief(result) }));
   ctx.api.handle("zhulong.markdown", ({ result }) => ({ text: buildMarkdown(result) }));
   // 保存到项目：只写 blocks.json + result.md，不写图片（图片是 base64，落盘等于把截图留档）

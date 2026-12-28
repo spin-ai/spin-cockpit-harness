@@ -5,7 +5,7 @@ import { CameraIcon, ChevronRightIcon, CodeIcon, CopyIcon, DevtoolsIcon, Externa
 import { FileVisual, extOf, IMAGE_EXT, VIDEO_EXT, AUDIO_EXT, DOC_EXT } from "./FileVisual";
 import DOMPurify from "dompurify";
 import { slugifyHeading } from "../markdown";
-import { MarkdownEditor, type MarkdownEditorHandle } from "./MarkdownEditor";
+import type { MarkdownEditorHandle } from "./MarkdownEditor";
 import { isEditingTarget, keyHint, matchShortcut } from "../shortcuts";
 // CodeMirror + legacy-modes 不小：只在第一次打开文本 / 代码文件时加载
 const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.CodeEditor })));
@@ -15,6 +15,8 @@ import type { VisualEditorApi } from "./HtmlVisualEditor";
 
 // GrapesJS 体积大：只在第一次打开「可视化」时加载
 const HtmlVisualEditor = lazy(() => import("./HtmlVisualEditor").then((m) => ({ default: m.HtmlVisualEditor })));
+// TipTap + turndown 体积大：只在第一次编辑 Markdown 时加载
+const MarkdownEditor = lazy(() => import("./MarkdownEditor").then((m) => ({ default: m.MarkdownEditor })));
 
 // Electron <webview>：独立进程、无 preload；本地 HTML 用 file://，dev server 用 http(s)
 const Webview: any = "webview";
@@ -1054,12 +1056,14 @@ export function PreviewSurface({ mode, file, url, defaultUrl = "http://localhost
       {isDoc && doc?.truncated && <div className="preview-hint">文档较大，只渲染了前一部分（完整内容请用「在 Finder 中显示」打开）</div>}
         {binaryNote}
         {isFile && isMarkdown && fileMode === "render" && (
-          <MarkdownEditor
-            ref={editorRef}
-            markdown={data?.text ?? ""}
-            onChange={(md) => { setLiveMd(md); setRichDirty(true); }}
-            onSave={(md) => void saveRich(md)}
-          />
+          <Suspense fallback={<div className="inline-empty">加载编辑器…</div>}>
+            <MarkdownEditor
+              ref={editorRef}
+              markdown={data?.text ?? ""}
+              onChange={(md) => { setLiveMd(md); setRichDirty(true); }}
+              onSave={(md) => void saveRich(md)}
+            />
+          </Suspense>
         )}
         {useWebview && (
           <div

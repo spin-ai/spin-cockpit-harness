@@ -2,6 +2,22 @@
 <html lang="zh-CN">
   <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/png" href="./icon.png" />
-    <link rel="apple-touch-icon" href="./icon.png" /><title>Cockpit Harness</title></head>
+    <link rel="apple-touch-icon" href="./icon.png" /><title>Cockpit Harness</title>
+    <script>
+      // 在首帧绘制前落主题 / 外壳，避免打开时先闪一下默认浅色
+      (function () {
+        try {
+          var resolved = localStorage.getItem("cmh.themeResolved");
+          if (!resolved) resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          var dark = ["dark", "midnight", "forest", "graphite", "inkdark", "pine", "violet"].indexOf(resolved) >= 0;
+          var de = document.documentElement;
+          de.dataset.theme = resolved;
+          de.dataset.mode = dark ? "dark" : "light";
+          var shell = localStorage.getItem("cmh.shellStyle");
+          if (shell) de.dataset.shell = shell;
+        } catch (e) { /* ignore */ }
+      })();
+    </script>
+  </head>
   <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

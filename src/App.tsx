@@ -1,18 +1,15 @@
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Suspense, lazy, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { ElementContext, PluginView, State } from "./types";
 import { Rail } from "./components/Rail";
-import { ShellTopNav } from "./components/ShellTopNav";
 import { WorkbenchSidebar } from "./components/WorkbenchSidebar";
+import { ZChatSidebar } from "./components/ZChatSidebar";
 import { TaskChat } from "./components/TaskChat";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { PluginWorkbench } from "./components/PluginWorkbench";
 import { isOpenablePluginView } from "./components/pluginViews";
 import { PluginPage } from "./components/PluginPanel";
 import { FilePanel } from "./components/FilePanel";
-import { GitView } from "./components/GitView";
-import { ProjectHome } from "./components/ProjectHome";
 import { ApprovalDock } from "./components/ApprovalDock";
-import { Requirements } from "./components/Requirements";
 import { ConfirmHost } from "./components/ConfirmHost";
 import { FeishuAssistantDialog } from "./components/FeishuAssistantDialog";
 import { CommandPalette, type Command } from "./components/CommandPalette";
@@ -22,26 +19,45 @@ import { usePaneShell } from "./shell/usePaneShell";
 import { WorkspaceGrid } from "./shell/WorkspaceGrid";
 import { LangProvider } from "./i18n";
 import { XIcon } from "./components/Icons";
-import { Settings, type SettingsSection } from "./components/Settings";
+import type { SettingsSection } from "./components/Settings";
 import { AssistantDock } from "./components/AssistantDock";
-import { Guide } from "./components/Guide";
-import { Notes } from "./components/Notes";
-import { Zhulong } from "./components/Zhulong";
-import { PluginMarket } from "./components/PluginMarket";
 import { BotConsole } from "./components/Bot";
 import { applyBotPatch } from "../electron/bot/patch.mjs";
-import { Bots } from "./components/Bots";
-import { Memory } from "./components/Memory";
-import { Persona } from "./components/Persona";
-import { SceneWorkspace } from "./components/SceneWorkspace";
+// 非首屏页面按需加载：首屏只解析 BOT 工作台 / 外壳 / 终端相关代码
+const Settings = lazy(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
+const Guide = lazy(() => import("./components/Guide").then((m) => ({ default: memo(m.Guide) })));
+const Notes = lazy(() => import("./components/Notes").then((m) => ({ default: m.Notes })));
+const Zhulong = lazy(() => import("./components/Zhulong").then((m) => ({ default: m.Zhulong })));
+const PluginMarket = lazy(() => import("./components/PluginMarket").then((m) => ({ default: m.PluginMarket })));
+const Bots = lazy(() => import("./components/Bots").then((m) => ({ default: m.Bots })));
+const Memory = lazy(() => import("./components/Memory").then((m) => ({ default: memo(m.Memory) })));
+const Persona = lazy(() => import("./components/Persona").then((m) => ({ default: memo(m.Persona) })));
+const SceneWorkspace = lazy(() => import("./components/SceneWorkspace").then((m) => ({ default: m.SceneWorkspace })));
+const ProjectHome = lazy(() => import("./components/ProjectHome").then((m) => ({ default: m.ProjectHome })));
+const Requirements = lazy(() => import("./components/Requirements").then((m) => ({ default: m.Requirements })));
+const GitView = lazy(() => import("./components/GitView").then((m) => ({ default: m.GitView })));
 import { requestFilePreview, requestTerminalAdopt, requestTerminalAt } from "./terminal-events";
 import { THEMES, isDarkTheme, resolveTheme } from "./themes";
 import { isEditingTarget, keyHint, matchShortcut, matchShortcutDigit } from "./shortcuts";
 
 type View = "workspace" | "terminal" | "scene" | "projects" | "requirements" | "bots" | "git" | "settings" | "guide" | "notes" | "knowledge" | "memory" | "persona" | "zhulong" | "plugins" | "bot";
+
+/** 主进程广播只发变化的 messages：按 id 合并，保持旧消息位置不变 */
+function mergeIncomingState(prev: State | null, next: State): State {
+  if (!prev || !next.messagesDiff || !Array.isArray(next.messages)) return next;
+  const changed = next.messages.length > 0 || (next.removedMessageIds?.length || 0) > 0;
+  if (!changed) return { ...next, messages: prev.messages };
+  const byId = new Map(prev.messages.map((m) => [m.id, m]));
+  for (const message of next.messages) byId.set(message.id, message);
+  for (const id of next.removedMessageIds || []) byId.delete(id);
+  return { ...next, messages: [...byId.values()] };
+}
 export default function App() {
   const [state, setState] = useState<State | null>(null);
   const [view, setView] = useState<View>("workspace");
+  /** 终端工作区首次进入才挂载：默认落在 BOT 工作台时，不提前初始化 xterm / 文件树 / 任务列表 */
+  const [workspaceVisited, setWorkspaceVisited] = useState(false);
+  useEffect(() => { if (view === "terminal") setWorkspaceVisited(true); }, [view]);
   const [threadId, setThreadId] = useState<string | null>(null);
   const threadIdRef = useRef<string | null>(null);
   threadIdRef.current = threadId;
@@ -59,6 +75,8 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
   /** 侧栏「飞书助手」弹窗：扫码 / 粘贴一条龙建助手 */
   const [feishuOpen, setFeishuOpen] = useState(false);
+  /** 当前外壳：topbar 没有左侧图标 rail，导航搬到顶部横条（见 ShellTopNav） */
+  const shellStyle = state?.settings?.shellStyle ?? "rail";
   // 外壳状态（栏宽 / 收起 / 最大化 / 窗口宽度）集中在 usePaneShell，布局算法在 shell/paneLayout
   const {
     assistantOpen, setAssistantOpen, assistantW, setAssistantW,
@@ -67,7 +85,7 @@ export default function App() {
     maximized, setMaximized, toggleMaximize,
     viewportW,
     resizeTodo, resizeFiles,
-  } = usePaneShell();
+  } = usePaneShell(shellStyle);
   /** 从机器人页点「打开会话」进来时要落到哪个 bot */
   const [activeBotId, setActiveBotId] = useState<string | null>(null);
   /** 工作区右侧的机器人配置抽屉：当前在看哪个 bot */
@@ -182,14 +200,32 @@ export default function App() {
       else if (dv === "stats" || dv === "hosts") { setView("settings"); setSettingsSection(dv); }
     });
     // 新 state 走 transition：流式广播 / 全量快照不该卡住输入和滚动
-    const off = window.harness.onState((next) => startTransition(() => setState(next)));
+    const off = window.harness.onState((next) => startTransition(() => setState((prev) => mergeIncomingState(prev, next))));
     // 作用域增量：只替换这个 bot 变了的切片，不再为一行字重渲染整个世界
     const offPatch = window.harness.onBotPatch((patch) => {
       startTransition(() => setState((prev) => (prev ? applyBotPatch(prev, patch) : prev)));
     });
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => { off(); offPatch(); clearInterval(t); };
+    return () => { off(); offPatch(); };
   }, []);
+
+  // 全局时钟：有任务在跑时 1s 更新耗时；空闲 15s 才走一次，别让整棵树每秒重画
+  const liveWork = useMemo(() => Boolean(state && (
+    state.runs.some((r) => ["queued", "running", "waiting_input"].includes(r.status))
+    || state.todos.some((t) => ["planning", "running", "waiting_children", "waiting_plan"].includes(t.missionState || ""))
+  )), [state?.runs, state?.todos]);
+  useEffect(() => {
+    let timer = 0;
+    const schedule = (delay: number) => {
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === "visible") setNow(Date.now());
+        schedule(liveWork ? 1000 : 15000);
+      }, delay);
+    };
+    schedule(liveWork ? 1000 : 4000);
+    const onVisible = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
+  }, [liveWork]);
 
   // 主题：data-theme 决定调色板，data-mode 决定深浅色下的结构覆盖
   useEffect(() => {
@@ -201,6 +237,10 @@ export default function App() {
       // 外壳风格：只换栏宽与密度（设置 → 外观 → 界面风格）
       document.documentElement.dataset.shell = String(state?.settings?.shellStyle || "rail");
       document.documentElement.dataset.mode = isDarkTheme(resolved) ? "dark" : "light";
+      try {
+        localStorage.setItem("cmh.themeResolved", resolved);
+        localStorage.setItem("cmh.shellStyle", String(state?.settings?.shellStyle || "rail"));
+      } catch { /* ignore */ }
     };
     apply();
     media.addEventListener("change", apply);
@@ -785,7 +825,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onZoomKey, true);
   }, [act, state?.settings?.uiScale, state?.settings?.uiScaleResolved]);
 
-  if (!state) return <div className="boot">启动中…</div>;
+  if (!state) return <div className="boot"><span className="boot-mark">C</span><span className="boot-text">正在打开工作台…</span></div>;
 
   const railBadges = {
     workspace: state.runs.filter((r) => ["queued", "running", "waiting_input"].includes(r.status)).length,
@@ -804,7 +844,8 @@ export default function App() {
     assistantOpen,
     collapsed,
     pluginPanelOpen,
-    withRail: state.settings?.shellStyle !== "topbar",
+    withRail: shellStyle !== "topbar",
+    railW: shellStyle === "compact" ? 40 : shellStyle === "topbar" ? 0 : 64,
   });
 
   const chatPane = (
@@ -830,15 +871,12 @@ export default function App() {
     />
   );
 
-  /** 当前外壳：topbar 没有左侧图标 rail，导航搬到顶部横条（见 ShellTopNav） */
-  const shellStyle = state?.settings?.shellStyle ?? "rail";
-
   /**
    * 工作台网格：摆位在 shell/WorkspaceGrid，内容（左栏 / 主面 / 浮层 / 右侧栏）留在 App。
    * 写成函数是为了让 scoped 在闭包里拿到非空类型，同时不把三个 slot 的 props 提成顶层变量。
    */
   const renderWorkspace = () => {
-    if (!scoped) return null;
+    if (!scoped || !workspaceVisited) return null;
     return (
       <WorkspaceGrid
         visible={view === "terminal"}
@@ -851,19 +889,42 @@ export default function App() {
         sep3={sep3}
         pluginPanelOpen={pluginPanelOpen}
         left={
-          /* 工作台三栏（pilot）：左栏是「项目 → 工作区」树，活动 / 工作区是同栏另外两个视图 */
-          <WorkbenchSidebar
-            state={state}
-            now={now}
-            activeProjectId={state.activeProjectId ?? null}
-            selectedId={selected?.id ?? null}
-            projectCounts={projectCounts}
-            onSelect={selectTodo}
-            onOpenThread={openSession}
-            onSwitchProject={(id) => void switchProject(id)}
-            onAddProject={() => void addProject()}
-            onNewWorkspace={() => void newWorkspace()}
-          />
+          /* Topbar = ZCode：左栏是会话列表（不是任务列表）；Rail / Compact 用项目 → 工作区树 */
+          shellStyle === "topbar" ? (
+            <ZChatSidebar
+              state={scoped}
+              now={now}
+              activeThreadId={threadId}
+              activeView={view}
+              notesEnabled={notesEnabled}
+              onOpen={openSession}
+              onNew={() => void newThread()}
+              onSelectTodo={selectTodo}
+              onChangeView={(next) => { if (next === "settings") setSettingsSection(undefined); setView(next); }}
+              onOpenSearch={() => setPaletteOpen(true)}
+              onOpenSettings={() => setView("settings")}
+              onOpenGuide={() => setView("guide")}
+              onToggleAssistant={() => setAssistantOpen((v) => !v)}
+              onOpenFeishu={() => setFeishuOpen(true)}
+            />
+          ) : (
+            <WorkbenchSidebar
+              state={state}
+              now={now}
+              activeProjectId={state.activeProjectId ?? null}
+              selectedId={selected?.id ?? null}
+              projectCounts={projectCounts}
+              shell={shellStyle}
+              onSelect={selectTodo}
+              onOpenThread={openSession}
+              onSwitchProject={(id) => void switchProject(id)}
+              onAddProject={() => void addProject()}
+              onNewWorkspace={() => void newWorkspace()}
+              onOpenSearch={() => setPaletteOpen(true)}
+              onOpenSettings={() => setView("settings")}
+              onOpenGuide={() => setView("guide")}
+            />
+          )
         }
         main={
           <TerminalPanel state={state} todo={selected} act={act} onOpenThread={openSession} threadId={threadId} onFocusThread={(id) => setThreadId(id)} onPickedContext={setPendingContext} previewRoot={workdir} previewHost={previewHost} onCollapse={() => togglePane("terminal")} terminalFontSize={state.settings?.terminalFontSize} terminalScrollback={state.settings?.terminalScrollback} previewHomeUrl={state.settings?.previewHomeUrl} maximized={maximized === "terminal"} onToggleMaximize={() => toggleMaximize("terminal")} chat={pluginPanelOpen ? undefined : chatPane} onOpenRunFocus={(runId) => { setFocusRunId(runId); window.dispatchEvent(new Event("harness:chat-tab")); }} onContinueInChat={(taskId) => { const runs = state.runs.filter((r) => r.todoId === taskId); const last = runs.length ? runs[runs.length - 1] : null; setFocusRunId(last?.id ?? null); const th = state.threads.find((t) => t.todoId === taskId); if (th) setThreadId(th.id); window.dispatchEvent(new Event("harness:chat-tab")); }} />
@@ -890,6 +951,7 @@ export default function App() {
           <FilePanel
             state={scoped}
             root={workdir}
+            active={view === "terminal"}
             now={now}
             notify={notify}
             onSelectThread={openSession}
@@ -908,9 +970,6 @@ export default function App() {
       className={`app${assistantOpen ? " assistant-open" : ""} shell-${shellStyle}`}
       style={{ "--assistant-w": `${assistantW}px` } as CSSProperties}
     >
-      {shellStyle === "topbar" && (
-        <ShellTopNav view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onOpenFeishu={() => setFeishuOpen(true)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
-      )}
       <div className={`main pane-focus-${focusedPane ?? "none"}${maximized ? " pane-max" : ""}`} style={{ gridTemplateColumns: gridCols }} onPointerDownCapture={markFocusedPane} onFocusCapture={markFocusedPane}>
         {shellStyle !== "topbar" && (
           <Rail view={view} notesEnabled={notesEnabled} badges={railBadges} assistantOpen={assistantOpen} onToggleAssistant={() => setAssistantOpen((v) => !v)} onOpenFeishu={() => setFeishuOpen(true)} onChange={(v) => { if (v === "settings") setSettingsSection(undefined); setView(v); }} />
@@ -918,6 +977,7 @@ export default function App() {
         {/* 工作区始终挂载、只切显隐：切到项目 / 设置再回来时，终端 pty、标签、滚动位置都不能丢 */}
         {/* 网格（TODO / 终端 / 文件）只在终端模式显示；BOT 模式是下面那张独立页面 */}
         {renderWorkspace()}
+        <Suspense fallback={null}>
         {view === "workspace" && (
           <div className="wide bot-workspace">
             <BotConsole
@@ -969,8 +1029,9 @@ export default function App() {
         {view === "persona" && <div className="wide"><Persona act={act} /></div>}
         {view === "bots" && <div className="wide"><Bots state={state} act={act} notify={notify} now={now} onOpenBot={(id) => { setActiveBotId(id); setView("bot"); }} /></div>}
         {view === "bot" && <div className="wide bot-workspace"><BotConsole act={act} notify={notify} state={state} now={now} initialBotId={activeBotId} onBackToBots={() => setView("bots")} onOpenThread={(id) => void openThreadFromPalette(id)} onOpenTodo={(id) => void openTodoFromPalette(id)} /></div>}
-        {view === "plugins" && <div className="wide"><PluginMarket state={state} onOpenView={(target) => setView(target)} onOpenPanel={openPluginView} onInstallCommunity={(entry) => entry.source === "file" || !entry.url ? act("pluginInstall") : act("pluginInstallUrl", { url: entry.url, sha256: entry.sha256 })} onInstallFile={() => act("pluginInstall")} onTogglePlugin={(id, enabled) => act(enabled ? "pluginEnable" : "pluginDisable", { id })} onOpenSettings={() => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins" } }))} /></div>}
+        {view === "plugins" && <div className="wide"><PluginMarket state={state} onOpenView={(target) => setView(target)} onOpenPanel={openPluginView} onInstallCommunity={(entry) => entry.source === "file" || !entry.url ? act("pluginInstall") : act("pluginInstallUrl", { url: entry.url, sha256: entry.sha256 })} onInstallFile={() => act("pluginInstall")} onTogglePlugin={(id, enabled) => act(enabled ? "pluginEnable" : "pluginDisable", { id })} onUninstallPlugin={(id) => act("pluginRemove", { id })} onOpenSettings={(pluginId) => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins", ...(pluginId ? { pluginId } : {}) } }))} /></div>}
         {view === "zhulong" && <div className="wide"><Zhulong state={state} act={act} notify={notify} onBack={() => setView("plugins")} onOpenSettings={() => window.dispatchEvent(new CustomEvent("harness:open-settings", { detail: { section: "plugins" } }))} /></div>}
+        </Suspense>
       </div>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} lazyCommands={fileCommands} />

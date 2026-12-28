@@ -25,6 +25,8 @@ export interface SkiaFrame {
   theme: SkiaTheme
   /** true 表示当前在导出离屏画布上绘制 */
   export: boolean
+  /** 当前悬停项（折线图用来画十字准星线；导出时恒为 null） */
+  hover?: string | null
 }
 
 export interface SkiaHit {
@@ -185,7 +187,7 @@ export function SkiaChart({
   const hitsRef = useRef<SkiaHit[]>([])
   const hitIndexRef = useRef<HitIndex | null>(null)
   const lastDrawRef = useRef<{
-    draw: SkiaDraw; width: number; height: number; ariaLabel: string; theme: SkiaTheme; themeTick: number; selected?: string | null; dpr: number; viewTx: number; viewTy: number; viewScale: number
+    draw: SkiaDraw; width: number; height: number; ariaLabel: string; theme: SkiaTheme; themeTick: number; selected?: string | null; dpr: number; viewTx: number; viewTy: number; viewScale: number; hover?: string | null
   } | null>(null)
   const pendingMoveRef = useRef<{ clientX: number; clientY: number } | null>(null)
   const moveRafRef = useRef<number | null>(null)
@@ -203,7 +205,10 @@ export function SkiaChart({
   const viewRef = useRef(view)
   viewRef.current = view
   const [panning, setPanning] = useState(false)
+  const [hoverKey, setHoverKey] = useState<string | null>(null)
   const [tip, setTip] = useState<TipState | null>(null)
+  const activeHitRef = useRef<SkiaHit | null>(null)
+  const activeHitIndexRef = useRef(-1)
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
   const drawRef = useRef(draw)
   drawRef.current = draw
@@ -251,6 +256,7 @@ export function SkiaChart({
       && last.ariaLabel === (ariaLabel || '') && last.theme === theme && last.themeTick === themeTick && last.selected === selected
       && last.dpr === dpr && canvas.width === targetW && canvas.height === targetH
       && last.viewTx === view.tx && last.viewTy === view.ty && last.viewScale === view.scale
+      && last.hover === (hoverKey ?? null)
     ) {
       return
     }
@@ -264,7 +270,7 @@ export function SkiaChart({
     ctx.translate(view.tx, view.ty)
     ctx.scale(view.scale, view.scale)
     try {
-      const hits = drawRef.current(ctx, { width, height, theme, export: false })
+      const hits = drawRef.current(ctx, { width, height, theme, export: false, hover: hoverKey })
       hitsRef.current = Array.isArray(hits) ? hits : []
     } catch {
       hitsRef.current = []
@@ -272,8 +278,8 @@ export function SkiaChart({
       ctx.restore()
     }
     hitIndexRef.current = buildHitIndex(hitsRef.current, width, height)
-    lastDrawRef.current = { draw, width, height, ariaLabel: ariaLabel || '', theme, themeTick, selected, dpr, viewTx: view.tx, viewTy: view.ty, viewScale: view.scale }
-  }, [draw, width, height, ariaLabel, themeTick, selected, visible, view])
+    lastDrawRef.current = { draw, width, height, ariaLabel: ariaLabel || '', theme, themeTick, selected, dpr, viewTx: view.tx, viewTy: view.ty, viewScale: view.scale, hover: hoverKey ?? null }
+  }, [draw, width, height, ariaLabel, themeTick, selected, visible, view, hoverKey])
 
   const resetView = () => setView({ scale: 1, tx: 0, ty: 0 })
 
@@ -317,7 +323,7 @@ export function SkiaChart({
     const { hit } = locateCoords(clientX, clientY)
     const wrap = wrapRef.current
     if (!hit?.tip || !wrap) {
-      if (lastHoverRef.current != null) { lastHoverRef.current = null; onHoverRef.current?.(null) }
+      if (lastHoverRef.current != null) { lastHoverRef.current = null; setHoverKey(null); onHoverRef.current?.(null) }
       setTip((prev) => (prev ? null : prev))
       return
     }
@@ -328,10 +334,11 @@ export function SkiaChart({
       title: hit.tip.title,
       rows: hit.tip.rows,
     })
-    const hoverKey = hit.value ?? hit.tip.title
-    if (lastHoverRef.current !== hoverKey) {
-      lastHoverRef.current = hoverKey
-      onHoverRef.current?.(hoverKey)
+    const key = hit.value ?? hit.tip.title
+    if (lastHoverRef.current !== key) {
+      lastHoverRef.current = key
+      setHoverKey(key)
+      onHoverRef.current?.(key)
     }
   }
 
@@ -373,6 +380,7 @@ export function SkiaChart({
     if (moveRafRef.current != null) { window.cancelAnimationFrame(moveRafRef.current); moveRafRef.current = null }
     pendingMoveRef.current = null
     lastHoverRef.current = null
+    setHoverKey(null)
     setTip((prev) => (prev ? null : prev))
     onHoverRef.current?.(null)
   }
@@ -444,6 +452,46 @@ export function SkiaChart({
     }
   }
 
+  const handleKeyDown = (e: { key: string; preventDefault: () => void }) => {
+    if (!['ArrowRight', 'ArrowLeft', 'Enter', 'Escape'].includes(e.key)) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const selectable = hitsRef.current.filter((h) => h.tip && (h.value != null || h.tip.title))
+    if (!selectable.length) return
+    e.preventDefault()
+    if (e.key === 'Escape') {
+      activeHitRef.current = null
+      activeHitIndexRef.current = -1
+      setTip(null)
+      setHoverKey(null)
+      return
+    }
+    if (e.key === 'Enter') {
+      const cur = activeHitRef.current
+      if (cur?.value != null) onPick?.(cur.value)
+      return
+    }
+    const dir = e.key === 'ArrowRight' ? 1 : -1
+    let idx = activeHitIndexRef.current
+    if (idx < 0 || idx >= selectable.length) idx = dir > 0 ? 0 : selectable.length - 1
+    else idx = (idx + dir + selectable.length) % selectable.length
+    activeHitIndexRef.current = idx
+    const hit = selectable[idx]
+    activeHitRef.current = hit
+    const rect = canvas.getBoundingClientRect()
+    const cx = ((hit.x + (hit.w ?? 0) / 2) / Math.max(1, width)) * rect.width
+    const cy = ((hit.y + (hit.h ?? 0) / 2) / Math.max(1, height)) * rect.height
+    setTip({
+      x: Math.max(8, Math.min(width - 8, cx)),
+      y: Math.max(8, Math.min(height - 8, cy)),
+      title: hit.tip!.title,
+      rows: hit.tip!.rows,
+    })
+    const key = hit.value ?? hit.tip!.title
+    setHoverKey(key)
+    onHoverRef.current?.(key)
+  }
+
   const handleClick = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (suppressClickRef.current) { suppressClickRef.current = false; return }
     const { hit } = locateCoords(e.clientX, e.clientY)
@@ -460,7 +508,8 @@ export function SkiaChart({
         ref={canvasRef}
         data-skia-chart="1"
         role="img"
-        aria-label={ariaLabel || 'chart'}
+        tabIndex={onPick || onBrush ? 0 : undefined}
+        aria-label={`${ariaLabel || 'chart'}${onPick || onBrush ? '（可聚焦：方向键浏览数据点，回车选择，Esc 关闭提示）' : ''}`}
         title={zoomable ? '滚轮缩放 · Shift+拖拽 / 中键拖拽平移 · 双击复位 · 拖拽框选联动' : undefined}
         style={{ width: '100%', height, display: 'block', cursor: panning ? 'grabbing' : onBrush ? 'crosshair' : zoomable ? 'zoom-in' : onPick ? 'pointer' : 'default' }}
         onPointerMove={handleMove}
@@ -470,6 +519,7 @@ export function SkiaChart({
         onPointerCancel={finishBrush}
         onClick={handleClick}
         onDoubleClick={zoomable ? (e) => { e.preventDefault(); resetView() } : undefined}
+        onKeyDown={handleKeyDown}
       />
       {brushRect ? (
         <div

@@ -2005,3 +2005,90 @@
   opacity: .72;
   transition: opacity .12s ease;
 }
+
+/* GraphicalTable：KPI 小卡片矩阵（行实体 × 指标卡） */
+.analytics .cf-gtable-wrap{
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.analytics .cf-gtable{
+  display: grid;
+  min-width: 100%;
+  width: max-content;
+  font-size: 10.5px;
+}
+.analytics .cf-gtable-head{
+  padding: 6px 8px;
+  color: var(--ink-4);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  white-space: nowrap;
+}
+.analytics .cf-gtable-label{
+  text-align: left;
+  color: var(--ink-2);
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  border-right: 1px solid var(--border);
+}
+.analytics .cf-gtable-row-label{
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.analytics .cf-gtable-row-label:hover{
+  background: var(--surface-hover);
+}
+.analytics .cf-gtable-cell{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.analytics .cf-gtable-cell b{
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.analytics .cf-gtable-cell.cf-gt-ok b{ color: var(--green); }
+.analytics .cf-gtable-cell.cf-gt-warn b{ color: var(--amber); }
+.analytics .cf-gtable-cell.cf-gt-bad b{ color: var(--red); }
+.analytics .cf-gtable-bar{
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.analytics .cf-gtable-bar i{
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.analytics .cf-gtable-cell.cf-gt-ok .cf-gtable-bar i{ background: var(--green); }
+.analytics .cf-gtable-cell.cf-gt-warn .cf-gtable-bar i{ background: var(--amber); }
+.analytics .cf-gtable-cell.cf-gt-bad .cf-gtable-bar i{ background: var(--red); }
+
+/* 键盘可达性：画布聚焦时给克制 hairline 焦点框 */
+.analytics .skia-chart canvas:focus-visible{
+  outline: 1px solid var(--primary-line);
+  outline-offset: 2px;
+}

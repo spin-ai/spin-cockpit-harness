@@ -8,9 +8,26 @@
  * 字段是固定的：page_id / layout_hint / title / bullets / notes / visual_instruction。
  */
 
-export const LAYOUTS = ["cover", "agenda", "section", "bullets", "two-column", "quote", "metrics", "timeline", "image", "closing"];
+export const LAYOUTS = ["cover", "agenda", "section", "bullets", "two-column", "quote", "metrics", "timeline", "image", "table", "closing"];
 
 const clamp = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+
+function normalizeTable(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const headersRaw = Array.isArray(raw.headers) ? raw.headers : [];
+  const rowsRaw = Array.isArray(raw.rows) ? raw.rows : Array.isArray(raw) ? raw : [];
+  const headers = headersRaw.map((cell) => clamp(cell, 60)).slice(0, 8);
+  const rows = rowsRaw
+    .map((row) => (Array.isArray(row) ? row : []).map((cell) => clamp(cell, 80)).slice(0, 8))
+    .filter((row) => row.some((cell) => cell))
+    .slice(0, 12);
+  if (!headers.length && !rows.length) return null;
+  const width = Math.max(headers.length, ...rows.map((row) => row.length));
+  return {
+    headers: Array.from({ length: width }, (_, i) => headers[i] || ""),
+    rows: rows.map((row) => Array.from({ length: width }, (_, i) => row[i] || "")),
+  };
+}
 
 export function normalizeOutline(raw, { title = "未命名演示" } = {}) {
   const source = raw && typeof raw === "object" ? raw : {};
@@ -22,12 +39,14 @@ export function normalizeOutline(raw, { title = "未命名演示" } = {}) {
     let pageId = clamp(page?.page_id || `p${index + 1}`, 40) || `p${index + 1}`;
     if (seen.has(pageId)) pageId = `${pageId}-${index + 1}`;
     seen.add(pageId);
+    const table = normalizeTable(page?.table || page?.data);
     return {
       page_id: pageId,
-      layout_hint: layout,
+      layout_hint: layout === "table" || table ? (layout === "table" ? "table" : layout) : layout,
       title: clamp(page?.title, 120) || `第 ${index + 1} 页`,
       subtitle: clamp(page?.subtitle, 160),
       bullets: bullets.map((bullet) => clamp(typeof bullet === "string" ? bullet : bullet?.text, 220)).filter(Boolean).slice(0, 6),
+      ...(table ? { table } : {}),
       notes: String(page?.notes || "").slice(0, 2000),
       visual_instruction: clamp(page?.visual_instruction || page?.visual, 400),
       image_href: clamp(page?.image_href || page?.image, 2000),
@@ -63,13 +82,18 @@ export function buildDeterministicOutline({ topic = "", markdown = "", pageCount
   const parsed = parseMarkdown(markdown);
   const pages = [];
 
-  if (parsed.sections.length >= 2) {
+  if (parsed.sections.length >= 1) {
     pages.push({ layout_hint: "cover", title: parsed.title || title, bullets: [], visual_instruction: "封面" });
     if (parsed.intro.length) {
       pages.push({ layout_hint: "bullets", title: "概览", bullets: parsed.intro.slice(0, 5), visual_instruction: "开场总览" });
     }
     for (const section of parsed.sections) {
-      pages.push({ layout_hint: "bullets", title: section.title, bullets: section.bullets.slice(0, 6), visual_instruction: "要点页" });
+      if (section.bullets.length || !section.table) {
+        pages.push({ layout_hint: "bullets", title: section.title, bullets: section.bullets.slice(0, 6), visual_instruction: "要点页" });
+      }
+      if (section.table) {
+        pages.push({ layout_hint: "table", title: section.title, bullets: [], table: section.table, notes: `${section.title}：表格数据页。`, visual_instruction: "数据表格，保留表头与列对齐" });
+      }
     }
     pages.push({ layout_hint: "closing", title: "小结", bullets: parsed.sections.slice(0, 4).map((section) => `${section.title}：${section.bullets[0] || "已覆盖"}`), visual_instruction: "收尾" });
   } else {
@@ -118,15 +142,37 @@ function parseMarkdown(markdown) {
     if (current) current.bullets.push(text.slice(0, 180));
     else if (text.length > 20 && intro.length < 5 && text.length < 180) intro.push(text);
   };
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) { flushParagraph(); continue; }
+  const parseCells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim().slice(0, 80));
+  let pendingTable = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line) { flushParagraph(); pendingTable = null; continue; }
     const heading = /^(#{2,3})\s+(.+)$/.exec(line);
     if (heading) {
       flushParagraph();
       current = { title: heading[2].trim(), bullets: [] };
       sections.push(current);
+      pendingTable = null;
       continue;
+    }
+    if (line.includes("|")) {
+      const next = String(lines[i + 1] || "").trim();
+      if (/^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(next)) {
+        flushParagraph();
+        const headers = parseCells(line);
+        const rows = [];
+        let j = i + 2;
+        while (j < lines.length && String(lines[j]).trim().includes("|")) {
+          const row = parseCells(lines[j]);
+          if (row.some(Boolean)) rows.push(row);
+          j += 1;
+        }
+        const owner = current || (() => { current = { title: title, bullets: [] }; sections.push(current); return current; })();
+        owner.table = { headers, rows };
+        i = j - 1;
+        pendingTable = null;
+        continue;
+      }
     }
     const item = /^[-*+]\s+(.+)$/.exec(line);
     if (item) {
@@ -139,7 +185,7 @@ function parseMarkdown(markdown) {
     buffer.push(line);
   }
   flushParagraph();
-  return { title, intro, sections: sections.filter((section) => section.bullets.length || section.title) };
+  return { title, intro, sections: sections.filter((section) => section.bullets.length || section.title || section.table) };
 }
 
 /** 给模型看的大纲摘要：确认后改的是这份 JSON */

@@ -48,7 +48,9 @@ function tableToMarkdown(node: HTMLElement) {
   return `\n\n${out.filter((l) => l !== "").join("\n")}\n\n`;
 }
 
+let turndownInstance: TurndownService | null = null;
 const turndown = () => {
+  if (turndownInstance) return turndownInstance;
   const td = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-", emDelimiter: "*" });
   td.use(gfm);
   td.remove(["button", "colgroup", "col"]);
@@ -56,6 +58,7 @@ const turndown = () => {
     filter: (node: HTMLElement) => node.nodeName === "TABLE",
     replacement: (_content: string, node: HTMLElement) => tableToMarkdown(node),
   });
+  turndownInstance = td;
   return td;
 };
 
