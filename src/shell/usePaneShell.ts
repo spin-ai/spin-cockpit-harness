@@ -9,7 +9,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useStoredSize } from "../components/Splitter";
 import { PANE_IDS, resizePaneWidth, type PaneId } from "./paneLayout";
 
-const COLLAPSED_KEY = "cmh.layout.collapsed.v2";
+type ShellStyle = "rail" | "compact" | "topbar";
+const COLLAPSED_KEY = "cmh.layout.collapsed.v3";
 const MAXIMIZED_KEY = "cmh.layout.maximized";
 const RAIL_COLLAPSED_KEY = "cmh.layout.railCollapsed";
 
@@ -17,9 +18,9 @@ function readRailCollapsed(): boolean {
   try { return localStorage.getItem(RAIL_COLLAPSED_KEY) === "1"; } catch { return false; }
 }
 
-function readCollapsed(): Record<PaneId, boolean> {
+function readCollapsed(shell: ShellStyle): Record<PaneId, boolean> {
   try {
-    const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || "{}");
+    const raw = JSON.parse(localStorage.getItem(`${COLLAPSED_KEY}.${shell}`) || "{}");
     // 右栏（文件 / 会话 / Git）默认收起：终端吃满剩下的宽度，需要时点窄条或打开文件再展开
     return { todo: !!raw.todo, terminal: !!raw.terminal, files: raw.files !== false };
   } catch {
@@ -34,7 +35,7 @@ function readMaximized(): PaneId | null {
   } catch { return null; }
 }
 
-export function usePaneShell(shellStyle: "rail" | "compact" | "topbar" = "rail") {
+export function usePaneShell(shellStyle: ShellStyle = "rail") {
   /** 助手抽屉（小龙侧栏）：任何页面都能拉开，不切页面、不打断终端 */
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantW, setAssistantW] = useStoredSize("cmh.layout.assistantW", 380, 320, 560);
@@ -54,10 +55,20 @@ export function usePaneShell(shellStyle: "rail" | "compact" | "topbar" = "rail")
     try { localStorage.setItem(RAIL_COLLAPSED_KEY, railCollapsed ? "1" : "0"); } catch { /* ignore */ }
   }, [railCollapsed]);
 
-  const [collapsed, setCollapsed] = useState<Record<PaneId, boolean>>(readCollapsed);
-  useEffect(() => {
-    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed)); } catch { /* ignore */ }
-  }, [collapsed]);
+  const [collapsedByShell, setCollapsedByShell] = useState<Record<ShellStyle, Record<PaneId, boolean>>>(() => ({
+    rail: readCollapsed("rail"),
+    compact: readCollapsed("compact"),
+    topbar: readCollapsed("topbar"),
+  }));
+  const collapsed = collapsedByShell[shellStyle];
+  const setCollapsed = useCallback((updater: Record<PaneId, boolean> | ((current: Record<PaneId, boolean>) => Record<PaneId, boolean>)) => {
+    setCollapsedByShell((prev) => {
+      const current = prev[shellStyle];
+      const next = typeof updater === "function" ? updater(current) : updater;
+      try { localStorage.setItem(`${COLLAPSED_KEY}.${shellStyle}`, JSON.stringify(next)); } catch { /* ignore */ }
+      return { ...prev, [shellStyle]: next };
+    });
+  }, [shellStyle]);
 
   // 面板最大化：把面板铺满工作区（绝对定位），其余面板只隐藏不卸载，pty / 标签都保住
   const [maximized, setMaximized] = useState<PaneId | null>(readMaximized);
@@ -85,7 +96,7 @@ export function usePaneShell(shellStyle: "rail" | "compact" | "topbar" = "rail")
     };
     window.addEventListener("harness:reset-layout", reset);
     return () => window.removeEventListener("harness:reset-layout", reset);
-  }, []);
+  }, [setCollapsed]);
 
   const toggleMaximize = useCallback((id: PaneId) => {
     setMaximized((current) => (current === id ? null : id));
