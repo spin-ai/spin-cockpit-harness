@@ -167,7 +167,7 @@ export function GitView({ state, notify }: { state: State; notify: (m: string) =
   if (tab === "wiki") {
     return (
       <div className="page git-page">
-        <PageHeader title={t("page.wiki")} subtitle={t("page.wikiSub", "随仓库版本发布的内置文档")} tabs={tabs} />
+        <PageHeader title={t("page.wiki")} tabs={tabs} />
         <GitWiki branch={status?.branch} head={commits[0]?.hash} />
       </div>
     );

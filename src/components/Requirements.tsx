@@ -461,7 +461,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
     <div className={embedded ? "req-embedded" : "page req-page"}>
       {!embedded && <PageHeader
         title="需求"
-        subtitle={`${project?.name || "未选择项目"} · RR → IR → SR → US`}
+        subtitle={project?.name || "未选择项目"}
         tabs={<Tabs ariaLabel="需求视图" value={tab} onChange={(id) => { setTab(id as "pool" | "matrix"); setMatrixCreating(null); }} items={[
           { id: "pool", label: "需求池" },
           { id: "matrix", label: "追溯矩阵" },

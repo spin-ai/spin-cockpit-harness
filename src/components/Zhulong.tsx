@@ -411,7 +411,6 @@ export function Zhulong({ state, act, notify, onOpenSettings, onBack }: {
       <div className="page zh-page">
         <PageHeader
           title={t("page.visual")}
-          subtitle="架构图 / 截图 / PDF 结构化解析"
           actions={onBack ? <button className="btn ghost" onClick={onBack} title="回到插件市场" aria-label="回到插件市场"><ChevronLeftIcon size={14} /></button> : undefined}
         />
         <EmptyState

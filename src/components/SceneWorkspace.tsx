@@ -226,14 +226,6 @@ export function SceneWorkspace({ state, now, act, notify, onOpenTask, onOpenThre
     cast,
   }), [state, now, cast, stageProjectId]);
 
-  const subtitle = tab === "gallery"
-    ? "多个机器人协作的舞台配置"
-    : tab === "live"
-      ? "真实状态回放，可核对触发条件并调参"
-      : tab === "lights"
-        ? "同一状态只换光照"
-        : "单个任务的执行配置";
-
   const staged = tab === "live" || tab === "lights";
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const t = useT();
@@ -244,7 +236,6 @@ export function SceneWorkspace({ state, now, act, notify, onOpenTask, onOpenThre
     <EmptyState
       mark="⌂"
       title="还没有协作场景"
-      desc="先建一台协作场景。"
       action={<button className="btn primary" onClick={() => openNewScene("office")}>新建协作场景</button>}
     />
   );
@@ -253,7 +244,6 @@ export function SceneWorkspace({ state, now, act, notify, onOpenTask, onOpenThre
     <div className={`page off-page ${staged ? "off-page-staged" : ""}`}>
       <PageHeader
         title={staged ? t("page.motion") : t("page.scene")}
-        subtitle={subtitle}
         actions={(
           <div className="off-page-actions">
             {tab === "gallery" ? <button className="btn primary" onClick={() => openNewScene()}>{t("action.newScene")}</button> : null}

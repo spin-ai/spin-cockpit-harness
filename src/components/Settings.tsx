@@ -288,7 +288,6 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
       <div className="settings-body" ref={bodyRef}>
         <PageHeader
           title={t(`section.${current.id}`)}
-          subtitle={t(`sectionDesc.${current.id}`)}
           actions={<div className="row gap8">
             {savedAt != null && <span className="settings-saved">{t("settings.saved")}</span>}
             {SECTION_KEYS[section] && (
