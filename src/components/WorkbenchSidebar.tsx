@@ -115,13 +115,6 @@ export function WorkbenchSidebar({
     <aside className="wb-side" aria-label="工作台项目">
       {compact ? (
         <>
-          <div className="wb-orca-nav">
-            <button className="wb-orca-search" onClick={onOpenSearch} title="搜索命令、任务、会话、文件">
-              <SearchIcon size={14} />
-              <span>搜索工作区</span>
-              <kbd>{keyHint("app.palette")}</kbd>
-            </button>
-          </div>
           <div className="wb-side-head wb-orca-head">
             <span className="wb-orca-title">工作区</span>
             <div className="wb-side-actions">
@@ -187,6 +180,15 @@ export function WorkbenchSidebar({
               </button>
             )}
           </div>
+        </div>
+      )}
+      {onOpenSearch && (
+        <div className="wb-side-search">
+          <button type="button" className="wb-search" onClick={onOpenSearch} title="搜索命令、任务、会话、文件">
+            <SearchIcon size={14} />
+            <span>搜索工作区</span>
+            <kbd>{keyHint("app.palette")}</kbd>
+          </button>
         </div>
       )}
 

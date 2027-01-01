@@ -6477,3 +6477,14 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .project-card-foot .project-actions .btn,
 .host-list-item .host-head-actions .btn,
 .scene-list-item .scene-card-foot .btn{height:26px;padding:0 8px;font-size:12px}
+
+/* 工作台左栏：标题在上、搜索在下，与项目 / 机器人左栏同一结构 */
+.wb-orca-head{padding:8px 8px 0;height:auto;border-bottom:0}
+.wb-orca-title{color:var(--fg);font-size:12px;font-weight:600;letter-spacing:-.02em}
+.wb-side-search{flex:none;padding:6px 8px 8px}
+.wb-search{display:flex;align-items:center;gap:6px;width:100%;height:var(--search-h);padding:0 8px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--faint);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.wb-search:hover{border-color:var(--border-strong);background:var(--surface-hover);color:var(--fg-2)}
+.wb-search:focus-visible{outline:none;border-color:var(--border-strong);box-shadow:var(--ring)}
+.wb-search svg{flex:none;color:var(--faint)}
+.wb-search span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-search kbd{flex:none;font:10.5px var(--mono);color:var(--faint)}
