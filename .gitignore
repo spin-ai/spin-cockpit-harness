@@ -55,4 +55,4 @@ rust/target/
 resources/bin/
 
 # 外置插件 Rust 构建产物
-community-plugins/*/rust/target/
+plugins/*/rust/target/

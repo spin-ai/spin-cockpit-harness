@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Build the external BoardViewCraft plugin:
- *   1) cargo build community-plugins/boardviewcraft/rust → boardviewcraft.wasm
+ *   1) cargo build plugins/boardviewcraft/rust → boardviewcraft.wasm
  *   2) vite build ui-src → ui/index.html + assets (iframe UI for plugin://)
  *   3) pack a .cockpit-plugin zip into release/boardviewcraft.cockpit-plugin
  */
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import AdmZip from "adm-zip";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pluginDir = path.join(root, "community-plugins/boardviewcraft");
+const pluginDir = path.join(root, "plugins/boardviewcraft");
 const crate = path.join(pluginDir, "rust");
 const wasmOut = path.join(pluginDir, "boardviewcraft.wasm");
 

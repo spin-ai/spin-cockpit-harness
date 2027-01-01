@@ -2,7 +2,7 @@
 
 Cockpit Harness 的 agent / contributor 入口。
 
-> **插件仓库**：所有插件源码（`plugins/` 与 `community-plugins/`）已迁到独立仓库 `git@github.com:spin-ai/spin-cockpit-harness-plugin.git`，请 clone 到与本仓库同级的 `../spin-cockpit-harness-plugin`；本仓库中的 `plugins/`、`community-plugins/` 是指向该仓库对应目录的软链接。插件提交请到插件仓库，主仓库只保留构建脚本、测试与引用路径。
+> **插件仓库**：所有插件源码（`plugins/`）已迁到独立仓库 `git@github.com:spin-ai/spin-cockpit-harness-plugin.git`，请 clone 到与本仓库同级的 `../spin-cockpit-harness-plugin`；本仓库中的 `plugins/` 是指向该仓库 `plugins/` 目录的软链接。插件提交请到插件仓库，主仓库只保留构建脚本、测试与引用路径。
 
 ## 0. 先读
 

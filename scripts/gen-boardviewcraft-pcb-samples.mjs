@@ -2,18 +2,18 @@
 /**
  * 基于 third-part/pcb_samples/Project_ORIGIN_H3-main 构造 LLD（多 Sheet XLSX）与
  * Checklist（按 LLD → SCH → BRD 分 Sheet 的 XLSX + Markdown 人类可读版）。
- * 不修改 third-part/ 只读样本；产物写到 community-plugins/boardviewcraft/samples/pcb_samples/。
+ * 不修改 third-part/ 只读样本；产物写到 plugins/boardviewcraft/samples/pcb_samples/。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as XLSX from "xlsx";
-import { analyzeBoardView } from "../community-plugins/boardviewcraft/boardviewcraft-wasm.mjs";
-import { canonicalSchModel } from "../community-plugins/boardviewcraft/oracle.mjs";
+import { analyzeBoardView } from "../plugins/boardviewcraft/boardviewcraft-wasm.mjs";
+import { canonicalSchModel } from "../plugins/boardviewcraft/oracle.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hw = path.join(root, "third-part/pcb_samples/Project_ORIGIN_H3-main/1_Hardware");
-const outDir = path.join(root, "community-plugins/boardviewcraft/samples/pcb_samples");
+const outDir = path.join(root, "plugins/boardviewcraft/samples/pcb_samples");
 fs.mkdirSync(outDir, { recursive: true });
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -286,7 +286,7 @@ node scripts/gen-boardviewcraft-pcb-samples.mjs
 
 已知口径说明：
 - U1 在 OrCAD 中是多 Part 符号（9 个 Part，符号名 ALLWINNER_H3A..I），当前解析按合并口径处理，LLD 中标注了备注；PCB 封装采用 BOM 的 BGA347P0_65B14X14（放在“PCB封装”列，避免与当前符号封装口径冲突）。
-- 当前 BRD 解析样本只覆盖 ${brd?.board?.parts?.length || 0} 个器件；与完整 SCH/LLD（${allRefs.length} 个器件）比对时出现缺件属于样本/解析覆盖差异，可作为后续对标 Allegro 的改进输入。
+- 当前 BRD 解析覆盖 ${brd?.board?.parts?.length || 0} 个器件（含板图/原理图坐标、焊盘、网络、过孔、铺铜与板框）；版图中 KEY / MIC / POWER / RESET / UBOOT 五个位号不带数字后缀，与 SCH/LLD 的 KEY1 / MIC1 / POWER1 / RESET1 / UBOOT1 存在命名差异，审查会如实提示，其余器件可逐项比对。
 `;
 fs.writeFileSync(path.join(outDir, "README.md"), readme);
 

@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analyzeBoardView } from "../community-plugins/boardviewcraft/boardviewcraft-wasm.mjs";
+import { analyzeBoardView } from "../plugins/boardviewcraft/boardviewcraft-wasm.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pluginDir = path.join(root, "community-plugins/boardviewcraft");
+const pluginDir = path.join(root, "plugins/boardviewcraft");
 
 // 1) 插件包结构
 const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "plugin.json"), "utf8"));
@@ -23,7 +23,7 @@ assert.ok(fs.existsSync(path.join(pluginDir, "rust/src/lib.rs")), "Rust 源码�
 assert.match(fs.readFileSync(path.join(pluginDir, "main.mjs"), "utf8"), /bvc\.analyzeFile/);
 
 // ── synthetic Allegro .brd (docs/brd-format.md layout) ─────────────────────
-function makeBrd() {
+function makeBrd({ shiftX = 0 } = {}) {
   const d = Buffer.alloc(0x3600);
   d.writeUInt32LE(0x00160100, 0);
   d.writeUInt32LE(d.length, 32);
@@ -77,11 +77,11 @@ function makeBrd() {
   { const o = block(48); d[o] = 0x0D; put32(o, 4, 81); put32(o, 28, 70); }
   {
     const o = block(64); d[o] = 0x2D; d[o + 2] = 0; put32(o, 4, 90); put32(o, 28, 0);
-    putI32(o, 32, 15000); putI32(o, 36, 15000); put32(o, 40, 80);
+    putI32(o, 32, 15000 + shiftX); putI32(o, 36, 15000); put32(o, 40, 80);
   }
   {
     const o = block(96); d[o] = 0x32; put32(o, 4, 100); put32(o, 12, 10); put32(o, 28, 90); put32(o, 36, 81);
-    putI32(o, 68, 14000); putI32(o, 72, 14500); putI32(o, 76, 16000); putI32(o, 80, 15500);
+    putI32(o, 68, 14000 + shiftX); putI32(o, 72, 14500); putI32(o, 76, 16000 + shiftX); putI32(o, 80, 15500);
   }
   {
     const o = block(96); d[o] = 0x33; put32(o, 4, 110); put32(o, 12, 10); putI32(o, 32, 18000); putI32(o, 36, 10000);
@@ -185,8 +185,8 @@ function makeCfb(streams) {
 function makeDsn() {
   const page = Buffer.alloc(4096);
   const netId = 0x01B10001;
-  // net name table: [u32 net_id][u16 len][name\0]
-  page.writeUInt32LE(netId, 0x100); page.writeUInt16LE(3, 0x104); page.write("VCC\0", 0x106, "latin1");
+  // net name table (OrCAD 17.x): [u16 len][name\0][u32 net_id]
+  page.writeUInt16LE(3, 0x100); page.write("VCC\0", 0x102, "latin1"); page.writeUInt32LE(netId, 0x106);
   // two wires sharing the net; endpoints at pins
   const wire = (o, x1, y1, x2, y2, handle) => {
     page.writeUInt32LE(handle, o); page.writeUInt32LE(netId, o + 4); page.writeUInt32LE(0x30, o + 8);
@@ -227,10 +227,27 @@ assert.deepEqual(brd.board.layers, [0, 1]);
 assert.ok(brd.board.netNames.includes("GND") && brd.board.netNames.includes("SIG"));
 assert.equal(brd.board.outline.length, 10, "KEEPIN 边界 4 段闭合折线");
 assert.equal(brd.board.parts[0].ref, "U1");
+assert.equal(typeof brd.board.parts[0].part, "string");
+assert.equal(typeof brd.board.parts[0].fp, "string");
 assert.equal(brd.board.parts[0].pads.length, 1);
 assert.equal(brd.board.parts[0].pads[0][5], brd.board.netNames.indexOf("GND"), "焊盘应连到 GND 网络");
 assert.equal(brd.board.copper[6], brd.board.netNames.indexOf("GND"));
 assert.equal(brd.board.vias[3], brd.board.netNames.indexOf("GND"));
+assert.ok(Array.isArray(brd.board.analysis?.drc), "Rust 内核应输出 DRC 分析结果");
+assert.equal(typeof brd.board.analysis?.unroutedNets, "number");
+assert.ok(Array.isArray(brd.board.analysis?.connections), "Rust 内核应输出 ratsnest 连接");
+assert.equal(typeof brd.board.analysis?.unroutedConnections, "number");
+assert.ok(Array.isArray(brd.board.analysis?.netPads) && Array.isArray(brd.board.analysis?.netCopper), "Rust 内核应输出每网络统计");
+assert.ok(Array.isArray(brd.board.analysis?.layerTraces), "Rust 内核应输出每层走线统计");
+assert.ok(Array.isArray(brd.board.analysis?.netLength) && Array.isArray(brd.board.analysis?.netManhattan), "Rust 内核应输出每网络长度");
+
+// 2b) 板图坐标可以是负数（Allegro 常以板中心为原点），不得被“正坐标”启发式过滤
+{
+  const neg = await analyzeBoardView(makeBrd({ shiftX: -40000 }), { name: "neg.brd" });
+  assert.equal(neg.stats.parts, 1);
+  assert.ok(neg.board.parts[0].x < 0, "负坐标器件应保留");
+  assert.equal(neg.board.parts[0].pads[0][5], neg.board.netNames.indexOf("GND"), "负坐标器件焊盘仍应连到 GND");
+}
 
 // 3) .DSN / .SCH.DCN 解析
 for (const name of ["demo.DSN", "demo.SCH.DCN"]) {
@@ -258,8 +275,8 @@ console.log("✓ boardviewcraft plugin: manifest + .brd + .DSN/.SCH.DCN kernel")
 // 5) 设计审查：轻量 XLSX 解析 + Review 引擎（LLD → Checklist → SCH → BRD）
 {
   const AdmZip = (await import("adm-zip")).default;
-  const { parseTableFile } = await import("../community-plugins/boardviewcraft/xlsx-lite.mjs");
-  const { buildReview } = await import("../community-plugins/boardviewcraft/review.mjs");
+  const { parseTableFile } = await import("../plugins/boardviewcraft/xlsx-lite.mjs");
+  const { buildReview } = await import("../plugins/boardviewcraft/review.mjs");
   const makeXlsx = (sheets) => {
     const strings = [];
     const sIdx = new Map();
@@ -323,7 +340,7 @@ console.log("✓ boardviewcraft plugin: manifest + .brd + .DSN/.SCH.DCN kernel")
 
 // 6) OrCAD / Allegro 厂商导出 oracle：网表解析、比对、导出
 {
-  const { parseReferenceFile, exportCadenceNetlist, checkOracleReferences } = await import("../community-plugins/boardviewcraft/oracle.mjs");
+  const { parseReferenceFile, exportCadenceNetlist, checkOracleReferences } = await import("../plugins/boardviewcraft/oracle.mjs");
   const orcadModel = parseReferenceFile("orcad", "demo.net", Buffer.from("$PACKAGES\nR1 RES0805\nU1 QFN48\n$NETS\nVCC\nR1.1 R1.2\nGND\nU1.1\n$END\n"));
   assert.equal(orcadModel.mode, "netlist");
   assert.equal(orcadModel.stats.components, 2);
