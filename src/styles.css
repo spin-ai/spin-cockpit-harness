@@ -6005,7 +6005,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="topbar"] .rail-btn span{letter-spacing:.02em}
 :root[data-shell="topbar"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
 :root[data-shell="topbar"] .rail-btn svg *{stroke-width:1.9}
-:root[data-shell="topbar"] .req-row:hover{background:var(--surface);box-shadow:var(--shadow-1)}
 :root[data-shell="topbar"] .page-head h1,
 :root[data-shell="topbar"] .page-header h2{letter-spacing:-.01em}
 
@@ -6026,12 +6025,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="compact"] .ph-proj:hover{background:var(--surface-hover)}
 
 /* 列表行：动作默认隐藏，hover / 键盘焦点才出现（和 ORCA 一致） */
-:root[data-shell="compact"] .req-row .req-row-end,
-:root[data-shell="compact"] .task-row .task-quick{opacity:0;transition:opacity .12s}
-:root[data-shell="compact"] .req-row:hover .req-row-end,
-:root[data-shell="compact"] .req-row:focus-within .req-row-end,
-:root[data-shell="compact"] .task-row:hover .task-quick,
-:root[data-shell="compact"] .task-row:focus-within .task-quick{opacity:1}
 
 /* ORCA：项目页自己的页头（.ph-head）也压一行——标题与元信息同一基线 */
 :root[data-shell="compact"] .ph-head{align-items:center;padding-bottom:2px}
@@ -6041,19 +6034,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 
 /* ORCA 工作台：标题栏只留标签，不要再叠一条「项目 / 任务」面包屑；
    会话面里的「正文 / 轨迹」用同一套下划线页签，而不是第二排胶囊。 */
-:root[data-shell="compact"] .term-strip{height:36px;background:var(--surface);border-bottom-color:var(--border);color:var(--fg)}
-:root[data-shell="compact"] .term-tab{color:var(--muted);border-right-color:transparent;padding:0 12px;font-size:13px}
-:root[data-shell="compact"] .term-tab:hover{background:var(--surface-hover);color:var(--fg)}
-:root[data-shell="compact"] .term-tab.on{background:transparent;color:var(--fg);box-shadow:inset 0 -1px 0 var(--fg)}
-:root[data-shell="compact"] .term-face{border-color:var(--border)}
-:root[data-shell="compact"] .term-face-btn{color:var(--muted)}
-:root[data-shell="compact"] .term-face-btn:hover:not(:disabled),:root[data-shell="compact"] .term-face-btn.on{background:var(--surface-selected);color:var(--fg)}
-:root[data-shell="compact"] .thread-bar{height:32px;padding:0 16px;background:transparent;border-bottom:0}
-:root[data-shell="compact"] .ds-chat-tabs{background:transparent;border:0;border-radius:0;padding:0;gap:0}
-:root[data-shell="compact"] .ds-chat-tabs button{height:28px;padding:0 10px;border-radius:0;font-size:12px;color:var(--muted)}
-:root[data-shell="compact"] .ds-chat-tabs button.on{background:transparent;color:var(--fg);font-weight:600;box-shadow:inset 0 -1px 0 var(--fg)}
-:root[data-shell="compact"] .ds-composer{border:1px solid var(--border);border-radius:var(--radius);box-shadow:none}
-:root[data-shell="compact"] .ds-composer:focus-within{box-shadow:none;outline:0;border-color:var(--border-strong)}
 
 /* ── 外壳级字号阶梯：三套外壳用各自基线（ZCode 14 / ORCA 13 / Rail 13）────────
    只覆盖「读起来占面积」的那些：标题、页头、导航、行内容、标签、辅助字。
@@ -6104,41 +6084,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .shell-topbar .ph.is-zcode-side{grid-template-columns:minmax(0,1fr)}
 .shell-topbar .req-shell.is-zcode-side{grid-template-columns:minmax(0,1fr)}
 .shell-topbar .workbench .workbench-layout.is-zcode-side{grid-template-columns:minmax(0,1fr) 264px}
-
-/* ── topbar 外壳右栏的 tab 排：图标 + 文字，选中用底色 + 微阴影 ─────────────
-   参考它的 SidePaneTabTrigger（data-active 时 bg-selected + shadow）；文字取自 aria-label，
-   不新增 DOM，也不复制一份标签文字。抽屉模式下线后（右栏是常驻列）选择器挂到 files-pane。 */
-.shell-topbar .files-pane .right-tabs{
-  height: 36px;
-  padding: 4px 6px;
-  gap: 2px;
-  align-items: center;
-  border-bottom: 1px solid var(--border);
-  background: var(--page-canvas);
-}
-.shell-topbar .files-pane .right-tabs button.icon-tab{
-  width: auto;
-  height: 26px;
-  margin: 0;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: var(--radius-sm);
-}
-.shell-topbar .files-pane .right-tabs button.icon-tab::after{
-  content: attr(aria-label);
-  font-size: var(--fs-meta);
-  line-height: 1;
-  white-space: nowrap;
-}
-.shell-topbar .files-pane .right-tabs button.icon-tab.on{
-  background: var(--surface);
-  color: var(--fg);
-  box-shadow: var(--shadow-1);
-}
-.shell-topbar .files-pane .right-tabs .tab-trail{margin-left:auto}
-.shell-topbar .files-pane .right-tabs .tab-trail button.icon-tab::after{content:none}
 
 /* ── topbar 外壳的工作台左栏：对齐 ZCode ProjectSidebar（264px，纵向主操作 + 任务列表） */
 .zchat-side{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%;background:var(--sidebar);border-right:1px solid var(--border)}
