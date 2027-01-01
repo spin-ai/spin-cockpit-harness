@@ -423,15 +423,7 @@ html[theme-mode="dark"] .kb-weknora{
 
 /* ---------- 知识库列表（KnowledgeBaseList） + 知识库编辑器 ---------- */
 .kb-weknora .kb-list-container{flex:1;min-width:0;min-height:0;height:100%;display:flex}
-.kb-weknora .kb-list-content{flex:1;min-width:0;min-height:0;height:100%;box-sizing:border-box;display:flex;flex-direction:column;margin:0;padding:20px 28px 0}
-.kb-weknora .kb-list-content .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-right:0;flex-shrink:0}
-.kb-weknora .kb-list-content .header-title{display:flex;flex-direction:column;gap:4px;width:100%}
-.kb-weknora .kb-list-content .title-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.kb-weknora .kb-list-content .header-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
-.kb-weknora .kb-list-content .header-actions .t-button{height:32px;padding:0 10px;border:1px solid var(--td-component-stroke);border-radius:var(--app-radius-md);background:var(--td-bg-color-container);color:var(--td-text-color-primary);font-size:var(--app-text-sm);gap:6px}
-.kb-weknora .kb-list-content .header-actions .t-button:hover{border-color:var(--td-brand-color);color:var(--td-brand-color)}
 .kb-weknora .wk-kb-list-toolbar{display:flex;align-items:center;gap:8px;padding:0 0 8px;border-bottom:1px solid var(--td-component-stroke)}
-.kb-weknora .wk-kb-list-search{width:260px;max-width:100%}
 .kb-weknora .kb-list-main{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;padding:12px 0 24px}
 .kb-weknora .kb-card-wrap{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:10px;align-items:stretch}
 .kb-weknora .kb-card{position:relative;display:flex;flex-direction:column;box-sizing:border-box;min-width:0;min-height:132px;padding:12px;border:1px solid var(--td-component-stroke);border-radius:var(--app-radius-md);background:var(--td-bg-color-container);cursor:pointer;transition:border-color var(--app-motion-fast) ease,box-shadow var(--app-motion-fast) ease}
@@ -568,7 +560,6 @@ html[theme-mode="dark"] .kb-weknora{
 .kb-weknora .kb-settings-button:hover,.kb-weknora .kb-info-button:hover{background:var(--surface-hover);color:var(--fg)}
 
 .kb-weknora .kb-list-content{padding:16px 24px 0}
-.kb-weknora .kb-list-content .header-actions .t-button{height:26px;padding:0 8px;font-size:12px;box-shadow:var(--hairline)}
 .kb-weknora .wk-kb-list-toolbar{padding:0 0 8px;border-bottom-color:var(--border)}
 .kb-weknora .wk-kb-list-search,.kb-weknora .doc-search-input,.kb-weknora .ig-search{width:240px;max-width:100%}
 

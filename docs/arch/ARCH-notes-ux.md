@@ -2,7 +2,7 @@
 
 # Wiki / 笔记：易用性与视觉
 
-> 内置 `ai.cockpit.notes` 插件的界面层（`src/components/Notes.tsx` / `NotesEditor.tsx`）。
+> 内置 `ai.cockpit.notes` 插件的界面层（`src/components/weknora/WeKnoraKnowledge.tsx` / `MarkdownEditor.tsx`）。
 > 本轮只做「快速改善」：信息层级、空状态、动线、噪音控制；不动插件能力边界。
 
 ---

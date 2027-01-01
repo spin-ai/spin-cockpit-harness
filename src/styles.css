@@ -5954,7 +5954,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="compact"] .rail-btn.on{box-shadow:none;background:var(--surface-selected)}
 :root[data-shell="compact"] .rail-btn svg{width:var(--shell-nav-icon);height:var(--shell-nav-icon)}
 :root[data-shell="compact"] .rail-btn svg *{stroke-width:1.75}
-:root[data-shell="compact"] .req-row{border-radius:0;padding:0 6px}
 :root[data-shell="compact"] .ph-proj{height:38px}
 /* ORCA 左栏 chrome：搜索行 + "工作区" section header + 底部工具条；侧栏 280 由 usePaneShell 保证 */
 :root[data-shell="compact"] .wb-side{background:var(--sidebar);border-right:1px solid var(--border)}
@@ -6020,10 +6019,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="compact"] .page-header-sub{max-width:520px;font-size:12px;color:var(--faint)}
 
 /* 标签：下划线，不要胶囊选中块 */
-:root[data-shell="compact"] .ph-tabs{height:28px;padding:0;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;gap:0;align-self:stretch;margin:6px 0 12px}
-:root[data-shell="compact"] .ph-tabs button{height:28px;padding:0 12px;border-radius:0;font-size:12px;color:var(--muted);box-shadow:none}
-:root[data-shell="compact"] .ph-tabs button:hover{color:var(--fg);background:transparent}
-:root[data-shell="compact"] .ph-tabs button.on{background:transparent;color:var(--fg);font-weight:600;box-shadow:inset 0 -1px 0 var(--fg)}
 
 /* 侧栏项目行：卡片式（38 高、底色块） */
 :root[data-shell="compact"] .ph-proj{height:38px;border-radius:var(--radius-sm);padding:0 8px}
@@ -6046,7 +6041,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 
 /* ORCA 工作台：标题栏只留标签，不要再叠一条「项目 / 任务」面包屑；
    会话面里的「正文 / 轨迹」用同一套下划线页签，而不是第二排胶囊。 */
-:root[data-shell="compact"] .term-context{display:none}
 :root[data-shell="compact"] .term-strip{height:36px;background:var(--surface);border-bottom-color:var(--border);color:var(--fg)}
 :root[data-shell="compact"] .term-tab{color:var(--muted);border-right-color:transparent;padding:0 12px;font-size:13px}
 :root[data-shell="compact"] .term-tab:hover{background:var(--surface-hover);color:var(--fg)}
@@ -6190,7 +6184,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
    面板之间只有 hairline。画布内边距 + 圆角 + 描边会变成「一堆浮起来的卡片」，
    和参考产品的信息层级完全不同（这也是上一版被说"做得很烂"的直接原因）。 */
 .shell-topbar .main{padding:0}
-.shell-topbar .term-context{display:none}
 .shell-topbar .left-stack > *,
 .shell-topbar .terminal-slot,
 .shell-topbar .terminal-pane,
@@ -6464,9 +6457,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .bot-workspace .bot-page{height:100%;padding:16px 24px;box-sizing:border-box}
 .ph-tabs button{font-size:12px}
 :root[data-shell="compact"] .ph-tabs{display:inline-flex;align-self:flex-start;gap:2px;height:26px;padding:2px;margin:8px 0 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm)}
-:root[data-shell="compact"] .ph-tabs button{height:22px;padding:0 12px;border-radius:var(--radius-sm);background:transparent;font-size:12px;color:var(--muted);box-shadow:none}
-:root[data-shell="compact"] .ph-tabs button:hover{color:var(--fg);background:transparent}
-:root[data-shell="compact"] .ph-tabs button.on{background:var(--surface-selected);color:var(--fg);font-weight:600;box-shadow:var(--shadow-1)}
 
 /* 行内/卡片动作统一到 .btn.tiny 的 26px，不再按页面缩到 22/24 */
 .task-actions .btn,
