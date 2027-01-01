@@ -525,7 +525,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                 />
               </Row>
               <div className="settings-note">
-                任务变量在下一次 run 生效；小龙 / 机器人 / 知识库读 ARK_API_KEY，保存即生效。若报错里点名了别的变量（如 <code>OPENAI_API_KEY</code>），按同样格式加一行即可。已经跑过失败 run 的，改完后在 Chat 里点「重试」。
+                任务变量下次 run 生效；ARK_API_KEY 保存即生效。
               </div>
             </Card>
 
@@ -663,11 +663,6 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             </Card>
             <Card title="站点权限">
               <div data-set-key="站点权限"><PreviewPermissions /></div>
-            </Card>
-            <Card title="源码定位">
-              <div className="settings-note">
-                <code>data-ym-src="src/x.tsx:42"</code> → <code>_debugSource</code> → 组件名 + selector
-              </div>
             </Card>
           </>
         )}
@@ -837,8 +832,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                 />
               </Row>
               <div className="settings-note">
-                其余出网路径都是显式动作：Agent 运行时发模型请求、云端解析引擎（MinerU / PaddleOCR，需自己填 key）、IM 网关（需开启并填 token）。
-                本应用不上报任何遥测，也没有自动更新检查。
+                其余出网路径均为显式动作；无遥测、无自动更新检查。
               </div>
             </Card>
             <Card title="清理">
@@ -1215,7 +1209,7 @@ function PreviewPermissions() {
   if (!sites.length) {
     return (
       <div className="settings-note">
-        还没有授权记录。预览页请求摄像头 / 麦克风 / 剪贴板 / 通知时，会在预览顶部出现「允许并刷新」。
+        暂无授权记录
       </div>
     );
   }

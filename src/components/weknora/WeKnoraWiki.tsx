@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { confirmDialog } from "../ConfirmHost";
+import { EmptyState } from "../EmptyState";
 import { TIcon, WInput, WTextarea, WButton, WTag, WSpin, WPopup, WModal, WSelect } from "./ui";
 import {
   PAGE_TYPES, TYPE_LABEL, typeIcon, metaOf, loadWikiMeta, saveWikiMeta, loadWikiFolders, saveWikiFolders,
@@ -547,7 +548,7 @@ export function WeKnoraWiki({ act, view, kb = "default", openRequest, onViewGrap
                     <div className="wiki-page-item-meta"><span>{formatWikiDate(p.updatedAt)}</span></div>
                   </div>
                 ))}
-                {searchResults.length === 0 && !loading && <div className="wiki-empty-state"><p className="wiki-empty-desc">没有找到匹配的页面</p></div>}
+                {searchResults.length === 0 && !loading && <div className="inline-empty">没有找到匹配的页面</div>}
               </>
             ) : (
               <>
@@ -613,11 +614,7 @@ export function WeKnoraWiki({ act, view, kb = "default", openRequest, onViewGrap
                   )}
                 </div>
                 {pages.length === 0 && !loading && (
-                  <div className="wiki-empty-state">
-                    <div className="wiki-empty-icon"><TIcon name="file-unknown" size={36} /></div>
-                    <p className="wiki-empty-title">暂无 Wiki 页面</p>
-                    <p className="wiki-empty-desc">上传文档并启用 Wiki 后生成页面</p>
-                  </div>
+                  <EmptyState compact title="暂无 Wiki 页面" desc="上传文档并启用 Wiki" />
                 )}
               </>
             )}
@@ -634,7 +631,7 @@ export function WeKnoraWiki({ act, view, kb = "default", openRequest, onViewGrap
                     <div className="wiki-reader-meta"><WTag size="small" theme="default" variant="light-outline">分类目录</WTag></div>
                   </div>
                   {pages.length === 0 ? (
-                    <div className="wiki-reader-empty"><p className="wiki-empty-title">暂无 Wiki 页面</p></div>
+                    <EmptyState compact title="暂无 Wiki 页面" />
                   ) : (
                     <div className="wiki-reader-body wiki-index-body" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: renderedIndex }} />
                   )}
@@ -749,15 +746,10 @@ export function WeKnoraWiki({ act, view, kb = "default", openRequest, onViewGrap
                   )}
                 </>
               ) : (
-                <div className="wiki-reader-empty">
-                  <div className="wiki-empty-icon"><TIcon name="browse" size={48} /></div>
-                  {pages.length > 0 ? <p className="wiki-empty-title">从左侧选择一个页面查看内容</p> : (
-                    <>
-                      <p className="wiki-empty-title">暂无 Wiki 页面</p>
-                      <p className="wiki-empty-desc">上传文档并启用 Wiki 后将自动生成知识页面</p>
-                    </>
-                  )}
-                </div>
+                <EmptyState
+                  title={pages.length > 0 ? "从左侧选择一个页面" : "暂无 Wiki 页面"}
+                  desc={pages.length > 0 ? undefined : "上传文档并启用 Wiki"}
+                />
               )}
             </div>
           </div>

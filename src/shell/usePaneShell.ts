@@ -48,7 +48,14 @@ export function usePaneShell(shellStyle: ShellStyle = "rail") {
     : shellStyle === "topbar"
       ? [todoTopbar, setTodoTopbar] as const
       : [todoRail, setTodoRail] as const;
-  const [filesW, setFilesW] = useStoredSize("cmh.layout.filesW", 280, 180, 640);
+  const [filesRail, setFilesRail] = useStoredSize("cmh.layout.filesW.rail", 280, 180, 640);
+  const [filesCompact, setFilesCompact] = useStoredSize("cmh.layout.filesW.compact", 280, 180, 640);
+  const [filesTopbar, setFilesTopbar] = useStoredSize("cmh.layout.filesW.topbar", 280, 180, 640);
+  const [filesW, setFilesW] = shellStyle === "compact"
+    ? [filesCompact, setFilesCompact] as const
+    : shellStyle === "topbar"
+      ? [filesTopbar, setFilesTopbar] as const
+      : [filesRail, setFilesRail] as const;
 
   const [railCollapsed, setRailCollapsed] = useState<boolean>(readRailCollapsed);
   useEffect(() => {
@@ -118,7 +125,7 @@ export function usePaneShell(shellStyle: ShellStyle = "rail") {
 
   const resizeFiles = useCallback((delta: number) => {
     setFilesW((w) => resizePaneWidth("files", w, delta, { viewportW: window.innerWidth, todoW, filesW: w }));
-  }, [setFilesW, todoW]);
+  }, [setFilesW, todoW, filesW]);
 
   return {
     assistantOpen, setAssistantOpen, assistantW, setAssistantW,

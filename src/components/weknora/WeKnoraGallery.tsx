@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { TIcon, WInput, WButton, WCheckbox, WTag, WSpin, WPopup, WTextarea } from "./ui";
+import { EmptyState } from "../EmptyState";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
@@ -261,17 +262,9 @@ export function WeKnoraGallery({ act, kb = "default", onOpenSourceDoc }: { act: 
         {loading && !items.length ? (
           <div className="ig-loading"><WSpin size={18} /><span style={{ marginTop: 8, color: "var(--td-text-color-placeholder)", fontSize: 12 }}>加载中…</span></div>
         ) : !items.length ? (
-          <div className="wk-gal-empty">
-            <div className="wiki-empty-icon"><TIcon name="image" size={44} /></div>
-            <p className="wiki-empty-title">还没有可浏览的图片</p>
-            <p className="wiki-empty-desc">解析文档后显示图片</p>
-          </div>
+          <EmptyState title="还没有可浏览的图片" desc="解析文档后显示图片" />
         ) : filtered.length === 0 ? (
-          <div className="wk-gal-empty">
-            <div className="wiki-empty-icon"><TIcon name="image" size={44} /></div>
-            <p className="wiki-empty-title">没有符合条件的图片</p>
-            <WButton variant="outline" onClick={clearAll}>清除筛选</WButton>
-          </div>
+          <EmptyState title="没有符合条件的图片" action={<button type="button" className="btn tiny" onClick={clearAll}>清除筛选</button>} />
         ) : (
           <div className="ig-grid" ref={gridRef} style={{ gridAutoRows: "1px" }}>
             {filtered.map((img, idx) => (

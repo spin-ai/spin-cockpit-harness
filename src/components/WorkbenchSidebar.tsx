@@ -186,7 +186,7 @@ export function WorkbenchSidebar({
         <div className="wb-side-search">
           <button type="button" className="wb-search" onClick={onOpenSearch} title="搜索命令、任务、会话、文件">
             <SearchIcon size={14} />
-            <span>搜索工作区</span>
+            <span>搜索命令、任务…</span>
             <kbd>{keyHint("app.palette")}</kbd>
           </button>
         </div>

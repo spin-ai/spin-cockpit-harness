@@ -4,6 +4,7 @@ import { WeKnoraDocuments } from "./WeKnoraDocuments";
 import { WeKnoraWiki } from "./WeKnoraWiki";
 import { WeKnoraGallery } from "./WeKnoraGallery";
 import { PageHeader } from "../PageHeader";
+import { EmptyState } from "../EmptyState";
 import { useT } from "../../i18n";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
@@ -216,12 +217,13 @@ export function WeKnoraKnowledge({ act }: { act: Act }) {
                   {[1, 2, 3].map((n) => <div key={n} className="kb-card" style={{ opacity: .55 }}><div className="card-header"><span className="wk-kb-avatar wk-kb-avatar--document" /><span className="card-title">加载中…</span></div><div className="card-content"><div className="card-description">…</div></div></div>)}
                 </div>
               ) : filteredKbs.length === 0 ? (
-                <div className="wk-kb-list-empty">
-                  <div className="wiki-empty-icon"><TIcon name="folder-open" size={36} /></div>
-                  <p className="wiki-empty-title">{search.trim() ? "没有找到匹配的知识库" : "暂无知识库"}</p>
-                  <p className="wiki-empty-desc">{search.trim() ? "换一个关键词试试" : "新建后上传文档整理 Wiki"}</p>
-                  {search.trim() ? <WButton variant="outline" onClick={() => setSearch("")}>清除搜索</WButton> : <WButton theme="primary" onClick={openCreate} icon={<TIcon name="folder-add" size={15} />}>新建知识库</WButton>}
-                </div>
+                <EmptyState
+                  title={search.trim() ? "没有找到匹配的知识库" : "暂无知识库"}
+                  desc={search.trim() ? "换一个关键词试试" : "新建后上传文档整理 Wiki"}
+                  action={search.trim()
+                    ? <button type="button" className="btn tiny" onClick={() => setSearch("")}>清除搜索</button>
+                    : <button type="button" className="btn tiny primary" onClick={openCreate}><TIcon name="folder-add" size={14} />新建知识库</button>}
+                />
               ) : (
                 <div className="kb-card-wrap">
                   {filteredKbs.map((kb) => (

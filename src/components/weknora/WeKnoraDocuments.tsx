@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { TIcon, WInput, WTextarea, WButton, WCheckbox, WTag, WSpin, WPopup, WModal, WSelect } from "./ui";
+import { EmptyState } from "../EmptyState";
 import { renderMarkdown } from "../../markdown";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
@@ -826,12 +827,11 @@ export function WeKnoraDocuments({ act, kb = "default", kbName, otherKbs = [], o
                 <div className="doc-card-list"><div className="doc-card-view" style={{ padding: 0 }}>{[1, 2, 3, 4].map((n) => <div key={n} className="knowledge-card" style={{ opacity: .55 }}><div className="card-content"><div className="card-content-nav"><div className="t-skeleton__col t-skeleton--animation-gradient" style={{ height: 18, width: "70%" }} /></div><div className="card-content-txt">加载中…</div></div></div>)}</div></div>
               ) : !visibleDocs.length && !childFolders.length ? (
                 <div className="doc-empty-state">
-                  <div className="wk-empty-docs">
-                    <div className="wk-empty-docs-icon"><TIcon name="folder-open" size={34} /></div>
-                    <p className="wk-empty-docs-title">{isFiltering ? "没有匹配的文档" : folder ? "这个文件夹里还没有文档" : "还没有文档"}</p>
-                    {!isFiltering && <p className="wk-empty-docs-desc">上传文档或网页导入</p>}
-                    {isFiltering && <button type="button" className="t-button t-button--theme-primary t-button--variant-base" onClick={clearFilters}>清除筛选</button>}
-                  </div>
+                  <EmptyState
+                    title={isFiltering ? "没有匹配的文档" : folder ? "这个文件夹里还没有文档" : "还没有文档"}
+                    desc={!isFiltering && !folder ? "上传文档或网页导入" : undefined}
+                    action={isFiltering ? <button type="button" className="btn tiny" onClick={clearFilters}>清除筛选</button> : undefined}
+                  />
                 </div>
               ) : viewMode === "grid" ? (
                 <div className="doc-card-view">
