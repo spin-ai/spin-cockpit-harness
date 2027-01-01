@@ -11,6 +11,7 @@
     "build": "vite build",
     "icon:build": "node scripts/build-app-icon.mjs",
     "build:stdf": "node scripts/build-stdf-plugin.mjs",
+    "build:tester-sim": "node scripts/build-tester-sim-plugin.mjs --ui",
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "gate": "node scripts/gate.mjs",
@@ -64,13 +65,15 @@
     "probe:bot": "node scripts/probe-bot-answers.mjs",
     "i18n:report": "node scripts/i18n-report.mjs",
     "plugin:pack": "node scripts/pack-plugin.mjs",
+    "plugin:public": "node scripts/export-plugin-public.mjs",
     "plugin:deckcraft": "node scripts/build-deckcraft-plugin.mjs",
     "plugin:deckcraft-cli": "node scripts/build-deckcraft-cli-plugin.mjs",
     "build:tui": "node scripts/build-tui.mjs",
     "install:tui": "node scripts/install-tui.mjs",
     "install:mac:tui": "node scripts/install-mac.mjs --variant tui",
     "install:mac:both": "node scripts/install-mac.mjs --variant both",
-    "build:boardviewcraft": "node scripts/build-boardviewcraft-plugin.mjs"
+    "build:boardviewcraft": "node scripts/build-boardviewcraft-plugin.mjs",
+    "plugin:pack:all": "node scripts/pack-all-plugins.mjs"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
@@ -205,6 +208,14 @@
       {
         "from": "plugins/stdf",
         "to": "plugins/stdf"
+      },
+      {
+        "from": "plugins/cockpit-tester-simulation",
+        "to": "plugins/cockpit-tester-simulation"
+      },
+      {
+        "from": "plugins/boardviewcraft",
+        "to": "plugins/boardviewcraft"
       },
       {
         "from": "resources/bin",
