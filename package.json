@@ -211,16 +211,20 @@
         "to": "plugins/cockpit-stdf"
       },
       {
-        "from": "plugins/cockpit-tester-phoenix",
-        "to": "plugins/cockpit-tester-phoenix"
+        "from": "plugins/cockpit-phoenix",
+        "to": "plugins/cockpit-phoenix"
       },
       {
-        "from": "plugins/cockpit-tester-smartest",
-        "to": "plugins/cockpit-tester-smartest"
+        "from": "plugins/cockpit-smartest8",
+        "to": "plugins/cockpit-smartest8"
       },
       {
-        "from": "plugins/cockpit-tester-igxl",
-        "to": "plugins/cockpit-tester-igxl"
+        "from": "plugins/cockpit-smartest7",
+        "to": "plugins/cockpit-smartest7"
+      },
+      {
+        "from": "plugins/cockpit-igxl",
+        "to": "plugins/cockpit-igxl"
       },
       {
         "from": "resources/bin",

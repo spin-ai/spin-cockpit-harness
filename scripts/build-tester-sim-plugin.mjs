@@ -13,12 +13,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const phoenixDir = path.join(root, "plugins", "cockpit-tester-phoenix");
+const phoenixDir = path.join(root, "plugins", "cockpit-phoenix");
 const onlyUi = process.argv.includes("--ui") && !process.argv.includes("--wasm");
 const kernels = [
-  { platform: "phoenix", crate: path.join(root, "plugins", "cockpit-tester-phoenix", "rust"), out: path.join(root, "plugins", "cockpit-tester-phoenix", "tester-sim.wasm"), artifact: "cockpit_tester_sim_plugin.wasm" },
-  { platform: "smartest", crate: path.join(root, "plugins", "cockpit-tester-smartest", "rust"), out: path.join(root, "plugins", "cockpit-tester-smartest", "smartest-kernel.wasm"), artifact: "cockpit_tester_smartest_kernel.wasm" },
-  { platform: "igxl", crate: path.join(root, "plugins", "cockpit-tester-igxl", "rust"), out: path.join(root, "plugins", "cockpit-tester-igxl", "igxl-kernel.wasm"), artifact: "cockpit_tester_igxl_kernel.wasm" },
+  { platform: "phoenix", crate: path.join(root, "plugins", "cockpit-phoenix", "rust"), out: path.join(root, "plugins", "cockpit-phoenix", "tester-sim.wasm"), artifact: "cockpit_phoenix_sim_plugin.wasm" },
+  { platform: "smartest8", crate: path.join(root, "plugins", "cockpit-smartest8", "rust"), out: path.join(root, "plugins", "cockpit-smartest8", "smartest8-kernel.wasm"), artifact: "cockpit_smartest8_kernel.wasm" },
+  { platform: "smartest7", crate: path.join(root, "plugins", "cockpit-smartest7", "rust"), out: path.join(root, "plugins", "cockpit-smartest7", "smartest7-kernel.wasm"), artifact: "cockpit_smartest7_kernel.wasm" },
+  { platform: "igxl", crate: path.join(root, "plugins", "cockpit-igxl", "rust"), out: path.join(root, "plugins", "cockpit-igxl", "igxl-kernel.wasm"), artifact: "cockpit_igxl_kernel.wasm" },
 ];
 for (const k of kernels) {
   if (!onlyUi || !fs.existsSync(k.out)) {
@@ -73,8 +74,9 @@ if (process.argv.includes("--ui")) {
   const vite = fs.existsSync(feVite) ? feVite : path.join(root, "node_modules/.bin", process.platform === "win32" ? "vite.cmd" : "vite");
   const targets = [
     { platform: "phoenix", dir: phoenixDir },
-    { platform: "smartest", dir: path.join(root, "plugins", "cockpit-tester-smartest") },
-    { platform: "igxl", dir: path.join(root, "plugins", "cockpit-tester-igxl") },
+    { platform: "smartest", variant: "smt8", dir: path.join(root, "plugins", "cockpit-smartest8") },
+    { platform: "smartest", variant: "smt7", dir: path.join(root, "plugins", "cockpit-smartest7") },
+    { platform: "igxl", dir: path.join(root, "plugins", "cockpit-igxl") },
   ];
   for (const target of targets) {
     if (!fs.existsSync(path.join(target.dir, "plugin.json"))) {
@@ -99,7 +101,7 @@ if (process.argv.includes("--ui")) {
     fs.copyFileSync(bridgeSrc, bridgeDst);
     const indexFile = path.join(uiOut, "index.html");
     let html = fs.readFileSync(indexFile, "utf8");
-    html = html.replace(/<html([^>]*)>/, (m, attrs) => `<html${attrs} data-tm-platform="${target.platform}">`);
+    html = html.replace(/<html([^>]*)>/, (m, attrs) => `<html${attrs.replace(/\sdata-tm-platform="[^"]*"/g, '').replace(/\sdata-tm-variant="[^"]*"/g, '')} data-tm-platform="${target.platform}"${target.variant ? ` data-tm-variant="${target.variant}"` : ''}>`);
     if (!html.includes("plugin-bridge.js")) {
       html = html.replace("</head>", `    <script src="./plugin-bridge.js"></script>\n  </head>`);
     }

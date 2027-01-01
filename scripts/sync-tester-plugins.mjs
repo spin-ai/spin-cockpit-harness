@@ -9,9 +9,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const srcRoot = path.join(root, "plugins");
 const argDest = process.argv.find((a) => a.startsWith("--dest="))?.slice(7);
 const destRoot = argDest || process.env.COCKPIT_APP_PLUGINS || "/Applications/Cockpit Harness.app/Contents/Resources/plugins";
-const names = ["cockpit-tester-phoenix", "cockpit-tester-smartest", "cockpit-tester-igxl"];
+const names = ["cockpit-phoenix", "cockpit-smartest8", "cockpit-smartest7", "cockpit-igxl"];
 const skip = /(^|\/)(rust\/target|target|node_modules|\.DS_Store|\.git)(\/|$)/;
 if (!fs.existsSync(destRoot)) { console.error(`✗ 目标目录不存在：${destRoot}`); process.exit(1); }
+for (const old of ["cockpit-tester-phoenix", "cockpit-tester-igxl", "cockpit-tester-smartest", "cockpit-tester-smartest7", "cockpit-tester-smartest8", "cockpit-smartest"]) {
+  try { fs.rmSync(path.join(destRoot, old), { recursive: true, force: true }); } catch { /* ignore */ }
+}
 let total = 0;
 for (const name of names) {
   const src = path.join(srcRoot, name);
