@@ -77,6 +77,12 @@ function findPi() {
     const which = spawnSync("which", ["pi"], { encoding: "utf8" });
     return which.status === 0 ? packageRootOf(String(which.stdout || "").trim()) : null;
   });
+  tries.push(() => {
+    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+    const res = spawnSync(npm, ["root", "-g"], { encoding: "utf8", shell: process.platform === "win32" });
+    if (res.status !== 0) return null;
+    return readPackageDir(path.join(String(res.stdout || "").trim(), ...PACKAGE_NAME.split("/")));
+  });
   tries.push(() => readPackageDir(path.join(root, "node_modules", ...PACKAGE_NAME.split("/"))));
   for (const attempt of tries) {
     try { const hit = attempt(); if (hit) return hit; } catch { /* 下一个 */ }
