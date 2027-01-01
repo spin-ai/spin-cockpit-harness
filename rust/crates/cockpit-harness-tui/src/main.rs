@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::io::{Read, Write};
+#[cfg(windows)]
 use std::net::TcpStream;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
@@ -856,7 +857,8 @@ fn http_request(
         )
     };
     let mut raw = Vec::new();
-    if cfg!(windows) {
+    #[cfg(windows)]
+    {
         let addr = socket.replace("\\\\.\\pipe\\", "127.0.0.1:");
         let mut stream = TcpStream::connect(&addr).map_err(|e| format!("连不上 core：{e}"))?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(timeout_ms)));
@@ -867,7 +869,9 @@ fn http_request(
         stream
             .read_to_end(&mut raw)
             .map_err(|e| format!("读响应失败：{e}"))?;
-    } else {
+    }
+    #[cfg(not(windows))]
+    {
         let mut stream = UnixStream::connect(socket).map_err(|e| format!("连不上 core：{e}"))?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(timeout_ms)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(2000)));
