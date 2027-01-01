@@ -5,7 +5,7 @@
  *   node scripts/wiki-curate-selftest.mjs           # 只用 fixture，不发请求
  *   node scripts/wiki-curate-selftest.mjs --ark     # 额外发一次真实调用，看模型输出能不能解析
  *
- * 约定（和 plugins/notes 的页面结构一致）：
+ * 约定（和 plugins/cockpit-wiki 的页面结构一致）：
  *   # 标题
  *   > 摘要
  *   ## 要点

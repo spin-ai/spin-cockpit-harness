@@ -239,7 +239,6 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
     <div className="page plugins-page">
       <PageHeader
         title={t("page.plugins")}
-        subtitle={`${plugins.length} 个插件 · ${plugins.filter((plugin) => plugin.enabled).length} 个已启用`}
         actions={(
           <>
             <button className="btn tiny" onClick={() => void onInstallFile()}><DownloadIcon size={13} />安装</button>
@@ -268,13 +267,13 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
       {notice && <div className="plugins-notice" role="status">{notice}</div>}
       {showBuiltin && builtinRows.length > 0 && (
         <section className="plugins-section">
-          <div className="plugins-section-head">内置插件</div>
+          {tab === "all" && <div className="plugins-section-head">内置插件</div>}
           <div className="plugins-grid">{builtinRows}</div>
         </section>
       )}
       {showCommunity && (catalogRows.length > 0 || otherCommunity.length > 0) && (
         <section className="plugins-section">
-          <div className="plugins-section-head">社区插件</div>
+          {tab === "all" && <div className="plugins-section-head">社区插件</div>}
           <div className="plugins-grid">{[...catalogRows, ...otherCommunity]}</div>
         </section>
       )}
@@ -282,7 +281,7 @@ export function PluginMarket({ state, onOpenView, onOpenPanel, onInstallCommunit
         <EmptyState
           compact
           title={query ? "没有匹配的插件" : "没有插件"}
-          desc={query ? "换个关键词试试；插件名、slug、描述和 ID 都能搜。" : "内置插件随 App 提供；社区插件从设置 → 插件安装。"}
+          desc={query ? "换个关键词试试。" : "社区插件从设置 → 插件安装。"}
         />
       )}
     </div>

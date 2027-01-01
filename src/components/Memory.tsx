@@ -24,7 +24,6 @@ type DreamRun = { id: string; trigger: string; fingerprint?: string; created: nu
 type Hit = { kind: string; id: string; at: number; snippet: string };
 type InjectItem = { id: string; layer: string; title: string; chars: number; included: boolean; reason: string; score?: number };
 type Inject = { markdown: string; chars: number; budget: number; dropped: number; items: InjectItem[] };
-type InjStats = { runs: number; injected: number; cited: number; hitRate: number; avgChars: number };
 
 /** 层级用语义名，不用 L1–L4 这类内部编号 */
 const LAYERS = [
@@ -53,13 +52,11 @@ const ttlFull = (n: Note) => (n.expiresAt ? new Date(n.expiresAt).toLocaleString
 /** 记忆：左选层级/来源 → 中看条目 → 右处理复核、注入与回查 */
 export function Memory({ act }: { act: Act }) {
   const t = useT();
-  const [overview, setOverview] = useState<{ byLayer: Record<string, number>; notes: number; notesPending: number; suggestions: number } | null>(null);
   const [layer, setLayer] = useState<string>("L4");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [sugs, setSugs] = useState<Sug[]>([]);
   const [inject, setInject] = useState<Inject | null>(null);
-  const [injStats, setInjStats] = useState<InjStats | null>(null);
   const [tab, setTab] = useState<"notes" | "dream">("notes");
   const [openInjectId, setOpenInjectId] = useState<string>("");
   const [srcFilter, setSrcFilter] = useState("");
@@ -98,15 +95,13 @@ export function Memory({ act }: { act: Act }) {
 
   const load = useCallback(async () => {
     try {
-      const [ov, list, ns, ss, inj, stats] = await Promise.all([
-        act("memoryOverview"),
+      const [list, ns, ss, inj] = await Promise.all([
         act("memoryEntryList", { layer }),
         act("memoryNoteList", { status: "new" }),
         act("memorySuggestions", { status: "pending" }),
         act("memoryInject"),
-        act("memoryInjectStats", { limit: 20 }),
       ]);
-      setOverview(ov); setEntries(list || []); setNotes(ns || []); setSugs(ss || []); setInject(inj); setInjStats(stats);
+      setEntries(list || []); setNotes(ns || []); setSugs(ss || []); setInject(inj);
       if (!budgetDraft) setBudgetDraft(String(inj?.budget || 12000));
       const [arc, cfg] = await Promise.all([act("memoryEntryArchived", { limit: 100 }), act("memoryDreamStatus")]);
       setArchived(arc || []);
@@ -272,14 +267,6 @@ export function Memory({ act }: { act: Act }) {
     <div className="workbench kv-page pr-page">
       <PageHeader
         title={t("page.memory")}
-        subtitle={<div className="stat-strip">
-          <span><b>{overview?.byLayer?.L4 || 0}</b> 结论</span>
-          <span><b>{overview?.byLayer?.L3 || 0}</b> 项目</span>
-          <span><b>{overview?.byLayer?.L2 || 0}</b> 事实</span>
-          <span className={(overview?.notesPending || 0) + (overview?.suggestions || 0) ? "warn" : ""}>
-            <b>{(overview?.notesPending || 0) + (overview?.suggestions || 0)}</b> 待复核
-          </span>
-        </div>}
         actions={<>
           <button className="btn primary" onClick={() => { setTab("notes"); document.querySelector(".pr-side")?.scrollIntoView({ block: "nearest" }); }}>{t("action.review")}</button>
           <button className="btn" onClick={() => void dream()} disabled={busy}>{t("action.runDream")}</button>
@@ -328,7 +315,7 @@ export function Memory({ act }: { act: Act }) {
             <div className="pr-block-head">层级</div>
             {LAYERS.map((l) => (
               <button key={l.id} className={`pr-layer ${layer === l.id ? "on" : ""}`} onClick={() => setLayer(l.id)}>
-                <span className="pr-layer-name">{l.name}<em>{overview?.byLayer?.[l.id] || 0}</em></span>
+                <span className="pr-layer-name">{l.name}</span>
                 <span className="pr-layer-desc">{l.desc}</span>
               </button>
             ))}
@@ -340,21 +327,20 @@ export function Memory({ act }: { act: Act }) {
             </button>
             {Object.entries(SOURCE_LABEL).map(([id, label]) => (
               <button key={id} className={`pr-layer slim ${srcFilter === id ? "on" : ""}`} onClick={() => setSrcFilter(srcFilter === id ? "" : id)}>
-                <span className="pr-layer-name">{label}<em>{notes.filter((n) => n.sourceKind === id).length}</em></span>
+                <span className="pr-layer-name">{label}{notes.filter((n) => n.sourceKind === id).length > 0 && <em>{notes.filter((n) => n.sourceKind === id).length}</em>}</span>
               </button>
             ))}
-            <p className="inline-empty">来源只用于筛选；注入时不看来源，只看层级与预算。</p>
           </div>
           <div className="pr-block">
             <div className="pr-block-head">其它</div>
             <button className={`pr-layer slim ${tab === "notes" ? "on" : ""}`} onClick={() => setTab("notes")}>
-              <span className="pr-layer-name">未验证观察<em>{notes.length}</em></span>
+              <span className="pr-layer-name">未验证观察{notes.length > 0 && <em>{notes.length}</em>}</span>
             </button>
             <button className={`pr-layer slim ${tab === "dream" ? "on" : ""}`} onClick={() => setTab("dream")}>
-              <span className="pr-layer-name">Dream 建议<em>{sugs.length}</em></span>
+              <span className="pr-layer-name">Dream 建议{sugs.length > 0 && <em>{sugs.length}</em>}</span>
             </button>
             <button className={`pr-layer slim ${showArchived ? "on" : ""}`} onClick={() => setShowArchived((v) => !v)}>
-              <span className="pr-layer-name">已过期 / 归档<em>{archived.length}</em></span>
+              <span className="pr-layer-name">已过期 / 归档{archived.length > 0 && <em>{archived.length}</em>}</span>
             </button>
             <button className="pr-layer slim" onClick={() => void exportMemory()}>
               <span className="pr-layer-name">导出记忆（Markdown）</span>
@@ -367,7 +353,7 @@ export function Memory({ act }: { act: Act }) {
           <div className="pr-layer-head">
             <div>
               <div className="section-title">{layerMeta.name}<span className="kv-type">{layer === "L4" ? "注入优先" : layer === "L1" ? "仅回查" : "按预算注入"}</span></div>
-              <p>{layerMeta.desc}。{layer === "L4" ? "写进这里的条目每次 run 都会注入，所以宁少不多。" : ""}</p>
+              <p>{layerMeta.desc}</p>
             </div>
             <span className="row gap6">
               <button className={`list-chip ${picking ? "on" : ""}`} onClick={() => { setPicking((v) => !v); setPicked(new Set()); }}>{picking ? "退出多选" : "多选"}</button>
@@ -390,7 +376,7 @@ export function Memory({ act }: { act: Act }) {
               onChange={(e) => setDraft(e.target.value)}
             />
             <div className="pr-ask-row">
-              <span className="tiny faint">写入「{layerMeta.name}」· 建议一条只说一件事</span>
+              <span className="tiny faint">写入「{layerMeta.name}」</span>
               <button className="btn tiny primary" disabled={busy || !draft.trim()} onClick={() => void addEntry()}>写入</button>
             </div>
           </div>
@@ -426,13 +412,13 @@ export function Memory({ act }: { act: Act }) {
                 compact
                 mark="◍"
                 title={`「${layerMeta.name}」还是空的`}
-                desc={layer === "L4" ? "接受 Dream 的「晋升」建议会写到这里，也可以手动添加。" : "条目只由 Dream 建议或人工写入。"}
+                desc={layer === "L4" ? "接受 Dream 晋升建议，或手动写入。" : "由 Dream 晋升或手动写入。"}
                 action={<button className="btn tiny primary" onClick={() => document.querySelector<HTMLTextAreaElement>(".pr-new-entry")?.focus()}>写一条</button>}
               />
             )}
             {showArchived && (
               <div className="pr-block">
-                <div className="pr-block-head">已过期 / 归档<em className="tiny faint">{archived.length}</em></div>
+                <div className="pr-block-head">已过期 / 归档</div>
                 {archived.length === 0 && <p className="inline-empty">没有归档条目。</p>}
                 {archived.map((e) => (
                   <div key={e.id} className="pr-entry">
@@ -557,12 +543,9 @@ export function Memory({ act }: { act: Act }) {
                   onBlur={(e) => void saveDreamCfg({ maxSuggestions: Number(e.target.value) || 40 })}
                 />
               </label>
-              <label className="tiny faint" title="调模型找「换个说法的同一件事」和「已经不成立的观察」；只产建议，不直接改内容">
+              <label className="tiny faint" title="只产建议，不直接改内容">
                 <input type="checkbox" checked={Boolean(dreamCfg.llmPass)} onChange={(e) => void saveDreamCfg({ llmPass: e.target.checked })} /> 语义 pass
               </label>
-              {dreamCfg.budget ? (
-                <span className="tiny faint" title="每天建议上限：没有上限会把复核队列淹掉">今日 {dreamCfg.budget.used} / {dreamCfg.budget.limit}</span>
-              ) : null}
               <label className="tiny faint" title="应用空闲这么久且没有 run 在跑时自动跑一轮；0 = 只手动">
                 空闲
                 <input
@@ -577,19 +560,16 @@ export function Memory({ act }: { act: Act }) {
                 />
                 <span>分</span>
               </label>
-              {dreamCfg.llmPass && dreamCfg.modelBudget ? (
-                <span className="tiny faint" title="语义 pass 的每日模型调用上限">模型 {dreamCfg.modelBudget.used} / {dreamCfg.modelBudget.limit}</span>
-              ) : null}
               {dreamCfg.lastRun ? (
                 <span className="tiny faint" title={`输入指纹 ${dreamCfg.lastRun.fingerprint || ""}`}>
-                  上次 {dreamCfg.lastRun.trigger === "idle" ? "空闲" : "手动"} · {relTime(dreamCfg.lastRun.at)} · {dreamCfg.lastRun.created} 条 · {Math.max(1, Math.round((dreamCfg.lastRun.ms || 0) / 1000))}s
+                  上次 {dreamCfg.lastRun.trigger === "idle" ? "空闲" : "手动"} · {relTime(dreamCfg.lastRun.at)}
                 </span>
               ) : null}
             </div>
 
             {tab === "notes" && (
               <>
-                {shownNotes.length === 0 && <p className="inline-empty">队列已清空。下次运行 Dream 或导入后才会再出现。</p>}
+                {shownNotes.length === 0 && <p className="inline-empty">队列已清空。</p>}
                 {shownNotes.map((n) => (
                   <div key={n.id} className="pr-qitem">
                     <div className="pr-qh">
@@ -621,7 +601,7 @@ export function Memory({ act }: { act: Act }) {
 
             {tab === "dream" && (
               <>
-                {sugs.length === 0 && <p className="inline-empty">没有待处理建议。Dream 只产建议，不直接改写已复核条目。</p>}
+                {sugs.length === 0 && <p className="inline-empty">没有待处理建议。</p>}
                 {sugs.map((sg) => (
                   <div key={sg.id} className="pr-qitem">
                     <div className="pr-qh">
@@ -643,7 +623,7 @@ export function Memory({ act }: { act: Act }) {
                       <p className="tiny faint">依据：{sg.payload.evidence.join(" / ")}</p>
                     ) : null}
                     <div className="pr-qf">
-                      <span className="src" title="确定性检查 = 数据库里能验证的结构问题；模型判断 = 语义 pass 产出的建议">
+                      <span className="src" title="确定性检查 / 模型判断">
                         {sg.confidence != null ? `${sg.confidence >= 1 ? "确定性检查" : "模型判断"} · ` : ""}
                         {sg.baseRev ? `${relTime(sg.baseRev)}前的版本` : "只产建议"}
                       </span>
@@ -654,7 +634,6 @@ export function Memory({ act }: { act: Act }) {
                     </div>
                   </div>
                 ))}
-                <p className="inline-empty">拒绝后同类不再打扰。</p>
               </>
             )}
           </div>
@@ -665,7 +644,7 @@ export function Memory({ act }: { act: Act }) {
             </div>
             <div className="pr-budget">
               <div className="pr-budget-bar"><i style={{ width: `${budgetPct}%` }} /></div>
-              <span className="tiny faint">{inject?.chars || 0} / {inject?.budget || 12000} 字符 · 入选 {included.length} 条{cut.length ? ` · 被裁 ${cut.length} 条` : ""}</span>
+              <span className="tiny faint">{inject?.chars || 0} / {inject?.budget || 12000} 字符</span>
               <span className="pr-budget-edit">
                 <input
                   className="kv-input pr-cfg-num"
@@ -680,12 +659,6 @@ export function Memory({ act }: { act: Act }) {
                 <span className="tiny faint">字符</span>
               </span>
             </div>
-            {injStats && injStats.runs > 0 ? (
-              <p className="inline-empty">
-                最近 {injStats.runs} 轮：注入 {injStats.injected} 条，回答里用到 {injStats.cited} 条
-                {injStats.injected ? `（${Math.round(injStats.hitRate * 100)}%）` : ""} · 平均 {injStats.avgChars} 字符
-              </p>
-            ) : null}
             {[...included, ...cut].slice(0, 12).map((it) => (
               <div key={it.id} className={`pr-inj ${it.included ? "" : "cut"}`}>
                 <button className="pr-inj-item" onClick={() => setOpenInjectId((v) => (v === it.id ? "" : it.id))}>
@@ -697,7 +670,7 @@ export function Memory({ act }: { act: Act }) {
               </div>
             ))}
             {!(inject?.items || []).length && <p className="inline-empty">还没有可注入的条目。</p>}
-            <p className="inline-empty">按分数排序后自然截止：置顶 50 · 有来源 30 · 层级 · 近两周 10 · 被用过；L1 永不注入，note 单独留一块预算。点任意一条看入选 / 被裁原因。</p>
+            <p className="inline-empty">点条目看入选 / 被裁原因。</p>
           </div>
 
           <div className="pr-block">
@@ -724,7 +697,6 @@ export function Memory({ act }: { act: Act }) {
                 </span>
               </div>
             ))}
-            <p className="inline-empty">回查只读原文，不改动任何条目。</p>
           </div>
         </aside>
       </div>

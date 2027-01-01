@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import zlib from "node:zlib";
-import { activate, buildBrief, buildMarkdown, calibrateToImage, chatUrl, imageSize, localChecks, modelsUrl, normalizeResult, thinkingParams, wantsJsonMode } from "../plugins/zhulong/main.mjs";
+import { activate, buildBrief, buildMarkdown, calibrateToImage, chatUrl, imageSize, localChecks, modelsUrl, normalizeResult, thinkingParams, wantsJsonMode } from "../plugins/cockpit-vision/main.mjs";
 
 /** 造一个只带 IHDR 的最小 PNG，用来测尺寸解析 */
 function png(width, height) {

@@ -131,27 +131,27 @@
 
 - [x] **P0 自动保存 + 删除可恢复**
   停笔约 1s 自动保存、未保存点、失败提示；页面 / 资料 / 文件删除进回收站，可撤销/还原。
-  位置：`src/components/Notes.tsx`、`NotesEditor.tsx`、`plugins/notes/main.mjs`
+  位置：`src/components/Notes.tsx`、`NotesEditor.tsx`、`plugins/cockpit-wiki/main.mjs`
 
 - [x] **P0 快速记录（独立小窗 ⌘⇧K）**
   全局热键快捕（不切主窗口）、剪贴板/选中文本预填、`#标签` 真实候选、收藏/置顶/最近打开；统一「笔记 / Wiki」叫法。
-  位置：`src/App.tsx`、`Notes.tsx`、`NotesEditor.tsx`、`plugins/notes/main.mjs`
+  位置：`src/App.tsx`、`Notes.tsx`、`NotesEditor.tsx`、`plugins/cockpit-wiki/main.mjs`
 
 - [x] **P0 中文搜索**
   按字切分、模糊匹配、标题加权、命中高亮与定位、按状态/时间/来源筛选、搜索历史。
-  位置：`plugins/notes/main.mjs`、`Notes.tsx`
+  位置：`plugins/cockpit-wiki/main.mjs`、`Notes.tsx`
 
 - [x] **P0 问我的 Wiki（本地检索抽句，未接模型）**
   基于本地页面/资料检索抽句，结论带 `[[页面]]` 引用；无依据明确说没有；答案可存为 draft。未上传整库。
-  位置：`plugins/notes/main.mjs`、`Notes.tsx`（新增模型调用，非模板）
+  位置：`plugins/cockpit-wiki/main.mjs`、`Notes.tsx`（新增模型调用，非模板）
 
 - [x] **P1 双链体验**
   hover 预览、红链创建、反链上下文、unlinked mentions、图谱节点跳转/按类型过滤。
-  位置：`Notes.tsx`、`plugins/notes/main.mjs`
+  位置：`Notes.tsx`、`plugins/cockpit-wiki/main.mjs`
 
 - [x] **P1 迁移与规模（索引 / 分片）**
   整批导入、导出 Markdown / PDF；Wiki 存储拆成轻量索引 + 正文分片 + 搜索索引，1000 页面实测 list 23ms / search 5ms / 单页 1ms。
-  位置：`plugins/notes/main.mjs`、`Notes.tsx`
+  位置：`plugins/cockpit-wiki/main.mjs`、`Notes.tsx`
 
 - [x] **P1 记忆四层补齐**（核对：2026-11-14）
   L1 检索通道 = MCP `memory_search`；L2 独立 note = `noteAdd` / `promoteNote`；Dream = 确定性扫描 + 语义 pass（默认关、带证据、带调用预算）+ 建议队列（`diff` / `base_rev` / 版本闸门）+ 空闲触发 + `dream_runs` 台账。

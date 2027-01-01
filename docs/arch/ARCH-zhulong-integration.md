@@ -15,7 +15,7 @@
 | 不搬什么 | zhulong 的 Pi 对话面板（`PiChat` / `piStream` / `LlmPanel`）—— 本项目的 Chat / Mission 已经是同一套 thread/todo/run，再搬一套就是两个事实源 |
 | 解析在哪跑 | 插件 utilityProcess 只发 HTTP，**不打包 Python、不带权重**；后端在插件设置里配 |
 | 界面怎么加载 | **原生 React 视图**（和 Notes 同构），不是 sandbox iframe：P2 的 iframe 通道仍未做，开了必然出现第二套设计系统 |
-| 怎么装 | **内置插件**：`plugins/zhulong/` 由 `electron-builder` 的 `extraResources` 打进 `Contents/Resources/plugins/`，随应用安装；`defaultEnabled: true`，装上即启用（它不后台出网，只有用户点「开始解析」才发请求） |
+| 怎么装 | **内置插件**：`plugins/cockpit-vision/` 由 `electron-builder` 的 `extraResources` 打进 `Contents/Resources/plugins/`，随应用安装；`defaultEnabled: true`，装上即启用（它不后台出网，只有用户点「开始解析」才发请求） |
 
 ---
 
@@ -29,7 +29,7 @@ renderer  Zhulong 视图（src/components/Zhulong.tsx）
 main      PluginHost（electron/plugins/host.mjs）
    │  utilityProcess + RPC（命令 120s 超时；解析本来就慢）
    ▼
-plugin    plugins/zhulong/main.mjs
+plugin    plugins/cockpit-vision/main.mjs
    ├─ 读插件设置（backend / endpoint / apiKey / model / weights / imgsz / conf / relations / ocr / timeout）
    ├─ 按 backend 调 HTTP
    └─ 归一化成 { blocks, relations, checks, size } 返回
@@ -133,7 +133,7 @@ renderer  叠加图（ZhulongOverlay）+ 核对 / 区块 / JSON 三个页签
 
 ## 3. 核对项（不依赖后端，纯本地）
 
-`plugins/zhulong/main.mjs` 的 `localChecks()`：
+`plugins/cockpit-vision/main.mjs` 的 `localChecks()`：
 
 | 检查 | 级别 | 判据 |
 |---|---|---|

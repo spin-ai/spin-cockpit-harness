@@ -95,7 +95,6 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, {
   const [slash, setSlash] = useState<{ x: number; y: number } | null>(null);
   /** 行内链接输入（替代 Electron 里不存在的 window.prompt） */
   const [linkDraft, setLinkDraft] = useState<{ label: string; href: string } | null>(null);
-  const [stats, setStats] = useState({ chars: 0 });
 
   const editor = useEditor({
     extensions: [
@@ -109,7 +108,6 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, {
     editorProps: { attributes: { class: "md-prose", spellcheck: "true" } },
     onUpdate: ({ editor: ed }) => {
       const html = ed.getHTML();
-      setStats({ chars: ed.state.doc.textContent.replace(/\s/g, "").length });
       try { changeRef.current?.(turndown().turndown(html), html); } catch { /* ignore */ }
     },
   });
@@ -128,7 +126,6 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, {
 
   // 首次挂载时把字数算出来
   useEffect(() => {
-    if (editor) setStats({ chars: editor.state.doc.textContent.replace(/\s/g, "").length });
   }, [editor]);
 
   // 文档被外部替换（切文件 / 保存后重载）时同步
@@ -210,7 +207,6 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, {
         <T label="↶" title="撤销（⌘Z）" run={() => editor.chain().focus().undo().run()} />
         <T label="↷" title="重做（⌘⇧Z）" run={() => editor.chain().focus().redo().run()} />
         <span className="spacer" />
-        <span className="md-toolbar-hint">{stats.chars} 字 · 输入 / 插入块 · ⌘⇧M 切源码</span>
       </div>
 
       {linkDraft && (

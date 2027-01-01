@@ -190,7 +190,6 @@ export function SceneGallery({ state, model, scenes, activeSceneId, onSelectScen
   onDeleteScene: (id: string) => void;
   onExportScene: (id: string) => void;
 }) {
-  const stats = model.stats;
   const [query, setQuery] = useState("");
   const [templateFilter, setTemplateFilter] = useState<CoordinationTemplate | "all">("all");
   const [sort, setSort] = useState<SortKey>("updated");
@@ -243,15 +242,6 @@ export function SceneGallery({ state, model, scenes, activeSceneId, onSelectScen
 
   return (
     <div className="off-gallery">
-      <div className="off-gal-summary">
-        <span><b>{scenes.length}</b> 个协作场景</span>
-        <span><b>{stats.bots || stats.agents}</b> 位机器人{stats.unbound ? ` · ${stats.unbound} 未绑定执行体` : ""}</span>
-        <span><b>{stats.running}</b> 运行中</span>
-        <span><b>{stats.waiting}</b> 待确认</span>
-        <span><b>{stats.review}</b> 待验收</span>
-        <span className="off-gal-muted">舞台模板 {SCENE_TEMPLATES.length} 种 · 办公室 2.5D / 发射指挥 · 航母 · ATE · 霍格沃茨 3D</span>
-      </div>
-
       <div className="off-gal-tools">
         <div className="off-gal-search">
           <input
@@ -265,15 +255,14 @@ export function SceneGallery({ state, model, scenes, activeSceneId, onSelectScen
         </div>
         <div className="off-gal-filters" role="group" aria-label="按舞台模板筛选">
           <button className={`off-gal-chip ${templateFilter === "all" ? "on" : ""}`} onClick={() => setTemplateFilter("all")}>
-            全部 <b>{scenes.length}</b>
+            全部
           </button>
           {SCENE_TEMPLATES.map((t) => (
             <button key={t.id} className={`off-gal-chip ${templateFilter === t.id ? "on" : ""}`} onClick={() => setTemplateFilter(t.id)} title={t.parts}>
-              {t.label} <b>{counts[t.id] || 0}</b>
+              {t.label}
             </button>
           ))}
         </div>
-        {keyword || templateFilter !== "all" ? <span className="off-gal-count">{visible.length} / {scenes.length}</span> : null}
         <select className="off-gal-sort" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} title="排序" aria-label="排序">
           <option value="updated">最近更新</option>
           <option value="created">最近创建</option>
@@ -346,7 +335,6 @@ export function SceneGallery({ state, model, scenes, activeSceneId, onSelectScen
                     {cast.slice(0, 5).map((a) => <span key={a.id} className={`off-avatar-mini accent-${a.accent}`} title={a.name}>{(a.name || "·").slice(0, 1)}</span>)}
                     {cast.length > 5 ? <span className="off-avatar-more">+{cast.length - 5}</span> : null}
                   </div>
-                  <span className="off-gal-cast-label">{cast.length || stats.bots || stats.agents} 位 · {model.standby.length ? `${model.standby.length} 待命` : "全部就位"}</span>
                 </div>
                 <div className="off-scene-meta">
                   <span title={scene.updatedAt ? new Date(scene.updatedAt).toLocaleString() : undefined}>更新 {relTime(scene.updatedAt)}</span>

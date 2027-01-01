@@ -411,13 +411,13 @@ export function Zhulong({ state, act, notify, onOpenSettings, onBack }: {
       <div className="page zh-page">
         <PageHeader
           title={t("page.visual")}
-          subtitle="把手绘架构图 / 界面截图 / PDF 页面解析成区块与关系"
+          subtitle="架构图 / 截图 / PDF 结构化解析"
           actions={onBack ? <button className="btn ghost" onClick={onBack} title="回到插件市场" aria-label="回到插件市场"><ChevronLeftIcon size={14} /></button> : undefined}
         />
         <EmptyState
           mark="◇"
           title="视觉解析插件未启用"
-          desc="启用后在这里选图和运行；解析后端（zhulong-vl 部署 / 外部 API）在设置 → 插件里配置。"
+          desc="先在设置 → 插件里配置并启用。"
           action={<button className="btn" onClick={onOpenSettings}>去设置 → 插件</button>}
         />
       </div>
@@ -564,7 +564,7 @@ export function Zhulong({ state, act, notify, onOpenSettings, onBack }: {
                 compact
                 mark="▧"
                 title="⌘V 粘贴截图，立刻解析"
-                desc="也可以拖入图片文件或点击选择；解析结果会叠在图上，右侧给出核对项。"
+                desc="拖入图片，或点击选择。"
                 action={<button className="btn" onClick={(event) => { event.stopPropagation(); void pasteFromClipboard(); }}>从剪贴板取图</button>}
               />
             </div>

@@ -29,7 +29,7 @@ node --check electron/acp.mjs
 node --check electron/mcp-bridge.mjs
 node --check electron/plugins/host.mjs
 node --check electron/plugins/runtime.mjs
-node --check plugins/notes/main.mjs
+node --check plugins/cockpit-wiki/main.mjs
 npm test -- mission
 npm run verify:plugins
 ```

@@ -72,7 +72,7 @@
     "install:tui": "node scripts/install-tui.mjs",
     "install:mac:tui": "node scripts/install-mac.mjs --variant tui",
     "install:mac:both": "node scripts/install-mac.mjs --variant both",
-    "build:boardviewcraft": "node scripts/build-boardviewcraft-plugin.mjs",
+    "build:board-view-craft": "node scripts/build-board-view-craft-plugin.mjs",
     "plugin:pack:all": "node scripts/pack-all-plugins.mjs"
   },
   "dependencies": {
@@ -178,44 +178,48 @@
         "to": "dsh-supervisor.patch.yml"
       },
       {
-        "from": "plugins/notes",
-        "to": "plugins/notes"
+        "from": "plugins/cockpit-wiki",
+        "to": "plugins/cockpit-wiki"
       },
       {
-        "from": "plugins/zhulong",
-        "to": "plugins/zhulong"
+        "from": "plugins/cockpit-vision",
+        "to": "plugins/cockpit-vision"
       },
       {
         "from": "plugins/catalog.json",
         "to": "plugins/catalog.json"
       },
       {
-        "from": "plugins/pptx",
-        "to": "plugins/pptx"
+        "from": "plugins/cockpit-pptx",
+        "to": "plugins/cockpit-pptx"
       },
       {
-        "from": "plugins/analytics",
-        "to": "plugins/analytics"
+        "from": "plugins/cockpit-analytics",
+        "to": "plugins/cockpit-analytics"
       },
       {
-        "from": "plugins/deskdive",
-        "to": "plugins/deskdive"
+        "from": "plugins/cockpit-deskdive",
+        "to": "plugins/cockpit-deskdive"
       },
       {
-        "from": "plugins/agentdesktop",
-        "to": "plugins/agentdesktop"
+        "from": "plugins/cockpit-agent-desktop",
+        "to": "plugins/cockpit-agent-desktop"
       },
       {
-        "from": "plugins/stdf",
-        "to": "plugins/stdf"
+        "from": "plugins/cockpit-stdf",
+        "to": "plugins/cockpit-stdf"
       },
       {
-        "from": "plugins/cockpit-tester-simulation",
-        "to": "plugins/cockpit-tester-simulation"
+        "from": "plugins/cockpit-tester-phoenix",
+        "to": "plugins/cockpit-tester-phoenix"
       },
       {
-        "from": "plugins/boardviewcraft",
-        "to": "plugins/boardviewcraft"
+        "from": "plugins/cockpit-tester-smartest",
+        "to": "plugins/cockpit-tester-smartest"
+      },
+      {
+        "from": "plugins/cockpit-tester-igxl",
+        "to": "plugins/cockpit-tester-igxl"
       },
       {
         "from": "resources/bin",

@@ -8,8 +8,9 @@ import {
   PlusIcon,
   SearchIcon,
   SlidersIcon,
-  QuestionIcon,
+  PanelCollapseIcon,
 } from "./Icons";
+import { RowMenu } from "./RowMenu";
 import { keyHint } from "../shortcuts";
 
 /**
@@ -30,11 +31,13 @@ export function WorkbenchSidebar({
   onOpenThread,
   onSwitchProject,
   onAddProject,
-  onNewWorkspace,
+  onNewTask,
   shell = "rail",
   onOpenSearch,
-  onOpenSettings,
-  onOpenGuide,
+  onCollapse,
+  onRenameTodo,
+  onSetTodoStatus,
+  onRemoveTodo,
 }: {
   state: State;
   now: number;
@@ -45,14 +48,18 @@ export function WorkbenchSidebar({
   onOpenThread: (threadId: string) => void;
   onSwitchProject: (projectId: string) => void;
   onAddProject: () => void;
-  onNewWorkspace: () => void;
+  onNewTask: () => void;
   shell?: "rail" | "compact" | "topbar";
   onOpenSearch?: () => void;
-  onOpenSettings?: () => void;
-  onOpenGuide?: () => void;
+  onCollapse?: () => void;
+  onRenameTodo?: (id: string, title: string) => void | Promise<void>;
+  onSetTodoStatus?: (id: string, status: Todo["status"]) => void | Promise<void>;
+  onRemoveTodo?: (id: string) => void | Promise<void>;
 }) {
   const [tab, setTab] = useState<SideTab>("projects");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [editingTodoId, setEditingTodoId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
   const compact = shell === "compact";
   const currentTab: SideTab = compact ? "projects" : tab;
 
@@ -109,7 +116,7 @@ export function WorkbenchSidebar({
       {compact ? (
         <>
           <div className="wb-orca-nav">
-            <button className="wb-orca-search" onClick={onOpenSearch} title="搜索工作区">
+            <button className="wb-orca-search" onClick={onOpenSearch} title="搜索命令、任务、会话、文件">
               <SearchIcon size={14} />
               <span>搜索工作区</span>
               <kbd>{keyHint("app.palette")}</kbd>
@@ -123,13 +130,17 @@ export function WorkbenchSidebar({
               </button>
               <button
                 className="icon-btn"
-                title={activeProjectId ? "新工作区" : "先选择一个项目"}
-                aria-label="新工作区"
-                disabled={!activeProjectId}
-                onClick={onNewWorkspace}
+                title={`新建任务 · ${keyHint("app.newTask")}`}
+                aria-label="新建任务"
+                onClick={onNewTask}
               >
                 <PlusIcon size={14} />
               </button>
+              {onCollapse && (
+                <button className="icon-btn" title="收起侧栏" aria-label="收起侧栏" aria-expanded={true} onClick={onCollapse}>
+                  <PanelCollapseIcon size={14} />
+                </button>
+              )}
             </div>
           </div>
         </>
@@ -164,13 +175,17 @@ export function WorkbenchSidebar({
             </button>
             <button
               className="icon-btn"
-              title={activeProjectId ? "新工作区" : "先选择一个项目"}
-              aria-label="新工作区"
-              disabled={!activeProjectId}
-              onClick={onNewWorkspace}
+              title={`新建任务 · ${keyHint("app.newTask")}`}
+              aria-label="新建任务"
+              onClick={onNewTask}
             >
               <PlusIcon size={15} />
             </button>
+            {onCollapse && (
+              <button className="icon-btn" title="收起侧栏" aria-label="收起侧栏" aria-expanded={true} onClick={onCollapse}>
+                <PanelCollapseIcon size={14} />
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -217,34 +232,87 @@ export function WorkbenchSidebar({
                         <div className="inline-empty">还没有工作区</div>
                       ) : (
                         <>
-                          {bucket.todos.map((todo) => (
-                            <button
-                              key={todo.id}
-                              className={`wb-workspace ${todo.id === selectedId ? "on" : ""}`}
-                              onClick={() => onSelect(todo.id)}
-                              title={todo.title}
-                            >
-                              <span className={`pill status ${STATUS[todo.status].cls}`}>{STATUS[todo.status].label}</span>
-                              <span className="wb-workspace-main">
-                                <b>{todo.title}</b>
-                                <small><span className="mono">{todo.key}</span> · {timeAgo(todo.updatedAt || todo.createdAt, now)} 前</small>
-                              </span>
-                            </button>
-                          ))}
-                          {bucket.threads.map((thread) => (
-                            <button
-                              key={thread.id}
-                              className="wb-workspace"
-                              onClick={() => onOpenThread(thread.id)}
-                              title={thread.title}
-                            >
-                              <span className="pill status todo">对话</span>
-                              <span className="wb-workspace-main">
-                                <b>{thread.title}</b>
-                                <small>工作区 · {timeAgo(thread.updatedAt, now)} 前</small>
-                              </span>
-                            </button>
-                          ))}
+                          {bucket.todos.map((todo) => {
+                            const editing = editingTodoId === todo.id;
+                            const commitEdit = () => {
+                              const next = editDraft.trim();
+                              setEditingTodoId(null);
+                              if (next && next !== todo.title) void onRenameTodo?.(todo.id, next);
+                            };
+                            return (
+                              <div key={todo.id} className={`wb-workspace-wrap ${todo.id === selectedId ? "on" : ""}`}>
+                                {editing ? (
+                                  <div className="wb-workspace editing">
+                                    <input
+                                      className="wb-workspace-input"
+                                      autoFocus
+                                      value={editDraft}
+                                      onChange={(event) => setEditDraft(event.target.value)}
+                                      onBlur={commitEdit}
+                                      onKeyDown={(event) => {
+                                        if (event.key === "Enter") { event.preventDefault(); commitEdit(); }
+                                        if (event.key === "Escape") { event.preventDefault(); setEditingTodoId(null); }
+                                      }}
+                                    />
+                                  </div>
+                                ) : (
+                                  <button
+                                    className={`wb-workspace ${todo.id === selectedId ? "on" : ""}`}
+                                    onClick={() => onSelect(todo.id)}
+                                    onDoubleClick={() => { if (onRenameTodo) { setEditingTodoId(todo.id); setEditDraft(todo.title); } }}
+                                    title={todo.title}
+                                  >
+                                    <span className={`pill status ${STATUS[todo.status].cls}`}>{STATUS[todo.status].label}</span>
+                                    <span className="wb-workspace-main">
+                                      <b>{todo.title}</b>
+                                      <small><span className="mono">{todo.key}</span> · {timeAgo(todo.updatedAt || todo.createdAt, now)} 前</small>
+                                    </span>
+                                  </button>
+                                )}
+                                {!editing && (onRenameTodo || onSetTodoStatus || onRemoveTodo) && (
+                                  <span className="wb-row-actions">
+                                    <RowMenu
+                                      title="任务操作"
+                                      triggerClassName="icon-btn wb-row-more"
+                                      trigger={<SlidersIcon size={14} />}
+                                    >
+                                      {onRenameTodo && (
+                                        <button onClick={() => { setEditingTodoId(todo.id); setEditDraft(todo.title); }}>重命名</button>
+                                      )}
+                                      {onSetTodoStatus && todo.status !== "done" && todo.status !== "cancelled" && (
+                                        <button onClick={() => void onSetTodoStatus(todo.id, "done")}>标记完成</button>
+                                      )}
+                                      {onSetTodoStatus && todo.status === "done" && (
+                                        <button onClick={() => void onSetTodoStatus(todo.id, "todo")}>重新打开</button>
+                                      )}
+                                      {onRemoveTodo && (
+                                        <button className="danger" onClick={() => void onRemoveTodo?.(todo.id)}>删除任务</button>
+                                      )}
+                                    </RowMenu>
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                          {bucket.threads.map((thread) => {
+                            const run = state.runs.find((item) => item.threadId === thread.id && ["queued", "running", "waiting_input"].includes(item.status));
+                            const label = run ? (RUN_STATUS[run.status] || run.status) : "对话";
+                            const cls = run ? (run.status === "waiting_input" ? "waiting" : run.status === "queued" ? "queued" : "running") : "todo";
+                            return (
+                              <button
+                                key={thread.id}
+                                className="wb-workspace"
+                                onClick={() => onOpenThread(thread.id)}
+                                title={thread.title}
+                              >
+                                <span className={`pill status ${cls}`}>{label}</span>
+                                <span className="wb-workspace-main">
+                                  <b>{thread.title}</b>
+                                  <small>对话 · {timeAgo(thread.updatedAt, now)} 前</small>
+                                </span>
+                              </button>
+                            );
+                          })}
                         </>
                       )}
                     </div>
@@ -328,21 +396,6 @@ export function WorkbenchSidebar({
           </>
         )}
       </div>
-      {compact && (
-        <div className="wb-orca-foot">
-          {onOpenSettings && (
-            <button className="icon-btn" title="设置" aria-label="设置" onClick={onOpenSettings}>
-              <SlidersIcon size={14} />
-            </button>
-          )}
-          {onOpenGuide && (
-            <button className="icon-btn" title="使用说明" aria-label="使用说明" onClick={onOpenGuide}>
-              <QuestionIcon size={14} />
-            </button>
-          )}
-          <span className="spacer" />
-        </div>
-      )}
     </aside>
   );
 }

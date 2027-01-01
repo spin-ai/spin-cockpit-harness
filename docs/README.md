@@ -120,6 +120,7 @@
 | [`arch/ARCH-pptx-generation.md`](arch/ARCH-pptx-generation.md) | 架构 | 已落地 | **演示文稿生成**：版式 token、几何门禁与修版、DeckCraft 校验（inspect box + 双渲染对差）、before/after 指标 |
 | [`arch/ARCH-plugins.md`](arch/ARCH-plugins.md) | 架构 | 部分落地 | 插件宿主 / manifest / Host API |
 | [`arch/ARCH-plugin-panels.md`](arch/ARCH-plugin-panels.md) | 架构 | 部分落地 | **插件面板**：可安装插件在工作台开 panel / page；Chat 常驻、通用元素上下文、App 托管 DeckCraft 引擎、适配矩阵、下载/签名/回滚 |
+| [`guides/USAGE-plugin-spec.md`](guides/USAGE-plugin-spec.md) | 指南 | 已落地 | **插件规范**：manifest / 命名 / 路由 / slash / 卡片 / pi 资源 / CLI / 权限 / 提交自检 |
 | [`arch/PLUGIN-notes.md`](arch/PLUGIN-notes.md) | 架构 | 部分落地 | first-party Notes：Source / Page / Citation / Review |
 | [`arch/PLUGIN-analytics.md`](arch/PLUGIN-analytics.md) | 架构 | 已落地 | first-party 图表分析：dock 面板 + 对话联动，CSV / 表格 → 18 种图（chartkit 来自 YieldMind） |
 | [`arch/ARCH-notes-ux.md`](arch/ARCH-notes-ux.md) | 架构 | 已落地 | Wiki / 笔记界面层 |

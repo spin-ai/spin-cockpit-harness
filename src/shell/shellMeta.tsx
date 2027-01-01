@@ -12,10 +12,10 @@
 
 export type ShellId = "rail" | "compact" | "topbar";
 
-export const SHELLS: { id: ShellId; label: string; descKey: string; desc: string }[] = [
-  { id: "rail", label: "Rail", descKey: "settings.shell.rail", desc: "左侧图标栏 · 默认" },
-  { id: "compact", label: "Compact", descKey: "settings.shell.compact", desc: "更宽的栏 · 更紧的行" },
-  { id: "topbar", label: "Topbar", descKey: "settings.shell.topbar", desc: "顶部导航 · 会话优先" },
+export const SHELLS: { id: ShellId; label: string }[] = [
+  { id: "rail", label: "Rail" },
+  { id: "compact", label: "Compact" },
+  { id: "topbar", label: "Topbar" },
 ];
 
 /** 栏位底面：透明度分三档（主面 0 / 普通栏 / 图标栏），保证亮暗都分得开 */

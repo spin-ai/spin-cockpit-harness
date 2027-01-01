@@ -549,7 +549,7 @@ export function Stdf({ act, onContext, openRequest }: {
             compact
             mark="◈"
             title="打开一个 STDF V4 文件"
-            desc="本地解析（Rust WASM，不上传）：File Info / DUT / 测试项统计 / 趋势 / 直方图 / Bin / 晶圆图 / GDR-DTR。"
+            desc="本地解析，不上传。"
             action={(
               <div className="stdf-empty-actions">
                 <button className="btn tiny primary" disabled={loading} onClick={pickFile}>选择 .stdf</button>

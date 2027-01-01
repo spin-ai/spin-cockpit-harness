@@ -5,7 +5,6 @@ import { ERROR_CLASS, fmtMs, missingKeyInfo, p50, pct, timeAgo, tokens } from ".
 import { PageHeader } from "./PageHeader";
 import { EmptyState } from "./EmptyState";
 import { RowMenu } from "./RowMenu";
-import { Overview } from "./Overview";
 import { useT } from "../i18n";
 import { Segmented } from "./Tabs";
 import { ListIcon, TableIcon } from "./Icons";
@@ -26,8 +25,6 @@ export function Hosts({ state, act, notify, now, embedded = false }: { state: St
   });
   useEffect(() => { try { localStorage.setItem("ymh.hosts.layout", layout); } catch { /* ignore */ } }, [layout]);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const online = state.hosts.filter((h) => h.status === "online").length;
-  const activeRuns = state.runs.filter((r) => ["queued", "running", "waiting_input"].includes(r.status)).length;
 
   // 只在「主机页可见」时心跳：离开页面即停，不做常驻守护进程
   useEffect(() => {
@@ -136,21 +133,13 @@ export function Hosts({ state, act, notify, now, embedded = false }: { state: St
       ) : (
         <PageHeader
           title={t("page.hosts")}
-          subtitle={`${online}/${state.hosts.length} 在线 · Agent 的运行位置；本机与 SSH 共用一套并发 / 审批 / 探测`}
           actions={toolbar}
         />
       )}
 
-      <Overview className="host-overview-bar" items={[
-        { label: "在线主机", value: `${online}/${state.hosts.length}` },
-        { label: "Agent", value: state.agents.length },
-        { label: "运行中", value: activeRuns, tone: activeRuns ? "run" : undefined },
-        { label: "可用 CLI", value: (state.cliCapabilities || []).length },
-      ]} />
-
       {open && (
         <section className="panel host-form">
-          <div className="panel-head">{editingHost ? "编辑主机" : "添加主机"}<span className="tiny muted">保存后会立即探测一次</span></div>
+          <div className="panel-head">{editingHost ? "编辑主机" : "添加主机"}</div>
           <div className="form-row">
             <label>名称<input value={form.name} onChange={set("name")} placeholder="lab-gpu" /></label>
             <label>host / IP<input value={form.addr} onChange={set("addr")} placeholder="10.0.8.21" /></label>
@@ -203,7 +192,7 @@ export function Hosts({ state, act, notify, now, embedded = false }: { state: St
 
               <div className="host-panel-body">
                 <div className="host-cap-block">
-                  <div className="host-block-head"><span>可用 CLI</span><em>{caps.length}</em></div>
+                  <div className="host-block-head"><span>可用 CLI</span></div>
                   <div className="host-cap-list">
                     {caps.map((c) => (
                       <div className="host-cap-row" key={c.cli} title={c.path || c.cli}>
@@ -234,7 +223,7 @@ export function Hosts({ state, act, notify, now, embedded = false }: { state: St
 
               {agents.length > 0 && (
                 <div className="host-agents">
-                  <div className="host-block-head"><span>Agent</span><em>{agents.length}</em></div>
+                  <div className="host-block-head"><span>Agent</span></div>
                   {agents.map((a) => (
                     <div className="host-agent-row" key={a.id}>
                       <span className={`dot ${a.color}`} />
@@ -487,7 +476,7 @@ export function Stats({ state, onOpen, embedded = false }: { state: State; onOpe
       ) : (
         <PageHeader
           title={t("page.stats")}
-          subtitle={`${scope === "all" ? "全部项目" : state.projects.find((p) => p.id === scope)?.name || "项目"}${isQuarter ? ` · ${quarterLabel()}` : ""} · ${runs.length} 次运行 / ${completed} 成功 / ${failed} 失败`}
+          subtitle={`${scope === "all" ? "全部项目" : state.projects.find((p) => p.id === scope)?.name || "项目"}${isQuarter ? ` · ${quarterLabel()}` : ""}`}
           actions={toolbar}
         />
       )}
@@ -518,7 +507,7 @@ export function Stats({ state, onOpen, embedded = false }: { state: State; onOpe
 
       {runs.length === 0 ? (
         <section className="panel stats-empty-panel">
-          <EmptyState compact title="所选范围内没有运行" desc="切换时间或项目范围，或先在工作区派一个任务。" />
+          <EmptyState compact title="所选范围内没有运行" desc="切换范围，或先派一个任务。" />
         </section>
       ) : (
       <>
@@ -531,7 +520,7 @@ export function Stats({ state, onOpen, embedded = false }: { state: State; onOpe
               <span><i className="bad" />失败 {runs.filter((r) => r.status === "failed").length}</span>
             </div>
           </div>
-          {done.length === 0 ? <div className="trend-empty">所选范围内还没有完成或失败的运行<div className="tiny faint">排队 / 运行中的任务会在结束后进入趋势图。</div></div> : (
+          {done.length === 0 ? <div className="trend-empty">所选范围内还没有完成或失败的运行</div> : (
           <div className="trend-chart" role="img" aria-label={`${isQuarter ? "每周" : "每日"}运行趋势：成功 ${runs.filter((r) => r.status === "completed").length}，失败 ${runs.filter((r) => r.status === "failed").length}`}>
             <div className="trend-yaxis">
               {yTicks.map((t) => <span key={t}>{t}</span>)}
@@ -562,7 +551,7 @@ export function Stats({ state, onOpen, embedded = false }: { state: State; onOpe
           )}
         </section>
         <section className="panel stats-error-panel">
-          <div className="panel-head">失败分类 <span className="tiny muted">{failed} 次</span></div>
+          <div className="panel-head">失败分类</div>
           <div className="error-cat-list">
             {Object.entries(ERROR_CLASS).map(([k, label]) => {
               const count = errorCounts[k] || 0;

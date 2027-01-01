@@ -45,7 +45,7 @@ export function TaskDetail({ state, todo, act, onOpenThread, onOpenRun }: {
   if (!todo) {
     return (
       <div className="task-detail empty-wrap">
-        <EmptyState compact title="还没选中任务" desc="在左侧 TODO 里选一个任务，这里显示它的描述、验收、运行记录和产物。" />
+        <EmptyState compact title="还没选中任务" desc="在左侧选一个任务查看详情。" />
       </div>
     );
   }
@@ -127,12 +127,12 @@ export function TaskDetail({ state, todo, act, onOpenThread, onOpenRun }: {
                   </li>
                 ))}
               </ol>
-            ) : <p className="td-hint">没写验收标准。没有验收的任务，Agent 只能按自己的理解收尾。</p>}
+            ) : <p className="td-hint">没写验收标准。</p>}
           </div>
 
           {todo.kind === "mission" && delegations.length > 0 && (
             <div className="td-block">
-              <div className="td-label">子任务 <em>{delegations.filter((d) => ["completed", "accepted"].includes(d.status)).length}/{delegations.length}</em></div>
+              <div className="td-label">子任务</div>
               <div className="td-table td-delegations">
                 {delegations.map((d) => (
                   <div className="td-tr" key={d.id}>
@@ -146,8 +146,8 @@ export function TaskDetail({ state, todo, act, onOpenThread, onOpenRun }: {
           )}
 
           <div className="td-block">
-            <div className="td-label">运行记录 <em>{runs.length}</em></div>
-            {runs.length === 0 ? <p className="td-hint">还没有跑过。在 Chat 里派活后会出现在这里。</p> : (
+            <div className="td-label">运行记录</div>
+            {runs.length === 0 ? <p className="td-hint">还没有运行记录。</p> : (
               <div className="td-table td-runs">
                 <div className="td-tr td-th">
                   <span>状态</span><span>结束</span><span className="num">耗时</span><span className="num">Token</span><span>备注</span>
@@ -189,14 +189,14 @@ export function TaskDetail({ state, todo, act, onOpenThread, onOpenRun }: {
                 if (!owner) return null;
                 return (<><dt>机器人</dt><dd className="ellipsis">{owner.name}</dd></>);
               })()}
-              <dt>终端</dt><dd>{terminals.length ? `${terminals.filter((t) => t.status === "running").length} 运行中 / ${terminals.length}` : "—"}</dd>
+              <dt>终端</dt><dd>{terminals.length ? (terminals.some((t) => t.status === "running") ? "运行中" : "已结束") : "—"}</dd>
               <dt>截止</dt><dd>{todo.due || "—"}</dd>
               <dt>创建</dt><dd>{relTime(todo.createdAt)}</dd>
             </dl>
           </div>
 
           <div className="td-block">
-            <div className="td-label">产物 <em>{artifacts.length}</em></div>
+            <div className="td-label">产物</div>
             {artifacts.length ? (
               <div className="td-table td-artifacts">
                 {artifacts.slice(0, 6).map((a) => (

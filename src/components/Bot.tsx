@@ -16,6 +16,7 @@ import { hm } from "../ui";
 import { ACTIVE_RUN_STATUSES, handChainForTurn } from "../../electron/bot/hands.mjs";
 import { RUN_STATUS } from "../ui";
 import { useComposerHistory } from "./chat/useComposerHistory";
+import { useZCodeSidebarSlot, ZCodeSidebarPortal } from "./zcodeSidebar";
 
 /** Bot 页的时间：不是今天就带「月/日」前缀（其它页面只要 hh:mm） */
 const botTime = (ts: number) => hm(ts, { date: true });
@@ -1117,6 +1118,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
   now?: number;
 }) {
   const t = useT();
+  const zcodeSide = useZCodeSidebarSlot();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [memoryOverview, setMemoryOverview] = useState<{ byLayer?: Record<string, number>; notes?: number; injectable?: number } | null>(null);
   /** 记忆行模型：行数 / 来源 / 装载截断（和 system 里同一份行） */
@@ -2081,11 +2083,16 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     }
     if (!isGroup && bot) {
       const cmdMatch = text.match(/^\/([a-zA-Z0-9_.:-]+)(?:\s+([\s\S]*))?$/);
-      const cmd = cmdMatch ? (state?.pluginCommands || []).find((c) => c.id === cmdMatch[1]) : null;
+      const cmdList = state?.pluginCommands || [];
+      const token = cmdMatch?.[1] || "";
+      const cmd = cmdMatch
+        ? cmdList.find((c) => (c.route || c.id) === token)
+          || (cmdList.filter((c) => c.id === token).length === 1 ? cmdList.find((c) => c.id === token) : undefined)
+        : null;
       if (cmd) {
         try {
           setBusy("plugin");
-          const res = await act("botPluginRun", { botId: bot.id, threadId: openThreadId || undefined, pluginId: cmd.pluginId, commandId: cmd.id, text });
+          const res = await act("botPluginRun", { botId: bot.id, threadId: openThreadId || undefined, route: cmd.route, pluginId: cmd.pluginId, commandId: cmd.id, text });
           if (!res) throw new Error("插件命令失败");
           setDraft("");
           await load();
@@ -2188,7 +2195,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
         const errs = added.filter((x) => x.error).length;
         notify(`已导入知识库 ${ok} 份资料${errs ? `，${errs} 份失败` : ""}；可以直接问 BOT「资料里写了什么」`);
       } else if (!textOnes.length) {
-        notify("没读到可用文件：文本会作为附件，PDF / Office / 图片会自动导入知识库");
+        notify("文本作为附件；PDF / Office / 图片导入知识库");
       }
     } catch (err) { notify(String((err as Error)?.message || err)); }
   };
@@ -2699,7 +2706,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
     return (
       <div className="page bot-page">
         <PageHeader title={t("page.bots")} actions={onBackToBots ? <button className="btn ghost" onClick={onBackToBots} title="回到机器人配置页" aria-label="回到机器人配置页"><ChevronLeftIcon size={14} /></button> : undefined} />
-        <EmptyState mark="◇" title="还没有机器人" desc="建一个机器人需要人格卡、出场策略和配额；先给个名字，其余用默认值。" action={<button className="btn primary" onClick={create}>新建机器人</button>} />
+        <EmptyState mark="◇" title="还没有机器人" desc="先给它起个名字，其余用默认值。" action={<button className="btn primary" onClick={create}>新建机器人</button>} />
       </div>
     );
   }
@@ -3770,14 +3777,11 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
       <UndoBar action={undo} onDone={() => setUndo(null)} />
 
 
-      <div className={`bot-grid${chatView === "trajectory" && !isGroup && openThreadId ? " trajectory-open" : ""}`}>
+      <div className={`bot-grid${chatView === "trajectory" && !isGroup && openThreadId ? " trajectory-open" : ""}${zcodeSide ? " is-zcode-side" : ""}`}>
+        <ZCodeSidebarPortal>
         <aside className="bot-side">
           <div className="bot-side-head">
-            <div className="bot-side-brand" title="Cockpit Harness" aria-label="Cockpit Harness">
-              <img className="bot-side-brand-icon" src="./icon.png" alt="" />
-              <b>Cockpit Harness</b>
-            </div>
-            <div className="bot-label bot-side-title">机器人</div>
+            <div className="bot-side-title">机器人</div>
           </div>
           <div className="bot-search">
             <SearchIcon size={14} className="search-ico" />
@@ -3843,6 +3847,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
             </button>
           </RowMenu>
         </aside>
+        </ZCodeSidebarPortal>
 
         {!isGroup && chatView === "chat" && railTab === "messages" && (
           /* 消息：照搬 ORCA 的会话列表（搜索 + 新会话 + 一条会话一行） */
@@ -3906,7 +3911,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     compact
                     mark="◇"
                     title={chatQuery.trim() ? "没有命中" : "还没有会话"}
-                    desc={chatQuery.trim() ? "换个词试试；标题和消息正文都会搜。" : "新开一个话题，或者在 Chat 里直接跟它聊——默认会话就是它的家。"}
+                    desc={chatQuery.trim() ? "换个词试试。" : "新开话题，或在 Chat 里聊。"}
                   />
                 </div>
               )}
@@ -4340,7 +4345,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   compact
                   mark="◇"
                   title="群里还没人说话"
-                  desc="说一句试试：@名字 只叫那个人，@everyone 让全体回；「@ 谁谁回」模式下不 @ 就没人回，只记下你的话。"
+                  desc="试一句：@名字 只叫那个人，@everyone 叫全体。"
                 />
               </div>
             )}
@@ -4565,15 +4570,18 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
           <div className="ds-composer">
             {!isGroup && /^\/[a-zA-Z0-9_.:-]*$/.test(draft) && (() => {
               const q = draft.slice(1).toLowerCase();
-              const items = (state?.pluginCommands || []).filter((c) => !q || c.id.toLowerCase().includes(q) || String(c.title || c.description || "").toLowerCase().includes(q)).slice(0, 8);
+              const items = (state?.pluginCommands || []).filter((c) => {
+                const name = String(c.route || c.id).toLowerCase();
+                return !q || name.includes(q) || String(c.title || c.description || "").toLowerCase().includes(q);
+              }).slice(0, 8);
               if (!items.length) return null;
               return (
                 <div className="im-mention-pop" role="listbox" aria-label="插件命令">
                   <div className="im-mention-pop-head"><span className="mono">{draft}</span><span className="faint">插件命令</span></div>
                   <div className="im-mention-pop-list">
                     {items.map((c) => (
-                      <button key={c.id} type="button" className="im-mention" onMouseDown={(e) => e.preventDefault()} onClick={() => { setDraft(`/${c.id} `); composerRef.current?.focus(); }}>
-                        <span className="mono">/{c.id}</span>
+                      <button key={`${c.pluginId}:${c.route || c.id}`} type="button" className="im-mention" onMouseDown={(e) => e.preventDefault()} onClick={() => { setDraft(`/${c.route || c.id} `); composerRef.current?.focus(); }}>
+                        <span className="mono">/{c.route || c.id}</span>
                         <span className="tiny faint ellipsis">{c.title || c.description || ""}</span>
                       </button>
                     ))}

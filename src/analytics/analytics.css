@@ -99,10 +99,10 @@
 .analytics-filter-range input { flex: 1 1 0; min-width: 0; }
 .analytics-filter-range span { flex: none; color: var(--faint); font-size: 11px; }
 .analytics-filter-search {
-  height: 26px;
+  height: 28px;
   min-width: 0;
-  padding: 0 6px;
-  font-size: 12px;
+  padding: 0 8px;
+  font-size: 13px;
   color: var(--fg);
   background: var(--surface);
   border: 1px solid var(--border);

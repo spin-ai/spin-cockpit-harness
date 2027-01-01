@@ -2,18 +2,18 @@
 /**
  * 基于 third-part/pcb_samples/Project_ORIGIN_H3-main 构造 LLD（多 Sheet XLSX）与
  * Checklist（按 LLD → SCH → BRD 分 Sheet 的 XLSX + Markdown 人类可读版）。
- * 不修改 third-part/ 只读样本；产物写到 plugins/boardviewcraft/samples/pcb_samples/。
+ * 不修改 third-part/ 只读样本；产物写到 plugins/board-view-craft/samples/pcb_samples/。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as XLSX from "xlsx";
-import { analyzeBoardView } from "../plugins/boardviewcraft/boardviewcraft-wasm.mjs";
-import { canonicalSchModel } from "../plugins/boardviewcraft/oracle.mjs";
+import { analyzeBoardView } from "../plugins/board-view-craft/board-view-craft-wasm.mjs";
+import { canonicalSchModel } from "../plugins/board-view-craft/oracle.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hw = path.join(root, "third-part/pcb_samples/Project_ORIGIN_H3-main/1_Hardware");
-const outDir = path.join(root, "plugins/boardviewcraft/samples/pcb_samples");
+const outDir = path.join(root, "plugins/board-view-craft/samples/pcb_samples");
 fs.mkdirSync(outDir, { recursive: true });
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -281,7 +281,7 @@ const readme = `# pcb_samples 派生样例（ORIGIN_H3）
 重新生成：
 
 \`\`\`bash
-node scripts/gen-boardviewcraft-pcb-samples.mjs
+node scripts/gen-board-view-craft-pcb-samples.mjs
 \`\`\`
 
 已知口径说明：

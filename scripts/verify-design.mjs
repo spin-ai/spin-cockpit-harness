@@ -32,12 +32,15 @@ check(fs.existsSync(path.join(root, "AGENTS.md")), "AGENTS.md");
 // 页面结构规范与 AGENTS 约束必须同时在：只写在一边，后来的 agent 会按另一半执行
 check(read("AGENTS.md").includes("页面外壳只有三种") && read("AGENTS.md").includes("主面只用 Surface 三档"),
   "AGENTS.md · 页面结构 / Surface 约束");
+const fourPrinciples = ["不要有二次标题", "不要有多余解释", "不要有超出预期的统计数字", "不要有冗长的说明"];
+check(fourPrinciples.every((k) => read("AGENTS.md").includes(k) && read("docs/DESIGN-SYSTEM.md").includes(k)),
+  "AGENTS / DESIGN-SYSTEM · 设计四原则");
 const designDoc = read("docs/DESIGN-SYSTEM.md");
 check(designDoc.includes("### 4.1 三种外壳") && designDoc.includes("### 4.4 Surface 三档"),
   "DESIGN-SYSTEM.md · 页面外壳 / Surface 规范");
 
 // 一级页面统一 PageHeader；阅读页（Guide→GitWiki）是唯一例外
-const pageFiles = ["Views.tsx", "GitView.tsx", "Settings.tsx", "Notes.tsx", "Memory.tsx", "Persona.tsx", "Bots.tsx", "Bot.tsx", "SceneWorkspace.tsx", "Zhulong.tsx", "PluginMarket.tsx"];
+const pageFiles = ["Views.tsx", "GitView.tsx", "Settings.tsx", "weknora/WeKnoraKnowledge.tsx", "Memory.tsx", "Persona.tsx", "Bots.tsx", "Bot.tsx", "SceneWorkspace.tsx", "Zhulong.tsx", "PluginMarket.tsx"];
 const noHeader = pageFiles.filter((f) => {
   const file = path.join(root, "src/components", f);
   return !fs.existsSync(file) || !read(`src/components/${f}`).includes("PageHeader");

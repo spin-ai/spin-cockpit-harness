@@ -250,8 +250,10 @@ function cleanTitle(raw: string) {
   return String(raw || "").replace(/[\u0000-\u001f]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
-export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previewHost, onCollapse, terminalFontSize = 12, terminalScrollback = 5000, previewHomeUrl, onOpenThread, act, maximized = false, onToggleMaximize, chat, onContinueInChat, onOpenRunFocus, threadId = null, onFocusThread }: {
+export function TerminalPanel({ state, todo, context, onPickedContext, previewRoot, previewHost, onCollapse, terminalFontSize = 12, terminalScrollback = 5000, previewHomeUrl, onOpenThread, act, maximized = false, onToggleMaximize, chat, onContinueInChat, onOpenRunFocus, threadId = null, onFocusThread }: {
   state: State; todo: Todo | null;
+  /** 工作台当前对象：项目 / 任务标题 / 状态，统一挂在标签栏的一行 chrome 里 */
+  context?: { projectName?: string; title?: string; status?: string; statusCls?: string };
   /** 对话器：工作台的 Chat 是这一槽位的一「面」（不落盘、不进 tabs；⌘J 切面） */
   chat?: ReactNode;
   /** 当前对话会话 id：终端标签接上任务时，让对话面跟着同一条 run，而不是停在别的任务上 */
@@ -1227,6 +1229,15 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
         className="term-strip"
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest("button,input")) onToggleMaximize?.(); }}
       >
+      {context && (context.projectName || context.title) && (
+        <div className="term-context" title={[context.projectName, context.title].filter(Boolean).join(" / ")}>
+          {context.status && <span className={`dot ${context.statusCls || "slate"}`} aria-hidden="true" />}
+          {context.projectName && <b>{context.projectName}</b>}
+          {context.projectName && context.title && <i>/</i>}
+          {context.title && <span className="ellipsis">{context.title}</span>}
+          {context.status && <em>{context.status}</em>}
+        </div>
+      )}
       <div className="term-tabs" ref={tabsRef}>
         {projectTabs.map((t) => (
           <div
@@ -1261,7 +1272,7 @@ export function TerminalPanel({ state, todo, onPickedContext, previewRoot, previ
             {(state.terminals || []).some((rec) => rec.controlBy === "user"
               && t.kind !== "task"
               && (rec.todoId && t.taskId ? rec.todoId === t.taskId : rec.cwd === t.cwd)) && (
-              <span className="term-control" title="你正在接管这条终端：Agent 的写入会被拒绝，交回后它要重新看输出">✋</span>
+              <span className="term-control" title="已接管终端：Agent 写入会被拒绝">✋</span>
             )}
             {renaming === t.id ? (
               <input

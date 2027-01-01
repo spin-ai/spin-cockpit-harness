@@ -386,7 +386,7 @@ fn hello(state: &State) -> Value {
         "tokenizer": sag_core::TOKENIZER_VERSION,
         "chunker": sag_core::CHUNKER_VERSION,
         "fts5": state.fts5,
-        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.calibrated", "decision.host", "answerability"],
+        "features": ["index.rebuild", "search.query", "sag2-local", "decision.heuristic", "decision.calibrated", "decision.host", "answerability", "kb.docs", "kb.folders", "kb.tags", "kb.gallery"],
     })
 }
 
@@ -1106,6 +1106,80 @@ fn search(
     }))
 }
 
+fn kb_path(state: &State) -> Result<PathBuf, RpcError> {
+    state.db_path.clone().ok_or_else(|| RpcError::new("no-index", "知识库未打开：先 index.open 或传 --db"))
+}
+fn kb_ids(params: &Value) -> Vec<String> {
+    params.get("ids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default()
+}
+fn kb_tags(params: &Value) -> Vec<String> {
+    params.get("tags").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default()
+}
+fn kb_docs_list(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let limit = as_usize(params.get("limit")).unwrap_or(200);
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    let docs = kb_store::list_documents(&conn, limit).map_err(|e| RpcError::new("db-error", e))?;
+    Ok(Value::Array(docs))
+}
+fn kb_tags_set(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let id = params.get("id").and_then(|v| v.as_str()).ok_or_else(|| RpcError::new("bad-params", "kb.tags.set 需要 id"))?;
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    kb_store::set_document_tags(&conn, id, &kb_tags(params)).map_err(|e| RpcError::new("db-error", e))
+}
+fn kb_folders_list(state: &State) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    Ok(Value::Array(kb_store::list_folders(&conn).map_err(|e| RpcError::new("db-error", e))?))
+}
+fn kb_folder_create(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let folder = params.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    kb_store::create_folder(&conn, folder).map_err(|e| RpcError::new("folder-failed", e))
+}
+fn kb_folder_rename(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let from = params.get("from").and_then(|v| v.as_str()).unwrap_or("");
+    let to = params.get("to").and_then(|v| v.as_str()).unwrap_or("");
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    kb_store::rename_folder(&conn, from, to).map_err(|e| RpcError::new("folder-failed", e))
+}
+fn kb_folder_delete(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let folder = params.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    kb_store::delete_folder(&conn, folder).map_err(|e| RpcError::new("folder-failed", e))
+}
+fn kb_doc_move(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let folder = params.get("folderPath").and_then(|v| v.as_str()).unwrap_or("");
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    kb_store::move_document(&conn, id, folder).map_err(|e| RpcError::new("move-failed", e))
+}
+fn kb_batch_tags(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    kb_store::batch_tags(&conn, &kb_ids(params), &kb_tags(params)).map_err(|e| RpcError::new("batch-failed", e))
+}
+fn kb_batch_move(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let folder = params.get("folderPath").and_then(|v| v.as_str()).unwrap_or("");
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    kb_store::batch_move(&conn, &kb_ids(params), folder).map_err(|e| RpcError::new("batch-failed", e))
+}
+fn kb_gallery_list(state: &State, params: &Value) -> Result<Value, RpcError> {
+    let path = kb_path(state)?;
+    let files_dir = params.get("filesDir").and_then(|v| v.as_str()).map(PathBuf::from)
+        .unwrap_or_else(|| path.parent().unwrap_or(std::path::Path::new(".")).join("files"));
+    let limit = as_usize(params.get("limit")).unwrap_or(120);
+    let conn = kb_store::open(&path).map_err(|e| RpcError::new("db-error", e))?;
+    let items = kb_store::gallery_list(&conn, &files_dir, limit).map_err(|e| RpcError::new("gallery-failed", e))?;
+    Ok(json!({ "items": items, "total": items.len() }))
+}
+
 fn dispatch(
     state: &mut State,
     method: &str,
@@ -1139,6 +1213,16 @@ fn dispatch(
         "index.wiki.vectors" => index_wiki_vectors(state, params),
         "index.doc.upsert" => index_doc_upsert(state, params),
         "index.doc.remove" => index_doc_remove(state, params),
+        "kb.docs.list" => kb_docs_list(state, params),
+        "kb.tags.set" => kb_tags_set(state, params),
+        "kb.folders.list" => kb_folders_list(state),
+        "kb.folder.create" => kb_folder_create(state, params),
+        "kb.folder.rename" => kb_folder_rename(state, params),
+        "kb.folder.delete" => kb_folder_delete(state, params),
+        "kb.doc.move" => kb_doc_move(state, params),
+        "kb.batch.tags" => kb_batch_tags(state, params),
+        "kb.batch.move" => kb_batch_move(state, params),
+        "kb.gallery.list" => kb_gallery_list(state, params),
         "search.query" => {
             // 每次请求临时打开索引：避免把 &mut store 借给决策回调期间的整条调用链
             // （回调走 stdio，生命周期太长）；904 chunks 的 open 是微秒级。

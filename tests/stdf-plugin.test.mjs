@@ -6,11 +6,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analyzeStdf } from "../plugins/stdf/stdf-wasm.mjs";
+import { analyzeStdf } from "../plugins/cockpit-stdf/stdf-wasm.mjs";
 import { analyzeStdfLight, streamStdfRows } from "../electron/stdf-wasm.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pluginDir = path.join(root, "plugins/stdf");
+const pluginDir = path.join(root, "plugins/cockpit-stdf");
 const sample = fs.readFileSync(path.join(pluginDir, "sample.stdf"));
 
 // 1) 插件包结构

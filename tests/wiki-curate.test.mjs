@@ -7,9 +7,9 @@
  * 这里验证的是唯一会改写笔记正文的代码路径，所以断言写得比较死。
  */
 import { curateMessages, parseCurated, spliceCurated, contentHash } from "../electron/wiki-curate.mjs";
-import { planCurate, INDEX_TITLE } from "../plugins/notes/curate-structure.mjs";
-import { claimCandidates, evaluateClaims, isClaimLine, normalizeClaim } from "../plugins/notes/claims.mjs";
-import { buildMergedDraft, findCitationCandidates, findMergeCandidates } from "../plugins/notes/maintenance.mjs";
+import { planCurate, INDEX_TITLE } from "../plugins/cockpit-wiki/curate-structure.mjs";
+import { claimCandidates, evaluateClaims, isClaimLine, normalizeClaim } from "../plugins/cockpit-wiki/claims.mjs";
+import { buildMergedDraft, findCitationCandidates, findMergeCandidates } from "../plugins/cockpit-wiki/maintenance.mjs";
 
 let failures = 0;
 const check = (name, ok, detail = "") => {

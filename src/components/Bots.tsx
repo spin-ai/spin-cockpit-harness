@@ -6,7 +6,6 @@ import type { Bot, BotRoutine, BotTurn, State } from "../types";
 import { EmptyState } from "./EmptyState";
 import { PageHeader } from "./PageHeader";
 import { RowMenu } from "./RowMenu";
-import { Overview } from "./Overview";
 import { useT } from "../i18n";
 import { Segmented } from "./Tabs";
 import { ListIcon, TableIcon } from "./Icons";
@@ -127,9 +126,6 @@ export function Bots({ state, act, notify, now, onOpenBot }: {
       return (b.last?.createdAt ?? 0) - (a.last?.createdAt ?? 0) || a.bot.name.localeCompare(b.bot.name, "zh-Hans-CN");
     });
 
-  const bound = enriched.filter((e) => e.executor).length;
-  const speaking = enriched.filter((e) => e.turnsThisHour > 0).length;
-  const quiet = enriched.filter((e) => e.muted || e.paused).length;
   const filterLabel = { all: "全部", bound: "已绑定执行体", unbound: "未绑定执行体", quiet: "静音或暂停" }[filter];
 
   useEffect(() => {
@@ -239,10 +235,6 @@ export function Bots({ state, act, notify, now, onOpenBot }: {
     <div className="page bots-page">
       <PageHeader
         title={t("page.bots")}
-        subtitle={bots.length
-          ? t("bots.subtitle", "{n} 个机器人 · {b} 个绑定执行体 · {q} 个静音或暂停；人设与出场规则在这里改，说话在会话里")
-            .replace("{n}", String(bots.length)).replace("{b}", String(bound)).replace("{q}", String(quiet))
-          : t("bots.subtitleEmpty", "还没有机器人；从头建一个，或选一个模板——人设与出场规则在这里改，说话在会话里")}
         actions={<div className="row gap8">
           <Segmented
             ariaLabel="机器人视图"
@@ -268,7 +260,7 @@ export function Bots({ state, act, notify, now, onOpenBot }: {
         <section className="panel list-panel" aria-label={t("bots.fromTemplate", "从模板新建")}>
           <div className="list-head">
             <div className="row gap8"><b>{t("bots.fromTemplate", "从模板新建")}</b></div>
-            <span className="tiny faint">{t("bots.templateNote", "预置人格 / 职责 / 技能正文 / 一条停用日程 / 事件建议；创建后不跟随模板更新")}</span>
+            <span className="tiny faint">{t("bots.templateNote", "预置人格、职责与技能；创建后不随模板更新")}</span>
           </div>
           {templates.map((tpl) => (
             <div className="bot-auto" key={tpl.id}>
@@ -292,21 +284,11 @@ export function Bots({ state, act, notify, now, onOpenBot }: {
         </section>
       )}
 
-      {bots.length > 0 && (
-        <Overview items={[
-          { label: t("bots.overviewRobots", "机器人"), value: bots.length },
-          { label: t("bots.overviewBound", "绑定执行体"), value: bound },
-          { label: t("bots.overviewSpeaking", "本小时开口"), value: speaking, tone: speaking ? "run" : undefined },
-          { label: t("bots.overviewUnbound", "待绑定"), value: bots.length - bound },
-          { label: t("bots.overviewQuiet", "静音 / 暂停"), value: quiet, active: true },
-        ]} />
-      )}
-
       <section className="panel list-panel">
         <div className="list-head">
           <div className="row gap8">
             <b>{t("bots.allRobots", "全部机器人")}</b>
-            <span className="tiny faint">{filtered.length}/{bots.length}{filter !== "all" ? ` · ${filterLabel}` : ""}</span>
+            {filter !== "all" && <span className="tiny faint">{filtered.length} / {bots.length} · {filterLabel}</span>}
           </div>
           <div className="list-tools">
             <select className="project-filter" aria-label={t("bots.filter", "筛选机器人")} value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
@@ -335,7 +317,7 @@ export function Bots({ state, act, notify, now, onOpenBot }: {
           <EmptyState
             compact
             title={query ? t("bots.noMatchTitle", "没有匹配的机器人") : t("bots.emptyTitle", "还没有机器人")}
-            desc={query ? t("bots.noMatchDesc", "换个关键词试试。") : t("bots.emptyDesc", "建一个机器人，给它写职责、绑执行体，它就会按出场规则自己开口。")}
+            desc={query ? t("bots.noMatchDesc", "换个关键词试试。") : t("bots.emptyDesc", "先给它起个名字，其余用默认值。")}
             action={!query ? <button className="btn primary" onClick={() => setShowTemplates(true)}>＋ {t("bots.emptyAction", "新建机器人")}</button> : undefined}
           />
         ) : layout === "cards" ? (
@@ -367,8 +349,8 @@ export function Bots({ state, act, notify, now, onOpenBot }: {
 
                 <footer className="bot-card-foot">
                   <span className="tiny faint">
-                    本小时 {e.turnsThisHour} 条 · 最近 {timeAgo(e.last?.createdAt, now)}前
-                    {Number(e.items.needsYou) > 0 ? ` · 待你决定 ${e.items.needsYou}` : ""}
+                    {e.last ? `最近 ${timeAgo(e.last.createdAt, now)}前` : ""}
+                    {Number(e.items.needsYou) > 0 ? `${e.last ? " · " : ""}待你决定 ${e.items.needsYou}` : ""}
                   </span>
                   <div className="project-actions">{actionsFor(e)}</div>
                 </footer>

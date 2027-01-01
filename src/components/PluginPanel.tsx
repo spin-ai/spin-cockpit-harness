@@ -22,8 +22,8 @@ const viewUrl = (view: PluginView) => {
 export function PluginPanel({ view, onContext, onClear, onOpenView, openRequest, full = false }: {
   view: PluginView;
   onContext: (ctx: ElementContext) => void;
-  onClear?: () => void;
-  onOpenView?: (viewId: string) => void;
+  onClear?: (scope?: { pluginId?: string; viewId?: string }) => void;
+  onOpenView?: (viewId: string, pluginId?: string, route?: string) => void;
   openRequest?: { id?: string; pluginId?: string; payload?: unknown; n?: number } | null;
   full?: boolean;
 }) {
@@ -44,7 +44,7 @@ export function PluginPanel({ view, onContext, onClear, onOpenView, openRequest,
       const data = event.data as { source?: string; type?: string; payload?: Record<string, unknown> } | null;
       if (!data || data.source !== "cockpit-plugin") return;
       if (data.type === "ui.context.clear") {
-        onClear?.();
+        onClear?.({ pluginId: view.pluginId, viewId: view.id });
         return;
       }
       if (data.type === "panel.ready") {
@@ -60,7 +60,7 @@ export function PluginPanel({ view, onContext, onClear, onOpenView, openRequest,
       }
       if (data.type === "ui.openView") {
         const viewId = String((data as { viewId?: string }).viewId || "");
-        if (viewId) onOpenView?.(viewId);
+        if (viewId) onOpenView?.(viewId, view.pluginId, view.route);
         return;
       }
       if (data.type === "plugin.invoke") {

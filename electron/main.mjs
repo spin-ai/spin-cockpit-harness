@@ -515,7 +515,7 @@ const piMetaCache = new Map();
 
 function piEnsureClient(thread) {
   const extraArgs = pluginHost?.piResourceArgs?.() || [];
-  const resourceKey = JSON.stringify(extraArgs);
+  const resourceKey = `${pluginHost?.routerKey?.() || ""}|${JSON.stringify(extraArgs)}`;
   const existing = piRpcClients.get(thread.id);
   if (existing && !existing.closed) {
     // 插件启停改了 --skill / --extension：空闲会话下次再起进程时换新参数；
@@ -531,7 +531,14 @@ function piEnsureClient(thread) {
   const exists = session.started ? piSessionExists(cwd, session.id) : false;
   const pathEnv = dshPathEnv();
   const bundled = bundledPiRuntime();
-  const piEnv = { ...pathEnv, COCKPIT_THREAD_ID: String(thread.id || "") };
+  const pluginBinDir = pluginHost?.binDir?.() || "";
+  const piEnv = {
+    ...pathEnv,
+    PATH: [pluginBinDir, pathEnv.PATH].filter(Boolean).join(path.delimiter),
+    COCKPIT_PLUGIN_BIN_DIR: pluginBinDir,
+    COCKPIT_THREAD_ID: String(thread.id || ""),
+    COCKPIT_HARNESS_SOCKET: tuiSocketPath(),
+  };
   const client = new PiRpc({
     cwd, sessionId: session.id, create: !session.started || !exists, extraArgs,
     ...(bundled
@@ -884,7 +891,7 @@ function ensureProjects() {
 
 // ── threads ────────────────────────────────────────────────────────────
 // 会话（thread）是消息的宿主；任务只是会话的产物，因此 thread 可以先于 todo 存在。
-function newThreadRecord({ projectId = null, agentId = null, title = "新任务" } = {}) {
+function newThreadRecord({ projectId = null, agentId = null, title = "新对话" } = {}) {
   // projectId 为空 = 全局对话（不绑定项目）；只有显式指定作用域才绑定项目
   const project = projectId ? store.state.projects.find((p) => p.id === projectId) || null : null;
   return {
@@ -937,13 +944,13 @@ function ensureThreads() {
     }
     return;
   }
-  store.state.threads.push(newThreadRecord({ projectId: store.state.activeProjectId || null, title: "新任务" }));
+  store.state.threads.push(newThreadRecord({ projectId: store.state.activeProjectId || null, title: "新对话" }));
 }
 
 /** 项目切换 / 新增项目时，保证至少有一个空会话（绑定当前项目） */
 function ensureGlobalDraft() {
   if (store.state.threads.some((t) => !t.todoId && t.kind !== "bot")) return;
-  store.state.threads.push(newThreadRecord({ projectId: store.state.activeProjectId || null, title: "新任务" }));
+  store.state.threads.push(newThreadRecord({ projectId: store.state.activeProjectId || null, title: "新对话" }));
 }
 
 function queueRun(todo, agent, trigger = "assign", parentRunId = null, kind = "worker", delegationId = null) {
@@ -996,7 +1003,7 @@ function resolveThread({ threadId, projectId, agentId }) {
   let thread = threadId ? store.state.threads.find((t) => t.id === threadId) : null;
   if (!thread) thread = store.state.threads.find((t) => !t.todoId) || null;
   if (!thread) {
-    thread = newThreadRecord({ projectId: projectId || null, agentId, title: "新任务" });
+    thread = newThreadRecord({ projectId: projectId || null, agentId, title: "新对话" });
     store.state.threads.push(thread);
   }
   const project = store.state.projects.find((p) => p.id === (projectId || thread.projectId));
@@ -1165,7 +1172,7 @@ function snapshot({ slim = false } = {}) {
     },
     activeProjectId: current?.id || null,
     approvals: [...approvals.values()],
-    plugins: store.state.plugins || [],
+    plugins: (store.state.plugins || []).map((p) => ({ ...p, route: pluginHost?.pluginRoute?.(p.id) || "" })),
     pluginCommands: pluginHost?.commands() || [],
     pluginViews: pluginHost?.views() || [],
     pluginCatalog: pluginHost?.catalog() || [],
@@ -2577,7 +2584,7 @@ function summarizeStderr(text) {
 function now() { return Date.now(); }
 
 const SETTINGS_SPEC = {
-  defaultView: { kind: "enum", values: ["workspace", "projects", "stats", "hosts"], fallback: "workspace" },
+  defaultView: { kind: "enum", values: ["workspace", "terminal", "projects", "settings", "stats", "hosts"], fallback: "workspace" },
   /** 会议/组会默认包含的项目 id（空 = 自动挑有活动的） */
   groupProjects: { kind: "stringList", max: 40, fallback: [] },
   shellStyle: { kind: "enum", values: ["rail", "compact", "topbar"], fallback: "rail" },
@@ -3080,7 +3087,7 @@ async function runPiBuiltinCommand(command, thread, { projectId } = {}) {
     thread.agentSession = { agent: "pi", id: crypto.randomUUID(), cwd: project?.path || thread.project || workspaceRoot, started: false };
     thread.chatOnly = true;
     thread.agentId = null;
-    thread.title = "新任务";
+    thread.title = "新对话";
     thread.updatedAt = Date.now();
     store.persist();
     broadcast();
@@ -7285,9 +7292,9 @@ async function applyPluginChatOutcome(pluginId, commandId, result, ctx = {}) {
     updatePluginChatCardMessage(pluginId, threadId, String(out.updateCard.cardId || out.updateCard.id || ""), out.updateCard.patch || {});
   }
   if (out.draft) {
-    win?.webContents.send("harness:plugin-chat-draft", { pluginId, text: String(out.draft || ""), context: out.context || null });
+    win?.webContents.send("harness:plugin-chat-draft", { pluginId, threadId, text: String(out.draft || ""), context: out.context || null });
   } else if (out.context) {
-    win?.webContents.send("harness:plugin-context", { pluginId, context: out.context });
+    win?.webContents.send("harness:plugin-context", { pluginId, threadId, context: out.context });
   }
   if (out.openView || out.panel) {
     const target = out.openView || out.panel;
@@ -7604,7 +7611,7 @@ const actions = {
     const kb = knowledge();
     return { ...kb.status(), hasKey: kb.hasKey, root: kb.root, embedding: kb.embeddingInfo() };
   },
-  knowledgeList: async ({ kb, limit } = {}) => knowledge().listDocuments({ kb, limit }),
+  knowledgeList: async ({ kb, limit } = {}) => (kb ? knowledge().listDocuments({ kb, limit }) : await knowledge().listDocumentsRust({ kb, limit })),
   knowledgeEngines: async () => knowledge().engines(),
   knowledgeEngineProbe: async ({ name } = {}) => {
     if (!name) throw new Error("缺少引擎名");
@@ -7624,6 +7631,84 @@ const actions = {
     return knowledge().removeEngine(String(name));
   },
   knowledgePreview: async ({ id, maxChars } = {}) => knowledge().preview(String(id || ""), { maxChars }),
+  knowledgeGallery: async ({ limit, renderFirst, kb } = {}) => knowledge().gallery({ limit, renderFirst, kb }),
+  knowledgeBases: async () => knowledge().listKnowledgeBases(),
+  knowledgeBaseCreate: async (spec = {}) => knowledge().createKnowledgeBase(spec),
+  knowledgeBaseUpdate: async (spec = {}) => knowledge().updateKnowledgeBase(spec),
+  knowledgeBaseDelete: async ({ id } = {}) => knowledge().deleteKnowledgeBase({ id }),
+  knowledgeBaseDuplicate: async ({ id } = {}) => knowledge().duplicateKnowledgeBase({ id }),
+  knowledgeDocMoveKb: async ({ id, kb } = {}) => knowledge().moveDocumentToKb({ docId: id, kb }),
+  knowledgeTags: async ({ id, tags } = {}) => knowledge().setDocumentTags({ docId: id, tags }),
+  knowledgeFolders: async ({ kb } = {}) => knowledge().listFolders({ kb: kb || "default" }),
+  knowledgeFolderCreate: async ({ path: folder, kb } = {}) => knowledge().createFolder({ path: folder, kb: kb || "default" }),
+  knowledgeFolderRename: async ({ from, to, kb } = {}) => knowledge().renameFolder({ from, to, kb: kb || "default" }),
+  knowledgeFolderDelete: async ({ path: folder, kb } = {}) => knowledge().deleteFolder({ path: folder, kb: kb || "default" }),
+  knowledgeDocMove: async ({ id, folderPath, kb } = {}) => knowledge().moveDocumentToFolder({ docId: id, folderPath, kb }),
+  knowledgeBatchUpdate: async ({ ids = [], action, folderPath, tags = [], kb } = {}) => {
+    const list = Array.isArray(ids) ? ids.map(String).filter(Boolean) : [];
+    if (action === "move") {
+      const out = [];
+      for (const id of list) {
+        try { await knowledge().moveDocumentToFolder({ docId: id, folderPath, kb }); out.push({ id, ok: true }); }
+        catch (err) { out.push({ id, ok: false, error: String(err?.message || err) }); }
+      }
+      return { results: out, ok: out.filter((x) => x.ok).length, failed: out.filter((x) => !x.ok).length };
+    }
+    if (action === "tags") {
+      const res = await knowledge().batchRust({ ids: list, action, folderPath, tags });
+      const out = Array.isArray(res?.results) ? res.results : [];
+      return { ...res, ok: out.filter((x) => x.ok).length, failed: out.filter((x) => !x.ok).length };
+    }
+    const out = [];
+    for (const id of list) {
+      try {
+        if (action === "delete") {
+          const res = knowledge().remove(id);
+          out.push({ id, ok: true, stalePages: res?.staledPages || 0 });
+        } else if (action === "reparse") {
+          const doc = knowledge().listDocuments({ limit: 1000 }).find((d) => d.id === id);
+          if (!doc) throw new Error("文档不存在");
+          await knowledge().ingestFile({ source: doc.uri, id: doc.id, title: doc.title });
+          out.push({ id, ok: true });
+        } else throw new Error("未知批量动作");
+      } catch (err) { out.push({ id, ok: false, error: String(err?.message || err) }); }
+    }
+    return { results: out, ok: out.filter((x) => x.ok).length, failed: out.filter((x) => !x.ok).length };
+  },
+  knowledgeIngestFolder: async ({ engine, kb } = {}) => {
+    const picked = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: "导入文件夹" });
+    if (picked.canceled || !picked.filePaths?.length) return { added: [], canceled: true };
+    const rootDir = picked.filePaths[0];
+    const exts = new Set([".pdf", ".doc", ".docx", ".xlsx", ".xls", ".xlsm", ".pptx", ".pptm", ".ppt", ".odt", ".ods", ".odp", ".rtf", ".epub", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".md", ".markdown", ".txt", ".csv", ".html"]);
+    const files = [];
+    const walk = (dir, depth) => {
+      if (depth > 6 || files.length >= 200) return;
+      let entries = [];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full, depth + 1);
+        else if (exts.has(path.extname(entry.name).toLowerCase())) files.push(full);
+      }
+    };
+    walk(rootDir, 0);
+    const added = [];
+    for (const file of files) {
+      try {
+        const folderPath = path.relative(rootDir, path.dirname(file)).split(path.sep).filter(Boolean).join("/");
+        const relFolder = path.basename(rootDir) + (folderPath ? "/" + folderPath : "");
+        const kbId = kb || "default";
+        const res = await knowledge().ingestFile({ source: file, engine: engine || undefined, kb: kbId });
+        if (res?.docId && relFolder) {
+          await knowledge().createFolder({ path: relFolder, kb: kbId });
+          await knowledge().moveDocumentToFolder({ docId: res.docId, folderPath: relFolder, kb: kbId });
+        }
+        added.push({ file, ...res });
+      } catch (err) { added.push({ file, error: String(err?.message || err) }); }
+    }
+    return { added, rootDir, engine: engine || "auto" };
+  },
   knowledgeSearch: async ({ query, limit, kb, docIds } = {}) => {
     if (!query) return { hits: [], ftsCount: 0, vecCount: 0 };
     return knowledge().search(String(query), { limit: Number(limit) || 8, kb, docIds: Array.isArray(docIds) ? docIds : undefined });
@@ -7695,7 +7780,7 @@ const actions = {
       includeDocs: scope !== "pages",
     });
   },
-  knowledgeIngest: async ({ engine } = {}) => {
+  knowledgeIngest: async ({ engine, kb } = {}) => {
     const res = await dialog.showOpenDialog(win, {
       properties: ["openFile", "multiSelections"],
       title: "导入资料",
@@ -7707,13 +7792,13 @@ const actions = {
     if (res.canceled || !res.filePaths.length) return { added: [], engine: engine || "auto" };
     const added = [];
     for (const file of res.filePaths) {
-      added.push({ file, ...(await knowledge().ingestFile({ source: file, engine })) });
+      added.push({ file, ...(await knowledge().ingestFile({ source: file, engine, kb: kb || "default" })) });
     }
     return { added, engine: engine || "auto" };
   },
   /** 粘贴一段文本/网页正文进资料库（也方便脚本与 Agent 自测） */
   /** 指定本地路径导入资料（Agent / CLI 用；桌面端文件对话框见 knowledgeIngest） */
-  knowledgeIngestPath: async ({ path: file, paths, engine } = {}) => {
+  knowledgeIngestPath: async ({ path: file, paths, engine, kb } = {}) => {
     const list = Array.isArray(paths) ? paths : (file ? [file] : []);
     if (!list.length) throw new Error("缺少文件路径");
     const added = [];
@@ -7721,14 +7806,14 @@ const actions = {
       const target = String(raw || "").trim();
       if (!target) continue;
       try {
-        added.push({ file: target, ...(await knowledge().ingestFile({ source: target, engine: engine || undefined })) });
+        added.push({ file: target, ...(await knowledge().ingestFile({ source: target, engine: engine || undefined, kb: kb || "default" })) });
       } catch (err) {
         added.push({ file: target, error: String(err?.message || err) });
       }
     }
-    return { added, engine: engine || "auto" };
+    return { added, engine: engine || "auto", kb: kb || "default" };
   },
-  knowledgeIngestUrl: async ({ url, title } = {}) => {
+  knowledgeIngestUrl: async ({ url, title, kb } = {}) => {
     const target = String(url || "").trim();
     if (!/^https?:\/\//i.test(target)) throw new Error("只支持 http(s) URL");
     const res = await fetch(target, { redirect: "follow", signal: AbortSignal.timeout(30000), headers: { "user-agent": "Mozilla/5.0 (CockpitHarness)" } });
@@ -7745,16 +7830,17 @@ const actions = {
       .split("\n").map((line) => line.replace(/[ \t]+/g, " ").trim()).filter(Boolean).join("\n").trim();
     if (!text) throw new Error("页面没有可抽取文本");
     const docTitle = String(title || extractedTitle || target).slice(0, 120);
-    const out = await actions.knowledgeIngestText({ title: docTitle, text, url: target });
+    const out = await actions.knowledgeIngestText({ title: docTitle, text, url: target, kb });
     return { ...out, title: docTitle, url: target };
   },
-  knowledgeIngestText: async ({ title, text, url, blocks } = {}) => {
+  knowledgeIngestText: async ({ title, text, url, blocks, kb } = {}) => {
     const body = String(text || "").trim();
     if (!body) throw new Error("内容不能为空");
     const res = await knowledge().ingestText({
       title: String(title || "粘贴的资料").slice(0, 120),
       markdown: body,
       uri: String(url || `paste:${Date.now()}`),
+      kb: kb || "default",
     });
     // 解析器附带的块级信息走 sidecar：Reader 契约仍是 Page[]{page_no, markdown}
     if (blocks && res?.docId) {
@@ -8735,13 +8821,13 @@ const actions = {
   },
   /** 会话列表（ORCA 的 Chats）：一个 bot 可以有多个话题，默认会话是主动开口的落点 */
   /** BOT composer 的 / 插件命令：执行插件命令，把结果卡落成一条 bot 回合（可交互） */
-  botPluginRun: async ({ botId, threadId, text, pluginId, commandId } = {}) => {
+  botPluginRun: async ({ botId, threadId, text, pluginId, commandId, route } = {}) => {
     const bot = bots().list().find((b) => b.id === String(botId || ""));
     if (!bot) throw new Error("bot 不存在");
     if (!pluginHost) throw new Error("插件宿主未启动");
-    const cmdId = String(commandId || "");
-    const pid = String(pluginId || (store.state.pluginCommands || []).find((c) => c.id === cmdId)?.pluginId || "");
-    if (!pid || !cmdId) throw new Error("命令不存在");
+    const commandTarget = pluginHost.resolveCommand({ route: route || "", pluginId: pluginId || "", commandId: commandId || "" });
+    const pid = commandTarget.pluginId;
+    const cmdId = commandTarget.commandId;
     const thread = threadId ? store.state.threads.find((t) => t.id === String(threadId)) : bots().threadOf(bot.id);
     const args = { threadId: thread?.id, botId: bot.id, chatCommand: true, text: String(text || "").trim() };
     const raw = await pluginHost.executeCommand(pid, cmdId, args);
@@ -9554,17 +9640,23 @@ const actions = {
   knowledgeExport: async ({ id, format = "pdf" } = {}) => {
     const doc = knowledge().listDocuments({ limit: 1000 }).find((d) => d.id === String(id || ""));
     if (!doc) throw new Error("资料不存在");
-    const want = String(format) === "md" ? "md" : "pdf";
     const ext = path.extname(String(doc.uri || "")).toLowerCase();
     const baseName = String(doc.title || "document").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80) || "document";
+    const original = String(format) === "original";
+    const want = original ? (ext.replace(/^\./, "") || "bin") : (String(format) === "md" ? "md" : "pdf");
+    if (original && (!doc.uri || !fs.existsSync(doc.uri))) throw new Error("原始文件不存在");
     const picked = await dialog.showSaveDialog(win, {
-      title: "导出资料",
+      title: original ? "下载原始文档" : "导出资料",
       defaultPath: `${baseName}.${want}`,
-      filters: want === "pdf" ? [{ name: "PDF", extensions: ["pdf"] }] : [{ name: "Markdown", extensions: ["md"] }],
+      filters: original ? undefined : (want === "pdf" ? [{ name: "PDF", extensions: ["pdf"] }] : [{ name: "Markdown", extensions: ["md"] }]),
     });
     if (picked.canceled || !picked.filePath) return { canceled: true };
     let target = picked.filePath;
     if (!target.toLowerCase().endsWith(`.${want}`)) target += `.${want}`;
+    if (original) {
+      fs.copyFileSync(doc.uri, target);
+      return { ok: true, path: target, via: "original" };
+    }
     if ([".pptx", ".pptm", ".ppt", ".odp", ".deckcraft"].includes(ext)) {
       await deckcraftConvert(doc.uri, target);
       return { ok: true, path: target, via: "deckcraft" };
@@ -9646,8 +9738,8 @@ const actions = {
   stdfOpen: async ({ path: file, name } = {}) => {
     const cacheRoot = path.join(app.getPath("userData"), "stdf-cache");
     const wasmPath = app.isPackaged
-      ? path.join(process.resourcesPath, "plugins/stdf/stdf.wasm")
-      : path.join(__dirname, "../plugins/stdf/stdf.wasm");
+      ? path.join(process.resourcesPath, "plugins/cockpit-stdf/stdf.wasm")
+      : path.join(__dirname, "../plugins/cockpit-stdf/stdf.wasm");
     const res = await openStdfCache({ path: file, name, cacheRoot, wasmPath });
     if (pluginHost) {
       try { await pluginHost.invoke("ai.cockpit.stdf", "stdf.remember", { analysis: res.analysis, cache: res.cache }); } catch { /* 记住上次结果失败不影响本次 */ }
@@ -9718,8 +9810,11 @@ const actions = {
     root,
     noCard,
   }),
-  pluginRunCommand: async ({ pluginId, commandId, args } = {}) => {
+  pluginRunCommand: async ({ route, pluginId, commandId, args } = {}) => {
     if (!pluginHost) throw new Error("插件宿主未启动");
+    const target = pluginHost.resolveCommand({ route: route || "", pluginId: pluginId || "", commandId: commandId || "" });
+    const pid = target.pluginId;
+    const cid = target.commandId;
     // 斜杠命令：先把用户敲的命令回显到对话里，再执行插件命令并落结果卡
     if (args?.echoCommand && args?.threadId) {
       const thread = store.state.threads.find((t) => t.id === String(args.threadId));
@@ -9727,9 +9822,9 @@ const actions = {
         store.addMessage(thread.id, null, "user", "text", String(args.echoCommand).slice(0, 4000), args.context ? { context: args.context } : {});
       }
     }
-    const result = await pluginHost.executeCommand(String(pluginId || ""), String(commandId || ""), args || {});
-    const outcome = await applyPluginChatOutcome(String(pluginId || ""), String(commandId || ""), result, args || {});
-    return outcome ? { ...((result && typeof result === "object") ? result : { value: result }), chatOutcome: outcome } : result;
+    const result = await pluginHost.executeCommand(pid, cid, args || {});
+    const outcome = await applyPluginChatOutcome(pid, cid, result, args || {});
+    return outcome ? { ...((result && typeof result === "object") ? result : { value: result }), route: target.route, chatOutcome: outcome } : { ...((result && typeof result === "object") ? result : { value: result }), route: target.route };
   },
   pluginChatInsert: async ({ threadId, pluginId, card, text } = {}) => {
     const msg = insertPluginChatCardMessage(String(pluginId || ""), threadId ? String(threadId) : "", card, text || "");
@@ -10643,7 +10738,7 @@ const actions = {
       empty.updatedAt = now();
       return empty;
     }
-    const thread = newThreadRecord({ projectId: targetPid, title: "新任务" });
+    const thread = newThreadRecord({ projectId: targetPid, title: "新对话" });
     // 纯聊天不用选角色：默认就是 pi 会话（第一次发送时才起进程），这里先把会话身份登记好
     if (cliAvailable("pi")) {
       const project = targetPid ? store.state.projects.find((p) => p.id === targetPid) : null;
@@ -11089,8 +11184,9 @@ const actions = {
     const adopted = [...store.state.runs].reverse().find((r) => r.threadId === thread.id && r.terminalId
       && ["running", "waiting_input", "queued"].includes(r.status));
     if (adopted) {
-      const userMsg = store.addMessage(thread.id, adopted.id, "user", "text", value);
-      const delivery = deliverSteer({ thread, todo: null, run: adopted, messageId: userMsg.id, text: value });
+      const userMsg = store.addMessage(thread.id, adopted.id, "user", "text", value, context ? { context } : {});
+      const delivered = context ? `${value}\n\n${formatContext(context, contextDetail())}` : value;
+      const delivery = deliverSteer({ thread, todo: null, run: adopted, messageId: userMsg.id, text: delivered });
       broadcast();
       return { mode: "chat-steer", threadId: thread.id, runId: adopted.id, delivery };
     }
@@ -11126,9 +11222,10 @@ const actions = {
       if (state.isStreaming) {
         // 运行中再说话 = 纠偏：写进同一轮，不新开 run（CLI 里打字就是这种感觉）
         const active = piTurns.get(thread.id);
-        const userMsg = store.addMessage(thread.id, active?.runId || null, "user", "text", value);
+        const userMsg = store.addMessage(thread.id, active?.runId || null, "user", "text", value, context ? { context } : {});
+        const contextBlock = context ? formatContext(context, contextDetail()) : "";
         try {
-          await client.steer(value);
+          await client.steer(contextBlock ? `${value}\n\n${contextBlock}` : value);
           store.updateMessage(userMsg.id, { delivery: "injected", injected: true });
           broadcast();
           emitChatEvent("message.sent", { threadId: thread.id, todoId: null, text: value, context: context || null, steer: true });
@@ -11147,11 +11244,9 @@ const actions = {
           void client.setSessionName(nextTitle).catch(() => { /* 老版本没有这个命令就算了 */ });
         }
       }
-      // 预览里拾取的元素：拼成一行上下文，pi 的 prompt 里能看到 selector / 文件:行
-      const contextLine = context?.selector
-        ? `\n\n[界面上下文] ${context.selector}${context.source?.file ? ` (${context.source.file}${context.source.line ? `:${context.source.line}` : ""})` : ""}`
-        : "";
-      const promptText = `${value}${contextLine}`;
+      // 界面 / 插件上下文：纯聊天和任务会话用同一套 formatContext（多个插件上下文全部带上，不丢 payload）
+      const contextBlock = context ? formatContext(context, contextDetail()) : "";
+      const promptText = contextBlock ? `${value}\n\n${contextBlock}` : value;
       const editedMsg = editMessageId
         ? store.state.messages.find((m) => m.id === editMessageId && m.threadId === thread.id)
         : null;
@@ -11172,9 +11267,9 @@ const actions = {
           if (m.threadId !== thread.id || m.id === editedMsg.id || m.supersededBy) continue;
           if (m.createdAt > cutoff || (m.createdAt === cutoff && m.id > editedMsg.id)) m.supersededBy = run.id;
         }
-        store.updateMessage(editedMsg.id, { content: value, runId: run.id, delivery: undefined, injected: false });
+        store.updateMessage(editedMsg.id, { content: value, runId: run.id, delivery: undefined, injected: false, ...(context ? { context } : {}) });
       } else {
-        store.addMessage(thread.id, run.id, "user", "text", value);
+        store.addMessage(thread.id, run.id, "user", "text", value, context ? { context } : {});
       }
       piTurns.set(thread.id, { runId: run.id, streamId: null, tools: new Map(), cancelled: false, lastText: "" });
       store.addEvent(editMessageId ? "run.edit" : "run.started", editMessageId ? `run.edit pi-rpc thread=${thread.id}` : `run.started pi-rpc thread=${thread.id}`);
@@ -11218,9 +11313,10 @@ const actions = {
     thread.chatOnly = true;
     // 已有活跃的纯聊天 run：这句话作为纠偏投给同一个 run，不并行再开一个
     const activeChatRun = [...store.state.runs].reverse().find((r) => r.threadId === thread.id && !r.todoId && ["running", "waiting_input"].includes(r.status));
-    const userMsg = store.addMessage(thread.id, activeChatRun?.id || null, "user", "text", value);
+    const userMsg = store.addMessage(thread.id, activeChatRun?.id || null, "user", "text", value, context ? { context } : {});
     if (activeChatRun) {
-      const delivery = deliverSteer({ thread, todo: null, run: activeChatRun, messageId: userMsg.id, text: value });
+      const delivered = context ? `${value}\n\n${formatContext(context, contextDetail())}` : value;
+      const delivery = deliverSteer({ thread, todo: null, run: activeChatRun, messageId: userMsg.id, text: delivered });
       broadcast();
       emitChatEvent("message.sent", { threadId: thread.id, todoId: null, text: value, context: context || null, steer: true });
       return { mode: "chat-steer", threadId: thread.id, runId: activeChatRun.id, delivery };
@@ -11405,7 +11501,8 @@ const actions = {
       const activeChat = store.state.runs.find((r) => r.threadId === thread.id && !r.todoId && ["queued", "running", "waiting_input"].includes(r.status));
       if (thread.chatOnly && activeChat) {
         store.updateMessage(msg.id, { content: next });
-        const delivery = deliverSteer({ thread, todo: null, run: activeChat, messageId: msg.id, text: next });
+        const delivered = msg.context ? `${next}\n\n${formatContext(msg.context, contextDetail())}` : next;
+        const delivery = deliverSteer({ thread, todo: null, run: activeChat, messageId: msg.id, text: delivered });
         broadcast();
         return { mode: "steer", delivery };
       }
@@ -13088,12 +13185,13 @@ function installMenu() {
     {
       label: "文件",
       submenu: [
-        { label: "新建会话", accelerator: "CmdOrCtrl+N", click: () => sendMenuCommand("new-thread") },
+        { label: "新建对话", accelerator: "CmdOrCtrl+N", click: () => sendMenuCommand("new-thread") },
         { label: "新建任务", accelerator: "CmdOrCtrl+Shift+N", click: () => sendMenuCommand("new-task") },
         { label: "新建终端标签", click: () => sendMenuCommand("new-terminal") },
         { type: "separator" },
         { label: "快速记录到知识库", click: () => openQuickCapture() },
-        { label: "添加项目…", accelerator: "CmdOrCtrl+P", click: () => sendMenuCommand("add-project") },
+        { label: "跳到文件…", accelerator: "CmdOrCtrl+P", click: () => sendMenuCommand("quick-open") },
+        { label: "添加项目…", accelerator: "CmdOrCtrl+Alt+P", click: () => sendMenuCommand("add-project") },
         { type: "separator" },
         ...(isMac ? [] : [settingsItem, { type: "separator" }, { role: "quit", label: "退出" }]),
       ],
@@ -13128,14 +13226,15 @@ function installMenu() {
         {
           label: "界面风格",
           submenu: [
-            { label: "Rail（左侧图标栏）", type: "radio", checked: shellStyle !== "compact" && shellStyle !== "topbar", click: () => sendMenuCommand("set-settings", { shellStyle: "rail" }) },
-            { label: "Compact（更宽栏 · 更紧行）", type: "radio", checked: shellStyle === "compact", click: () => sendMenuCommand("set-settings", { shellStyle: "compact" }) },
-            { label: "Topbar（顶部导航）", type: "radio", checked: shellStyle === "topbar", click: () => sendMenuCommand("set-settings", { shellStyle: "topbar" }) },
+            { label: "Rail", type: "radio", checked: shellStyle !== "compact" && shellStyle !== "topbar", click: () => sendMenuCommand("set-settings", { shellStyle: "rail" }) },
+            { label: "Compact", type: "radio", checked: shellStyle === "compact", click: () => sendMenuCommand("set-settings", { shellStyle: "compact" }) },
+            { label: "Topbar", type: "radio", checked: shellStyle === "topbar", click: () => sendMenuCommand("set-settings", { shellStyle: "topbar" }) },
           ],
         },
         { label: "主题与外观…", click: () => sendMenuCommand("settings", { section: "appearance" }) },
         { type: "separator" },
         { label: "命令面板", accelerator: "CmdOrCtrl+K", click: () => sendMenuCommand("palette") },
+        { label: "跳到文件", accelerator: "CmdOrCtrl+P", click: () => sendMenuCommand("quick-open") },
         { label: "小龙（全局助手）", accelerator: "CmdOrCtrl+Shift+A", click: () => sendMenuCommand("assistant") },
         { label: "切换对话 / 终端面", click: () => sendMenuCommand("chat-tab") },
         { type: "separator" },
@@ -13419,7 +13518,7 @@ function tuiSnapshot() {
       };
     }),
     plugins: (st.plugins || []).map((p) => ({
-      id: p.id, name: p.manifest?.name || p.id, slug: p.manifest?.slug || "", icon: p.manifest?.icon || "", enabled: Boolean(p.enabled), version: p.version || "",
+      id: p.id, name: p.manifest?.name || p.id, slug: p.manifest?.slug || "", route: pluginHost?.pluginRoute?.(p.id) || "", icon: p.manifest?.icon || "", enabled: Boolean(p.enabled), version: p.version || "",
     })),
     pluginCommands: pluginHost?.commands() || [],
     pluginViews: pluginHost?.views() || [],
@@ -13529,7 +13628,8 @@ function openPluginFileForUI(payload = {}) {
   const abs = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
   const st = fs.statSync(abs);
   if (!st.isFile()) throw new Error(`不是文件：${abs}`);
-  const view = (pluginHost.views?.() || []).find((v) => `${v.pluginId}:${v.id}` === `${pluginId}:${viewId}` || (v.id === viewId && (!v.pluginId || v.pluginId === pluginId)))
+  const view = pluginHost.resolveView?.({ pluginId, viewId })
+    || (pluginHost.views?.() || []).find((v) => v.pluginId === pluginId && v.id === viewId)
     || (store.state.pluginViews || []).find((v) => `${v.pluginId}:${v.id}` === `${pluginId}:${viewId}`);
   if (!view) throw new Error(`插件面板未注册：${pluginId}/${viewId}`);
   if (!win || win.isDestroyed()) throw new Error("Cockpit 窗口未打开");
@@ -13537,6 +13637,7 @@ function openPluginFileForUI(payload = {}) {
   win.webContents.send("harness:plugin-open-view", {
     id: viewId,
     pluginId,
+    route: view.route || "",
     payload: { openFile },
   });
   // 助手发起的打开：同时在 Chat 里落一张可点击卡片，面板关掉后还能从对话重开
@@ -13599,6 +13700,7 @@ async function startTuiApi() {
           ...(payload.threadId ? { threadId: String(payload.threadId) } : {}),
         };
         return actions.pluginRunCommand({
+          route: payload.route ? String(payload.route) : undefined,
           pluginId: String(payload.pluginId || ""),
           commandId: String(payload.commandId || ""),
           args,
@@ -13614,7 +13716,9 @@ async function startTuiApi() {
           "knowledgeStatus", "knowledgeList", "knowledgeEngines", "knowledgeEngineProbe",
           "knowledgePreview", "knowledgeSearch", "knowledgeAsk", "knowledgeIngestPath",
           "knowledgeIngestText", "knowledgeIngestUrl", "knowledgeDocBlocks", "knowledgePageImage", "knowledgeReparse",
-          "knowledgeRemove", "knowledgeCite", "knowledgeSagStatus", "knowledgeVectorGap",
+          "knowledgeRemove", "knowledgeCite", "knowledgeSagStatus", "knowledgeVectorGap", "knowledgeGallery", "knowledgeTags",
+          "knowledgeBases", "knowledgeBaseCreate", "knowledgeBaseUpdate", "knowledgeBaseDelete", "knowledgeBaseDuplicate", "knowledgeDocMoveKb",
+          "knowledgeFolders", "knowledgeFolderCreate", "knowledgeFolderRename", "knowledgeFolderDelete", "knowledgeDocMove",
         ]);
         if (!allowed.has(name)) throw new Error(`unsupported TUI appAction: ${name}`);
         const fn = actions[name];

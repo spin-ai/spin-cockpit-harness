@@ -7,7 +7,7 @@
 > 插件宿主见 [`ARCH-plugins.md`](ARCH-plugins.md)。
 > 检索链路、SAG2 评估与试点方案见 [`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md)。
 
-> **2026-11-29 复核**：`plugins/notes/main.mjs` 持有 wiki 数据（`sources` / `pages` / `citations`）与 review 流程，原生 Wiki 而非 vault-first 描述仍成立；`plugins/notes` 下没有 `sag2.mjs`，SAG2 仍是 [`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md) 的提案。
+> **2026-11-29 复核**：`plugins/cockpit-wiki/main.mjs` 持有 wiki 数据（`sources` / `pages` / `citations`）与 review 流程，原生 Wiki 而非 vault-first 描述仍成立；`plugins/cockpit-wiki` 下没有 `sag2.mjs`，SAG2 仍是 [`ARCH-wiki-retrieval.md`](ARCH-wiki-retrieval.md) 的提案。
 
 ---
 
@@ -343,8 +343,8 @@ Wiki
 Wiki 是 **内置 first-party 插件**：
 
 ```text
-plugins/notes/plugin.json
-plugins/notes/main.mjs
+plugins/cockpit-wiki/plugin.json
+plugins/cockpit-wiki/main.mjs
 ```
 
 随 App 提供，不需要用户额外安装 `.cockpit-plugin`。第三方插件仍可通过 Settings → 插件安装。

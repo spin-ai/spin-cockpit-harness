@@ -6,14 +6,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analyzeStdf } from "../plugins/stdf/stdf-wasm.mjs";
+import { analyzeStdf } from "../plugins/cockpit-stdf/stdf-wasm.mjs";
 import { openStdfCache, stdfCacheDutRows, stdfCacheDieValues, stdfCacheTrend } from "../electron/stdf-duckdb.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const sample = path.join(root, "plugins/stdf/sample.stdf");
+const sample = path.join(root, "plugins/cockpit-stdf/sample.stdf");
 const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), "stdf-cache-"));
 
-const wasmPath = path.join(root, "plugins/stdf/stdf.wasm");
+const wasmPath = path.join(root, "plugins/cockpit-stdf/stdf.wasm");
 
 const first = await openStdfCache({ path: sample, name: "sample.stdf", cacheRoot, wasmPath });
 assert.equal(first.cache.cached, false, "首次打开应写缓存");

@@ -6,7 +6,7 @@ export type FileRef = { path: string; name: string; ext: string; line?: number }
 export const ANALYTICS_FILE_EXT = new Set(["ymfig", "csv", "tsv", "parquet", "pq", "ndjson", "jsonl"]);
 export const STDF_FILE_EXT = new Set(["stdf", "std"]);
 export const BOARDVIEW_FILE_EXT = new Set(["brd", "dsn", "dcn"]);
-const BOARDVIEW_PLUGIN_ID = "com.artcraft.boardviewcraft";
+const BOARDVIEW_PLUGIN_ID = "com.artcraft.board-view-craft";
 export const PREVIEW_FILE_EXT = new Set([
   "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "pdf", "stdf", "std",
   "md", "markdown", "txt", "log", "json", "xml", "yaml", "yml", "toml",
@@ -54,7 +54,7 @@ export async function openFileRef(ref: Pick<FileRef, "path" | "name" | "ext">, c
       const res = await window.harness.action("pluginOpenFile", {
         path: ref.path,
         pluginId: bvc ? BOARDVIEW_PLUGIN_ID : stdf ? "ai.cockpit.stdf" : "ai.cockpit.analytics",
-        viewId: bvc ? "boardviewcraft" : stdf ? "stdf" : "analytics",
+        viewId: bvc ? "board-view-craft" : stdf ? "stdf" : "analytics",
         root: ctx.root || undefined,
         noCard: true,
       }) as { ok?: boolean };

@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import type { Requirement, RequirementLevel, RequirementLinkKind, RequirementStatus, State, Todo } from "../types";
 import { PageHeader } from "./PageHeader";
 import { RowMenu } from "./RowMenu";
-import { Overview } from "./Overview";
 import { EmptyState } from "./EmptyState";
 import { ChevronDownIcon, ChevronLeftIcon, PlusIcon, XIcon } from "./Icons";
 import { Tabs } from "./Tabs";
 import { confirmDialog } from "./ConfirmHost";
 import { STATUS } from "../ui";
+import { useZCodeSidebarSlot, ZCodeSidebarPortal } from "./zcodeSidebar";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
@@ -120,6 +120,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
   /** 点「任务」里的某条 → 去工作台打开它 */
   onOpenTask?: (id: string) => void;
 }) {
+  const zcodeSide = useZCodeSidebarSlot();
   const requirements = state.requirements ?? [];
   const project = state.projects.find((p) => p.id === (projectId || state.activeProjectId)) ?? state.projects[0] ?? null;
   const projectReqs = useMemo(
@@ -217,7 +218,6 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
   /** 需求派出去的任务（看板 / 计划 / 未派活缺口都用它） */
   const tasksOf = (reqId: string) => (state.todos || []).filter((t) => t.requirementId === reqId);
   const gapOfReq = (req: Requirement) => gapOf(req, childrenOf(projectReqs, req.id), tasksOf(req.id));
-  const gapCount = projectReqs.filter((r) => gapOfReq(r)).length;
   const levels = levelsOfProject(project);
   const nextOf = (level: RequirementLevel) => nextLevelIn(level, levels);
   const matrixColumns: RequirementLevel[] = levels.filter((level) => level !== "rr");
@@ -461,7 +461,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
     <div className={embedded ? "req-embedded" : "page req-page"}>
       {!embedded && <PageHeader
         title="需求"
-        subtitle={`${project?.name || "未选择项目"} · RR → IR → SR → US · 先完成需求定义`}
+        subtitle={`${project?.name || "未选择项目"} · RR → IR → SR → US`}
         tabs={<Tabs ariaLabel="需求视图" value={tab} onChange={(id) => { setTab(id as "pool" | "matrix"); setMatrixCreating(null); }} items={[
           { id: "pool", label: "需求池" },
           { id: "matrix", label: "追溯矩阵" },
@@ -475,15 +475,8 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
         </div>}
       />}
 
-      {!embedded && <Overview items={[
-        { label: "需求", value: projectReqs.length },
-        { label: "待评审", value: projectReqs.filter((r) => r.status === "reviewing").length },
-        { label: "已批准", value: projectReqs.filter((r) => r.status === "approved").length },
-        { label: "缺口", value: gapCount, tone: gapCount ? "warn" : undefined },
-        { label: "已完成", value: projectReqs.filter((r) => r.status === "done").length },
-      ]} />}
-
-      {(embedded || tab === "pool") ? <div className="req-shell">
+      {(embedded || tab === "pool") ? <div className={`req-shell${zcodeSide && !embedded ? " is-zcode-side" : ""}`}>
+        <ZCodeSidebarPortal disabled={embedded}>
         <section className="req-panel req-tree" aria-label="需求树">
           <div className="req-tree-tools">
             <input className="req-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索 key / 标题 / 正文" aria-label="搜索需求" />
@@ -519,16 +512,17 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
             {isFiltering
               ? (flat.length ? flat.map((req) => renderRow(req, 0, true)) : <div className="inline-empty">没有匹配的需求</div>)
               : (roots.length ? roots.map((req) => renderRow(req, 0)) : (
-                <EmptyState compact title="还没有需求" desc="先用一条 RR 记下来源，再往下拆 IR / SR / US。" action={<button className="btn tiny" onClick={() => startCreate(null)}>新建 RR</button>} />
+                <EmptyState compact title="还没有需求" desc="先建一条 RR，再往下拆 IR / SR / US。" action={<button className="btn tiny" onClick={() => startCreate(null)}>新建 RR</button>} />
               ))}
           </div>
         </section>
+        </ZCodeSidebarPortal>
 
         <section className="req-panel req-detail" aria-label="需求详情">
           {!selected ? (
             projectReqs.length
-              ? <EmptyState compact title="选择一条需求" desc="左栏点一行查看 / 修改；点击行尾箭头展开子需求。" />
-              : <EmptyState compact title="还没有需求" desc="需求先定义，再往下拆 IR / SR / 交付层；一条 RR 是一切的起点。" action={<button className="btn tiny" onClick={() => startCreate(null)}>新建 RR</button>} />
+              ? <EmptyState compact title="选择一条需求" desc="左栏选一条需求查看或修改。" />
+              : <EmptyState compact title="还没有需求" desc="先建一条 RR，再往下拆 IR / SR / US。" action={<button className="btn tiny" onClick={() => startCreate(null)}>新建 RR</button>} />
           ) : (
             <div className="req-detail-scroll">
               <div className="req-crumbs">
@@ -591,7 +585,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                 <span className="req-plan-hint">填了起止日期就会出现在「计划」甘特里</span>
                 <span className="spacer" />
                 {selected.level === "us" ? (
-                  <RowMenu title="派活" trigger={<span className="btn tiny">派活 · {tasksOf(selected.id).length}</span>} triggerClassName="req-dispatch">
+                  <RowMenu title="派活" trigger={<span className="btn tiny">派活</span>} triggerClassName="req-dispatch">
                     <div className="row-menu-info"><div><span>已派</span><em>{tasksOf(selected.id).map((t) => t.key).join(" / ") || "还没有"}</em></div></div>
                     {!(state.agents || []).some((a) => (a.role || "worker") !== "supervisor") && !(state.bots || []).some((b) => b.projectId === (project?.id || "")) ? (
                       <div className="row-menu-info"><div><span>没有实现者</span><em>先在「人物」里加一个，或给项目配一个 bot</em></div></div>
@@ -654,7 +648,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
 
               {selected.level === "sr" || selected.level === "us" ? (
                 <section className="req-section">
-                  <div className="req-section-head"><b>验收判据</b><span>{acceptance(selected).length}</span></div>
+                  <div className="req-section-head"><b>验收判据</b></div>
                   {acceptance(selected).map((item, index) => (
                     <div className={`req-acc-row ${item.done ? "done" : ""}`} key={index}>
                       <input type="checkbox" checked={item.done} onChange={() => void toggleAcceptance(index)} aria-label={`验收判据 ${index + 1}`} />
@@ -662,7 +656,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                       <button className="req-icon-btn" title="删除判据" aria-label="删除判据" onClick={() => void removeAcceptance(index)}><XIcon size={12} /></button>
                     </div>
                   ))}
-                  {!acceptance(selected).length ? <div className="inline-empty">还没有验收判据；批准 / 完成前至少要有一条。</div> : null}
+                  {!acceptance(selected).length ? <div className="inline-empty">还没有验收判据</div> : null}
                   <div className="req-add-row">
                     <input
                       className="req-input"
@@ -681,7 +675,6 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
               <section className="req-section" data-req-tasks>
                 <div className="req-section-head">
                   <b>任务</b><span>{tasksOf(selected.id).length}</span>
-                  {tasksOf(selected.id).length ? <span className="req-section-hint">也能在工作台看到</span> : null}
                 </div>
                 {tasksOf(selected.id).map((t) => (
                   <button className="req-child-row" key={t.id} onClick={() => onOpenTask?.(t.id)} title={`${t.key} ${t.title}`}>
@@ -701,7 +694,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
 
               <section className="req-section" data-req-children>
                 <div className="req-section-head">
-                  <b>子需求</b><span>{childrenOf(projectReqs, selected.id).length}</span>
+                  <b>子需求</b>
                   {nextOf(selected.level) ? <span className="req-section-hint">下一层 {LEVEL_LABEL[nextOf(selected.level)!]}</span> : null}
                 </div>
                 {childrenOf(projectReqs, selected.id).map((child) => (

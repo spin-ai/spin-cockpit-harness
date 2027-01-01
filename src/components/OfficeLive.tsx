@@ -11,7 +11,7 @@ import { hhmmss } from "../ui";
 import { RowMenu } from "./RowMenu";
 import { EyeIcon, EyeOffIcon, WrenchIcon } from "./Icons";
 import { SceneConfigPanel, DEFAULT_MOTION, motionOf, STAGE_VIEW_LABEL, CARRIER_VIEWS, WARROOM_VIEWS, ATE_VIEWS, HOGWARTS_VIEWS, type ScenePrefs, type SceneMotion } from "../office/SceneConfigPanel";
-import { a11yChecks, ZONE_LABEL, triggerOf } from "../office/motion";
+import { ZONE_LABEL, triggerOf } from "../office/motion";
 import { SCENE_TEMPLATES, templateLabel } from "../office/templates";
 import "../office/office.css";
 
@@ -256,7 +256,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
     const freeze = freezeArg === undefined ? (replayEnd ?? now) : (freezeArg ?? now);
     const list = changes.filter((e) => e.at >= freeze - HISTORY_MS && (!walkOnly || e.walked));
     if (!list.length) {
-      notify("还没有可回放的状态变化 —— 页面打开后发生的真实状态变化会记录在这里");
+      notify("还没有可回放的状态变化");
       return;
     }
     if (playTimer.current) window.clearInterval(playTimer.current);
@@ -354,7 +354,6 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
 
   const pct = (t: number) => Math.min(100, Math.max(0, ((t - windowStart) / HISTORY_MS) * 100));
   const playhead = pct(cursorAt);
-  const walkCount = timelineChanges.filter((e) => e.walked).length;
 
   const detailEvent = selectedEventId
     ? timelineChanges.find((e) => e.id === selectedEventId) ?? null
@@ -397,22 +396,12 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
       <EmptyState
         mark="⌂"
         title="还没有可上场的 Agent"
-        desc="先在项目里添加项目与 Agent，办公室会自动按真实运行状态生成工位、审批台、验收架和茶歇区。"
+        desc="先在项目里添加项目与 Agent。"
         action={<button className="btn primary" onClick={onOpenProjects}>去项目页</button>}
       />
     );
   }
 
-  const stats = {
-    agents: displayModel.stats.agents,
-    bots: displayModel.stats.bots,
-    unbound: displayModel.stats.unbound,
-    running: displayModel.actors.filter((a) => a.tone === "run" || a.tone === "lead").length,
-    waiting: displayModel.actors.filter((a) => a.tone === "wait").length,
-    review: displayModel.actors.filter((a) => a.tone === "review").length,
-    failed: displayModel.actors.filter((a) => a.tone === "fail").length,
-    idle: displayModel.actors.filter((a) => a.tone === "neutral").length,
-  };
   const templateName = templateLabel(prefs.template);
   /** Mission 在跑时，舞台上能一键回会话，不用再去左边找任务 */
   const missionTask = displayModel.coordination.missionKey ? displayModel.lead?.task ?? null : null;
@@ -422,7 +411,6 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
   const isHogwarts = prefs.template === "hogwarts";
   const is3D = isWarRoom || isCarrier || isAte || isHogwarts;
   const lastWalk = selected ? lastWalkOf(selected.id) : null;
-  const riskCount = displayModel.actors.filter((a) => a11yChecks(a).some((row) => !row.ok)).length;
 
   return (
     <div
@@ -438,14 +426,6 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
             <div className="stage-head">
               <div className="section-title">{templateName} · 实况</div>
               <span className="sub">{prefs.name} · @{displayModel.projectAlias}</span>
-              <div className="scene-stats">
-                <span title={`${stats.agents} 个执行体 · ${stats.bots} 个机器人`}><b>{stats.bots || stats.agents}</b>人</span>
-                <span className="run"><b>{stats.running}</b>运行</span>
-                <span className="wait"><b>{stats.waiting}</b>待确认</span>
-                <span className="review"><b>{stats.review}</b>待验收</span>
-                <span className={stats.failed ? "fail" : ""}><b>{stats.failed}</b>失败</span>
-                {stats.idle ? <span><b>{stats.idle}</b>空闲</span> : null}
-              </div>
               {missionTask ? (
                 <button className="link tiny" onClick={() => onOpenTask(missionTask.id)} title="回到这个 Mission 的计划与子任务">回到 Mission</button>
               ) : null}
@@ -600,14 +580,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                   </div>
                   <div className="insp-body">
                     <div className="block">
-                      <div className="block-label">这一页在回答什么</div>
-                      <p className="empty-line">点角色看它的「状态 → 区域 / 姿态 / 动效 / 依据」，拖动时间轴看它什么时候走、走了多久。走位只在状态真的换了区域时发生；失败、重试、计划批注都停在原地。</p>
-                      <div className="stat-grid" style={{ marginTop: 8 }}>
-                        <div className="stat"><b>{timelineChanges.length}</b><span>次状态变化</span></div>
-                        <div className="stat"><b>{walkCount}</b><span>次走位</span></div>
-                        <div className="stat"><b>{timelineChanges.length - walkCount}</b><span>次原地变化</span></div>
-                        <div className={`stat ${riskCount ? "warn" : ""}`}><b>{riskCount}</b><span>处动效依赖风险</span></div>
-                      </div>
+                      <div className="block-label">角色</div>
                       <div className="overview-list">
                         {displayModel.actors.map((x) => (
                           <button key={x.id} type="button" onClick={() => select(x.id)}>
@@ -616,12 +589,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                         ))}
                       </div>
                     </div>
-                    <div className="block">
-                      <div className="block-label">关闭动效后</div>
-                      <p className="empty-line">选中角色后，这里会逐条检查：位置、姓名牌、气泡能不能替代走位和姿态。目前有 <b>{riskCount}</b> 个角色的状态只靠动效表达。</p>
-                    </div>
                   </div>
-                  <div className="insp-foot"><span className="faint" style={{ fontSize: 10 }}>状态来自 runs / approvals / todos · 只读</span></div>
                 </aside>
               ) : null}
             </div>
@@ -646,7 +614,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
               <div className="tl-head">
                 <div className="tl-title">
                   <b>时间轴</b>
-                  <span>{replayEnd === null ? "最近 15 分钟" : `回放 ${hhmmss(cursorAt)}`} · {timelineChanges.length} 次状态变化 · {walkCount} 次走位</span>
+                  <span>{replayEnd === null ? "最近 15 分钟" : `回放 ${hhmmss(cursorAt)}`}</span>
                 </div>
                 {timelineChanges.length ? (
                   <div className="tl-actions">

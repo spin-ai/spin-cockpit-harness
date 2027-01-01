@@ -8,6 +8,8 @@ import "@fontsource-variable/geist-mono";
 import "./styles.css";
 import "./wiki.css";
 import "./design-system.css";
+import "./weknora-kb.css";
+import "./weknora-kb-overrides.css";
 
 migrateLocalStorage();
 createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
@@ -16,7 +18,6 @@ createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></R
 const prefetchIdle = () => {
   const loaders = [
     () => import("./components/Settings"),
-    () => import("./components/Notes"),
     () => import("./components/ProjectHome"),
     () => import("./components/Persona"),
     () => import("./components/Memory"),

@@ -66,15 +66,15 @@ DeckCraft 路径（`before/deckcraft/*.png`）正好相反：Office 默认版式
 
 | 环节 | 代码 | 职责 |
 |---|---|---|
-| 大纲 | `plugins/pptx/lib/outline.mjs` | 结构化 JSON；模型与本地骨架共用 |
-| 版式 | `plugins/pptx/lib/designer.mjs` + `lib/tokens.mjs` | 10 种版式风格，只取 token，不写裸数字 |
-| 图元 | `plugins/pptx/lib/layout.mjs` | 一页 = 带几何的图元；`data-decor` 标装饰 |
-| 门禁 | `plugins/pptx/lib/geometry.mjs` | 检查 + 修版（纯函数，可单测） |
-| 页门禁 | `plugins/pptx/lib/gates.mjs` | 结构性缺陷（空页 / 无文字 / 文字转路径 / 整页位图） |
-| 翻译 | `plugins/pptx/lib/svg/*` | SVG → DrawingML；装饰标记透传进 boxes |
-| 复核 | `plugins/pptx/lib/verify.mjs` + `lib/png.mjs` | DeckCraft 的 box 与实渲染墨迹 |
-| 编排 | `plugins/pptx/lib/runner.mjs` | 并发、重试、修版回合、报告 |
-| 会话态 | `plugins/pptx/main.mjs` | run 注册表、设置读取、进度推送、落盘（含 PNG 预览） |
+| 大纲 | `plugins/cockpit-pptx/lib/outline.mjs` | 结构化 JSON；模型与本地骨架共用 |
+| 版式 | `plugins/cockpit-pptx/lib/designer.mjs` + `lib/tokens.mjs` | 10 种版式风格，只取 token，不写裸数字 |
+| 图元 | `plugins/cockpit-pptx/lib/layout.mjs` | 一页 = 带几何的图元；`data-decor` 标装饰 |
+| 门禁 | `plugins/cockpit-pptx/lib/geometry.mjs` | 检查 + 修版（纯函数，可单测） |
+| 页门禁 | `plugins/cockpit-pptx/lib/gates.mjs` | 结构性缺陷（空页 / 无文字 / 文字转路径 / 整页位图） |
+| 翻译 | `plugins/cockpit-pptx/lib/svg/*` | SVG → DrawingML；装饰标记透传进 boxes |
+| 复核 | `plugins/cockpit-pptx/lib/verify.mjs` + `lib/png.mjs` | DeckCraft 的 box 与实渲染墨迹 |
+| 编排 | `plugins/cockpit-pptx/lib/runner.mjs` | 并发、重试、修版回合、报告 |
+| 会话态 | `plugins/cockpit-pptx/main.mjs` | run 注册表、设置读取、进度推送、落盘（含 PNG 预览） |
 
 ---
 
@@ -196,12 +196,12 @@ npm test -- pptx     # 单位 / 度量 / 门禁 / 修版 / 版式 / 回落 / ins
 
 ## 8. 代码位置
 
-- 插件入口 / 会话态：`plugins/pptx/main.mjs`
-- 编排（并发 / 重试 / 修版回合 / 报告）：`plugins/pptx/lib/runner.mjs`
-- 版式：`plugins/pptx/lib/designer.mjs`；token：`plugins/pptx/lib/tokens.mjs`
-- 图元模型：`plugins/pptx/lib/layout.mjs`
-- 几何门禁与修版：`plugins/pptx/lib/geometry.mjs`；页门禁：`plugins/pptx/lib/gates.mjs`
-- DeckCraft 校验：`plugins/pptx/lib/verify.mjs`；PNG 解码：`plugins/pptx/lib/png.mjs`
+- 插件入口 / 会话态：`plugins/cockpit-pptx/main.mjs`
+- 编排（并发 / 重试 / 修版回合 / 报告）：`plugins/cockpit-pptx/lib/runner.mjs`
+- 版式：`plugins/cockpit-pptx/lib/designer.mjs`；token：`plugins/cockpit-pptx/lib/tokens.mjs`
+- 图元模型：`plugins/cockpit-pptx/lib/layout.mjs`
+- 几何门禁与修版：`plugins/cockpit-pptx/lib/geometry.mjs`；页门禁：`plugins/cockpit-pptx/lib/gates.mjs`
+- DeckCraft 校验：`plugins/cockpit-pptx/lib/verify.mjs`；PNG 解码：`plugins/cockpit-pptx/lib/png.mjs`
 - 基准脚本：`scripts/pptx-bench.mjs`；大纲 fixture：`scripts/fixtures/pptx-bench.md`
 - 单测：`tests/pptx.test.mjs`
 

@@ -26,6 +26,7 @@ import { createEngineRegistry } from "./engines/registry.mjs";
 import { compareResults, createRustRetriever, createShadowLog, resolveSagConfig } from "./sag2.mjs";
 import { createHostDecisionHandler } from "./decision.mjs";
 import { createDivinaDecisionHandler } from "./divina.mjs";
+import { createRustKnowledgeStore } from "./rust-store.mjs";
 
 const ANSWER_SYSTEM = `你是资料检索助手。只能根据给出的候选片段回答，不允许使用片段之外的知识。
 规则：
@@ -39,7 +40,7 @@ export function createKnowledge({
   // Electron 主进程传入 safeStorage 适配器；自检脚本不传则退化为明文
   engineSeal, engineOpen, engineFetchImpl, engineConfig,
   // 检索引擎：默认 node（零回归）；rust 需要 resources/bin 下的 sagd，失败自动回退
-  engine, sag, sagdBin, sagSpawn, sagShadowFile,
+  engine, sag, sagdBin, sagSpawn, sagShadowFile, rustKb: injectedRustKb,
   // 远程决策回调：provider=host/divina* 时 sagd 会发 decision.evaluate 过来；
   // host 接 Ark listwise（密钥与出网开关都在 Node），divina 接本地 Jev 兼容服务
   decisionChat, decisionModel, decisionDivinaFetch, decisionDivinaTimeoutMs,
@@ -50,7 +51,9 @@ export function createKnowledge({
 } = {}) {
   const root = dir || path.join(process.cwd(), ".knowledge");
   fs.mkdirSync(root, { recursive: true });
-  const db = openKnowledgeDb(path.join(root, "kb.db"));
+  const dbFile = path.join(root, "kb.db");
+  const db = openKnowledgeDb(dbFile);
+  const rustKb = injectedRustKb || createRustKnowledgeStore({ dbFile, binary: sagdBin, spawnImpl: sagSpawn, logger });
   // engine / sag 允许传函数：设置页改完即时生效，不用重建 store
   const sagConfigOf = () => resolveSagConfig({ engine, sag });
   let rustRetriever = null;
@@ -445,6 +448,292 @@ export function createKnowledge({
     };
   }
 
+  /* ---------- 多知识库 ---------- */
+  const normKb = (value) => String(value || "default").trim() || "default";
+  const parseStrategy = (raw) => {
+    try {
+      const v = JSON.parse(String(raw || "{}"));
+      return {
+        vectorEnabled: v.vectorEnabled !== false,
+        keywordEnabled: v.keywordEnabled !== false,
+        wikiEnabled: v.wikiEnabled !== false,
+      };
+    } catch {
+      return { vectorEnabled: true, keywordEnabled: true, wikiEnabled: true };
+    }
+  };
+  function kbView(row, count = 0) {
+    return {
+      id: row.id,
+      name: row.name || "未命名知识库",
+      description: row.description || "",
+      type: row.type === "faq" ? "faq" : "document",
+      indexing_strategy: parseStrategy(row.indexing_strategy),
+      is_pinned: Boolean(row.is_pinned),
+      knowledge_count: Number(count || 0),
+      created_at: row.created_at || 0,
+      updated_at: row.updated_at || 0,
+    };
+  }
+  function listKnowledgeBasesNode() {
+    const rows = db.prepare(`SELECT b.*, (SELECT COUNT(*) FROM documents d WHERE d.kb = b.id AND d.deleted_at IS NULL) AS cnt
+      FROM knowledge_bases b ORDER BY b.is_pinned DESC, COALESCE(b.updated_at, b.created_at, 0) DESC, b.rowid ASC`).all();
+    return rows.map((row) => kbView(row, row.cnt));
+  }
+  function ensureKbRow(kbId) {
+    const id = normKb(kbId);
+    const row = db.prepare("SELECT * FROM knowledge_bases WHERE id = ?").get(id);
+    if (row) return row;
+    const now = Date.now();
+    db.prepare(`INSERT OR IGNORE INTO knowledge_bases
+      (id, name, description, type, indexing_strategy, is_pinned, created_at, updated_at)
+      VALUES(?, ?, '', 'document', ?, 0, ?, ?)`)
+      .run(id, id === "default" ? "默认知识库" : id, JSON.stringify({ vectorEnabled: true, keywordEnabled: true, wikiEnabled: true }), now, now);
+    return db.prepare("SELECT * FROM knowledge_bases WHERE id = ?").get(id);
+  }
+  function createKnowledgeBaseNode({ name, description = "", type = "document", indexingStrategy } = {}) {
+    const cleanName = String(name || "").trim().slice(0, 80);
+    if (!cleanName) throw new Error("知识库名称不能为空");
+    const id = `kb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const now = Date.now();
+    const strategy = indexingStrategy && typeof indexingStrategy === "object" ? {
+      vectorEnabled: indexingStrategy.vectorEnabled !== false,
+      keywordEnabled: indexingStrategy.keywordEnabled !== false,
+      wikiEnabled: indexingStrategy.wikiEnabled !== false,
+    } : { vectorEnabled: true, keywordEnabled: true, wikiEnabled: true };
+    db.prepare(`INSERT INTO knowledge_bases
+      (id, name, description, type, indexing_strategy, is_pinned, created_at, updated_at)
+      VALUES(?, ?, ?, ?, ?, 0, ?, ?)`)
+      .run(id, cleanName, String(description || "").slice(0, 500), type === "faq" ? "faq" : "document", JSON.stringify(strategy), now, now);
+    return kbView(db.prepare("SELECT * FROM knowledge_bases WHERE id = ?").get(id), 0);
+  }
+  function updateKnowledgeBaseNode({ id, name, description, indexingStrategy, is_pinned } = {}) {
+    const kbId = normKb(id);
+    const row = ensureKbRow(kbId);
+    const nextName = name == null ? row.name : String(name).trim().slice(0, 80);
+    if (!nextName) throw new Error("知识库名称不能为空");
+    const prevStrategy = parseStrategy(row.indexing_strategy);
+    const nextStrategy = indexingStrategy && typeof indexingStrategy === "object" ? {
+      vectorEnabled: indexingStrategy.vectorEnabled !== false,
+      keywordEnabled: indexingStrategy.keywordEnabled !== false,
+      wikiEnabled: indexingStrategy.wikiEnabled !== false,
+    } : prevStrategy;
+    db.prepare(`UPDATE knowledge_bases SET name = ?, description = ?, indexing_strategy = ?, is_pinned = ?, updated_at = ? WHERE id = ?`)
+      .run(nextName,
+        description == null ? row.description || "" : String(description).slice(0, 500),
+        JSON.stringify(nextStrategy),
+        is_pinned == null ? row.is_pinned || 0 : (is_pinned ? 1 : 0),
+        Date.now(), kbId);
+    const cnt = db.prepare("SELECT COUNT(*) AS n FROM documents WHERE kb = ? AND deleted_at IS NULL").get(kbId)?.n || 0;
+    return kbView(db.prepare("SELECT * FROM knowledge_bases WHERE id = ?").get(kbId), cnt);
+  }
+  async function deleteKnowledgeBaseNode({ id } = {}) {
+    const kbId = normKb(id);
+    if (kbId === "default") throw new Error("默认知识库不能删除");
+    const docs = db.prepare("SELECT id FROM documents WHERE kb = ? AND deleted_at IS NULL").all(kbId);
+    const now = Date.now();
+    for (const doc of docs) {
+      db.prepare("UPDATE documents SET status = 'deleted', deleted_at = ? WHERE id = ?").run(now, doc.id);
+      try { db.prepare("DELETE FROM chunks WHERE doc_id = ?").run(doc.id); } catch { /* ignore */ }
+    }
+    db.prepare("DELETE FROM kb_folders WHERE kb = ?").run(kbId);
+    db.prepare("DELETE FROM knowledge_bases WHERE id = ?").run(kbId);
+    return { ok: true, id: kbId, deletedDocs: docs.length };
+  }
+  function duplicateKnowledgeBaseNode({ id } = {}) {
+    const src = ensureKbRow(id);
+    const copy = createKnowledgeBaseNode({
+      name: `${src.name} 副本`,
+      description: src.description || "",
+      type: src.type === "faq" ? "faq" : "document",
+      indexingStrategy: parseStrategy(src.indexing_strategy),
+    });
+    return copy;
+  }
+  function moveDocumentToKbNode({ docId, kb: targetKb } = {}) {
+    const id = String(docId || "");
+    const kbId = normKb(targetKb);
+    ensureKbRow(kbId);
+    const doc = db.prepare("SELECT id, kb FROM documents WHERE id = ? AND deleted_at IS NULL").get(id);
+    if (!doc) throw new Error("文档不存在");
+    db.prepare("UPDATE documents SET kb = ?, folder_path = '' WHERE id = ?").run(kbId, id);
+    return { ok: true, docId: id, kb: kbId };
+  }
+
+  /** 文档文件夹：按知识库隔离的目录树，可新建 / 重命名 / 移动文档 / 删除。 */
+  const normFolder = (value) => String(value || "").trim().replace(/^\/+|\/+$/g, "").replace(/\/{2,}/g, "/").slice(0, 240);
+  function listFoldersNode({ kb = "default" } = {}) {
+    const kbId = normKb(kb);
+    const rows = db.prepare("SELECT path, created_at FROM kb_folders WHERE kb = ? ORDER BY path").all(kbId);
+    const counts = db.prepare("SELECT COALESCE(folder_path, '') AS path, COUNT(*) AS n FROM documents WHERE deleted_at IS NULL AND kb = ? GROUP BY COALESCE(folder_path, '')").all(kbId);
+    const countMap = new Map(counts.map((r) => [r.path, r.n]));
+    return rows.map((row) => ({ path: row.path, name: row.path.split("/").pop() || row.path, created_at: row.created_at, count: countMap.get(row.path) || 0 }));
+  }
+  function createFolderNode({ path: folder, kb = "default" } = {}) {
+    const kbId = normKb(kb);
+    ensureKbRow(kbId);
+    const target = normFolder(folder);
+    if (!target) throw new Error("文件夹名不能为空");
+    const parts = target.split("/");
+    if (parts.some((part) => part === ".." || part === ".")) throw new Error("文件夹路径不合法");
+    const now = Date.now();
+    const insert = db.prepare("INSERT OR IGNORE INTO kb_folders(kb, path, created_at) VALUES(?, ?, ?)");
+    let acc = "";
+    for (const part of parts) { acc = acc ? `${acc}/${part}` : part; insert.run(kbId, acc, now); }
+    return { ok: true, path: target, folders: listFoldersNode({ kb: kbId }) };
+  }
+  function renameFolderNode({ from, to, kb = "default" } = {}) {
+    const kbId = normKb(kb);
+    const src = normFolder(from); const dst = normFolder(to);
+    if (!src || !dst) throw new Error("文件夹路径不能为空");
+    if (dst === src) return { ok: true, folders: listFoldersNode({ kb: kbId }) };
+    const rows = db.prepare("SELECT path FROM kb_folders WHERE kb = ? AND (path = ? OR path LIKE ?)").all(kbId, src, `${src}/%`);
+    if (!rows.length) throw new Error("文件夹不存在");
+    const now = Date.now();
+    try {
+      db.exec("BEGIN");
+      db.prepare("DELETE FROM kb_folders WHERE kb = ? AND (path = ? OR path LIKE ?)").run(kbId, src, `${src}/%`);
+      const insert = db.prepare("INSERT OR IGNORE INTO kb_folders(kb, path, created_at) VALUES(?, ?, ?)");
+      let acc = "";
+      for (const part of dst.split("/")) { acc = acc ? `${acc}/${part}` : part; insert.run(kbId, acc, now); }
+      for (const row of rows) {
+        const next = dst + row.path.slice(src.length);
+        insert.run(kbId, next, now);
+        db.prepare("UPDATE documents SET folder_path = ? WHERE kb = ? AND folder_path = ?").run(next, kbId, row.path);
+      }
+      db.exec("COMMIT");
+    } catch (err) { try { db.exec("ROLLBACK"); } catch { /* ignore */ } throw err; }
+    return { ok: true, from: src, to: dst, folders: listFoldersNode({ kb: kbId }) };
+  }
+  function deleteFolderNode({ path: folder, kb = "default" } = {}) {
+    const kbId = normKb(kb);
+    const target = normFolder(folder);
+    if (!target) throw new Error("文件夹路径不能为空");
+    const parent = target.includes("/") ? target.split("/").slice(0, -1).join("/") : "";
+    db.exec("BEGIN");
+    try {
+      const rows = db.prepare("SELECT path FROM kb_folders WHERE kb = ? AND (path = ? OR path LIKE ?)").all(kbId, target, `${target}/%`);
+      db.prepare("DELETE FROM kb_folders WHERE kb = ? AND (path = ? OR path LIKE ?)").run(kbId, target, `${target}/%`);
+      for (const row of rows) {
+        const next = parent ? parent + row.path.slice(target.length) : row.path.slice(target.length + 1);
+        if (next) db.prepare("INSERT OR IGNORE INTO kb_folders(kb, path, created_at) VALUES(?, ?, ?)").run(kbId, next, Date.now());
+        db.prepare("UPDATE documents SET folder_path = ? WHERE kb = ? AND folder_path = ?").run(next, kbId, row.path);
+      }
+      db.exec("COMMIT");
+    } catch (err) { try { db.exec("ROLLBACK"); } catch { /* ignore */ } throw err; }
+    return { ok: true, folders: listFoldersNode({ kb: kbId }) };
+  }
+  function moveDocumentToFolderNode({ docId, folderPath, kb } = {}) {
+    const id = String(docId || ""); const target = normFolder(folderPath);
+    const doc = db.prepare("SELECT id, kb FROM documents WHERE id = ? AND deleted_at IS NULL").get(id);
+    if (!doc) throw new Error("文档不存在");
+    const kbId = kb ? normKb(kb) : (doc.kb || "default");
+    if (target && !db.prepare("SELECT 1 FROM kb_folders WHERE kb = ? AND path = ?").get(kbId, target)) throw new Error("目标文件夹不存在");
+    db.prepare("UPDATE documents SET folder_path = ? WHERE id = ?").run(target, id);
+    return { ok: true, docId: id, folder_path: target };
+  }
+  function renameDocumentTitle({ docId, title } = {}) { return renameDocument({ docId, title }); }
+
+  /** 画廊：列出知识库文档里的图片资产（原生图片文档 + 已缓存的页图 + 必要时渲染 PDF 首页） */
+  async function listGalleryNode({ limit = 120, renderFirst = true, kb } = {}) {
+    const max = Math.max(1, Math.min(500, Number(limit) || 120));
+    const kbId = kb ? normKb(kb) : "";
+    const docs = kbId
+      ? db.prepare(
+          `SELECT id, uri, title, status, parser, engine, pages_total, indexed_at, created_at
+             FROM documents WHERE deleted_at IS NULL AND kb = ?
+            ORDER BY COALESCE(created_at, indexed_at, 0) DESC, rowid DESC`
+        ).all(kbId)
+      : db.prepare(
+          `SELECT id, uri, title, status, parser, engine, pages_total, indexed_at, created_at
+             FROM documents WHERE deleted_at IS NULL
+            ORDER BY COALESCE(created_at, indexed_at, 0) DESC, rowid DESC`
+        ).all();
+    const extOf = (file) => path.extname(String(file || "")).toLowerCase();
+    const mimeOf = (ext) => ({ ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff" })[ext] || "image/png";
+    const chunkRows = db.prepare("SELECT doc_id, page_no, text FROM chunks ORDER BY COALESCE(page_no,0), COALESCE(char_start,0)").all();
+    const pageText = new Map();
+    const docText = new Map();
+    for (const row of chunkRows) {
+      const text = String(row.text || "").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      const key = `${row.doc_id}:${Number(row.page_no || 1)}`;
+      if (!pageText.has(key)) pageText.set(key, []);
+      pageText.get(key).push(text);
+      if (!docText.has(row.doc_id)) docText.set(row.doc_id, []);
+      docText.get(row.doc_id).push(text);
+    }
+    const snippetOf = (docId, page) => {
+      const text = (pageText.get(`${docId}:${page}`) || docText.get(docId) || []).join(" ").slice(0, 400);
+      return text;
+    };
+    const items = [];
+    let renderedPdf = 0;
+    for (const doc of docs) {
+      if (items.length >= max) break;
+      const ext = extOf(doc.uri);
+      if ([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"].includes(ext) && doc.uri && fs.existsSync(doc.uri)) {
+        const buf = fs.readFileSync(doc.uri);
+        items.push({
+          id: `doc:${doc.id}:0`, docId: doc.id, docTitle: doc.title, page: 1, kind: "image",
+          title: doc.title, dataUrl: `data:${mimeOf(ext)};base64,${buf.toString("base64")}`, bytes: buf.length,
+          caption: doc.title, text: snippetOf(doc.id, 1),
+          indexedAt: doc.indexed_at || doc.created_at || 0,
+        });
+        continue;
+      }
+      const dir = path.join(filesDir, String(doc.id));
+      let cached = [];
+      if (fs.existsSync(dir)) {
+        cached = fs.readdirSync(dir).filter((name) => /^p\d+\.png$/i.test(name))
+          .sort((a, b) => Number(a.match(/\d+/)?.[0] || 0) - Number(b.match(/\d+/)?.[0] || 0));
+      }
+      if (!cached.length && renderFirst && ext === ".pdf" && renderedPdf < 12) {
+        renderedPdf += 1;
+        try { await pageImageOf(doc.id, 1, { scale: 1.2 }); } catch { /* 渲染失败就跳过这一份 */ }
+        if (fs.existsSync(dir)) cached = fs.readdirSync(dir).filter((name) => /^p\d+\.png$/i.test(name)).sort();
+      }
+      for (const name of cached) {
+        if (items.length >= max) break;
+        const buf = fs.readFileSync(path.join(dir, name));
+        const page = Number(name.match(/\d+/)?.[0] || 1);
+        items.push({
+          id: `doc:${doc.id}:${page}`, docId: doc.id, docTitle: doc.title, page, kind: "page",
+          title: `${doc.title} · p${page}`, dataUrl: `data:image/png;base64,${buf.toString("base64")}`, bytes: buf.length,
+          caption: `${doc.title} · p${page}`, text: snippetOf(doc.id, page),
+          indexedAt: doc.indexed_at || doc.created_at || 0,
+        });
+      }
+    }
+    return { items, total: items.length, docCount: docs.length };
+  }
+
+  async function listGallery({ limit = 120, renderFirst = true, kb } = {}) {
+    if (rustKb.available && !kb) {
+      try {
+        if (renderFirst) {
+          const docsForRender = db.prepare("SELECT id, uri FROM documents WHERE deleted_at IS NULL").all();
+          let rendered = 0;
+          for (const doc of docsForRender) {
+            if (rendered >= 12) break;
+            const ext = path.extname(String(doc.uri || "")).toLowerCase();
+            if (ext !== ".pdf") continue;
+            const dir = path.join(filesDir, String(doc.id));
+            const has = fs.existsSync(dir) && fs.readdirSync(dir).some((n) => /^p\d+\.png$/i.test(n));
+            if (has) continue;
+            rendered += 1;
+            try { await pageImageOf(doc.id, 1, { scale: 1.2 }); } catch { /* skip */ }
+          }
+        }
+        const res = await rustKb.galleryList(filesDir, limit);
+        return { items: Array.isArray(res?.items) ? res.items : [], total: Number(res?.total) || 0, docCount: db.prepare("SELECT COUNT(*) AS n FROM documents WHERE deleted_at IS NULL").get()?.n || 0 };
+      } catch (err) {
+        logger?.warn?.(`[knowledge] Rust gallery fallback: ${String(err?.message || err)}`);
+      }
+    }
+    return listGalleryNode({ limit, renderFirst, kb });
+  }
+
   /** 片段列表：按页 / 偏移排序，给预览与「分块编辑」用 */
   function listChunks(docId) {
     const id = String(docId || "");
@@ -552,10 +841,80 @@ export function createKnowledge({
     return { ok: true, id, title: next };
   }
 
+  async function listFolders(args = {}) { return listFoldersNode(args); }
+  async function createFolder(args = {}) { return createFolderNode(args); }
+  async function renameFolder(args = {}) { return renameFolderNode(args); }
+  async function deleteFolder(args = {}) { return deleteFolderNode(args); }
+  async function moveDocumentToFolder(args = {}) { return moveDocumentToFolderNode(args); }
+  async function setDocumentTagsRust(args = {}) {
+    const id = String(args.docId || "");
+    const list = [...new Set((Array.isArray(args.tags) ? args.tags : []).map((tag) => String(tag || "").trim().slice(0, 24)).filter(Boolean))].slice(0, 12);
+    if (rustKb.available) { try { return await rustKb.tagsSet(id, list); } catch (err) { logger?.warn?.(`[knowledge] Rust tags fallback: ${String(err?.message || err)}`); } }
+    const doc = db.prepare("SELECT id FROM documents WHERE id = ? AND deleted_at IS NULL").get(id);
+    if (!doc) throw new Error("文档不存在");
+    db.prepare("DELETE FROM document_tags WHERE doc_id = ?").run(id);
+    const insert = db.prepare("INSERT OR IGNORE INTO document_tags(doc_id, tag, created_at) VALUES(?, ?, ?)");
+    const now = Date.now();
+    for (const tag of list) insert.run(id, tag, now);
+    return { ok: true, docId: id, tags: list };
+  }
+  async function listDocumentsRust({ kb, limit = 200 } = {}) {
+    if (rustKb.available && !kb) { try { return await rustKb.docsList(limit); } catch (err) { logger?.warn?.(`[knowledge] Rust docs list fallback: ${String(err?.message || err)}`); } }
+    return listDocumentsNode({ kb, limit });
+  }
+  async function batchRust({ ids = [], action, folderPath, tags = [] } = {}) {
+    if (rustKb.available) {
+      if (action === "tags") return rustKb.batchTags(ids, tags);
+      if (action === "move") return rustKb.batchMove(ids, folderPath);
+    }
+    const results = [];
+    for (const id of ids) {
+      try {
+        if (action === "tags") await setDocumentTagsRust({ docId: id, tags });
+        else if (action === "move") await moveDocumentToFolder({ docId: id, folderPath });
+        results.push({ id, ok: true });
+      } catch (err) { results.push({ id, ok: false, error: String(err?.message || err) }); }
+    }
+    return { results };
+  }
+
+  function listDocumentsNode({ kb, limit = 200 } = {}) {
+    const params = [];
+    let sql = `SELECT id, kb, uri, title, kind, parser, engine, pages_total, status, index_mode,
+                      error_code, error_text, created_at, indexed_at, COALESCE(folder_path, '') AS folder_path
+               FROM documents WHERE deleted_at IS NULL`;
+    if (kb) { sql += " AND kb = ?"; params.push(kb); }
+    sql += " ORDER BY COALESCE(created_at, indexed_at, 0) DESC, rowid DESC LIMIT ?";
+    params.push(Math.max(1, Math.min(1000, Number(limit) || 200)));
+    const rows = db.prepare(sql).all(...params);
+    const tagRows = db.prepare("SELECT doc_id, tag FROM document_tags ORDER BY created_at, tag").all();
+    const tagsByDoc = new Map();
+    for (const row of tagRows) {
+      if (!tagsByDoc.has(row.doc_id)) tagsByDoc.set(row.doc_id, []);
+      tagsByDoc.get(row.doc_id).push(row.tag);
+    }
+    return rows.map((row) => ({ ...row, tags: tagsByDoc.get(row.id) || [] }));
+  }
   return {
     root,
     db,
     preview,
+    gallery: listGallery,
+    rustKb,
+    listKnowledgeBases: () => listKnowledgeBasesNode(),
+    createKnowledgeBase: (args) => createKnowledgeBaseNode(args || {}),
+    updateKnowledgeBase: (args) => updateKnowledgeBaseNode(args || {}),
+    deleteKnowledgeBase: (args) => deleteKnowledgeBaseNode(args || {}),
+    duplicateKnowledgeBase: (args) => duplicateKnowledgeBaseNode(args || {}),
+    moveDocumentToKb: (args) => moveDocumentToKbNode(args || {}),
+    listFolders,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    moveDocumentToFolder,
+    setDocumentTags: setDocumentTagsRust,
+    listDocumentsRust,
+    batchRust,
     pageImage: pageImageOf,
     cite,
     citationsOfDoc,
@@ -579,19 +938,8 @@ export function createKnowledge({
     probe: () => arkProbe({ key: keyOf() }),
     search,
     ask,
-    listDocuments: ({ kb, limit = 200 } = {}) => {
-      const params = [];
-      let sql = `SELECT id, kb, uri, title, kind, parser, engine, pages_total, status, index_mode,
-                        error_code, error_text, created_at, indexed_at
-                 FROM documents WHERE deleted_at IS NULL`;
-      if (kb) { sql += " AND kb = ?"; params.push(kb); }
-      // 按「导入时间」排，不按 indexed_at：重新解析会刷新 indexed_at，
-      // 用它排序会让资料在重解析 / 换引擎后突然跳到最前面，看起来像「一操作就乱序」。
-      // rowid 兜底，同一毫秒导入的多份资料也有稳定次序。
-      sql += " ORDER BY COALESCE(created_at, indexed_at, 0) DESC, rowid DESC LIMIT ?";
-      params.push(Math.max(1, Math.min(1000, Number(limit) || 200)));
-      return db.prepare(sql).all(...params);
-    },
+    listDocuments: listDocumentsNode,
+    async listDocumentsPreferred(opt = {}) { return listDocumentsRust(opt); },
     ingestFile: async (file, opts = {}) => {
       const vlm = async (pages, sourceFile) => {
         const key = keyOf();

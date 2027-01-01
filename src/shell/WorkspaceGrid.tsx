@@ -22,6 +22,8 @@ import type { PaneId } from "./paneLayout";
 export interface WorkspaceGridProps {
   /** 终端模式才显示；false 时仍然挂载，只是 display:none */
   visible: boolean;
+  /** ZCode 外壳：左栏是壳级持久侧栏，所有视图都保留；主面/右栏只在工作台显示 */
+  leftAlwaysVisible?: boolean;
   /** 左栏内容（任务列表 / ZCode 的会话列表） */
   left: ReactNode;
   /** 主面：终端面板 */
@@ -42,17 +44,50 @@ export interface WorkspaceGridProps {
 }
 
 export function WorkspaceGrid({
-  visible, left, main, overlay, files,
+  visible, leftAlwaysVisible = false, left, main, overlay, files,
   collapsed, togglePane, maximized,
   resizeTodo, resizeFiles,
   sep1, sep3, pluginPanelOpen,
 }: WorkspaceGridProps) {
+  if (leftAlwaysVisible) {
+    return (
+      <>
+        <div className={`left-stack${collapsed.todo ? " todo-collapsed" : ""}`}>
+          {collapsed.todo
+            ? <CollapsedPane label="侧栏" title="侧栏" icon={<ListIcon size={16} />} onExpand={() => togglePane("todo")} />
+            : left}
+        </div>
+        {visible && (
+          <>
+            {sep1 === "6px" ? <Splitter onDelta={resizeTodo} /> : <div className="splitter-off" />}
+            <div className={`terminal-slot is-stacked${maximized === "terminal" ? " pane-max-target" : ""}`}>
+              <div className="terminal-slot-main" style={{ display: collapsed.terminal ? "none" : "flex" }}>
+                {main}
+              </div>
+              {overlay}
+              {collapsed.terminal && (
+                <CollapsedPane label="工作" title="工作台" icon={<TerminalIcon size={16} />} onExpand={() => togglePane("terminal")} />
+              )}
+            </div>
+            {!pluginPanelOpen && (
+              <>
+                {sep3 === "6px" ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
+                {collapsed.files
+                  ? <CollapsedPane label="文件" title="文件" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+                  : files}
+              </>
+            )}
+          </>
+        )}
+      </>
+    );
+  }
   return (
     <div className="workspace-view" style={{ display: visible ? "contents" : "none" }}>
       <>
         <div className={`left-stack${collapsed.todo ? " todo-collapsed" : ""}`}>
           {collapsed.todo
-            ? <CollapsedPane label="TODO" title="TODO 列表" icon={<ListIcon size={16} />} onExpand={() => togglePane("todo")} />
+            ? <CollapsedPane label="侧栏" title="侧栏" icon={<ListIcon size={16} />} onExpand={() => togglePane("todo")} />
             : left}
         </div>
         {sep1 === "6px" ? <Splitter onDelta={resizeTodo} /> : <div className="splitter-off" />}
@@ -69,7 +104,7 @@ export function WorkspaceGrid({
           <>
             {sep3 === "6px" ? <Splitter onDelta={resizeFiles} /> : <div className="splitter-off" />}
             {collapsed.files
-              ? <CollapsedPane label="文件" title="文件 / 会话" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
+              ? <CollapsedPane label="文件" title="文件" icon={<FilesIcon size={16} />} onExpand={() => togglePane("files")} />
               : files}
           </>
         )}

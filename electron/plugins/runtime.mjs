@@ -6,6 +6,7 @@
  */
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 const port = process.parentPort;
 const pluginDir = process.argv[2];
@@ -19,6 +20,8 @@ const listeners = new Map();
 const cancelers = new Set();
 const pending = new Map();
 let nextId = 1;
+/** 当前命令来自哪条会话：ctx.chat.* 用它在多会话之间把上下文 / 草稿送回正确的对话 */
+const commandThread = new AsyncLocalStorage();
 
 function send(message) {
   try { port?.postMessage(message); } catch { /* host gone */ }
@@ -26,10 +29,14 @@ function send(message) {
 
 function request(method, params = {}) {
   const id = `p${nextId++}`;
+  const threadId = commandThread.getStore() || "";
+  const payload = threadId && typeof params === "object" && params && !("threadId" in params)
+    ? { ...params, threadId }
+    : params;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timeout`)); }, 30000);
     pending.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: (err) => { clearTimeout(timer); reject(err); } });
-    send({ type: "api", id, method, params });
+    send({ type: "api", id, method, params: payload });
   });
 }
 
@@ -202,7 +209,8 @@ function onMessage(event) {
     return;
   }
   if (msg.type === "command") {
-    (async () => {
+    const threadId = String(msg.args?.threadId || "");
+    commandThread.run(threadId, async () => {
       try {
         const handler = commands.get(String(msg.commandId));
         if (!handler) throw new Error(`command not registered: ${msg.commandId}`);
@@ -210,7 +218,7 @@ function onMessage(event) {
       } catch (err) {
         send({ type: "command-result", id: msg.id, ok: false, error: String(err?.message || err) });
       }
-    })();
+    });
     return;
   }
   if (msg.type === "event") {

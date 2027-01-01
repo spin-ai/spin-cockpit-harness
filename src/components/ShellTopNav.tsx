@@ -1,67 +1,69 @@
-import { useT } from "../i18n";
-import type { View } from "./Rail";
-import { shellGlyph } from "./ShellIcons";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PanelCollapseIcon,
+} from "./Icons";
 
 /**
- * ZCode 外壳的顶部导航（横向）。
+ * ZCode 外壳的顶部浮层（只覆盖左栏宽度，不占一整行）。
  *
- * 为什么要它：ZCode 的 app shell **没有左侧图标 rail**——导航在顶部/侧栏里。
- * 所以切到 ZCode 时把 rail 收掉、把同一组入口搬到顶部一条 40px 的横向导航，
- * 而不是留一根和参考产品不一样的竖栏。其余外壳（Rail / ORCA）仍用竖 rail。
+ * 对齐 third-part/ZCode 的 DesktopTopOverlay：侧栏顶部留 48px 空带，浮层里只有
+ * 侧栏开合＋任务级前进/后退。全局搜索走命令面板（⌘K）和侧栏搜索，当前页标题
+ * 交给各页自己的 PageHeader —— 顶栏不再重复标题，也不再多一条空横栏。
+ * 侧栏收起后浮层不挂载（收起窄条本身就是展开入口）。
  */
-export function ShellTopNav({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant, onOpenFeishu }: {
-  view: View;
-  onChange: (v: View) => void;
-  notesEnabled?: boolean;
-  badges?: Partial<Record<View, number>>;
-  assistantOpen?: boolean;
-  onToggleAssistant?: () => void;
-  onOpenFeishu?: () => void;
+export function ShellTopNav({
+  onToggleSidebar,
+  canGoBack = false,
+  canGoForward = false,
+  onBack,
+  onForward,
+}: {
+  onToggleSidebar?: () => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onBack?: () => void;
+  onForward?: () => void;
 }) {
-  const t = useT();
-  const items: { id: View; label: string }[] = [
-    { id: "workspace", label: t("nav.workspace") },
-    { id: "terminal", label: t("nav.terminal") },
-    { id: "projects", label: t("nav.projects") },
-    { id: "scene", label: t("nav.scene") },
-    { id: "memory", label: t("nav.memory") },
-    ...(notesEnabled ? [{ id: "notes" as View, label: t("nav.knowledge") }] : []),
-    { id: "persona" as View, label: t("nav.people") },
-    { id: "plugins" as View, label: t("nav.plugins") },
-  ];
   return (
-    <nav className="shell-topnav" aria-label="主导航">
-      {onToggleAssistant && (
+    <header className="shell-topnav" aria-label="顶部工具栏">
+      <div className="shell-topnav-brand" title="Cockpit Harness" aria-label="Cockpit Harness">
+        <img src="./icon.png" alt="" />
+        <b>Cockpit Harness</b>
+      </div>
+      <span className="shell-topnav-spacer" />
+      {onToggleSidebar && (
         <button
-          className={`shell-topnav-btn ${assistantOpen ? "on" : ""}`}
-          aria-pressed={assistantOpen}
-          onClick={onToggleAssistant}
-          title="小龙"
+          type="button"
+          className="icon-btn"
+          title="收起侧栏"
+          aria-label="收起侧栏"
+          aria-expanded={true}
+          onClick={onToggleSidebar}
         >
-          <span>{t("nav.assistant")}</span>
+          <PanelCollapseIcon size={15} />
         </button>
       )}
-      {items.map((it) => {
-        const Glyph = shellGlyph(it.id);
-        return (
-        <button
-          key={it.id}
-          className={`shell-topnav-btn ${view === it.id ? "on" : ""}`}
-          aria-current={view === it.id ? "page" : undefined}
-          onClick={() => onChange(it.id)}
-        >
-          {Glyph ? <Glyph size={17} strokeWidth={1.9} aria-hidden /> : null}
-          <span>{it.label}</span>
-          {badges[it.id] ? <em>{badges[it.id]! > 99 ? "99+" : badges[it.id]}</em> : null}
-        </button>
-        );
-      })}
-      <span className="shell-topnav-gap" />
-      <button className={`shell-topnav-btn ${view === "guide" ? "on" : ""}`} onClick={() => onChange("guide")}><span>{t("nav.guide")}</span></button>
-      {onOpenFeishu && (
-        <button className="shell-topnav-btn" onClick={onOpenFeishu} title={t("nav.feishu")}><span>{t("nav.feishu")}</span></button>
-      )}
-      <button className={`shell-topnav-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")}><span>{t("nav.settings")}</span></button>
-    </nav>
+      <button
+        type="button"
+        className="icon-btn"
+        title="后退"
+        aria-label="后退"
+        disabled={!canGoBack}
+        onClick={onBack}
+      >
+        <ChevronLeftIcon size={15} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        title="前进"
+        aria-label="前进"
+        disabled={!canGoForward}
+        onClick={onForward}
+      >
+        <ChevronRightIcon size={15} />
+      </button>
+    </header>
   );
 }

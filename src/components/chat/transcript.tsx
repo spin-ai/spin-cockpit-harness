@@ -387,7 +387,9 @@ function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, 
   if (isUser) {
     return (
       <div className={`ds-user${flash ? " chat-flash" : ""}`} data-msg-id={m.id}>
-        {m.context && <UserContextChip ctx={m.context} />}
+        {(Array.isArray(m.context) ? m.context : m.context ? [m.context] : []).map((ctx, i) => (
+          <UserContextChip key={`${ctx.pluginId || "dom"}:${ctx.viewId || ""}:${ctx.selector}:${i}`} ctx={ctx} />
+        ))}
         {editing ? (
           <div className="ds-edit">
             <textarea
@@ -434,7 +436,9 @@ function ChatMessageImpl({ message: m, agentName, now, copied, onCopy, onRetry, 
 
   return (
     <div className={`ds-assistant ${m.kind === "error" ? "is-error" : ""}${flash ? " chat-flash" : ""}`} data-msg-id={m.id}>
-      {m.context && <UserContextChip ctx={m.context} />}
+      {(Array.isArray(m.context) ? m.context : m.context ? [m.context] : []).map((ctx, i) => (
+        <UserContextChip key={`${ctx.pluginId || "dom"}:${ctx.viewId || ""}:${ctx.selector}:${i}`} ctx={ctx} />
+      ))}
       {m.kind === "error" && missingKeyInfo(m.content) && (() => {
         const info = missingKeyInfo(m.content)!;
         const env = info.envVars[0];

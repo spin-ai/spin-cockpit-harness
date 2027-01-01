@@ -2019,7 +2019,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
         <div className="analytics-empty">
           <EmptyState
             title="把一张表变成图"
-            desc="小表导入 CSV / 粘贴表格，亿级数据用 DuckDB 打开本地 CSV / Parquet；点图上的类目就把这一个点作为上下文问对话。"
+            desc="导入 CSV / 粘贴表格；大数据用 DuckDB 打开本地文件。"
             action={
               <>
                 <button className="btn tiny" onClick={() => fileRef.current?.click()}><SheetIcon size={13} />导入文件</button>

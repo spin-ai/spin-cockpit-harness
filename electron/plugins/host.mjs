@@ -10,42 +10,16 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import AdmZip from "adm-zip";
 import { shell, utilityProcess } from "electron";
-import { buildPiResourceArgs, validatePluginResourcePaths } from "./pi-resources.mjs";
+import { pluginMainPath, validateManifest } from "./spec.mjs";
+import {
+  buildPluginRouter, materializePluginRouter, resolvePluginCommandRoute, resolvePluginView,
+  routeForCommand, routeForPlugin,
+} from "./router.mjs";
 
-const API_VERSION = 1;
 const PLUGIN_MANIFEST = "plugin.json";
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
-}
-
-function pluginMainPath(dir, manifest) {
-  const main = String(manifest?.main || "main.mjs").replace(/^[/\\]+/, "");
-  const full = path.resolve(dir, main);
-  if (full !== dir && !full.startsWith(dir + path.sep)) throw new Error("plugin main outside plugin directory");
-  return full;
-}
-
-function validateManifest(raw, dir) {
-  if (!raw || typeof raw !== "object") throw new Error("plugin.json is invalid");
-  const id = String(raw.id || "").trim();
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,100}$/.test(id)) throw new Error("plugin.id is invalid");
-  const apiVersion = Number(raw.apiVersion || 0);
-  if (apiVersion !== API_VERSION) throw new Error(`plugin requires apiVersion ${apiVersion}, host supports ${API_VERSION}`);
-  if (!raw.name || !raw.version) throw new Error("plugin name/version is required");
-  if (!raw.main) throw new Error("plugin.main is required");
-  pluginMainPath(dir, raw);
-  validatePluginResourcePaths(raw.contributes, dir);
-  const permissions = Array.isArray(raw.permissions) ? raw.permissions.map(String) : [];
-  return {
-    ...raw,
-    id,
-    name: String(raw.name).slice(0, 120),
-    version: String(raw.version).slice(0, 40),
-    apiVersion,
-    permissions,
-    contributes: raw.contributes && typeof raw.contributes === "object" ? raw.contributes : {},
-  };
 }
 
 export class PluginHost {
@@ -73,6 +47,86 @@ export class PluginHost {
       ? path.join(process.resourcesPath, "app.asar.unpacked", "electron", "plugins", "runtime.mjs")
       : path.join(here, "runtime.mjs");
     this.nextRequest = 1;
+    /** 插件路由表缓存：plugins 启停 / 版本 / 路径变了才重建 */
+    this._router = null;
+    this._routerKey = "";
+    this._materialized = null;
+    this._materializedKey = "";
+  }
+
+  routerKey() {
+    return this.statePlugins().map((p) => `${p.id}:${p.enabled ? 1 : 0}:${p.version || ""}:${p.path || ""}`).sort().join("|");
+  }
+
+  router() {
+    const key = this.routerKey();
+    if (!this._router || this._routerKey !== key) {
+      this._router = buildPluginRouter(this.statePlugins());
+      this._routerKey = key;
+      this._materialized = null;
+      this._materializedKey = "";
+    }
+    return this._router;
+  }
+
+  materialized() {
+    const router = this.router();
+    const root = this.app?.getPath ? this.app.getPath("userData") : path.join(process.cwd(), ".cockpit-router");
+    const key = `${this._routerKey}|${root}`;
+    if (!this._materialized || this._materializedKey !== key) {
+      this._materialized = materializePluginRouter(router, root);
+      this._materializedKey = key;
+    }
+    return this._materialized;
+  }
+
+  binDir() {
+    return this.materialized().binDir;
+  }
+
+  pluginRoute(pluginId) {
+    return routeForPlugin(this.router(), pluginId);
+  }
+
+  commandRoute(pluginId, commandId) {
+    const router = this.router();
+    const declared = router.commands.find((c) => c.pluginId === pluginId && c.id === commandId);
+    return declared ? declared.route : routeForCommand(router, pluginId, commandId);
+  }
+
+  declaredCommandRoute(pluginId, commandId) {
+    const hit = this.router().commands.find((c) => c.pluginId === pluginId && c.id === commandId);
+    return hit ? hit.route : "";
+  }
+
+  resolveCommand({ route = "", pluginId = "", commandId = "" } = {}) {
+    const router = this.router();
+    if (route) {
+      const hit = resolvePluginCommandRoute(router, route);
+      if (!hit) throw new Error(`未知插件命令路由：/${String(route).replace(/^\//, "")}`);
+      return { pluginId: hit.pluginId, commandId: hit.id, route: hit.route };
+    }
+    const pid = String(pluginId || "");
+    const cid = String(commandId || "");
+    if (!pid && cid) {
+      const hits = router.commandById.get(cid) || [];
+      if (hits.length !== 1) throw new Error(`插件命令路由不明确：/${cid}${hits.length > 1 ? "（请带上插件 route）" : ""}`);
+      const hit = hits[0];
+      return { pluginId: hit.pluginId, commandId: hit.id, route: hit.route };
+    }
+    const rec = this.record(pid);
+    if (!rec) throw new Error("plugin not found");
+    if (!rec.enabled) throw new Error("plugin is disabled");
+    const declared = router.commands.find((c) => c.pluginId === pid && c.id === cid);
+    return {
+      pluginId: pid,
+      commandId: cid,
+      route: declared ? declared.route : routeForCommand(router, pid, cid),
+    };
+  }
+
+  resolveView(args = {}) {
+    return resolvePluginView(this.router(), args);
   }
 
   async start() {
@@ -110,7 +164,7 @@ export class PluginHost {
         const raw = readJson(path.join(dir, PLUGIN_MANIFEST));
         if (!raw) continue;
         try {
-          const manifest = validateManifest(raw, dir);
+          const manifest = validateManifest(raw, dir, { builtin });
           if (seen.has(manifest.id)) {
             console.warn(`[plugins] skip duplicate ${manifest.id} at ${dir} (prefer builtin)`);
             continue;
@@ -237,8 +291,18 @@ export class PluginHost {
     if (!plugin.manifest?.main) throw new Error("plugin main is missing");
     const dir = path.resolve(plugin.path);
     pluginMainPath(dir, plugin.manifest);
+    const route = this.pluginRoute(plugin.id);
+    const binDir = this.binDir();
+    const pathParts = [path.join(dir, "bin"), binDir, process.env.PATH || ""].filter(Boolean);
     const child = utilityProcess.fork(this.runtimePath, [dir], {
-      env: { ...process.env, COCKPIT_PLUGIN_ID: plugin.id, COCKPIT_PLUGIN_DIR: dir },
+      env: {
+        ...process.env,
+        PATH: pathParts.join(path.delimiter),
+        COCKPIT_PLUGIN_ID: plugin.id,
+        COCKPIT_PLUGIN_DIR: dir,
+        COCKPIT_PLUGIN_ROUTE: route,
+        COCKPIT_PLUGIN_BIN_DIR: binDir,
+      },
       stdio: "pipe",
     });
     this.children.set(plugin.id, child);
@@ -481,7 +545,7 @@ export class PluginHost {
       case "chat.draft": {
         const input = params.input || {};
         const win = this.getWin();
-        win?.webContents.send("harness:plugin-chat-draft", { pluginId, text: String(input.text || ""), context: input.context || null });
+        win?.webContents.send("harness:plugin-chat-draft", { pluginId, threadId: String(params.threadId || ""), text: String(input.text || ""), context: input.context || null });
         return true;
       }
       case "chat.insert": {
@@ -522,17 +586,19 @@ export class PluginHost {
           outerHTML: "",
           component: String(raw.component || ""),
         };
-        this.getWin()?.webContents.send("harness:plugin-context", { pluginId, context });
+        this.getWin()?.webContents.send("harness:plugin-context", { pluginId, threadId: String(params.threadId || ""), context });
         return true;
       }
       case "chat.context.clear": {
         if (!permission("ui:context")) throw new Error("permission denied: ui:context");
-        this.getWin()?.webContents.send("harness:plugin-context", { pluginId, context: null });
+        this.getWin()?.webContents.send("harness:plugin-context", { pluginId, threadId: String(params.threadId || ""), context: null });
         return true;
       }
       case "chat.openPanel": {
         if (!permission("ui:panel") && !permission("ui:view")) throw new Error("permission denied: ui:panel");
-        this.getWin()?.webContents.send("harness:plugin-open-view", { id: String(params.viewId || ""), pluginId, payload: params.payload ?? null });
+        const viewId = String(params.viewId || "");
+        const view = this.resolveView({ pluginId, viewId });
+        this.getWin()?.webContents.send("harness:plugin-open-view", { id: viewId, pluginId, route: view?.route || "", payload: params.payload ?? null });
         return true;
       }
       case "notify": {
@@ -540,7 +606,9 @@ export class PluginHost {
         return true;
       }
       case "ui.openView": {
-        this.getWin()?.webContents.send("harness:plugin-open-view", { id: String(params.id || "") });
+        const viewId = String(params.id || "");
+        const view = this.resolveView({ pluginId, viewId }) || this.resolveView({ viewId });
+        this.getWin()?.webContents.send("harness:plugin-open-view", { id: viewId, pluginId: view?.pluginId || pluginId, route: view?.route || "" });
         return true;
       }
       case "ui.post": {
@@ -577,34 +645,46 @@ export class PluginHost {
         confirm: a.confirm ? String(a.confirm).slice(0, 240) : undefined,
       };
       if (a.command && typeof a.command === "object" && a.command.commandId) {
+        const targetPlugin = String(a.command.pluginId || pluginId);
+        const commandId = String(a.command.commandId).slice(0, 120);
         out.command = {
-          pluginId: String(a.command.pluginId || pluginId),
-          commandId: String(a.command.commandId).slice(0, 120),
+          pluginId: targetPlugin,
+          commandId,
+          route: this.declaredCommandRoute(targetPlugin, commandId) || undefined,
           args: a.command.args ?? undefined,
         };
       }
       if (a.openView && typeof a.openView === "object" && a.openView.viewId) {
+        const targetPlugin = String(a.openView.pluginId || pluginId);
+        const viewId = String(a.openView.viewId).slice(0, 120);
         out.openView = {
-          pluginId: String(a.openView.pluginId || pluginId),
-          viewId: String(a.openView.viewId).slice(0, 120),
+          pluginId: targetPlugin,
+          viewId,
+          route: this.router().views.find((v) => v.pluginId === targetPlugin && v.id === viewId)?.route,
           payload: a.openView.payload ?? undefined,
         };
       }
       if (a.pickFile && typeof a.pickFile === "object" && (a.pickFile.commandId || a.pickFile.viewId)) {
+        const targetPlugin = a.pickFile.pluginId ? String(a.pickFile.pluginId).slice(0, 120) : pluginId;
+        const commandId = a.pickFile.commandId ? String(a.pickFile.commandId).slice(0, 120) : undefined;
         out.pickFile = {
           accept: a.pickFile.accept ? String(a.pickFile.accept).slice(0, 200) : undefined,
-          pluginId: a.pickFile.pluginId ? String(a.pickFile.pluginId).slice(0, 120) : undefined,
-          commandId: a.pickFile.commandId ? String(a.pickFile.commandId).slice(0, 120) : undefined,
+          pluginId: targetPlugin,
+          commandId,
+          route: commandId ? this.declaredCommandRoute(targetPlugin, commandId) || undefined : undefined,
           viewId: a.pickFile.viewId ? String(a.pickFile.viewId).slice(0, 120) : undefined,
           field: ["path", "image", "text"].includes(a.pickFile.field) ? a.pickFile.field : undefined,
           args: a.pickFile.args && typeof a.pickFile.args === "object" ? a.pickFile.args : undefined,
         };
       }
       if (a.paste && typeof a.paste === "object" && a.paste.commandId && ["image", "path", "text"].includes(a.paste.kind)) {
+        const targetPlugin = a.paste.pluginId ? String(a.paste.pluginId).slice(0, 120) : pluginId;
+        const commandId = String(a.paste.commandId).slice(0, 120);
         out.paste = {
           kind: a.paste.kind,
-          pluginId: a.paste.pluginId ? String(a.paste.pluginId).slice(0, 120) : undefined,
-          commandId: String(a.paste.commandId).slice(0, 120),
+          pluginId: targetPlugin,
+          commandId,
+          route: this.declaredCommandRoute(targetPlugin, commandId) || undefined,
           args: a.paste.args && typeof a.paste.args === "object" ? a.paste.args : undefined,
         };
       }
@@ -640,6 +720,7 @@ export class PluginHost {
     return {
       id: String(src.id || prev.id || `pc-${crypto.randomUUID().slice(0, 8)}`).slice(0, 120),
       pluginId,
+      pluginRoute: this.pluginRoute(pluginId),
       viewId: str(src.viewId ?? prev.viewId, 120),
       title: String(src.title ?? prev.title ?? plugin.name ?? "插件").slice(0, 160),
       summary: str(src.summary ?? prev.summary, 400),
@@ -667,12 +748,17 @@ export class PluginHost {
   }
 
   commands() {
-    const out = [];
-    for (const p of this.statePlugins()) {
-      if (!p.enabled) continue;
-      for (const c of p.manifest?.contributes?.commands || []) out.push({ pluginId: p.id, id: c.id, title: c.title || c.id, description: c.description || "" });
-    }
-    return out;
+    const router = this.router();
+    const enabled = new Map(this.statePlugins().map((p) => [p.id, Boolean(p.enabled)]));
+    return (router.commands || []).filter((c) => enabled.get(c.pluginId)).map((c) => ({
+      pluginId: c.pluginId,
+      id: c.id,
+      commandId: c.id,
+      route: c.route,
+      namespace: c.namespace,
+      title: c.title || c.id,
+      description: c.description || "",
+    }));
   }
 
   /** manifest 里声明的设置项（供设置页渲染；值从 plugin kv 读） */
@@ -724,17 +810,12 @@ export class PluginHost {
   }
 
   views() {
-    const out = [];
-    for (const p of this.statePlugins()) {
-      if (!p.enabled) continue;
-      for (const v of p.manifest?.contributes?.views || []) out.push({ pluginId: p.id, ...v });
-    }
-    return out;
+    return (this.router().views || []).map((v) => ({ ...v }));
   }
 
-  /** 已启用插件贡献给 pi 的 skill / extension 资源，转成 CLI 参数 */
+  /** 已启用插件贡献给 pi 的 skill / extension：统一经路由表落成 wrapper / 改名 skill 后再传 CLI 参数 */
   piResourceArgs() {
-    return buildPiResourceArgs(this.statePlugins());
+    return this.materialized().piArgs;
   }
 
   /** Community catalog shipped with the app; built-in plugins come from statePlugins(). */
@@ -824,14 +905,26 @@ export class PluginHost {
     if (!dir) return null;
     const raw = readJson(path.join(dir, PLUGIN_MANIFEST));
     if (!raw) throw new Error("选择的目录没有 plugin.json");
-    const manifest = validateManifest(raw, dir);
+    const manifest = validateManifest(raw, dir, { builtin: false });
+    const existing = this.record(manifest.id);
+    if (existing?.builtin) {
+      throw new Error(`内置插件已随应用提供，不能单独安装覆盖：${manifest.id}（在插件页启用 / 禁用即可）`);
+    }
+    if (existing) this.stopPlugin(existing.id, false);
     const target = path.join(this.userRoot, manifest.id);
     fs.rmSync(target, { recursive: true, force: true });
     fs.cpSync(dir, target, { recursive: true });
-    const plugin = validateManifest(raw, target);
-    let record = this.record(plugin.id);
+    const plugin = validateManifest(raw, target, { builtin: false });
+    let record = existing;
     if (record) {
-      record.path = target; record.version = plugin.version; record.manifest = plugin; record.permissions = plugin.permissions || []; record.enabled = false;
+      record.path = target;
+      record.version = plugin.version;
+      record.manifest = plugin;
+      record.permissions = plugin.permissions || [];
+      record.enabled = false;
+      record.builtin = false;
+      record.lastError = null;
+      record.lastRunAt = null;
     } else {
       record = {
         id: plugin.id, version: plugin.version, path: target, enabled: false, builtin: false,

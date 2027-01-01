@@ -5,7 +5,7 @@ import { THEMES } from "../themes";
 import { PageHeader } from "./PageHeader";
 import { Hosts, Stats } from "./Views";
 import { useT } from "../i18n";
-import { ChevronDownIcon } from "./Icons";
+import { ChevronDownIcon, ChevronLeftIcon } from "./Icons";
 import { Segmented } from "./Tabs";
 import { SHELLS, ShellThumb } from "../shell/shellMeta";
 import { matchShortcut, shortcutRows } from "../shortcuts";
@@ -56,7 +56,7 @@ const DEFAULTS: Partial<Record<keyof SettingsModel, unknown>> = {
 /** 恢复本页默认 */
 const SECTION_KEYS: Partial<Record<Section, (keyof SettingsModel)[]>> = {
   general: ["defaultView", "defaultAgentId", "enterToSend", "confirmStop"],
-  appearance: ["uiLanguage", "theme", "uiScale", "chatFontSize"],
+  appearance: ["uiLanguage", "shellStyle", "theme", "uiScale", "chatFontSize"],
   execution: ["maxConcurrentRuns", "approvalPolicy", "dshBinary", "dshHome", "dshEnv", "model", "effort", "assistantModel", "personaDatasetDir",
     "superAgentEnabled", "maxSupervisorRuns", "maxMissionChildren", "missionBudgetMinutes", "worktreeMode"],
   terminal: ["shellPath", "terminalFontSize", "terminalScrollback", "autoDetectDevServerUrl"],
@@ -71,6 +71,7 @@ const SEARCH_INDEX: { section: Section; title: string; hint?: string; k?: string
   { section: "general", title: "Enter 发送", k: "enterToSend", hint: "关闭后用 ⌘Enter 发送" },
   { section: "general", title: "停止前确认", k: "confirmStop", hint: "停止运行前弹确认" },
   { section: "general", title: "重置面板尺寸", hint: "TODO / Chat / Terminal / 文件列宽" },
+  { section: "appearance", title: "界面风格", k: "shellStyle", hint: "Rail / Compact / Topbar" },
   { section: "appearance", title: "主题", k: "theme", hint: THEMES.map((t) => t.label).join(" / ") },
   { section: "appearance", title: "界面缩放", k: "uiScale", hint: "自动跟随屏幕分辨率；也可固定 80–150%" },
   { section: "appearance", title: "Chat 字号", k: "chatFontSize", hint: "11–16px" },
@@ -122,7 +123,7 @@ const SEARCH_INDEX: { section: Section; title: string; hint?: string; k?: string
 /** 行内「恢复默认」通过 context 读取，避免每个 Row 都传一大串 props */
 const ResetCtx = createContext<{ settings: SettingsModel; reset: (k: keyof SettingsModel) => void } | null>(null);
 
-export function Settings({ state, act, notify, now, onOpenTodo, initialSection, onOpenFeishu }: {
+export function Settings({ state, act, notify, now, onOpenTodo, initialSection, onOpenFeishu, onBack, backLabel }: {
   state: State;
   act: Act;
   notify: (m: string) => void;
@@ -132,6 +133,10 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
   /** 从命令面板 / 旧版默认视图进来时直接落到某个分区 */
   initialSection?: SettingsSection;
   onOpenFeishu?: () => void;
+  /** 回到进入设置前的页面（没有历史时回到工作台） */
+  onBack?: () => void;
+  /** 返回按钮的落点文案：返回工作台 / 返回项目… */
+  backLabel?: string;
 }) {
   const [section, setSection] = useState<Section>(initialSection ?? "general");
   useEffect(() => {
@@ -227,6 +232,12 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
     <ResetCtx.Provider value={{ settings, reset: resetKey }}>
     <div className="settings-page">
       <aside className="settings-nav">
+        {onBack && (
+          <button type="button" className="btn tiny settings-back" title={backLabel || "返回"} onClick={onBack}>
+            <ChevronLeftIcon size={14} />
+            <span>{backLabel || "返回"}</span>
+          </button>
+        )}
         <div className="settings-nav-head">
           <b>{t("nav.settings")}</b>
           <input
@@ -301,7 +312,8 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             <Card title="启动">
               <Row k="defaultView" title="启动视图" hint="打开应用时的首屏">
                 <select className="settings-control" value={settings.defaultView} onChange={(e) => void set({ defaultView: e.target.value as SettingsModel["defaultView"] })}>
-                  <option value="workspace">工作区</option>
+                  <option value="workspace">机器人</option>
+                  <option value="terminal">工作台</option>
                   <option value="projects">项目</option>
                   <option value="settings">设置</option>
                 </select>
@@ -337,7 +349,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
 
         {section === "appearance" && (
           <>
-            <Card title={t("settings.language")}>
+            <Card>
               <Row k="uiLanguage" title={t("settings.language")} hint={t("settings.languageHint")}>
                 <select
                   className="settings-control"
@@ -350,18 +362,16 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               </Row>
             </Card>
             <Card title={t("settings.shell", "界面风格")}>
-              <div className="set-row-hint">{t("settings.shellHint", "只换外壳：栏宽、导航位置与行密度，页面内容不变")}</div>
               <div className="theme-grid" data-set-key="shellStyle">
                 {SHELLS.map((shell) => {
                   const on = ((settings.shellStyle as string) || "rail") === shell.id;
-                  const desc = t(shell.descKey, shell.desc);
                   return (
                     <button
                       key={shell.id}
                       type="button"
                       className={`theme-card ${on ? "on" : ""}`}
                       onClick={() => void set({ shellStyle: shell.id })}
-                      title={`${shell.label} · ${desc}`}
+                      title={shell.label}
                       aria-pressed={on}
                     >
                       <span className="theme-swatches shell-swatch" aria-hidden="true">
@@ -369,7 +379,6 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                       </span>
                       <span className="theme-card-text">
                         <b>{shell.label}</b>
-                        <em>{desc}</em>
                       </span>
                     </button>
                   );
@@ -401,7 +410,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               <Row
                 k="uiScale"
                 title="界面缩放"
-                hint={`自动按屏幕分辨率取值（当前生效 ${settings.uiScaleResolved || 100}%）；⌘+ / ⌘- 手动步进，⌘0 回到自动`}
+                hint="自动按屏幕取值；⌘+ / ⌘- / ⌘0 调整"
               >
                 <select
                   className="settings-control"
@@ -422,17 +431,17 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
         {section === "execution" && (
           <>
             <Card title="并发与审批">
-              <Row k="maxConcurrentRuns" title="并发上限" hint="同时运行的 run 数量，0 表示不限">
+              <Row k="maxConcurrentRuns" title="并发上限" hint="同时运行的 run 数，0 = 不限">
                 <NumberSetting value={settings.maxConcurrentRuns} min={0} max={20} onCommit={(v) => void set({ maxConcurrentRuns: v })} />
               </Row>
-              <Row k="approvalPolicy" title="审批策略" hint="ACP 权限请求的处理方式">
+              <Row k="approvalPolicy" title="审批策略" hint="ACP 权限请求处理方式">
                 <select className="settings-control" value={settings.approvalPolicy} onChange={(e) => void set({ approvalPolicy: e.target.value as SettingsModel["approvalPolicy"] })}>
                   <option value="ask">每次询问</option>
                   <option value="allow">自动批准</option>
                   <option value="deny">自动拒绝</option>
                 </select>
               </Row>
-              <Row k="worktreeMode" title="默认 worktree" hint="auto 只在 git 仓库建 worktree，always 强制要求 git，never 直接用原目录；项目场景配置优先">
+              <Row k="worktreeMode" title="默认 worktree" hint="auto 仅 git 仓库建 worktree；项目配置优先">
                 <select className="settings-control" value={settings.worktreeMode || "auto"} onChange={(e) => void set({ worktreeMode: e.target.value as SettingsModel["worktreeMode"] })}>
                   <option value="auto">auto · git 才建</option>
                   <option value="always">always · 强制 git worktree</option>
@@ -479,7 +488,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             </Card>
 
             <Card title="任务模型（dsh）">
-              <Row k="model" title="任务默认模型" hint="Chat 底部选择只对当前会话生效；这里填默认值，用 dsh ACP 的 option value，纯模型 ID 可能被拒绝">
+              <Row k="model" title="任务默认模型" hint="dsh ACP option value；留空用会话选择">
                 <TextSetting value={settings.model} placeholder="默认" onCommit={(v) => void set({ model: v })} />
               </Row>
               <Row k="effort" title="推理强度（effort）" hint="ACP 的 reasoning_effort，留空用模型默认">
@@ -488,7 +497,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             </Card>
 
             <Card title="小龙模型（Ark）">
-              <Row k="assistantModel" title="模型" hint="只影响小龙，不影响任务 dsh；下一轮生效。DeepSeek 便宜快，Doubao 推理更强">
+              <Row k="assistantModel" title="模型" hint="只影响小龙，下一轮生效">
                 <select
                   className="settings-control"
                   value={settings.assistantModel || "doubao-seed-2.1-turbo"}
@@ -504,7 +513,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               <Row
                 k="dshEnv"
                 title="环境变量与密钥"
-                hint="每行一条 KEY=VALUE；DEEPSEEK_API_KEY 给任务 dsh，ARK_API_KEY 给小龙 / 机器人 / 知识库。远端主机请在目标机自己配"
+                hint="每行一条 KEY=VALUE"
               >
                 <textarea
                   className="settings-control settings-env"
@@ -522,16 +531,16 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             </Card>
 
             <Card title="Mission">
-              <Row k="superAgentEnabled" title="Mission 模式" hint="关闭后不能再创建或运行 Supervisor，已有 Mission 保留">
+              <Row k="superAgentEnabled" title="Mission 模式" hint="关闭后不能新建 Supervisor，已有 Mission 保留">
                 <Toggle value={settings.superAgentEnabled !== false} onChange={(v) => void set({ superAgentEnabled: v })} />
               </Row>
-              <Row k="maxSupervisorRuns" title="Supervisor 并发" hint="同一时间最多几个主管会话，子任务仍受全局并发限制">
+              <Row k="maxSupervisorRuns" title="Supervisor 并发" hint="同时运行的主管会话数">
                 <NumberSetting value={settings.maxSupervisorRuns ?? 1} min={1} max={4} onCommit={(v) => void set({ maxSupervisorRuns: v })} />
               </Row>
-              <Row k="maxMissionChildren" title="子任务上限" hint="每个 Mission 最多创建多少个子任务，Agent 自己的 maxChildren 不能超过它">
+              <Row k="maxMissionChildren" title="子任务上限" hint="每个 Mission 的子任务上限">
                 <NumberSetting value={settings.maxMissionChildren ?? 4} min={1} max={12} onCommit={(v) => void set({ maxMissionChildren: v })} />
               </Row>
-              <Row k="missionBudgetMinutes" title="时长预算" hint="只作为主管提示和界面约束，真正取消仍要人工或预算硬闸">
+              <Row k="missionBudgetMinutes" title="时长预算" hint="主管提示与界面约束；取消仍需人工">
                 <NumberSetting value={settings.missionBudgetMinutes ?? 30} min={5} max={240} step={5} onCommit={(v) => void set({ missionBudgetMinutes: v })} />
               </Row>
             </Card>
@@ -577,7 +586,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             </Card>
 
             <Card title="运行环境（只读）">
-              <Row title="pi 会话权限" hint="纯聊天默认走 pi，它没有逐条审批：工具直接以本机用户权限执行（和 CLI 里一样）。要收紧只能在 pi 侧装扩展做门禁，这里不提供开关">
+              <Row title="pi 会话权限" hint="pi 无逐条审批，工具按本机权限执行">
                 <span className="muted small">完全访问</span>
               </Row>
               {(state.executors ?? []).map((e) => (
@@ -612,14 +621,14 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
 
         {section === "terminal" && (
           <>
-            <Card title="终端">
-              <Row k="shellPath" title="Shell 路径" hint="留空使用 $SHELL，Windows 默认 powershell">
+            <Card>
+              <Row k="shellPath" title="Shell 路径" hint="留空用 $SHELL">
                 <TextSetting value={settings.shellPath} placeholder="/bin/zsh" onCommit={(v) => void set({ shellPath: v })} />
               </Row>
-              <Row k="terminalFontSize" title="终端字号" hint="10–18px，也可以在终端里用 ⌘+ / ⌘- 临时缩放">
+              <Row k="terminalFontSize" title="终端字号" hint="10–18px；终端内可用 ⌘+ / ⌘- 缩放">
                 <NumberSetting value={settings.terminalFontSize} min={10} max={18} onCommit={(v) => void set({ terminalFontSize: v })} />
               </Row>
-              <Row k="terminalScrollback" title="回滚缓冲" hint="每个终端保留的历史行数，越大越占内存">
+              <Row k="terminalScrollback" title="回滚缓冲" hint="每个终端保留的历史行数">
                 <NumberSetting value={settings.terminalScrollback} min={1000} max={50000} step={500} onCommit={(v) => void set({ terminalScrollback: v })} />
               </Row>
             </Card>
@@ -643,7 +652,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               <Row k="previewIgnoreCertErrors" title="忽略证书校验" hint="自签名 https 的开发服务器">
                 <Toggle value={settings.previewIgnoreCertErrors} onChange={(v) => void set({ previewIgnoreCertErrors: v })} />
               </Row>
-              <Row k="previewAgentControl" title="Agent 可操作预览" hint="browser_* 工具：导航、点击、输入、截图">
+              <Row k="previewAgentControl" title="Agent 可操作预览" hint="允许 browser_* 操作预览">
                 <Toggle value={settings.previewAgentControl} onChange={(v) => void set({ previewAgentControl: v })} />
               </Row>
               <Row k="contextDetail" title="上下文详细度" hint="注入 Chat 的界面上下文详略">
@@ -728,11 +737,11 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
         {section === "data" && (
           <>
             <Card title="本地数据">
-              <Row title="数据库" hint="harness.db 的完整路径">
+              <Row title="数据库" hint="harness.db 路径">
                 <span className="mono tiny ellipsis set-row-value" title={state.dbPath}>{state.dbPath ?? "—"}</span>
                 <button className="btn tiny" onClick={() => { void navigator.clipboard?.writeText(state.dbPath ?? ""); notify("已复制"); }}>复制</button>
               </Row>
-              <Row title="数据目录" hint="导出、备份和语料都放在这里">
+              <Row title="数据目录" hint="导出、备份与语料目录">
                 <span className="mono tiny ellipsis set-row-value" title={state.userDataPath}>{state.userDataPath ?? "—"}</span>
                 <button className="btn tiny" onClick={() => void act("openDataDir")}>打开</button>
               </Row>
@@ -741,10 +750,10 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               </Row>
             </Card>
             <Card title="人物语料">
-              <Row k="personaDatasetDir" title="人物语料目录" hint="datasets/wechat 的位置；装好的 App 读不到仓库时指定一次即可">
+              <Row k="personaDatasetDir" title="人物语料目录" hint="datasets/wechat 位置">
                 <TextSetting value={settings.personaDatasetDir || ""} placeholder="粘贴 datasets/wechat 的绝对路径" onCommit={(v) => void set({ personaDatasetDir: v })} />
               </Row>
-              <Row title="复制到应用目录" hint="把仓库里的 datasets/wechat 复制进应用数据目录（约 250MB），之后无需再指定路径">
+              <Row title="复制到应用目录" hint="复制 datasets/wechat（约 250MB）">
                 <button
                   className="btn tiny"
                   onClick={async () => {
@@ -758,7 +767,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               </Row>
             </Card>
             <Card title="知识检索">
-              <Row title="检索内核" hint="node = 单轮 FTS + 向量；rust = SAG2 多跳 + 拒答闸门（需内置 sagd，缺失时自动回退 node）">
+              <Row title="检索内核" hint="node 单轮；rust 多跳 + 拒答">
                 <select
                   className="settings-control"
                   value={settings.knowledgeEngine || "node"}
@@ -768,7 +777,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                   <option value="rust">rust（SAG2）</option>
                 </select>
               </Row>
-              <Row title="检索策略" hint="仅 rust 内核生效；hybrid = 单轮，sag2-local = 多跳 + 决策">
+              <Row title="检索策略" hint="仅 rust 生效：hybrid / sag2-local">
                 <select
                   className="settings-control"
                   value={settings.knowledgeRetrieval || "hybrid"}
@@ -778,7 +787,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                   <option value="sag2-local">sag2-local（多跳）</option>
                 </select>
               </Row>
-              <Row title="决策 provider" hint="heuristic 最快；host 由 Node 调 Ark 外部模型；divina 调本地 Jev 兼容决策模型（divina 需校准产物，divina-uncalibrated 用于联调/测试）">
+              <Row title="决策 provider" hint="heuristic / host / divina">
                 <select
                   className="settings-control"
                   value={settings.knowledgeDecisionProvider || "heuristic-uncalibrated"}
@@ -791,7 +800,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                   <option value="divina-uncalibrated">divina（本地决策模型，未校准测试）</option>
                 </select>
               </Row>
-              <Row title="Divina 地址" hint="本地 `python -m divina serve --port 8080` 的 Jev 兼容地址；仅 provider=divina* 时调用">
+              <Row title="Divina 地址" hint="本地 Jev 兼容服务地址">
                 <TextSetting
                   value={settings.knowledgeDivinaUrl || "http://127.0.0.1:8080/v1/systemone"}
                   placeholder="http://127.0.0.1:8080/v1/systemone"
@@ -800,7 +809,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               </Row>
               <Row
                 title="远程决策"
-                hint="总开关：开启后 Rust 只发候选片段，由 Node 用你配置的模型判断必要性；关闭时一律本地 heuristic"
+                hint="Rust 候选交模型判断；关闭走本地 heuristic"
               >
                 <Toggle
                   value={Boolean(settings.knowledgeRemoteDecision)}
@@ -810,7 +819,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
                   }}
                 />
               </Row>
-              <Row title="影子对比" hint="Node 结果照常返回，Rust 结果只记对比指标（不含问题正文）">
+              <Row title="影子对比" hint="双跑只记指标">
                 <Toggle value={Boolean(settings.knowledgeSagShadow)} onChange={(v) => void set({ knowledgeSagShadow: v })} />
               </Row>
             </Card>
@@ -818,7 +827,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               <Row
                 k="knowledgeCloudIndex"
                 title="云端向量索引"
-                hint="关闭时资料只做本地关键词索引，正文不出网；开启后导入与检索会把正文分块和查询串发到火山方舟，需要先在「模型密钥」里配置 ARK_API_KEY"
+                hint="开启后正文与查询会发往火山方舟"
               >
                 <Toggle
                   value={Boolean(settings.knowledgeCloudIndex)}
@@ -834,7 +843,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               </div>
             </Card>
             <Card title="清理">
-              <Row title="清空任务" hint="删除全部 Task / Mission，以及它们的会话、消息、运行记录、Delegation、计划、产物与终端绑定；项目 / Agent / 机器人 / 设置 / 记忆 / 知识库不动。删前自动备份数据库，备份文件名里带时间戳">
+              <Row title="清空任务" hint="删除任务、会话与运行记录；删前自动备份">
                 <button
                   className="btn tiny danger"
                   onClick={async () => {
@@ -906,11 +915,11 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               ))}
             </Card>
             <Card title="安装">
-              <Row title="本地插件" hint="选择一个包含 plugin.json 的目录；安装后默认禁用，确认权限后手动启用">
+              <Row title="本地插件" hint="选择包含 plugin.json 的目录；默认禁用">
                 <button className="btn tiny" onClick={() => void act("pluginInstall")}>安装插件文件 / 目录…</button>
               </Row>
               <PluginUrlInstall act={act} />
-              <Row title="Notes 插件" hint="内置 Obsidian 风格插件；启用后在左侧「知识库」里选择 vault">
+              <Row title="Notes 插件" hint="启用后在知识库选择 vault">
                 <span className="muted small set-row-value">first-party · fs:vault · tasks:write</span>
               </Row>
             </Card>
@@ -918,7 +927,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
               <Row title="API 版本" hint="Host 当前支持的 apiVersion">
                 <span className="mono set-row-value">1</span>
               </Row>
-              <Row title="隔离方式" hint="每个插件独立 utilityProcess；插件代码仍以当前用户权限运行">
+              <Row title="隔离方式" hint="独立 utilityProcess；仍以当前用户权限运行">
                 <span className="muted small set-row-value">utilityProcess（P0）</span>
               </Row>
             </Card>
@@ -991,7 +1000,7 @@ function PluginUrlInstall({ act }: { act: Act }) {
   };
   return (
     <>
-      <Row title="从 URL 安装" hint=".cockpit-plugin；只允许 HTTPS（调试可用 127.0.0.1）；SHA256 可选，下载后校验">
+      <Row title="从 URL 安装" hint=".cockpit-plugin；仅 HTTPS；SHA256 可选">
         <div className="settings-plugin-url">
           <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/deckcraft-0.1.0.cockpit-plugin" aria-label="插件下载地址" />
           <input className="input" value={sha256} onChange={(e) => setSha256(e.target.value)} placeholder="SHA256（可选）" aria-label="插件包 SHA256" />

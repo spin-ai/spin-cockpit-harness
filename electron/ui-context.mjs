@@ -6,7 +6,12 @@ const attr = (value, max = 300) => String(value ?? "").replace(/"/g, "&quot;").s
 const oneLine = (value, max = 2000) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 /** 把拾取到的元素渲染成 prompt 里可见的结构化块（K3：注入内容可见，不隐式注入）。 */
-export function formatContext(ctx, detail = "standard") {
+export function formatContext(input, detail = "standard") {
+  // 多个插件可以同时把选中项带进同一条消息：按来源分别渲染，互不覆盖。
+  if (Array.isArray(input)) {
+    return input.map((ctx) => formatContext(ctx, detail)).filter(Boolean).join("\n\n");
+  }
+  const ctx = input;
   if (!ctx || typeof ctx !== "object") return "";
   const compact = detail === "compact";
   if (ctx.kind === "plugin-element") {

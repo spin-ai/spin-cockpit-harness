@@ -24,7 +24,7 @@
 
 | 层 | 实现 | 文件 | 现状 |
 |---|---|---|---|
-| 存储 | `wiki-index.json` + `pages/<id>.md` + `sources/<id>.txt` + `wiki-search.json` | `plugins/notes/main.mjs` | 分片 + 轻量索引，按需读正文 |
+| 存储 | `wiki-index.json` + `pages/<id>.md` + `sources/<id>.txt` + `wiki-search.json` | `plugins/cockpit-wiki/main.mjs` | 分片 + 轻量索引，按需读正文 |
 | 搜索 | 关键词 + 中文按字 + 子序列模糊，标题加权 | `wiki.search` / `searchAll` | 单轮、字面为主 |
 | 问答 | 2-gram 句子打分，页面 + 资料候选，引用只来自候选集 | `wiki.ask` | 单轮抽句，跨页多跳弱 |
 | 图谱 | page / source / file 节点 + citation / `[[双链]]` 边 | `wiki.graph` | 结构可见，但不参与问答检索 |
@@ -144,7 +144,7 @@
 
 > Rust 落地形态见 [`ARCH-sag2-rust.md`](ARCH-sag2-rust.md)；下面是 Node 回退路径，仍可作为 P1 的对照基线。
 
-- 新模块 `plugins/notes/sag2.mjs`（**待建**；目前 `plugins/notes` 下无此文件）：
+- 新模块 `plugins/cockpit-wiki/sag2.mjs`（**待建**；目前 `plugins/cockpit-wiki` 下无此文件）：
   - 复用现有搜索索引做 BM25（不引第三方库，避免打包体积）；
   - 用首轮 top 段落的证据词项做 1–2 轮查询扩展；
   - 证据打分先用现有关键词/引用覆盖启发式，等 Step 3 再换 rerank。
@@ -189,4 +189,4 @@
 - 仓库（MIT）：<https://github.com/Zleap-AI/SAG-Benchmark>
 - 仓库文档：`sag2/docs/agentic.md`、`sag2/docs/local-rerank.md`
 - 中文介绍（CSDN）：<https://blog.csdn.net/xx_nm98/article/details/170294978>（有反爬，建议以论文/仓库为准）
-- 现有实现：`plugins/notes/main.mjs`（`searchAll` / `wiki.ask` / `wiki.graph`）、`electron/wiki-mcp-bridge.mjs`
+- 现有实现：`plugins/cockpit-wiki/main.mjs`（`searchAll` / `wiki.ask` / `wiki.graph`）、`electron/wiki-mcp-bridge.mjs`

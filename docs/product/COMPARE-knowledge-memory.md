@@ -21,7 +21,7 @@
 | 项 | 说明 |
 |---|---|
 | 快照日期 | 2026-11-17 |
-| 本项目依据 | 代码（`electron/knowledge/`、`electron/memory/index.mjs`、`plugins/notes/`）+ ARCH 状态头 |
+| 本项目依据 | 代码（`electron/knowledge/`、`electron/memory/index.mjs`、`plugins/cockpit-wiki/`）+ ARCH 状态头 |
 | WeKnora 依据 | 官方文档 v0.9.0（`weknora.weixin.qq.com/docs`）+ GitHub README；源码副本 `third-part/WeKnora`（`1b3a1fe`，2026-11-20，git 忽略） |
 | Anthropic 依据 | Claude 记忆产品说明（2025-09 起逐步开放）、Claude Code 记忆文档、官方 SDK 的 `memory_20250818` 类型定义 |
 | 图例 | ✅ 原生 / ◐ 部分或需绕行 / ✗ 未提供 / ？ 官方材料没写明 |
@@ -129,7 +129,7 @@
 
 - WeKnora：`weknora.weixin.qq.com/docs` — 知识库与知识管理 / 文档解析 docreader / Wiki 能力 / 知识图谱 / 跨会话长期记忆 / 检索与评估；GitHub `Tencent/WeKnora` README（v0.9.0）
 - Anthropic：Claude 记忆产品说明（Bringing memory to Claude，2025-09-11，含 2025-10-23 扩量更新）；Claude Code 记忆文档（`code.claude.com/docs/en/memory`：`CLAUDE.md` 四级作用域 + auto memory 的 `MEMORY.md` / 主题文件 / 四类 / 200 行 25KB / 按仓库共享 / 机器本地 / 子智能体独立记忆）；官方 SDK 的 `BetaMemoryTool20250818` 类型（6 个命令与字段）
-- 本项目：`electron/knowledge/parse.mjs`（三层降级与格式集）、`electron/knowledge/search.mjs`（FTS5 + 向量 + RRF）、`electron/memory/index.mjs`（note 五类 / TTL / 失效链 / 注入台账 / 导出）、`plugins/notes`（review / revision / stale）、`ARCH-knowledge.md` §0.1 决策记录
+- 本项目：`electron/knowledge/parse.mjs`（三层降级与格式集）、`electron/knowledge/search.mjs`（FTS5 + 向量 + RRF）、`electron/memory/index.mjs`（note 五类 / TTL / 失效链 / 注入台账 / 导出）、`plugins/cockpit-wiki`（review / revision / stale）、`ARCH-knowledge.md` §0.1 决策记录
 
 **明确未核实**
 

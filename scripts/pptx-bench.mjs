@@ -23,9 +23,9 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { buildDeterministicOutline } from "../plugins/pptx/lib/outline.mjs";
-import { generateDeck } from "../plugins/pptx/lib/runner.mjs";
-import { buildPptx } from "../plugins/pptx/lib/ooxml/deck.mjs";
+import { buildDeterministicOutline } from "../plugins/cockpit-pptx/lib/outline.mjs";
+import { generateDeck } from "../plugins/cockpit-pptx/lib/runner.mjs";
+import { buildPptx } from "../plugins/cockpit-pptx/lib/ooxml/deck.mjs";
 
 const execFileAsync = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -146,7 +146,7 @@ async function renderOverflow(cliPath, file, slides, decks, workdir) {
   await fsp.mkdir(bareDir, { recursive: true });
   await execFileAsync(cliPath, ["render", file, "--all", "--scale", "1", fullDir], { maxBuffer: 64 * 1024 * 1024, timeout: 300000 });
   await execFileAsync(cliPath, ["render", bareFile, "--all", "--scale", "1", bareDir], { maxBuffer: 64 * 1024 * 1024, timeout: 300000 });
-  const { decodePng, diffMask, maskOutsideBoxes } = await import("../plugins/pptx/lib/png.mjs");
+  const { decodePng, diffMask, maskOutsideBoxes } = await import("../plugins/cockpit-pptx/lib/png.mjs");
   const pages = [];
   for (let index = 0; index < decks.length; index += 1) {
     const name = `slide-${String(index + 1).padStart(2, "0")}.png`;

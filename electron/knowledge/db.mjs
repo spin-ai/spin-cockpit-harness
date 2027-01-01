@@ -69,6 +69,38 @@ CREATE TABLE IF NOT EXISTS chunk_vec (
 );
 
 -- 两侧共用：引用快照（原文档删除后仍可追溯）
+CREATE TABLE IF NOT EXISTS folders (
+  path TEXT PRIMARY KEY,
+  created_at INTEGER
+);
+
+-- 多知识库：每个知识库一条记录；默认库固定 id=default，老数据都在这里
+CREATE TABLE IF NOT EXISTS knowledge_bases (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  type TEXT NOT NULL DEFAULT 'document',
+  indexing_strategy TEXT DEFAULT '{"vectorEnabled":true,"keywordEnabled":true,"wikiEnabled":true}',
+  is_pinned INTEGER DEFAULT 0,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+-- 目录按知识库隔离（旧 folders 表保留兼容，迁移时复制到默认库）
+CREATE TABLE IF NOT EXISTS kb_folders (
+  kb TEXT NOT NULL DEFAULT 'default',
+  path TEXT NOT NULL,
+  created_at INTEGER,
+  PRIMARY KEY (kb, path)
+);
+
+CREATE TABLE IF NOT EXISTS document_tags (
+  doc_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  created_at INTEGER,
+  PRIMARY KEY (doc_id, tag)
+);
+CREATE INDEX IF NOT EXISTS document_tags_doc ON document_tags(doc_id);
+
 CREATE TABLE IF NOT EXISTS citations (
   id TEXT PRIMARY KEY,
   from_kind TEXT,            -- page | note | decision
@@ -94,9 +126,32 @@ export function openKnowledgeDb(file) {
   db.exec("PRAGMA foreign_keys = ON");
   db.exec(SCHEMA);
   ensureColumn(db, "documents", "engine", "TEXT");
+  ensureColumn(db, "documents", "folder_path", "TEXT DEFAULT ''");
   ensureColumn(db, "chunks", "edited", "INTEGER DEFAULT 0");
   migrate(db);
+  ensureDefaultKnowledgeBase(db);
   return db;
+}
+
+function ensureDefaultKnowledgeBase(db) {
+  const now = Date.now();
+  db.prepare(`INSERT OR IGNORE INTO knowledge_bases
+    (id, name, description, type, indexing_strategy, is_pinned, created_at, updated_at)
+    VALUES('default', '默认知识库', '', 'document', ?, 0, ?, ?)`)
+    .run(JSON.stringify({ vectorEnabled: true, keywordEnabled: true, wikiEnabled: true }), now, now);
+  try {
+    db.exec("INSERT OR IGNORE INTO kb_folders(kb, path, created_at) SELECT 'default', path, created_at FROM folders");
+  } catch { /* 旧表可能还没有 */ }
+  try {
+    const rows = db.prepare("SELECT DISTINCT kb FROM documents WHERE deleted_at IS NULL").all();
+    for (const row of rows) {
+      if (!row.kb || row.kb === "default") continue;
+      db.prepare(`INSERT OR IGNORE INTO knowledge_bases
+        (id, name, description, type, indexing_strategy, is_pinned, created_at, updated_at)
+        VALUES(?, ?, '', 'document', ?, 0, ?, ?)`)
+        .run(row.kb, row.kb, JSON.stringify({ vectorEnabled: true, keywordEnabled: true, wikiEnabled: true }), now, now);
+    }
+  } catch { /* ignore */ }
 }
 
 /**

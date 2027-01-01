@@ -11,6 +11,11 @@ import { PANE_IDS, resizePaneWidth, type PaneId } from "./paneLayout";
 
 const COLLAPSED_KEY = "cmh.layout.collapsed.v2";
 const MAXIMIZED_KEY = "cmh.layout.maximized";
+const RAIL_COLLAPSED_KEY = "cmh.layout.railCollapsed";
+
+function readRailCollapsed(): boolean {
+  try { return localStorage.getItem(RAIL_COLLAPSED_KEY) === "1"; } catch { return false; }
+}
 
 function readCollapsed(): Record<PaneId, boolean> {
   try {
@@ -44,6 +49,11 @@ export function usePaneShell(shellStyle: "rail" | "compact" | "topbar" = "rail")
       : [todoRail, setTodoRail] as const;
   const [filesW, setFilesW] = useStoredSize("cmh.layout.filesW", 280, 180, 640);
 
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(readRailCollapsed);
+  useEffect(() => {
+    try { localStorage.setItem(RAIL_COLLAPSED_KEY, railCollapsed ? "1" : "0"); } catch { /* ignore */ }
+  }, [railCollapsed]);
+
   const [collapsed, setCollapsed] = useState<Record<PaneId, boolean>>(readCollapsed);
   useEffect(() => {
     try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed)); } catch { /* ignore */ }
@@ -71,6 +81,7 @@ export function usePaneShell(shellStyle: "rail" | "compact" | "topbar" = "rail")
     const reset = () => {
       setCollapsed({ todo: false, terminal: false, files: false });
       setMaximized(null);
+      setRailCollapsed(false);
     };
     window.addEventListener("harness:reset-layout", reset);
     return () => window.removeEventListener("harness:reset-layout", reset);
@@ -102,6 +113,7 @@ export function usePaneShell(shellStyle: "rail" | "compact" | "topbar" = "rail")
     assistantOpen, setAssistantOpen, assistantW, setAssistantW,
     todoW, filesW,
     collapsed, setCollapsed, togglePane,
+    railCollapsed, setRailCollapsed,
     maximized, setMaximized, toggleMaximize,
     viewportW,
     resizeTodo, resizeFiles,

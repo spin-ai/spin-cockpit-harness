@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { activate } from "../plugins/notes/main.mjs";
+import { activate } from "../plugins/cockpit-wiki/main.mjs";
 
 let failures = 0;
 const check = (name, ok, detail = "") => {

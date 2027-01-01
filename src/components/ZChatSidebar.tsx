@@ -4,10 +4,12 @@ import { timeAgo } from "../ui";
 import { keyHint } from "../shortcuts";
 import type { View } from "./Rail";
 import {
+  BoardIcon,
   BotIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  FileTextIcon,
   FolderIcon,
   PlusIcon,
   SearchIcon,
@@ -28,11 +30,13 @@ import { RowMenu } from "./RowMenu";
  * - 底部工具条：小龙 / 说明 / 设置 / 飞书
  */
 type ProjectView = "projects" | "grouped" | "recent" | "unread";
-type TaskRow = { thread: Thread; title: string; at: number; projectId: string; active: boolean };
+type TaskRow = { thread: Thread; title: string; at: number; projectId: string; active: boolean; waiting: boolean };
 
 export function ZChatSidebar({
   state, now = Date.now(), activeThreadId, activeView, notesEnabled = true,
-  onOpen, onNew, onSelectTodo, onChangeView, onOpenSearch, onOpenSettings, onOpenGuide, onToggleAssistant, onOpenFeishu,
+  onOpen, onNew, onSelectTodo, onChangeView, onOpenSettings, onOpenGuide, onToggleAssistant, onOpenFeishu,
+  activeProjectId, onSwitchProject,
+  contextual = false, listSlotRef,
 }: {
   state: State;
   now?: number;
@@ -43,11 +47,15 @@ export function ZChatSidebar({
   onNew: () => void;
   onSelectTodo?: (todoId: string) => void;
   onChangeView: (view: View) => void;
-  onOpenSearch?: () => void;
   onOpenSettings?: () => void;
   onOpenGuide?: () => void;
   onToggleAssistant?: () => void;
   onOpenFeishu?: () => void;
+  activeProjectId?: string | null;
+  onSwitchProject?: (projectId: string) => void;
+  /** 当前页有自己的列表：用页面 portal 进来的内容占住下面这块，不再显示任务列表 */
+  contextual?: boolean;
+  listSlotRef?: (el: HTMLDivElement | null) => void;
 }) {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -59,6 +67,10 @@ export function ZChatSidebar({
     .filter((run) => ["queued", "running", "waiting_input"].includes(run.status))
     .map((run) => run.todoId)
     .filter(Boolean)), [state.runs]);
+  const waitingTodoIds = useMemo(() => new Set((state.runs || [])
+    .filter((run) => run.status === "waiting_input")
+    .map((run) => run.todoId)
+    .filter(Boolean)), [state.runs]);
 
   const tasks = useMemo<TaskRow[]>(() => {
     const q = query.trim().toLowerCase();
@@ -67,7 +79,7 @@ export function ZChatSidebar({
     for (const thread of state.threads || []) {
       if (thread.kind === "bot" || thread.kind === "assistant") continue;
       const todo = thread.todoId ? todoById.get(thread.todoId) : null;
-      const title = String(thread.title || todo?.title || "新任务");
+      const title = String(thread.title || todo?.title || "新对话");
       if (q && !title.toLowerCase().includes(q)) continue;
       rows.push({
         thread,
@@ -75,10 +87,11 @@ export function ZChatSidebar({
         at: thread.updatedAt || thread.createdAt || 0,
         projectId: thread.projectId || todo?.projectId || "",
         active: Boolean(thread.todoId && activeRunTodoIds.has(thread.todoId)),
+        waiting: Boolean(thread.todoId && waitingTodoIds.has(thread.todoId)),
       });
     }
     return rows.sort((a, b) => b.at - a.at);
-  }, [state.threads, state.todos, query, activeRunTodoIds]);
+  }, [state.threads, state.todos, query, activeRunTodoIds, waitingTodoIds]);
 
   const projectGroups = useMemo(() => {
     const known = new Set(projects.map((project) => project.id));
@@ -125,21 +138,33 @@ export function ZChatSidebar({
       >
         {row.active && <span className="zchat-unread" aria-hidden />}
         <span className="zchat-task-title ellipsis">{row.title}</span>
+        {row.waiting && <span className="zchat-waiting">待输入</span>}
         <span className="zchat-task-age">{timeAgo(row.at, now)}</span>
       </button>
     );
   };
 
-  const navItem = (id: View, label: string, icon: React.ReactNode) => (
-    <button
-      className={`zchat-nav-row ${activeView === id ? "on" : ""}`}
-      aria-current={activeView === id ? "page" : undefined}
-      onClick={() => onChangeView(id)}
-    >
-      {icon}
-      <span>{label}</span>
-    </button>
-  );
+  const navActive = (id: View) => {
+    if (id === "projects") return activeView === "projects" || activeView === "requirements";
+    if (id === "notes") return activeView === "notes" || activeView === "knowledge";
+    if (id === "plugins") return activeView === "plugins" || activeView === "zhulong";
+    return activeView === id;
+  };
+  // 「更多」里放低频页面；从「机器人库」/ 单个机器人进来时也把当前态挂到「更多」，避免整条导航都不亮
+  const moreActive = activeView === "scene" || activeView === "memory" || activeView === "persona" || activeView === "bots" || activeView === "bot";
+  const navItem = (id: View, label: string, icon: React.ReactNode) => {
+    const on = navActive(id);
+    return (
+      <button
+        className={`zchat-nav-row ${on ? "on" : ""}`}
+        aria-current={on ? "page" : undefined}
+        onClick={() => onChangeView(id)}
+      >
+        {icon}
+        <span>{label}</span>
+      </button>
+    );
+  };
 
   return (
     <aside className="zchat-side" aria-label="项目与任务">
@@ -148,28 +173,32 @@ export function ZChatSidebar({
           <button className="zchat-nav-row zchat-new" onClick={onNew} title="新建任务">
             <PlusIcon size={17} />
             <span>新建任务</span>
-            <kbd>{keyHint("app.newThread")}</kbd>
+            <kbd>{keyHint("app.newTask")}</kbd>
           </button>
           {navItem("terminal", "工作台", <TerminalIcon size={16} />)}
           {navItem("workspace", "机器人", <BotIcon size={16} />)}
           {navItem("projects", "项目", <FolderIcon size={16} />)}
-          {notesEnabled && navItem("notes", "知识库", <SparklesIcon size={16} />)}
-          {navItem("plugins", "插件市场", <SparklesIcon size={16} />)}
+          {notesEnabled && navItem("notes", "知识库", <FileTextIcon size={16} />)}
+          {navItem("plugins", "插件市场", <BoardIcon size={16} />)}
           <RowMenu
             title="更多页面"
             align="left"
             className="zchat-more"
-            triggerClassName="zchat-nav-row"
+            triggerClassName={`zchat-nav-row${moreActive ? " on" : ""}`}
+            active={moreActive}
             trigger={<><EllipsisIcon size={16} /><span>更多</span></>}
           >
             <button onClick={() => onChangeView("scene")}>场景</button>
             <button onClick={() => onChangeView("memory")}>记忆</button>
             <button onClick={() => onChangeView("persona")}>人物</button>
             <button onClick={() => onChangeView("bots")}>机器人列表</button>
-            <button onClick={() => onChangeView("guide")}>说明</button>
           </RowMenu>
         </div>
 
+        {contextual ? (
+          <div className="zchat-context-body" ref={listSlotRef} />
+        ) : (
+        <>
         <div className="zchat-list-head">
           <span className="zchat-list-title">任务列表</span>
           <button
@@ -220,8 +249,9 @@ export function ZChatSidebar({
                   <div className="zchat-project" key={project.id}>
                     <div className="zchat-project-row">
                       <button
-                        className="zchat-project-main"
-                        onClick={() => onChangeView("projects")}
+                        className={`zchat-project-main${activeProjectId === project.id ? " on" : ""}`}
+                        aria-current={activeProjectId === project.id ? "true" : undefined}
+                        onClick={() => { onSwitchProject?.(project.id); onChangeView("projects"); }}
                         title={project.path || project.name}
                       >
                         <FolderIcon size={15} />
@@ -273,17 +303,14 @@ export function ZChatSidebar({
             </>
           )}
         </div>
+        </>
+        )}
       </div>
 
       <div className="zchat-foot">
         {onToggleAssistant && (
           <button className="icon-btn" title="小龙" aria-label="小龙" onClick={onToggleAssistant}>
             <SparklesIcon size={14} />
-          </button>
-        )}
-        {onOpenSearch && (
-          <button className="icon-btn" title="命令面板" aria-label="命令面板" onClick={onOpenSearch}>
-            <SearchIcon size={14} />
           </button>
         )}
         <span className="spacer" />
@@ -293,12 +320,12 @@ export function ZChatSidebar({
           </button>
         )}
         {onOpenGuide && (
-          <button className="icon-btn" title="使用说明" aria-label="使用说明" onClick={onOpenGuide}>
+          <button className={`icon-btn${activeView === "guide" ? " on" : ""}`} title="使用说明" aria-label="使用说明" aria-current={activeView === "guide" ? "page" : undefined} onClick={onOpenGuide}>
             <QuestionIcon size={14} />
           </button>
         )}
         {onOpenSettings && (
-          <button className="icon-btn" title="设置" aria-label="设置" onClick={onOpenSettings}>
+          <button className={`icon-btn${activeView === "settings" ? " on" : ""}`} title="设置" aria-label="设置" aria-current={activeView === "settings" ? "page" : undefined} onClick={onOpenSettings}>
             <SettingsIcon size={14} />
           </button>
         )}

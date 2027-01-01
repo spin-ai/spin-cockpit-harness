@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildPiResourceArgs, pluginPiResourcePaths, validatePluginResourcePaths } from "../electron/plugins/pi-resources.mjs";
+import { buildPiResourceArgs, pluginPiResourcePaths, pluginResourceConflicts, validatePluginResourcePaths } from "../electron/plugins/pi-resources.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-pi-resources-"));
 const mk = (rel, text = "x") => {
@@ -58,6 +58,23 @@ const duplicate = [
 assert.deepEqual(
   buildPiResourceArgs(duplicate),
   ["--skill", skillA, "--skill", skillB, "--extension", extA],
+);
+
+// 3.1) 不同插件的同名 skill：只传第一份，并且冲突可被检测（pi 的 skill 表按 name 索引）
+const skillClashA = path.join(tmp, "c/skills/demo");
+const skillClashB = path.join(tmp, "d/skills/demo");
+fs.mkdirSync(skillClashA, { recursive: true });
+fs.mkdirSync(skillClashB, { recursive: true });
+mk("c/skills/demo/SKILL.md", "---\nname: same-skill\n---\n");
+mk("d/skills/demo/SKILL.md", "---\nname: same-skill\n---\n");
+const clashPlugins = [
+  { id: "com.test.c", enabled: true, path: path.join(tmp, "c"), manifest: { contributes: { skills: ["skills/demo"] } } },
+  { id: "com.test.d", enabled: true, path: path.join(tmp, "d"), manifest: { contributes: { skills: ["skills/demo"] } } },
+];
+assert.deepEqual(pluginPiResourcePaths(clashPlugins).skills, [skillClashA]);
+assert.deepEqual(
+  pluginResourceConflicts(clashPlugins).map((c) => `${c.kind}:${c.name}:${c.first}:${c.second}`),
+  ["skill:same-skill:com.test.c:com.test.d"],
 );
 
 // 4) 非法路径拒绝

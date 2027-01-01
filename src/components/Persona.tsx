@@ -726,17 +726,11 @@ export function Persona({ act }: { act: Act }) {
     <div className="workbench kv-page">
       <PageHeader
         title={t("page.people")}
-        subtitle={<div className="stat-strip">
-          <span><b>{stats?.people || 0}</b> 人物</span>
-          <span><b>{people.filter((p) => p.completeness >= 50).length}</b> 人设卡就绪</span>
-          <span className={stats?.pending ? "warn" : ""}><b>{stats?.pending || 0}</b> 待确认</span>
-          <span><b>{stats?.relations || 0}</b> 关系</span>
-        </div>}
         actions={<>
           <button
             className="btn primary"
             onClick={() => { setOnlyMine(false); queueRef.current?.scrollIntoView({ block: "start" }); }}
-          >{t("action.confirmPending")} <em>{stats?.pending || 0}</em></button>
+          >{t("action.confirmPending")}</button>
           <button className="btn" aria-expanded={showImport} title={showImport ? "收起导入" : "导入聊天记录"} onClick={() => setShowImport((v) => !v)}><ChevronDownIcon size={14} className={showImport ? "rot-180" : ""} />{t("action.importChats")}</button>
           <button
             className="btn"
@@ -751,7 +745,7 @@ export function Persona({ act }: { act: Act }) {
                 try {
                   const plan = await act("personaModelPlan", { minMessages: 30 });
                   const calls = plan?.calls ?? plan?.eligible ?? 0;
-                  if (!calls) { setNotice(`没有需要建模的人：可建模 ${plan?.eligible || 0} 人，样本都和上次一样（要重建请用「忽略缓存重跑」）`); return; }
+                  if (!calls) { setNotice("没有可建模的人（样本未变化）"); return; }
                   if (!(await confirmDialog(`一键全部建模：\n\n可建模 ${plan.eligible} 人（已缓存 ${plan.cached} 人跳过）\n本次预计 ${calls} 次模型调用，按顺序逐人跑，可随时取消。\n\n继续？`))) return;
                   await startModel("llm", 0, undefined, false);
                 } catch (err) { setNotice(String((err as Error)?.message || err)); }
@@ -870,7 +864,6 @@ export function Persona({ act }: { act: Act }) {
         {/* ── 左：人物列表常驻 ───────────────────────────── */}
         <aside className="persona-col">
           <div className="kv-block">
-            <div className="persona-block-title">人物 <em>{people.length}</em></div>
             <input
               className="notes-search" value={q} placeholder="搜人物 / 关系"
               onChange={(e) => setQ(e.target.value)} aria-label="搜索人物"
@@ -944,7 +937,7 @@ export function Persona({ act }: { act: Act }) {
               {listOthers.map(personRow)}
             </div>
             {listSelf.length + listOthers.length === 0 && (
-              <p className="inline-empty">还没有人物。导入聊天记录后，发言者会出现在这里。</p>
+              <p className="inline-empty">导入聊天记录后自动出现。</p>
             )}
           </div>
         </aside>
@@ -955,7 +948,7 @@ export function Persona({ act }: { act: Act }) {
             <div className="persona-card">
               <EmptyState
                 mark="◔" title="还没有人设卡"
-                desc="导入微信 / 飞书 / Telegram 导出的聊天记录，或粘贴一段对话。抽取结果先进待确认，确认后才进人设卡。"
+                desc="导入聊天记录，或粘贴一段对话。"
                 action={<button className="btn primary" onClick={() => setShowImport(true)}>导入聊天记录</button>}
               />
             </div>
@@ -1013,10 +1006,10 @@ export function Persona({ act }: { act: Act }) {
                   compact mark="◔"
                   title={`${card.person.name} 还没有人设卡`}
                   desc={card.counts.pending
-                    ? `已有 ${card.counts.pending} 条待确认观察。确认后会按「性格 / 处事 / 关系」归到对应小节。`
-                    : "先在右侧确认观察，或导入一段聊天记录。"}
+                    ? `${card.counts.pending} 条待确认`
+                    : "先在右侧确认观察，或导入聊天记录。"}
                   action={card.counts.pending
-                    ? <button className="btn tiny" onClick={() => { setOnlyMine(true); queueRef.current?.scrollIntoView({ block: "start" }); }}>去确认这 {card.counts.pending} 条</button>
+                    ? <button className="btn tiny" onClick={() => { setOnlyMine(true); queueRef.current?.scrollIntoView({ block: "start" }); }}>去确认</button>
                     : undefined}
                 />
               ) : (
@@ -1062,7 +1055,6 @@ export function Persona({ act }: { act: Act }) {
                         <h3>可观测特征</h3>
                         <em>{card.metrics?.measureAt ? `重算于 ${fmtDate(card.metrics.measureAt)}` : "统计"}</em>
                         <span style={{ flex: 1 }} />
-                        <span className="tiny faint">数得出来的，每次建模重算，不算事实</span>
                       </div>
                       <div className="persona-beh">
                         {card.measures.map((m) => (
@@ -1086,7 +1078,7 @@ export function Persona({ act }: { act: Act }) {
                   {card.network.length > 0 && (
                     <section className="persona-sec">
                       <div className="persona-sec-head">
-                        <h3>关系网</h3><em>依据 {card.network.length}</em>
+                        <h3>关系网</h3>
                       </div>
                       <div className="persona-rowlist">
                         {card.network.map((n) => (
@@ -1125,7 +1117,7 @@ export function Persona({ act }: { act: Act }) {
         <aside className="persona-col side">
           <div className="kv-block" ref={queueRef}>
             <div className="persona-block-title">
-              待确认 <em>{visibleQueue.length}</em>
+              待确认
               {pendingCapped && <span className="tiny faint" title="复核队列一次只取前 200 条：先处理完再刷新">前 200</span>}
               <button className={`link ${onlyMine ? "on" : ""}`} onClick={() => setOnlyMine((v) => !v)}>
                 {onlyMine ? "看全部" : "只看此人"}
@@ -1152,7 +1144,7 @@ export function Persona({ act }: { act: Act }) {
               </div>
             )}
             {visibleQueue.length === 0 && (
-              <p className="inline-empty">没有待确认的推断。导入聊天记录后，每条事实都要你确认才生效。</p>
+              <p className="inline-empty">没有待确认的推断。</p>
             )}
             {visibleQueue.slice(0, 12).map((o) => (
               <div className="persona-qitem" key={o.id}>
@@ -1179,12 +1171,10 @@ export function Persona({ act }: { act: Act }) {
           {card && card.needsReview.length > 0 && (
             <div className="kv-block">
               <div className="persona-block-title">
-              衰减与复核 <em>{card.needsReview.length}</em>
+              衰减与复核
               <button className="link" disabled={busy} onClick={() => void reviewAll(true)}>全部仍然成立</button>
             </div>
-              <p className="inline-empty" style={{ marginTop: 0 }}>
-                这几条说的时间已经过了，不再进人设卡与注入。「仍然成立」续期，否则用 valid_to 收口 —— 数据不删，回看里还在。
-              </p>
+              <p className="inline-empty" style={{ marginTop: 0 }}>已过期项不进人设卡与注入；续期或收口。</p>
               {card.needsReview.slice(0, 8).map((r) => (
                 <div className="persona-qitem" key={r.id}>
                   <div className="qhead">{r.label} · <span className="tag warn">{r.reason}</span></div>
@@ -1202,7 +1192,7 @@ export function Persona({ act }: { act: Act }) {
 
           {merges.filter((m) => !skipMerges.has(`${m.keep.id}:${m.drop.id}`)).length > 0 && (
             <div className="kv-block">
-              <div className="persona-block-title">近似说法 <em>{merges.length}</em></div>
+              <div className="persona-block-title">近似说法</div>
               <p className="inline-empty" style={{ marginTop: 0 }}>
                 同一个字段里可能有两条在说一件事。合并只累加证据，不是改写结论 —— 是否同一件事由你判断。
               </p>
@@ -1222,7 +1212,7 @@ export function Persona({ act }: { act: Act }) {
 
           {aliasHints.filter((h) => !skipAlias.has(`${h.personId}:${h.alias}`)).length > 0 && (
             <div className="kv-block">
-              <div className="persona-block-title">可能是同一个人 <em>{aliasHints.length}</em></div>
+              <div className="persona-block-title">可能是同一个人</div>
               <p className="inline-empty" style={{ marginTop: 0 }}>
                 聊天里的称呼未必是同一个人；确认后，往后导入的这些称呼都会归到这一位。
               </p>
@@ -1282,20 +1272,17 @@ export function Persona({ act }: { act: Act }) {
                       </span>
                     </div>
                   ))}
-                  <p className="inline-empty">
-                    「事件时间」看那个时间点什么是真的；「当时已知」只算系统当时已经得知的事实（双时间）。
-                  </p>
                 </div>
               )
             ) : (
-              <p className="inline-empty">选一个日期，看当时画像里什么是真的。需要事实带时间且已确认。</p>
+              <p className="inline-empty">选日期查看当时画像。</p>
             )}
           </div>
 
           <div className="kv-block">
-            <div className="persona-block-title">变化与矛盾 <em>{drift.length}</em></div>
+            <div className="persona-block-title">变化与矛盾</div>
             {drift.length === 0 ? (
-              <p className="inline-empty">没有可对比的变化。同一字段有了不同时间的记录后，这里会显示漂移与矛盾。</p>
+              <p className="inline-empty">没有可对比的变化。</p>
             ) : (
               <div className="persona-drift">
                 {drift.map((d) => (
@@ -1315,19 +1302,13 @@ export function Persona({ act }: { act: Act }) {
           <div className="kv-block">
             <div className="persona-block-title">
               注入预览
-              <em>{Math.round((inject?.chars || 0) / 100) / 10}k / {Math.round((inject?.budget || 6000) / 1000)}k</em>
               <button className="link" onClick={() => void copyInject()} disabled={!inject?.markdown}>复制</button>
             </div>
             <div className="persona-budget">
               <span className="track"><i style={{ width: `${Math.min(100, Math.round(((inject?.chars || 0) / (inject?.budget || 6000)) * 100))}%` }} /></span>
-              <em>{Math.min(100, Math.round(((inject?.chars || 0) / (inject?.budget || 6000)) * 100))}%</em>
             </div>
             <pre className="kv-inject">{inject?.markdown || "（还没有可注入的人设卡）"}</pre>
-            <p className="inline-empty">
-              敏感项永不注入。按「字段优先级 × 热度（衰减后的权重）× 与问题的相关性」打分填预算，每节有配额上限。
-              预算不足时先砍长期事实、再砍关系网。
-              {inject?.dropped ? `本次省略 ${inject.dropped} 条。` : ""}
-            </p>
+            <p className="inline-empty">敏感项不注入；按优先级与相关性填充预算。</p>
           </div>
 
           <div className="kv-block">
@@ -1341,7 +1322,7 @@ export function Persona({ act }: { act: Act }) {
             <button className="btn tiny primary" onClick={() => void runAsk()} disabled={busy || !ask.trim()}>查画像</button>
             {answer && (
               <div className="kv-answer">
-                <div className="kv-answer-head"><b>{answer.found ? "依据" : "未知"}</b><span className="tiny faint">{answer.citations.length} 条来源</span></div>
+                <div className="kv-answer-head"><b>{answer.found ? "依据" : "未知"}</b></div>
                 <div className="kv-answer-body">{answer.answer}</div>
               </div>
             )}

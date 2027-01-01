@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Build the external BoardViewCraft plugin:
- *   1) cargo build plugins/boardviewcraft/rust → boardviewcraft.wasm
+ *   1) cargo build plugins/board-view-craft/rust → board-view-craft.wasm
  *   2) vite build ui-src → ui/index.html + assets (iframe UI for plugin://)
- *   3) pack a .cockpit-plugin zip into release/boardviewcraft.cockpit-plugin
+ *   3) pack a .cockpit-plugin zip into release/board-view-craft.cockpit-plugin
  */
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -14,23 +14,23 @@ import { fileURLToPath } from "node:url";
 import AdmZip from "adm-zip";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pluginDir = path.join(root, "plugins/boardviewcraft");
+const pluginDir = path.join(root, "plugins/board-view-craft");
 const crate = path.join(pluginDir, "rust");
-const wasmOut = path.join(pluginDir, "boardviewcraft.wasm");
+const wasmOut = path.join(pluginDir, "board-view-craft.wasm");
 
 execFileSync("cargo", ["build", "--release", "--target", "wasm32-unknown-unknown"], { cwd: crate, stdio: "inherit" });
-const wasm = path.join(crate, "target/wasm32-unknown-unknown/release/cockpit_boardviewcraft_plugin.wasm");
+const wasm = path.join(crate, "target/wasm32-unknown-unknown/release/cockpit_board_view_craft_plugin.wasm");
 fs.copyFileSync(wasm, wasmOut);
 console.log(`✓ ${path.relative(root, wasmOut)} · ${(fs.statSync(wasmOut).size / 1024).toFixed(1)} KB`);
 
 const vite = path.join(root, "node_modules/.bin", process.platform === "win32" ? "vite.cmd" : "vite");
 execFileSync(vite, ["build", "--config", path.join(pluginDir, "ui-src/vite.config.ts")], { cwd: root, stdio: "inherit" });
 
-const out = path.join(root, "release/boardviewcraft.cockpit-plugin");
+const out = path.join(root, "release/board-view-craft.cockpit-plugin");
 fs.mkdirSync(path.dirname(out), { recursive: true });
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), "bvc-plugin-"));
 try {
-  for (const name of ["plugin.json", "main.mjs", "boardviewcraft-wasm.mjs", "boardviewcraft.wasm", "xlsx-lite.mjs", "review.mjs", "oracle.mjs", "icon.svg", "README.md"]) {
+  for (const name of ["plugin.json", "main.mjs", "board-view-craft-wasm.mjs", "board-view-craft.wasm", "xlsx-lite.mjs", "review.mjs", "oracle.mjs", "icon.svg", "README.md"]) {
     fs.copyFileSync(path.join(pluginDir, name), path.join(stage, name));
   }
   for (const dir of ["ui", "skills", "extensions", "samples"]) {

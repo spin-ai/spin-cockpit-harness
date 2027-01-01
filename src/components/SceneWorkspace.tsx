@@ -227,12 +227,12 @@ export function SceneWorkspace({ state, now, act, notify, onOpenTask, onOpenThre
   }), [state, now, cast, stageProjectId]);
 
   const subtitle = tab === "gallery"
-    ? "多个机器人协作的拟人化配置。办公室只是其中一种舞台。"
+    ? "多个机器人协作的舞台配置"
     : tab === "live"
-      ? "舞台只从真实状态取位置和姿态。这里回放最近 15 分钟内记录到的走位、核对触发条件，并当场调参。"
+      ? "真实状态回放，可核对触发条件并调参"
       : tab === "lights"
-        ? "同一时刻、同一批状态，只换光照；点任意一张切到实况并固定该时段。"
-        : "执行配置只决定单个任务怎么跑；协作场景决定多个机器人如何协作与呈现。";
+        ? "同一状态只换光照"
+        : "单个任务的执行配置";
 
   const staged = tab === "live" || tab === "lights";
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -244,7 +244,7 @@ export function SceneWorkspace({ state, now, act, notify, onOpenTask, onOpenThre
     <EmptyState
       mark="⌂"
       title="还没有协作场景"
-      desc="场景决定多个机器人怎么协作与呈现；先建一台，之后可在办公室 / 作战室 / 航母之间切换。"
+      desc="先建一台协作场景。"
       action={<button className="btn primary" onClick={() => openNewScene("office")}>新建协作场景</button>}
     />
   );
@@ -340,7 +340,7 @@ export function SceneWorkspace({ state, now, act, notify, onOpenTask, onOpenThre
       {newScene ? (
         <div className="modal-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) setNewScene(null); }}>
           <div className="modal off-scene-modal" role="dialog" aria-modal="true" aria-label="新建协作场景">
-            <div className="modal-head"><div><h3>新建协作场景</h3><p>先选舞台模板，再配阵容与编排。创建后先进入实况。</p></div><button className="off-icon-btn" title="关闭" onClick={() => setNewScene(null)} aria-label="关闭新建场景"><XIcon size={14} /></button></div>
+            <div className="modal-head"><div><h3>新建协作场景</h3><p>选模板并配置阵容。</p></div><button className="off-icon-btn" title="关闭" onClick={() => setNewScene(null)} aria-label="关闭新建场景"><XIcon size={14} /></button></div>
             <div className="off-modal-field"><span>场景名称</span><input value={newScene.name} onChange={(e) => setNewScene((s) => s ? { ...s, name: e.target.value } : s)} autoFocus /></div>
             <div className="off-modal-field"><span>舞台模板</span>
               <div className="off-modal-templates">

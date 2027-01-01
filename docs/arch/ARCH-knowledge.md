@@ -25,14 +25,14 @@
 
 ### 0.1 决策记录：不引入 WeKnora
 
-曾定稿过一版「WeKnora Lite 单二进制 sidecar」方案，已废弃。原因：
+原因：
 
-1. 它的唯一实优势（高精度解析矩阵）只在**标准版 + Docker**里，Lite 仅 Simple 引擎；
+1. 高精度解析矩阵只在**标准版 + Docker**；引入需额外服务与 Docker 依赖；
 2. GitHub Release 无预编译产物，需自建 Go + CGO + Node 构建链并长期维护；
 3. 它需要的 embedding / 多模态 / 图片检索，现在用一把已有 Ark key + Electron 内置 `node:sqlite` 即可覆盖；
 4. 它自带的 Wiki / Agent / 记忆子系统会形成第三套事实源，与 `notes` 插件的 review / revision / stale 边界冲突。
 
-保留原方案的好东西：**引用格式**（§7）、**MCP 只读白名单**（§9.1）、**状态机与降级语义**（§9.4），以及 2026-11 新增的 **引擎注册与路由层**（§3.1–3.3，借鉴 WeKnora 的 `EngineRegistration` / `NewReader` 思路，但不引入它的 Go/Python 服务）。
+保留借鉴的好东西：**引用格式**（§7）、**MCP 只读白名单**（§9.1）、**状态机与降级语义**（§9.4），以及 2026-11 新增的 **引擎注册与路由层**（§3.1–3.3，借鉴 WeKnora 的 `EngineRegistration` / `NewReader` 思路，但不引入它的服务）。
 
 ---
 
@@ -217,7 +217,7 @@ ready → deleting → deleted
 
 ### 5.1 已有能力（不改）
 
-`plugins/notes/main.mjs`：Source → Page → Citation → Review → Revision（每页独立 NDJSON）、`draft / reviewed / stale`、回收站、双链、图谱、`wiki.memory`、MCP 工具。
+`plugins/cockpit-wiki/main.mjs`：Source → Page → Citation → Review → Revision（每页独立 NDJSON）、`draft / reviewed / stale`、回收站、双链、图谱、`wiki.memory`、MCP 工具。
 
 ### 5.2 后台任务（新增）
 
@@ -273,7 +273,7 @@ wiki.curate（确定性，免费）
 7. 建议本身不写 `reviewed` 的 `confidence` / `status`；接受后页面状态不变（仍是 `reviewed`）；
 8. 拒绝也留痕（`feedback` + `decidedAt`），供后续节流（复用 `ARCH-memory.md` §7.3 的「同类 30 天不重复打扰」）。
 
-实现：`plugins/notes/curate-structure.mjs`（纯函数，`apply` 字段就是分流的唯一判据）、
+实现：`plugins/cockpit-wiki/curate-structure.mjs`（纯函数，`apply` 字段就是分流的唯一判据）、
 插件 API `wiki.curate` / `wiki.suggestions` / `wiki.suggestion` / `wiki.suggestionResolve`、
 审核 UI「逐行 diff → 接受并写入 / 退回」。
 自检：`npm test -- wiki-curate`（计划层，含 reviewed 分诊、不丢行、漏引用 / 重复扫描、合并草稿）、
@@ -326,7 +326,7 @@ data.claims[] = {
 }
 ```
 
-**抓取**（`plugins/notes/claims.mjs`，纯函数）：
+**抓取**（`plugins/cockpit-wiki/claims.mjs`，纯函数）：
 
 - 只给**已有页面**的人保存抓：新建页面的正文本来就是草稿，不需要保护；
 - 只抓**这次新出现的行**（和保存前内容对比），并过滤标题 / 摘要 / 纯双链 / 占位符 / 短句；
@@ -334,7 +334,7 @@ data.claims[] = {
 - 单次最多 12 条、单页最多 40 条；
 - Agent / 系统写入（`source: "agent"`）既不产生结论，也不能靠保存洗掉它们。
 
-**生命周期**（`plugins/notes/main.mjs`）：
+**生命周期**（`plugins/cockpit-wiki/main.mjs`）：
 
 | 事件 | 处理 |
 |---|---|

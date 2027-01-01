@@ -4,10 +4,10 @@ import { EllipsisIcon } from "./Icons";
 
 /** 行内低频操作菜单：点击外部 / Esc 关闭，靠近底部时向上展开，portal 避免被滚动容器裁切。
  *  `openOnHover` 给「一个入口、悬停展开」的场景用：悬停开、移出延迟关（移到弹层里不关），点击仍可切。 */
-export function RowMenu({ children, title = "更多操作", popClassName = "", trigger, triggerClassName = "btn tiny row-menu-trigger", openOnHover = false, align = "right", className = "" }: {
+export function RowMenu({ children, title = "更多操作", popClassName = "", trigger, triggerClassName = "btn tiny row-menu-trigger", openOnHover = false, align = "right", className = "", active = false }: {
   children: ReactNode; title?: string; popClassName?: string;
   trigger?: ReactNode; triggerClassName?: string; openOnHover?: boolean;
-  align?: "left" | "right"; className?: string;
+  align?: "left" | "right"; className?: string; active?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
@@ -90,6 +90,7 @@ export function RowMenu({ children, title = "更多操作", popClassName = "", t
         aria-label={title}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-current={active ? "page" : undefined}
         onClick={toggle}
       >
         {trigger ?? <EllipsisIcon size={13} />}

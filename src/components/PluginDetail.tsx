@@ -82,7 +82,7 @@ export function PluginDetail({
   const openable = views.filter((v) => v.pluginId === id);
   const commandList = commands.filter((c) => c.pluginId === id);
   const manifestCommands = manifest?.contributes?.commands || [];
-  const shownCommands = commandList.length ? commandList : manifestCommands.map((c) => ({ pluginId: id, ...c }));
+  const shownCommands = commandList.length ? commandList : manifestCommands.map((c) => ({ pluginId: id, ...c, route: "" }));
   const contributes = manifest?.contributes || {};
   const skills = PATH_LIST(contributes.skills);
   const extensions = PATH_LIST(contributes.extensions);
@@ -222,7 +222,7 @@ export function PluginDetail({
                         <div className="plugin-detail-item" key={`${c.pluginId}:${c.id}`}>
                           <div className="plugin-detail-item-main">
                             <div className="plugin-detail-item-title">
-                              <span className="plugin-detail-code accent">/{c.id}</span>
+                              <span className="plugin-detail-code accent">/{c.route || c.id}</span>
                               <b>{c.title}</b>
                             </div>
                             {c.description ? <span className="plugin-detail-item-sub">{c.description}</span> : null}

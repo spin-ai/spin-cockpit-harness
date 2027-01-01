@@ -94,7 +94,7 @@ src/analytics/
   chartkit.css              ← chartkit 样式（.analytics 作用域 + token 映射）
 src/components/Analytics.tsx      ← 面板本体（工具栏 / 字段·选项折叠面板 / 图 / 表 / 联动）
 src/components/pluginViews.ts     ← 原生面板登记（NATIVE_PANELS）+ 可打开判据
-plugins/analytics/
+plugins/cockpit-analytics/
   plugin.json               ← view: location=workbench.panel，无 entry（原生）
   main.mjs                  ← analytics.state.save / load / clear（快照存插件私有 storage）
   icon.svg

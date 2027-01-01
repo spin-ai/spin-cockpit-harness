@@ -52,7 +52,7 @@ const toolHumanName = (t: (k: string, f?: string) => string, name: string) => {
 type Act = (type: string, payload?: unknown) => Promise<any>;
 type ModelOption = { value: string; name: string; group?: string };
 type ModelCatalog = { models: ModelOption[]; efforts: { value: string; name: string }[]; currentModel?: string; currentEffort?: string; error?: string | null };
-type SlashCommand = { name: string; description?: string; source?: string; pluginId?: string; commandId?: string };
+type SlashCommand = { name: string; description?: string; source?: string; pluginId?: string; commandId?: string; route?: string };
 
 // 同一 Agent 的模型目录在应用生命周期内只探测一次（主进程还有 10 分钟缓存）
 const modelCatalogCache = new Map<string, ModelCatalog>();
@@ -129,9 +129,10 @@ function RunFocusCard({ run, todo, onOpenTerminal, onClose, onRetry }: {
   );
 }
 
-export function TaskChat({ state, globalState, thread, now, act, onSelect, onNewThread, onOpenThread, onOpenGlobal, threads = [], context, onClearContext, onCollapse, enterToSend = true, confirmStop = false, maximized = false, onToggleMaximize, onOpenBotSettings, embedded = false, chatFace = false, focusRun = null, onClearFocusRun }: {
+export function TaskChat({ state, globalState, thread, now, act, onSelect, onNewThread, onOpenThread, onOpenGlobal, threads = [], contexts = [], onRemoveContext, onClearContexts, onCollapse, enterToSend = true, confirmStop = false, maximized = false, onToggleMaximize, onOpenBotSettings, embedded = false, chatFace = false, focusRun = null, onClearFocusRun }: {
   state: State; globalState?: State; thread: Thread | null; now: number; act: Act; onSelect: (id: string) => void; onNewThread: () => void; onOpenThread?: (id: string) => void; onOpenGlobal?: (id: string) => void; threads?: Thread[];
-  context: ElementContext | null; onClearContext: () => void;
+  /** 当前会话待发送的界面上下文：不同插件各自一条，互不覆盖；同一来源再选会替换旧那条 */
+  contexts?: ElementContext[]; onRemoveContext?: (ctx: ElementContext) => void; onClearContexts?: () => void;
   onCollapse?: () => void;
   maximized?: boolean;
   onToggleMaximize?: () => void;
@@ -470,8 +471,9 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   };
   useEffect(() => {
     const onDraft = (e: Event) => {
-      const detail = (e as CustomEvent<{ todoId?: string; text?: string }>).detail;
+      const detail = (e as CustomEvent<{ todoId?: string; threadId?: string; text?: string }>).detail;
       if (!detail?.text) return;
+      if (detail.threadId && thread?.id && thread.id !== detail.threadId) return;
       if (detail.todoId && thread?.todoId !== detail.todoId) {
         pendingDraft.current[detail.todoId] = detail.text; // 会话还没切过来，先存着
         return;
@@ -606,11 +608,17 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
       return;
     }
     const slashCmd = value.match(/^\/([a-zA-Z0-9_.:-]+)(?:\s+([\s\S]*))?$/);
-    const pluginCmd = slashCmd ? (state.pluginCommands || []).find((c) => c.id === slashCmd[1]) : null;
+    const slashToken = slashCmd?.[1] || "";
+    const pluginCommands = state.pluginCommands || [];
+    const pluginCmd = slashCmd
+      ? pluginCommands.find((c) => (c.route || c.id) === slashToken)
+        || (pluginCommands.filter((c) => c.id === slashToken).length === 1 ? pluginCommands.find((c) => c.id === slashToken) : undefined)
+      : null;
     if (pluginCmd && !botThread) {
       setSending(true);
       try {
         const res = await act("pluginRunCommand", {
+          route: pluginCmd.route,
           pluginId: pluginCmd.pluginId,
           commandId: pluginCmd.id,
           args: {
@@ -618,7 +626,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
             todoId: thread.todoId || null,
             projectId: scopeProjectId || projectId || null,
             text: (slashCmd?.[2] || "").trim(),
-            context: context ?? null,
+            context: contexts.length ? contexts : null,
             chatCommand: true,
             echoCommand: value,
           },
@@ -629,7 +637,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
           drafts.current[thread.id] = "";
           setInputHistoryIndex(null);
           inputHistoryDraft.current = "";
-          if (context) onClearContext();
+          if (contexts.length) onClearContexts?.();
           stickToBottom();
         }
       } finally {
@@ -642,10 +650,10 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     // 草稿会话 = 纯聊天（不建 Todo / Mission）；任务会话才走 send（派活 / 纠偏 / 排队）
     const useChat = !todo;
     const res = useChat
-      ? await act("chat", { threadId: thread.id, text: outgoing, agentId, projectId: projectId || undefined, context: context ?? null })
+      ? await act("chat", { threadId: thread.id, text: outgoing, agentId, projectId: projectId || undefined, context: contexts.length ? contexts : null })
       : await act("send", {
         threadId: thread.id, text: outgoing, agentId, projectId: projectId || undefined,
-        context: context ?? null, allocation: override?.allocation,
+        context: contexts.length ? contexts : null, allocation: override?.allocation,
         runId: activeRuns.length > 1 ? active?.id : undefined,
       });
     setSending(false);
@@ -655,7 +663,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
     drafts.current[thread.id] = "";
     setInputHistoryIndex(null);
     inputHistoryDraft.current = "";
-    if (context) onClearContext();
+    if (contexts.length) onClearContexts?.();
     stickToBottom();
     if (res.mode === "terminal") {
       try {
@@ -791,20 +799,30 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
   const pluginSlashCommands = useMemo<SlashCommand[]>(() => {
     const names = new Map((state.plugins || []).map((p) => [p.id, p.manifest?.name || p.id]));
     return (state.pluginCommands || []).map((c) => ({
-      name: c.id,
+      name: c.route || c.id,
       description: `${names.get(c.pluginId) || c.pluginId} · ${c.description || c.title || ""}`,
       source: "plugin",
       pluginId: c.pluginId,
       commandId: c.id,
+      route: c.route,
     }));
   }, [state.pluginCommands, state.plugins]);
   const slashItems = useMemo(() => {
     if (!slashMatch) return [];
     const q = slashMatch[1].toLowerCase();
-    const all: SlashCommand[] = [...slashCommands, ...cockpitSlashCommands, ...pluginSlashCommands];
-    return all
-      .filter((c) => !q || c.name.toLowerCase().includes(q) || String(c.description || "").toLowerCase().includes(q))
-      .slice(0, 16);
+    // Cockpit / 插件命令排在 pi 自带 skill 前面：插件多了以后不能把 / 菜单挤满只剩 skill；
+    // 同名只留第一条（发送端也按同一优先级解析），避免看起来像两个入口在抢同一个命令。
+    const all: SlashCommand[] = [...cockpitSlashCommands, ...pluginSlashCommands, ...slashCommands];
+    const seen = new Set<string>();
+    const out: SlashCommand[] = [];
+    for (const c of all) {
+      if (seen.has(c.name)) continue;
+      if (q && !c.name.toLowerCase().includes(q) && !String(c.description || "").toLowerCase().includes(q)) continue;
+      seen.add(c.name);
+      out.push(c);
+      if (out.length >= 24) break;
+    }
+    return out;
   }, [slashMatch?.[1], slashCommands, cockpitSlashCommands, pluginSlashCommands]);
   // `/` 弹层先列 pi 命令；内置命令来源为 builtin，其余为扩展 / 模板 / skill
   const slashOpen = Boolean(slashMatch) && !slashDismissed && slashItems.length > 0;
@@ -916,7 +934,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
 
   const placeholder = botThread
     ? t("chat.ph.bot", "回复机器人（它会用自己的口吻回答）…")
-    : context
+    : contexts.length
     ? t("chat.ph.context", "描述改动…")
     : !todo
       ? (sending || activeChatRun
@@ -1613,7 +1631,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                   {botThread ? (
                     <>
                       <b>{t("chat.empty.noTurns", "还没有回合")}</b>
-                      <p>{t("chat.empty.noTurnsHint", "在右侧配置面板点「跑一次决策」：有值得说的事件它才会开口，沉默也会留记录。")}</p>
+                      <p>{t("chat.empty.noTurnsHint", "先在右侧面板跑一次决策。")}</p>
                     </>
                   ) : todo ? (
                     <>
@@ -1693,14 +1711,18 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                 ))}
               </div>
             )}
-            {context && (
-              <div className="composer-ctx">
-                <span className="ctx-tag">{t("chat.tag.element", "元素")}</span>
-                <span className="mono ellipsis" title={context.selector}>{context.selector}</span>
-                <span className="tiny faint mono">
-                  {context.source?.file ? `${context.source.file}${context.source.line ? `:${context.source.line}` : ""}` : context.tag}
-                </span>
-                <button className="link" onClick={onClearContext}>{t("chat.act.remove", "移除")}</button>
+            {contexts.length > 0 && (
+              <div className="composer-ctx-list">
+                {contexts.map((ctx) => (
+                  <div className="composer-ctx" key={`${ctx.kind}:${ctx.pluginId || ""}:${ctx.viewId || ""}:${ctx.selector}`}>
+                    <span className="ctx-tag">{ctx.pluginId ? t("chat.tag.pluginElement", "插件元素") : t("chat.tag.element", "元素")}</span>
+                    <span className="mono ellipsis" title={ctx.selector}>{ctx.label || ctx.selector}</span>
+                    <span className="tiny faint mono">
+                      {ctx.source?.file ? `${ctx.source.file}${ctx.source.line ? `:${ctx.source.line}` : ""}` : ctx.tag}
+                    </span>
+                    <button className="link" onClick={() => onRemoveContext?.(ctx)}>{t("chat.act.remove", "移除")}</button>
+                  </div>
+                ))}
               </div>
             )}
             {agent && !agentRunnable && (
@@ -1777,7 +1799,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                           if (next === "full-access") {
                             const ok = await confirmDialog({
                               title: t("chat.mode.confirmTitle", "切换到自主模式？"),
-                              desc: t("chat.mode.confirmDesc", "这个对话里 dsh 不再逐条确认写文件 / 跑命令，会直接执行。可随时切回逐条确认。"),
+                              desc: t("chat.mode.confirmDesc", "这个对话不再逐条确认，可随时切回。"),
                               ok: t("chat.mode.confirmOk", "开启"),
                             });
                             if (!ok) return;
@@ -1832,7 +1854,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
                       if (next === "full-access") {
                         const ok = await confirmDialog({
                           title: t("chat.perm.confirmTitle", "这个任务不再逐条问？"),
-                          desc: t("chat.perm.confirmDesc", "下一次起跑起，执行体会放开 sandbox 审批：改文件、跑命令都不再弹窗，直接落盘。只对这个任务生效，随时能改回来。"),
+                          desc: t("chat.perm.confirmDesc", "只对这个任务生效，随时可改回。"),
                           ok: t("chat.perm.confirmOk", "放行"),
                         });
                         if (!ok) return;
@@ -1885,7 +1907,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
               if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); setSearchOpen(true); return true; }
               if (e.key === "Escape") {
                 // 先撤掉待发送的界面上下文，其次才是停止这次运行（Esc 是聊天里最顺手的停键）
-                if (context) { e.preventDefault(); onClearContext(); return true; }
+                if (contexts.length) { e.preventDefault(); onClearContexts?.(); return true; }
                 if (active || activeChatRun) { e.preventDefault(); void stop(); return true; }
               }
               if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -2029,7 +2051,7 @@ export function MissionOverview({ mission, plan, delegations, state, act, onOpen
         const missionArtifacts = (state.artifacts || []).filter((a) => a.todoId === mission.id);
         return missionArtifacts.length ? (
           <div className="mission-artifacts">
-            <div className="mission-artifacts-head">{t("chat.ms.artifacts", "产物")} · {missionArtifacts.length}</div>
+            <div className="mission-artifacts-head">{t("chat.ms.artifacts", "产物")}</div>
             <ChatArtifacts artifacts={missionArtifacts.slice(0, 8)} root={mission.cwd || state.projectPath} />
           </div>
         ) : null;

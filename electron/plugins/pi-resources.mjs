@@ -19,6 +19,45 @@ function entryPath(entry) {
   return "";
 }
 
+/** 读 SKILL.md frontmatter 的 name；读不到则用目录名。用于按名字去重，避免两个插件的同名 skill 在 pi 里互相覆盖。 */
+export function skillNameOf(dir) {
+  try {
+    const full = path.join(dir, "SKILL.md");
+    const text = fs.readFileSync(full, "utf8");
+    const m = text.match(/^---\s*\n[\s\S]*?^name:\s*["']?([^\n"']+?)["']?\s*$/m);
+    if (m && m[1]) return m[1].trim();
+  } catch { /* 没有 SKILL.md / 读失败：退回目录名 */ }
+  return path.basename(String(dir || ""));
+}
+
+/** 跨插件重名检测：skill 名重复 / 扩展绝对路径重复（工具名在 verify-plugins 里静态核对） */
+export function pluginResourceConflicts(plugins = []) {
+  const conflicts = [];
+  const skillOwners = new Map();
+  const extOwners = new Map();
+  const ordered = [...(Array.isArray(plugins) ? plugins : [])]
+    .filter((p) => p && p.enabled && p.manifest && p.path)
+    .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")));
+  for (const plugin of ordered) {
+    let resolved;
+    try { resolved = validatePluginResourcePaths(plugin.manifest.contributes, plugin.path); } catch { continue; }
+    for (const item of resolved.skills) {
+      if (!fs.existsSync(item.abs)) continue;
+      const name = skillNameOf(item.abs);
+      const owner = skillOwners.get(name);
+      if (owner && owner !== plugin.id) conflicts.push({ kind: "skill", name, first: owner, second: plugin.id });
+      else skillOwners.set(name, plugin.id);
+    }
+    for (const item of resolved.extensions) {
+      if (!fs.existsSync(item.abs)) continue;
+      const owner = extOwners.get(item.abs);
+      if (owner && owner !== plugin.id) conflicts.push({ kind: "extension", name: item.rel, first: owner, second: plugin.id });
+      else extOwners.set(item.abs, plugin.id);
+    }
+  }
+  return conflicts;
+}
+
 /**
  * 校验并解析一个插件的资源路径。
  * 返回 `{ skills: [{ rel, abs }], extensions: [{ rel, abs }] }`。
@@ -50,6 +89,7 @@ export function pluginPiResourcePaths(plugins = []) {
   const skills = [];
   const extensions = [];
   const seen = new Set();
+  const seenSkillNames = new Set();
   const ordered = [...(Array.isArray(plugins) ? plugins : [])]
     .filter((p) => p && p.enabled && p.manifest && p.path)
     .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")));
@@ -61,6 +101,10 @@ export function pluginPiResourcePaths(plugins = []) {
       if (seen.has(key)) continue;
       try { if (!fs.existsSync(item.abs)) continue; } catch { continue; }
       seen.add(key);
+      // 同名 skill 只保留插件 id 排序靠前的那份：pi 的 skill 表按 name 索引，重复会互相覆盖/冲突
+      const skillName = skillNameOf(item.abs);
+      if (seenSkillNames.has(skillName)) continue;
+      seenSkillNames.add(skillName);
       skills.push(item.abs);
     }
     for (const item of resolved.extensions) {

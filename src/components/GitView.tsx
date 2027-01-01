@@ -190,7 +190,7 @@ export function GitView({ state, notify }: { state: State; notify: (m: string) =
           <EmptyState
             mark="git"
             title="这不是一个 Git 仓库"
-            desc="初始化后可以在这里暂存、提交、推送。"
+            desc="先初始化仓库。"
             action={<button className="btn primary" onClick={() => void run("初始化", () => window.harness.gitInit(root))}>初始化仓库（git init）</button>}
           />
         </section>
@@ -304,7 +304,7 @@ export function GitView({ state, notify }: { state: State; notify: (m: string) =
           </section>
 
           <section className="panel">
-            <div className="panel-head">最近提交 <span className="tiny muted">{commits.length}</span></div>
+            <div className="panel-head">最近提交</div>
             {commits.map((c) => (
               <div className="git-commit-row" key={c.hash} title={`${c.author} · ${c.when}`}>
                 <span className="mono tiny faint">{c.hash}</span>
@@ -333,8 +333,8 @@ export function GitView({ state, notify }: { state: State; notify: (m: string) =
                           : "ctx";
                   return <span className={`git-diff-line ${cls}`} key={i}>{line || " "}</span>;
                 })}</pre>
-              : <EmptyState mark="±" title="没有可显示的 Diff" desc="选中文件可能是二进制，或内容没有改动。" compact />
-            : <EmptyState mark="±" title="选择一个文件查看 Diff" desc="左侧变更列表里的文件会在这里展开逐行对比。" compact />}
+              : <EmptyState mark="±" title="没有可显示的 Diff" desc="二进制或没有改动。" compact />
+            : <EmptyState mark="±" title="选择一个文件查看 Diff" desc="左侧选一个文件查看逐行对比。" compact />}
         </section>
       </div>
     </div>

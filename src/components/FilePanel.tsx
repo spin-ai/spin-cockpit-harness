@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { confirmDialog } from "./ConfirmHost";
-import type { Agent, Message, Run, State, Thread, Todo } from "../types";
-import { agentOf, timeAgo } from "../ui";
+import type { State } from "../types";
 import {
-  BotIcon, ChevronDownIcon, ChevronRightIcon,
+  ChevronRightIcon,
   FileIcon, FilePlusIcon, FilesIcon, GitIcon, FolderIcon,
-  FolderOpenIcon, FolderPlusIcon, HistoryIcon, InfoIcon, PanelCollapseIcon, PanelExpandIcon, PanelRestoreIcon,
-  SearchIcon, UserIcon, WrenchIcon, XIcon,
+  FolderOpenIcon, FolderPlusIcon, PanelCollapseIcon, PanelExpandIcon, PanelRestoreIcon,
+  SearchIcon, XIcon,
 } from "./Icons";
 import { RowMenu } from "./RowMenu";
 import { FileVisual } from "./FileVisual";
@@ -14,69 +13,21 @@ import { GitPanel } from "./GitPanel";
 import { requestFilePreview, requestTerminalAt } from "../terminal-events";
 
 type Entry = { name: string; dir: boolean; path: string };
-type Tab = "explorer" | "sessions" | "git";
-type SessionStatus = { label: string; cls: string };
+type Tab = "explorer" | "git";
 type FsMenuPoint = { x: number; y: number; entry: Entry | null; dir: string };
 type FsMenuItem = { label: string; hint?: string; danger?: boolean; disabled?: boolean; run: () => void } | "sep";
 
-type SessionView = {
-  thread: Thread;
-  messages: Message[];
-  last: Message | null;
-  todo: Todo | null;
-  agent: Agent | null;
-  updatedAt: number;
-  title: string;
-  status: SessionStatus;
-};
-
-function RoleGlyph({ role }: { role: string }) {
-  if (role === "user") return <UserIcon size={11} />;
-  if (role === "agent") return <BotIcon size={11} />;
-  if (role === "tool") return <WrenchIcon size={11} />;
-  return <InfoIcon size={11} />;
-}
-
-function messageRole(m: Message, agentName?: string) {
-  if (m.role === "user") return "你";
-  if (m.role === "agent") return agentName || "Agent";
-  if (m.role === "tool") return "工具";
-  return "系统";
-}
-
-function sessionStatus(todo: Todo | null, active: Run | undefined, last: Run | undefined): SessionStatus {
-  if (active) {
-    if (active.status === "queued") return { label: "排队", cls: "queued" };
-    if (active.status === "waiting_input") return { label: "等待输入", cls: "waiting" };
-    return { label: "运行中", cls: "running" };
-  }
-  if (last?.status === "failed") return { label: "失败", cls: "failed" };
-  if (!todo) return { label: "未派活", cls: "idle" };
-  if (todo.confirmed) return { label: "已确认", cls: "done" };
-  if (todo.status === "in_review") return { label: "待确认", cls: "review" };
-  if (todo.status === "cancelled") return { label: "已取消", cls: "idle" };
-  return { label: "待执行", cls: "todo" };
-}
-
-function dayStart(ts: number) {
-  const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
-
 /**
- * 右侧栏：资源管理器 + 智能体会话历史 + 文件预览。
+ * 右侧栏：资源管理器 + Git（文件预览走终端区标签，会话历史在左侧栏）。
  * - 资源管理器：可展开的树、名称筛选、刷新、折叠全部
- * - 会话历史：按时间分组，点击回到对应 Chat 会话
- * - 预览：点击文件后出现，可关闭
+ * - Git：快速查看 / 暂存 / 提交，完整页从条目跳转
+ * - 会话历史不再在这里重复一份
  */
-export function FilePanel({ state, root, active = true, now, onSelectThread, onCollapse, notify = () => {}, maximized = false, onToggleMaximize }: {
+export function FilePanel({ state, root, active = true, onCollapse, notify = () => {}, maximized = false, onToggleMaximize }: {
   state: State;
   root?: string;
   /** 工作台是否可见：隐藏时停掉 git 轮询，回来再补一次 */
   active?: boolean;
-  now: number;
-  onSelectThread?: (threadId: string) => void;
   onCollapse?: () => void;
   maximized?: boolean;
   onToggleMaximize?: () => void;
@@ -87,11 +38,6 @@ export function FilePanel({ state, root, active = true, now, onSelectThread, onC
   baseRef.current = base;
 
   const [tab, setTab] = useState<Tab>("explorer");
-  useEffect(() => {
-    const onOpen = () => setTab("sessions");
-    window.addEventListener("harness:open-session-tab", onOpen);
-    return () => window.removeEventListener("harness:open-session-tab", onOpen);
-  }, []);
   // 资源管理器的 git 装饰（改/新/已暂存着色，ignore 的文件淡色斜体）
   const [gitMap, setGitMap] = useState<Record<string, GitFile>>({});
   const [gitIgnored, setGitIgnored] = useState<string[]>([]);
@@ -144,9 +90,6 @@ export function FilePanel({ state, root, active = true, now, onSelectThread, onC
   const createCancelled = useRef(false);
   const renameCancelled = useRef(false);
 
-  // sessions
-  const [sessionQuery, setSessionQuery] = useState("");
-  const [openSessions, setOpenSessions] = useState<Set<string>>(() => new Set());
 
   const loadDir = useCallback(async (rel: string) => {
     setLoading((prev) => new Set(prev).add(rel));
@@ -648,61 +591,6 @@ export function FilePanel({ state, root, active = true, now, onSelectThread, onC
     );
   };
 
-  const sessions = useMemo<SessionView[]>(() => {
-    const q = sessionQuery.trim().toLowerCase();
-    return state.threads
-      .map((thread) => {
-        const messages = state.messages.filter((m) => m.threadId === thread.id);
-        const last = [...messages].reverse().find((m) => m.content?.trim()) ?? null;
-        const todo = thread.todoId ? state.todos.find((t) => t.id === thread.todoId) ?? null : null;
-        const runs = todo ? state.runs.filter((r) => r.todoId === todo.id) : [];
-        const active = runs.find((r) => ["queued", "running", "waiting_input"].includes(r.status));
-        const lastRun = runs.length ? runs[runs.length - 1] : undefined;
-        const agent = agentOf(state.agents, thread.agentId || todo?.agentId || null);
-        const updatedAt = Math.max(
-          thread.updatedAt || 0,
-          thread.createdAt || 0,
-          last?.createdAt || 0,
-          lastRun?.endedAt || lastRun?.startedAt || 0,
-        );
-        const title = thread.title?.trim()
-          || (last?.content ?? "").replace(/\s+/g, " ").trim().slice(0, 60)
-          || "新会话";
-        return { thread, messages, last, todo, agent, updatedAt, title, status: sessionStatus(todo, active, lastRun) };
-      })
-      .filter((s) => !q
-        || s.title.toLowerCase().includes(q)
-        || (s.last?.content ?? "").toLowerCase().includes(q)
-        || (s.agent?.name ?? "").toLowerCase().includes(q)
-        || (s.thread.project ?? "").toLowerCase().includes(q))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [state.threads, state.messages, state.todos, state.runs, state.agents, sessionQuery]);
-
-  const sessionGroups = useMemo(() => {
-    const today = dayStart(now);
-    const yesterday = today - 24 * 60 * 60 * 1000;
-    const groups: { id: string; label: string; items: SessionView[] }[] = [
-      { id: "today", label: "今天", items: [] },
-      { id: "yesterday", label: "昨天", items: [] },
-      { id: "earlier", label: "更早", items: [] },
-    ];
-    for (const s of sessions) {
-      const day = dayStart(s.updatedAt || now);
-      const group = day >= today ? groups[0] : day >= yesterday ? groups[1] : groups[2];
-      group.items.push(s);
-    }
-    return groups.filter((g) => g.items.length > 0);
-  }, [sessions, now]);
-
-  const toggleSession = (id: string) => {
-    setOpenSessions((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
   const rootName = base.split("/").filter(Boolean).slice(-1)[0] || base;
 
   const menuItems = (m: FsMenuPoint): FsMenuItem[] => {
@@ -774,14 +662,6 @@ export function FilePanel({ state, root, active = true, now, onSelectThread, onC
           onClick={() => setTab("git")}
         >
           <GitIcon size={14} />
-        </button>
-        <button
-          className={`icon-tab ${tab === "sessions" ? "on" : ""}`}
-          title="会话历史"
-          aria-label="会话历史"
-          onClick={() => setTab("sessions")}
-        >
-          <HistoryIcon size={14} />
         </button>
         <div className="tab-trail">
           {onToggleMaximize && (
@@ -881,91 +761,6 @@ export function FilePanel({ state, root, active = true, now, onSelectThread, onC
         )}
 
         {tab === "git" && <GitPanel state={state} notify={notify} />}
-        {tab === "sessions" && (
-          <>
-            <div className="explorer-bar">
-              <div className="explorer-title">
-                <BotIcon size={14} className="root-ico" />
-                <span>智能体会话</span>
-              </div>
-            </div>
-            <div className="explorer-search">
-              <div className="explorer-search-field">
-                <SearchIcon size={14} className="search-ico" />
-                <input value={sessionQuery} onChange={(e) => setSessionQuery(e.target.value)} placeholder="搜索…" />
-                {sessionQuery && <button className="icon-btn" title="清除" aria-label="清除" onClick={() => setSessionQuery("")}><XIcon size={11} /></button>}
-              </div>
-            </div>
-            <div className="session-list">
-              {sessionGroups.map((group) => (
-                <section key={group.id} className="session-group">
-                  <div className="session-group-head">{group.label}<span>{group.items.length}</span></div>
-                  {group.items.map((s) => {
-                    const open = openSessions.has(s.thread.id);
-                    const previewText = s.last?.content.replace(/\s+/g, " ").trim() ?? "";
-                    return (
-                      <div
-                        key={s.thread.id}
-                        className={`session-row ${open ? "open" : ""}`}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => onSelectThread?.(s.thread.id)}
-                        onKeyDown={(e) => {
-                          if (e.key !== "Enter" && e.key !== " ") return;
-                          e.preventDefault();
-                          onSelectThread?.(s.thread.id);
-                        }}
-                      >
-                        <div className="session-top">
-                          <span className="session-title ellipsis">{s.title}</span>
-                          <span className={`sh-status ${s.status.cls}`}>{s.status.label}</span>
-                          <button
-                            className="icon-btn session-expand"
-                            title={open ? "收起详情" : "查看详情"}
-                            aria-label={open ? "收起会话详情" : "查看会话详情"}
-                            aria-expanded={open}
-                            onClick={(e) => { e.stopPropagation(); toggleSession(s.thread.id); }}
-                          >
-                            <ChevronDownIcon size={14} className={open ? "rot-180" : ""} />
-                          </button>
-                        </div>
-                        <div className="session-meta">
-                          {s.agent && <><BotIcon size={11} className={`agent-ico ${s.agent.color}`} /><span className="ellipsis">{s.agent.name}</span></>}
-                          {s.thread.project && <span className="ellipsis session-project">· {s.thread.project}</span>}
-                          <span>· {s.messages.length} 条</span>
-                          <span className="session-time">{timeAgo(s.updatedAt, now)}前</span>
-                        </div>
-                        {previewText && (
-                          <div className="session-preview">
-                            <b>{s.last ? messageRole(s.last, s.agent?.name) : ""}</b>
-                            <span className="ellipsis">{previewText.slice(0, 140)}</span>
-                          </div>
-                        )}
-
-                        {open && (
-                          <div className="session-detail">
-                            {s.messages.slice(-5).map((m) => (
-                              <div className="session-detail-row" key={m.id}>
-                                <div className="session-detail-meta">
-                                  <b className="row gap4"><span className="role-ico"><RoleGlyph role={m.role} /></span>{messageRole(m, s.agent?.name)}</b>
-                                  <span>{timeAgo(m.createdAt, now)}前</span>
-                                </div>
-                                <div className="session-detail-text">{m.content}</div>
-                              </div>
-                            ))}
-                            {s.messages.length === 0 && <div className="tiny faint">没有消息</div>}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
-              {sessions.length === 0 && <div className="inline-empty">{sessionQuery ? "没有匹配的会话" : "还没有会话"}</div>}
-            </div>
-          </>
-        )}
-
       </div>
       {menu && <FsMenu point={menu} items={menuItems(menu)} onClose={() => setMenu(null)} />}
     </aside>

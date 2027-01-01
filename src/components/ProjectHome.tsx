@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Project, ProjectIssue, ProjectMilestone, ProjectReport, Requirement, State } from "../types";
 import { Requirements } from "./Requirements";
-import { Overview } from "./Overview";
 import { RowMenu } from "./RowMenu";
 import { confirmDialog } from "./ConfirmHost";
 import { EmptyState } from "./EmptyState";
@@ -10,6 +9,7 @@ import { Segmented } from "./Tabs";
 import { MeetingPane } from "./MeetingPane";
 import { briefOf, briefProjectIds, sortBriefs, type BriefRow } from "../groupBrief";
 import { agentOf } from "../ui";
+import { useZCodeSidebarSlot, ZCodeSidebarPortal } from "./zcodeSidebar";
 
 type Act = (type: string, payload?: unknown) => Promise<any>;
 
@@ -89,6 +89,7 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
   onOpenWorkspace?: () => void;
   onOpenTask?: (id: string) => void;
 }) {
+  const zcodeSide = useZCodeSidebarSlot();
   const project = state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0] || null;
   /**
    * 页面级模式：项目 / 会议。
@@ -212,12 +213,11 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
   if (!project) {
     return (
       <div className="ph-empty">
-        <EmptyState title="还没有项目" desc="项目 = 一个本地目录。加进来之后，任务、终端、文件树和需求都跟着它。" action={<button className="btn primary" onClick={onAddProject}>添加项目</button>} />
+        <EmptyState title="还没有项目" desc="添加一个本地目录作为项目。" action={<button className="btn primary" onClick={onAddProject}>添加项目</button>} />
       </div>
     );
   }
 
-  const reqCount = reqs.length;
   /** 组会模式：跨项目的一屏。此时页面不再属于「当前项目」——左栏收起、页头换掉 */
   const groupMode = mode === "meeting";
   /** 会议模式下正在编辑的那份（最近更新的一份；没有就是 null，界面会提示「新建会议」） */
@@ -236,10 +236,11 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
   const showAlias = Boolean(project.alias) && project.alias !== project.name;
 
   return (
-    <div className={`ph${folded ? " is-folded" : ""}${groupMode ? " is-group" : ""}`}>
+    <div className={`ph${folded ? " is-folded" : ""}${groupMode ? " is-group" : ""}${zcodeSide ? " is-zcode-side" : ""}`}>
+      <ZCodeSidebarPortal>
       <aside className="ph-col" aria-label="项目列表">
         <div className="ph-col-head">
-          <b>项目</b><span className="ph-n mono">{state.projects.length}</span>
+          <b>项目</b>
           <span className="ph-spacer" />
           <button className="icon-btn" title="收起项目列表" aria-label="收起项目列表" aria-expanded={true} onClick={() => setFolded(true)}>
             <ChevronLeftIcon size={14} />
@@ -273,11 +274,12 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
         </div>
         <div className="ph-col-foot">
           <button className="ph-link" onClick={() => setMatrixOpen(true)}>
-            全部需求<span className="ph-n mono">{(state.requirements || []).length}</span>
+            全部需求
           </button>
           <button className="ph-link" onClick={onAddProject}><PlusIcon size={12} /> 添加项目</button>
         </div>
       </aside>
+      </ZCodeSidebarPortal>
 
       <div className="ph-main">
         {groupMode ? (
@@ -285,10 +287,8 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
             <div className="ph-head-main">
               <div className="ph-title-row"><span className="ph-name">会议</span></div>
               <div className="ph-meta">
-                <span className="ph-muted">{groupTotals.projects} 个项目</span>
-                {groupTotals.asks ? <span className="ph-muted">· {groupTotals.asks} 件需要你拍板</span> : null}
-                {groupTotals.risks ? <span className="ph-muted">· {groupTotals.risks} 项风险</span> : null}
-                <span className="ph-muted">· 全部自动生成</span>
+                {groupTotals.asks ? <span className="ph-muted">{groupTotals.asks} 件需要你拍板</span> : null}
+                {groupTotals.risks ? <span className="ph-muted">{groupTotals.asks ? "· " : ""}{groupTotals.risks} 项风险</span> : null}
               </div>
             </div>
             <div className="ph-head-actions">
@@ -374,21 +374,6 @@ export function ProjectHome({ state, now, act, notify, onAddProject, onSwitchPro
           </div>
         </div>
         )}
-
-        <Overview items={(groupMode
-          ? [
-            { label: "项目", value: groupTotals.projects },
-            { label: "需求", value: groupTotals.reqs },
-            { label: "需拍板", value: groupTotals.asks, tone: "warn" as const },
-            { label: "风险", value: groupTotals.risks, tone: "warn" as const },
-          ]
-          : [
-            { label: "任务", value: (state.todos || []).filter((t) => t.projectId === project.id).length },
-            { label: "未完成", value: (state.todos || []).filter((t) => t.projectId === project.id && !t.confirmed).length },
-            { label: "需求", value: reqCount },
-            ...(gaps.length ? [{ label: "缺口", value: gaps.length, tone: "warn" as const }] : []),
-          ]
-        ).filter((x) => Number(x.value) > 0)} />
 
         {!groupMode && <div className="ph-tabs" role="tablist" aria-label="项目视图">
           {([["pool", "需求"], ["board", "看板"], ["plan", "计划"], ["items", "事项"], ["sum", "汇总"]] as const).map(([id, label], index) => (
@@ -574,12 +559,12 @@ function BoardPane({ state, reqs, project, byId, botFilter, gapOnly, onBot, onGa
               { id: "board", label: (<><TableIcon size={13} /> 看板</>), title: "看板视图（拖拽改状态）" },
               { id: "list", label: (<><ListIcon size={13} /> 列表</>), title: "列表视图（一行一条，可当场改状态）" },
             ]} />
-          <span className="ph-note">{view === "board" ? "拖到别的列可改状态" : "改状态同样过闸门"}（先批准 / 先派活 / 验收勾完）</span>
+          <span className="ph-note">{view === "board" ? "拖拽改状态" : "改状态"}</span>
         </div>
         {!delivery.length ? (
           <div className="ph-empty-board">
             <EmptyState compact title="还没有交付层需求"
-              desc="看板按交付层（US）的需求状态分列。先在「需求」里建一条 RR，再往下拆到 US。"
+              desc="看板按交付层需求状态分列。"
               action={<button className="btn tiny" onClick={onCreate}>新建需求</button>} />
           </div>
         ) : view === "list" ? (
@@ -622,7 +607,7 @@ function BoardPane({ state, reqs, project, byId, botFilter, gapOnly, onBot, onGa
           </div>
         ) : gapOnly && !list.length ? (
           <div className="ph-empty-board">
-            <EmptyState compact title="没有缺口" desc="交付层需求都有人接、验收也写全了。取消勾选看全部。" />
+            <EmptyState compact title="没有缺口" desc="取消「只看缺口」查看全部。" />
           </div>
         ) : (
         <div className="ph-board">
@@ -638,7 +623,7 @@ function BoardPane({ state, reqs, project, byId, botFilter, gapOnly, onBot, onGa
                   setOverCol(null); setDragId(null);
                   if (req && req.status !== col) onMove(req, col);
                 }}>
-                <div className="ph-board-head"><span className={`req-dot ${col}`} />{REQ_STATUS[col]}<span className="ph-n mono">{items.length}</span></div>
+                <div className="ph-board-head"><span className={`req-dot ${col}`} />{REQ_STATUS[col]}</div>
                 <div className="ph-board-cards">
                   {items.map((r) => {
                     const impl = implementersOf(state, r);
@@ -781,10 +766,10 @@ function PlanPane({ reqs, onOpen, act, run }: {
               ))}
             </div>
           ) : (
-            <EmptyState compact title="还没有排期" desc="在需求详情里给交付层需求填起止日期，这里就会出现时间线。" action={<button className="btn tiny" onClick={() => onOpen()}>去需求池</button>} />
+            <EmptyState compact title="还没有排期" desc="给交付层需求填起止日期后显示。" action={<button className="btn tiny" onClick={() => onOpen()}>去需求池</button>} />
           )}
           <div className="ph-unscheduled">
-            <b>未排期 <span className="ph-n mono">{unscheduled.length}</span></b>
+            <b>未排期</b>
             {unscheduled.length ? unscheduled.map((r) => (
               <div key={r.id} className="ph-u-row">
                 <button className="ph-u-main" onClick={() => onOpen(r.id)} title={`${r.key} ${r.title}`}>
@@ -940,7 +925,7 @@ function ItemsPane({ state, project, issues, reqs, query, onQuery, kind, onKind,
                   {issues.length
                     ? <div className="inline-empty">没有匹配的事项（改一下筛选或搜索）</div>
                     : <EmptyState compact title="台账还是空的"
-                        desc="遗留事项、任务、问题都记在这儿：一条一行，谁在处理、卡在哪都写在处理记录里。"
+                        desc="遗留事项、任务、问题都记在这儿。"
                         action={<button className="btn tiny" onClick={() => onCreating({ kind: "issue", title: "", body: "", priority: "P2", owner: "", reqId: "" })}>记第一条</button>} />}
                 </td></tr>
               )}
@@ -1075,7 +1060,6 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
   const gapUnplanned = gapType("unplanned");
   const gapNoKids = gapType("downstream");
   const milestones = [...(project.milestones || [])].sort((a, b) => a.date - b.date);
-  const milestonesDone = milestones.filter((m) => m.status === "done").length;
   const nextMs = milestones.find((m) => m.status === "doing") || milestones.find((m) => m.status === "todo") || null;
   const runs = (state.runs || []).filter((r) => (state.todos || []).some((t) => t.id === r.todoId && t.projectId === project.id));
   const failedRuns = runs.filter((r) => r.status === "failed");
@@ -1299,7 +1283,7 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
         </section>
 
         <section className="ph-sec">
-          <div className="ph-sec-head"><h3>里程碑</h3><span className="ph-n mono">{milestonesDone}/{milestones.length}</span><span className="ph-sec-rule" />
+          <div className="ph-sec-head"><h3>里程碑</h3><span className="ph-sec-rule" />
             <button className="btn tiny" onClick={() => onMsDraft({ name: "", date: new Date(Date.now() + 7 * DAY).toISOString().slice(0, 10) })}>＋ 添加</button>
           </div>
           {milestones.length ? (
@@ -1346,7 +1330,7 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
         </section>
 
         <section className="ph-sec">
-          <div className="ph-sec-head"><h3>进展</h3><span className="ph-n mono">{progressShown.length}</span><span className="ph-sec-rule" />
+          <div className="ph-sec-head"><h3>进展</h3><span className="ph-sec-rule" />
             <button className="btn tiny" onClick={() => startAdd("progress")}>＋ 补一行</button>
           </div>
           {progressShown.length ? (
@@ -1421,7 +1405,7 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
         </section>
 
         <section className="ph-sec">
-          <div className="ph-sec-head"><h3>问题与求助</h3><span className="ph-n mono">{asksShown.length}</span><span className="ph-sec-rule" />
+          <div className="ph-sec-head"><h3>问题与求助</h3><span className="ph-sec-rule" />
             <button className="btn tiny" onClick={() => startAdd("asks")}>＋ 补一条</button>
           </div>
           {asksShown.length ? (

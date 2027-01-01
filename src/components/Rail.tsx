@@ -1,6 +1,7 @@
 import { useT } from "../i18n";
 import { shellGlyph } from "./ShellIcons";
 import { keyHint } from "../shortcuts";
+import { PanelCollapseIcon } from "./Icons";
 
 /**
  * rail：只放「对象」和「库」，不放入口性的容器（原型 owner-workspaces.html）。
@@ -29,7 +30,7 @@ const icon = (name: string) => {
   return <svg {...common}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>;
 };
 
-export function Rail({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant, onOpenFeishu }: { view: View; onChange: (v: View) => void; notesEnabled?: boolean; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void; onOpenFeishu?: () => void }) {
+export function Rail({ view, onChange, notesEnabled = false, badges = {}, assistantOpen = false, onToggleAssistant, onOpenFeishu, onCollapseRail }: { view: View; onChange: (v: View) => void; notesEnabled?: boolean; badges?: Partial<Record<View, number>>; assistantOpen?: boolean; onToggleAssistant?: () => void; onOpenFeishu?: () => void; onCollapseRail?: () => void }) {
   /** 当前外壳：决定导航用哪套图标（ORCA / ZCode 用 lucide，其它用自绘） */
   const shell = (typeof document !== "undefined" ? document.documentElement.dataset.shell : "rail") || "rail";
   const GlyphIcon = (name: string, fallback: React.ReactNode) => {
@@ -38,7 +39,7 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
   };
 
   const t = useT();
-  const items: { id: View; label: string }[] = [
+  const items: { id: View; label: string; title?: string }[] = [
     { id: "workspace", label: t("nav.workspace") },
     { id: "terminal", label: t("nav.terminal") },
     { id: "projects", label: t("nav.projects") },
@@ -52,8 +53,14 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
   // 插件视图不再各自占 rail：统一进「插件市场」（视觉解析是其中最上面的一张）
   const after: { id: View; label: string; title?: string }[] = [{ id: "plugins" as View, label: t("nav.plugins"), title: t("page.plugins") }];
 
+  // 子页面（需求 / 知识库 / 视觉解析）没有独立 rail 项时，高亮其父入口，三套外壳一致
+  const railActive = (id: View) =>
+    view === id
+    || (id === "projects" && view === "requirements")
+    || (id === "notes" && view === "knowledge")
+    || (id === "plugins" && view === "zhulong");
   const renderItem = (it: { id: View; label: string; title?: string }) => (
-    <button key={it.id} className={`rail-btn ${view === it.id ? "on" : ""}`} onClick={() => onChange(it.id)} title={badges[it.id] ? `${it.title || it.label} · ${badges[it.id]} 项` : (it.title || it.label)}>
+    <button key={it.id} className={`rail-btn ${railActive(it.id) ? "on" : ""}`} onClick={() => onChange(it.id)} title={badges[it.id] ? `${it.title || it.label} · ${badges[it.id]} 项` : (it.title || it.label)}>
       {GlyphIcon(it.id, icon(it.id === "workspace" ? "bot" : it.id === "notes" ? "note" : it.id === "zhulong" ? "scan" : it.id))}
       <span>{it.label}</span>
       {badges[it.id] ? <em className={`rail-badge ${it.id === "workspace" ? "run" : ""}`}>{badges[it.id]! > 99 ? "99+" : badges[it.id]}</em> : null}
@@ -62,6 +69,9 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
 
   return (
     <nav className="rail" aria-label="主导航">
+      <div className="rail-brand" title="Cockpit Harness" aria-label="Cockpit Harness">
+        <img src="./icon.png" alt="" aria-hidden="true" />
+      </div>
       {items.map(renderItem)}
       <div className="rail-sep" />
       {mid.map(renderItem)}
@@ -86,6 +96,11 @@ export function Rail({ view, onChange, notesEnabled = false, badges = {}, assist
           </button>
         )}
         <button className={`rail-btn ${view === "settings" ? "on" : ""}`} onClick={() => onChange("settings")}>{GlyphIcon("settings", icon("settings"))}<span>{t("nav.settings")}</span></button>
+        {onCollapseRail && (
+          <button className="icon-btn rail-collapse-btn" onClick={onCollapseRail} title="收起导航栏" aria-label="收起导航栏" aria-expanded={true}>
+            <PanelCollapseIcon size={14} />
+          </button>
+        )}
       </div>
     </nav>
   );

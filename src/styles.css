@@ -882,6 +882,8 @@ body.resizing-row,body.resizing-row *{cursor:row-resize!important;user-select:no
 .preview-viewport.tablet,.preview-viewport.mobile{box-shadow:var(--shadow-float);border-radius:var(--radius-sm);overflow:hidden}
 .composer-ctx{display:flex;align-items:center;gap:6px;padding:6px 12px;border-top:1px solid var(--border);background:var(--surface-selected);font-size:12px;color:var(--fg-2);flex:none}
 .composer-ctx .mono{max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-ctx-list{display:flex;flex-direction:column;gap:4px;padding:6px 12px;border-top:1px solid var(--border);background:var(--surface-selected);flex:none;min-width:0}
+.composer-ctx-list .composer-ctx{padding:0;border:0;background:transparent}
 .ctx-tag{font-size:11px;line-height:15px;padding:0 6px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--brand);flex:none}
 .msg-ctx{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin:2px 0 0;min-width:0}
 .msg-ctx .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -958,6 +960,8 @@ body.resizing-row,body.resizing-row *{cursor:row-resize!important;user-select:no
 .settings-nav{border-right:1px solid var(--border);background:var(--sidebar);padding:16px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto}
 .settings-nav-head{display:flex;flex-direction:column;gap:4px;padding:2px 8px 6px}
 .settings-nav-head b{font-size:13px}
+.settings-back{flex:none;align-self:flex-start;margin:0 0 8px 12px;gap:6px;border:0;background:transparent;box-shadow:none;color:var(--muted)}
+.settings-back:hover{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
 /* 导航分组：小标题只做分节，不占行高；第一组不额外加空隙 */
 .settings-nav-group{padding:16px 12px 6px;font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--muted)}
 .settings-nav-group:first-of-type{padding-top:4px}
@@ -2710,9 +2714,11 @@ button:focus-visible,[role="button"]:focus-visible,a:focus-visible{outline:2px s
   .git-grid{grid-template-columns:1fr}
   .git-side{border-right:0;border-bottom:1px solid var(--border)}
   .settings-page{grid-template-columns:1fr;padding:16px var(--page-gutter)}
-  .settings-nav{flex-direction:row;overflow-x:auto;padding:0 0 8px}
+  .settings-nav{flex-direction:row;align-items:center;gap:4px;overflow-x:auto;padding:0 0 8px}
   .settings-nav-head{display:none}
-  .settings-nav-item{white-space:nowrap}
+  .settings-nav-group{display:none}
+  .settings-back{align-self:center;margin:0 8px 0 0}
+  .settings-nav-item{white-space:nowrap;flex:none}
   .settings-body{padding:24px 16px 32px}
 }
 
@@ -4931,6 +4937,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 }
 .ds-composer-input::placeholder{color:var(--faint)}
 .ds-composer .composer-ctx{margin:0 12px;border:0;background:var(--page-canvas);border-radius:var(--radius);padding:6px 12px}
+.ds-composer .composer-ctx-list{margin:0 12px;border:0;background:var(--page-canvas);border-radius:var(--radius);padding:6px 12px}
 .ds-composer .composer-warn{margin:0 12px}
 .ds-composer .mention-pop{margin:0 12px}
 .ds-composer-bar{
@@ -5694,6 +5701,8 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .plugin-workbench-split::after{content:"";position:absolute;left:2px;top:0;bottom:0;width:1px;background:transparent}
 .plugin-workbench-split:hover::after{background:var(--border-strong)}
 .plugin-workbench-panel{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--border)}
+.plugin-workbench.is-panel-full .plugin-workbench-chat,.plugin-workbench.is-panel-full .plugin-workbench-split{display:none}
+.plugin-workbench.is-panel-full .plugin-workbench-panel{border-left:0}
 .plugin-workbench-tabs{height:34px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--border);min-width:0;overflow:hidden}
 .plugin-workbench-tab{display:flex;align-items:center;min-width:0;height:26px;border-radius:var(--radius-sm);color:var(--muted)}
 .plugin-workbench-tab:hover{background:var(--surface-hover);color:var(--fg)}
@@ -5958,10 +5967,10 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .wb-orca-head{display:flex;align-items:center;justify-content:space-between;gap:6px;height:32px;padding:4px 8px;border-bottom:0}
 .wb-orca-title{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:0;padding-left:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :root[data-shell="compact"] .wb-project{border:0;border-radius:var(--radius-sm);background:transparent;margin:2px 6px}
-:root[data-shell="compact"] .wb-project.on{background:var(--surface-selected);box-shadow:none}
+:root[data-shell="compact"] .wb-project.on{background:transparent;box-shadow:none}
 :root[data-shell="compact"] .wb-project-row{padding:4px 6px;min-height:38px;border-radius:var(--radius-sm)}
 :root[data-shell="compact"] .wb-project-row:hover{background:var(--surface-hover)}
-:root[data-shell="compact"] .wb-project-row.on{background:transparent;box-shadow:none}
+:root[data-shell="compact"] .wb-project-row.on{background:var(--surface-selected);box-shadow:none}
 :root[data-shell="compact"] .wb-project-row .project-mark{width:8px;height:8px;font-size:0;border:0;border-radius:999px;background:currentColor;flex:none}
 :root[data-shell="compact"] .wb-project-main{gap:0}
 :root[data-shell="compact"] .wb-project-main b{font-size:13px;font-weight:500;line-height:1.35}
@@ -5983,7 +5992,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="compact"] .left-stack > .wb-side{border:0;border-right:1px solid var(--border)}
 :root[data-shell="compact"] .left-stack > .collapsed-pane{border:0;border-right:1px solid var(--border)}
 :root[data-shell="compact"] .main{grid-template-rows:minmax(0,1fr)}
-.wb-orca-foot{display:flex;align-items:center;gap:4px;flex:none;padding:6px 8px;border-top:1px solid var(--border);min-height:36px}
 
 :root[data-shell="topbar"]{
   /* ZCode 没有左侧 icon rail：列宽归 0，导航在顶部横栏 */
@@ -6038,6 +6046,23 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="compact"] .ph-meta{font-size:11px}
 :root[data-shell="compact"] .ph-title-row{min-height:22px}
 
+/* ORCA 工作台：标题栏只留标签，不要再叠一条「项目 / 任务」面包屑；
+   会话面里的「正文 / 轨迹」用同一套下划线页签，而不是第二排胶囊。 */
+:root[data-shell="compact"] .term-context{display:none}
+:root[data-shell="compact"] .term-strip{height:36px;background:var(--surface);border-bottom-color:var(--border);color:var(--fg)}
+:root[data-shell="compact"] .term-tab{color:var(--muted);border-right-color:transparent;padding:0 12px;font-size:13px}
+:root[data-shell="compact"] .term-tab:hover{background:var(--surface-hover);color:var(--fg)}
+:root[data-shell="compact"] .term-tab.on{background:transparent;color:var(--fg);box-shadow:inset 0 -1px 0 var(--fg)}
+:root[data-shell="compact"] .term-face{border-color:var(--border)}
+:root[data-shell="compact"] .term-face-btn{color:var(--muted)}
+:root[data-shell="compact"] .term-face-btn:hover:not(:disabled),:root[data-shell="compact"] .term-face-btn.on{background:var(--surface-selected);color:var(--fg)}
+:root[data-shell="compact"] .thread-bar{height:32px;padding:0 16px;background:transparent;border-bottom:0}
+:root[data-shell="compact"] .ds-chat-tabs{background:transparent;border:0;border-radius:0;padding:0;gap:0}
+:root[data-shell="compact"] .ds-chat-tabs button{height:28px;padding:0 10px;border-radius:0;font-size:12px;color:var(--muted)}
+:root[data-shell="compact"] .ds-chat-tabs button.on{background:transparent;color:var(--fg);font-weight:600;box-shadow:inset 0 -1px 0 var(--fg)}
+:root[data-shell="compact"] .ds-composer{border:1px solid var(--border);border-radius:var(--radius);box-shadow:none}
+:root[data-shell="compact"] .ds-composer:focus-within{box-shadow:none;outline:0;border-color:var(--border-strong)}
+
 /* ── 外壳级字号阶梯：三套外壳用各自基线（ZCode 14 / ORCA 13 / Rail 13）────────
    只覆盖「读起来占面积」的那些：标题、页头、导航、行内容、标签、辅助字。
    页面内部的富文本、终端、diff 仍然走各自的设置项，不受影响。 */
@@ -6048,39 +6073,45 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .req-row,.req-row-title,.req-child-row,.task-row-title,.bot-chat-row,.bot-name,.stage-head .section-title{font-size:var(--fs-body)}
 .meta,.sub,.faint,.tiny,.tiny.faint,.req-plan-hint,.req-section-hint,.gb-sub,.gb-foot{font-size:var(--fs-meta)}
 
-/* ── topbar 外壳：没有左侧图标 rail，导航是顶部一条横栏 ─────────────────────
-   依据：third-part/ZCode 的 app shell 只有 sidebar + main + side pane，没有 icon rail。
-   竖 rail 在这里收掉（.shell-topbar .rail 不渲染，见 App），顶部横栏承接同一组入口。 */
+/* ── topbar 外壳：没有左侧图标 rail，顶部浮层只覆盖左栏宽度 ─────────────────
+   依据：third-part/ZCode 的 app shell 是 sidebar + main + side pane，没有 icon rail；
+   DesktopTopOverlay 只悬浮在侧栏顶部（侧栏留 48px 空带），不占一整行横栏。
+   浮层只放侧栏开合与任务级前进/后退：标题交给 PageHeader，搜索走命令面板（⌘K）。 */
+.shell-topbar .left-stack{position:relative}
+.shell-topbar .left-stack > .zchat-side{padding-top:40px}
 .shell-topnav{
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-pane);
   display: flex;
   align-items: center;
   gap: 2px;
   height: 40px;
-  flex: none;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--sidebar);
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: 0 8px;
+  pointer-events: none;
 }
-.shell-topnav::-webkit-scrollbar{display:none}
-.shell-topnav-btn{
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-sub);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.shell-topnav-btn:hover{background:var(--surface-hover);color:var(--fg-2)}
-.shell-topnav-btn.on{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
-.shell-topnav-btn em{font-style:normal;font-size:var(--fs-tiny);color:var(--faint)}
+.shell-topnav .icon-btn{pointer-events:auto;color:var(--muted)}
+.shell-topnav .icon-btn:hover:not(:disabled){background:var(--surface-hover);color:var(--fg)}
+.shell-topnav .icon-btn:disabled{opacity:.35;cursor:default}
+.shell-topbar .wide{grid-column:2/-1}
+
+/* Topbar 左栏的当前页列表：各页面把自己的内部侧栏 portal 进来，下面不再堆任务列表 */
+.zchat-context-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.shell-topbar .zchat-context-body .bot-side{flex:1;min-height:0;overflow-y:auto;padding:8px 8px 12px;gap:8px;grid-column:auto;grid-row:auto}
+.shell-topbar .zchat-context-body .ph-col{flex:1;min-height:0;border:0;border-radius:0;background:transparent}
+.shell-topbar .zchat-context-body .ph-col-head .icon-btn{display:none}
+.shell-topbar .zchat-context-body .req-tree{flex:1;min-height:0;border:0;border-radius:0;background:transparent}
+.shell-topbar .zchat-context-body .workbench-side{flex:1;min-height:0;border:0;border-radius:0;background:transparent;padding:8px 10px 10px;gap:8px}
+.shell-topbar .bot-grid.is-zcode-side{grid-template-columns:minmax(0,1fr) 320px;gap:16px}
+.shell-topbar .bot-grid.is-zcode-side > .bot-main{grid-column:1}
+.shell-topbar .bot-grid.is-zcode-side > .bot-msg-col,
+.shell-topbar .bot-grid.is-zcode-side > .bot-aside{grid-column:2}
+.shell-topbar .bot-grid.is-zcode-side.trajectory-open,
+.shell-topbar .bot-grid.is-zcode-side:not(:has(> .bot-msg-col, > .bot-aside)){grid-template-columns:minmax(0,1fr)}
+.shell-topbar .ph.is-zcode-side{grid-template-columns:minmax(0,1fr)}
+.shell-topbar .req-shell.is-zcode-side{grid-template-columns:minmax(0,1fr)}
+.shell-topbar .workbench .workbench-layout.is-zcode-side{grid-template-columns:minmax(0,1fr) 264px}
 
 /* ── topbar 外壳右栏的 tab 排：图标 + 文字，选中用底色 + 微阴影 ─────────────
    参考它的 SidePaneTabTrigger（data-active 时 bg-selected + shadow）；文字取自 aria-label，
@@ -6142,6 +6173,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .zchat-project-row{display:flex;align-items:center;gap:2px;min-width:0;height:28px}
 .zchat-project-main{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:28px;padding:0 6px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);font-size:12px;text-align:left;cursor:pointer}
 .zchat-project-main:hover{background:var(--surface-hover);color:var(--fg-2)}
+.zchat-project-main.on{color:var(--fg)}
 .zchat-project-main svg{flex:none;opacity:.8}
 .zchat-project-toggle{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;flex:none;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--faint);cursor:pointer}
 .zchat-project-toggle:hover{background:var(--surface-hover);color:var(--fg-2)}
@@ -6153,12 +6185,14 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .zchat-unread{flex:none;width:5px;height:5px;border-radius:999px;background:var(--red)}
 .zchat-empty{margin:8px 8px 0;padding:0;font-size:12px;line-height:1.6;color:var(--faint)}
 .zchat-foot{display:flex;align-items:center;gap:4px;flex:none;padding:6px 8px;border-top:1px solid var(--border);min-height:36px}
+.zchat-foot .icon-btn.on{background:var(--surface-selected);color:var(--fg)}
 
 /* ── topbar 外壳：工作台贴边，不做卡片 ───────────────────────────────────
    对照 third-part/ZCode：app shell 就是 sidebar | conversation | side pane 三栏贴边，
    面板之间只有 hairline。画布内边距 + 圆角 + 描边会变成「一堆浮起来的卡片」，
    和参考产品的信息层级完全不同（这也是上一版被说"做得很烂"的直接原因）。 */
 .shell-topbar .main{padding:0}
+.shell-topbar .term-context{display:none}
 .shell-topbar .left-stack > *,
 .shell-topbar .terminal-slot,
 .shell-topbar .terminal-pane,
@@ -6176,11 +6210,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
    子项直接参与 .main 的网格，行高必须显式给 1fr，否则内容多高就多高） */
 .shell-topbar .main{grid-template-rows:minmax(0,1fr)}
 
-/* 顶部横栏：把「说明 / 设置」推到右侧，和导航分组分开 */
-.shell-topnav-gap{flex:1;min-width:8px}
-
-/* topbar 外壳没有 rail 列：标准页要从第 1 列开始铺（否则左边空出任务列那么宽） */
-.shell-topbar .wide{grid-column:1/-1}
 
 /* Pilot workbench: left project tree (projects → workspaces), activity/workspaces views */
 .wb-side{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border-right:1px solid var(--border)}
@@ -6290,3 +6319,143 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   .plugin-detail-icon{width:48px;height:48px}
   .plugin-detail-error{margin:12px 16px 0}
 }
+
+/* 侧栏 / 导航栏 折叠与展开 */
+.rail-collapse-btn{margin-top:4px;width:var(--icon-size);height:var(--icon-size);flex:none;color:var(--faint)}
+.rail-collapse-btn:hover{background:var(--sidebar-accent);color:var(--fg)}
+.rail-reopen{position:absolute;left:8px;top:10px;z-index:var(--z-pane);width:28px;height:28px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--muted)}
+.rail-reopen:hover{background:var(--surface-hover);color:var(--fg)}
+.main.rail-collapsed .wide{grid-column:1/-1}
+.zchat-collapse-btn{margin-left:4px;flex:none}
+
+/* 工作台当前对象：并进终端标签栏的一行 chrome，不额外叠工具栏 */
+.term-context{display:flex;align-items:center;gap:4px;flex:none;max-width:240px;min-width:0;padding:0 8px 0 10px;margin-right:2px;border-right:1px solid var(--term-border,var(--border));font-size:11px;color:var(--term-muted,var(--muted));white-space:nowrap}
+.term-context b{font-weight:600;color:var(--term-fg,var(--fg-2));overflow:hidden;text-overflow:ellipsis}
+.term-context span{overflow:hidden;text-overflow:ellipsis;max-width:140px}
+.term-context i{font-style:normal;color:var(--term-muted,var(--faint))}
+.term-context em{font-style:normal;font-size:10.5px;color:var(--term-muted,var(--faint))}
+.term-context .dot{width:5px;height:5px}
+
+/* ZCode 持久侧栏里「待输入」提示（只在 >0 时出现） */
+.zchat-waiting{flex:none;font-size:10.5px;line-height:16px;padding:0 6px;border:1px solid var(--amber-line);border-radius:999px;background:var(--amber-soft);color:var(--amber)}
+
+/* ORCA 侧栏任务行：hover 动作 + 行内重命名 */
+.wb-workspace-wrap{display:flex;align-items:center;gap:0;min-width:0}
+.wb-workspace-wrap .wb-workspace{flex:1;min-width:0}
+.wb-workspace-wrap .wb-row-actions{display:flex;align-items:center;gap:var(--icon-gap);flex:none;opacity:0;transition:opacity .12s}
+.wb-workspace-wrap:hover .wb-row-actions,.wb-workspace-wrap:focus-within .wb-row-actions{opacity:1}
+.wb-workspace-wrap .wb-row-more{color:var(--muted)}
+.wb-workspace-wrap .wb-row-more:hover{background:var(--surface-hover);color:var(--fg)}
+.wb-workspace.editing{padding:2px 6px;background:var(--surface-hover)}
+.wb-workspace-input{flex:1;min-width:0;height:26px;padding:0 6px;border:1px solid var(--input);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:12px}
+.row-menu-pop button.danger{color:var(--red)}
+
+/* 新建任务对话框（所有入口共用） */
+.new-task-dialog{width:420px}
+.new-task-actions{display:flex;justify-content:flex-end;gap:8px;padding-top:4px}
+
+/* 命令面板：范围（> 命令 / # 任务 / @ 文件）+ 最近搜索 */
+.palette-input-row{display:flex;align-items:center;gap:8px;padding:0 12px;border:1px solid var(--input);border-radius:var(--radius);background:var(--surface);flex:none}
+.palette-input-row:focus-within{border-color:var(--border-strong);box-shadow:var(--ring)}
+.palette-search-ico{flex:none;color:var(--faint)}
+.palette-input-row .palette-input{flex:1;min-width:0;height:34px;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.palette-input-row .palette-input:focus{box-shadow:none}
+.palette-scopes{display:flex;align-items:center;gap:2px;padding:0 2px;flex:none}
+.palette-scope{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:11px;cursor:pointer}
+.palette-scope:hover{background:var(--surface-hover);color:var(--fg-2)}
+.palette-scope.on{background:var(--surface-selected);color:var(--fg)}
+.palette-scope-prefix{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+.palette-history{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:0 2px;flex:none}
+.palette-history-label{font-size:10.5px;color:var(--faint);padding:0 4px}
+.palette-history-chip{height:22px;padding:0 8px;border:0;border-radius:999px;background:var(--surface-hover);color:var(--fg-2);font-size:11px;cursor:pointer}
+.palette-history-chip:hover{background:var(--surface-selected);color:var(--fg)}
+
+/* ══════════════════════════════════════════════════════════════
+   全站排版与搜索框统一
+   标题统一 22/600；区块标题 15/600；正文 13；搜索框 28 高、13 字
+   ══════════════════════════════════════════════════════════════ */
+:root{--search-h:28px}
+
+.page-header h1,
+.ph-name,
+.guide-head h1,
+.notes-head h1,
+.page-head h2,
+.settings-head h2,
+.plugin-detail-name{font-size:var(--text-title);line-height:1.15;font-weight:600;letter-spacing:-.02em}
+.page-header-sub{font-size:12px;line-height:1.5}
+.section-title{font-size:15px;line-height:1.35;font-weight:600;letter-spacing:-.02em}
+.bot-side-brand{font-size:13px;letter-spacing:-.02em}
+
+.task-search,
+.notes-search,
+.project-search,
+.scene-search,
+.bot-chat-search,
+.ds-ledger-search,
+.ds-tr-search,
+.settings-search,
+.chat-search-input,
+.req-search,
+.off-gallery .off-gal-search input{height:var(--search-h);padding:0 8px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:13px;outline:none;box-shadow:none}
+.task-search:focus,
+.notes-search:focus,
+.project-search:focus,
+.scene-search:focus,
+.bot-chat-search:focus,
+.ds-ledger-search:focus,
+.ds-tr-search:focus,
+.settings-search:focus,
+.chat-search-input:focus,
+.req-search:focus,
+.off-gallery .off-gal-search input:focus{border-color:var(--border-strong);box-shadow:var(--ring)}
+.task-search::placeholder,
+.notes-search::placeholder,
+.project-search::placeholder,
+.scene-search::placeholder,
+.bot-chat-search::placeholder,
+.ds-ledger-search::placeholder,
+.ds-tr-search::placeholder,
+.settings-search::placeholder,
+.chat-search-input::placeholder,
+.req-search::placeholder,
+.off-gallery .off-gal-search input::placeholder{color:var(--faint)}
+
+.bot-search,
+.ph-col-tools,
+.explorer-search-field,
+.plugins-search,
+.zchat-search-inline{height:var(--search-h);padding:0 8px;gap:6px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--faint);box-shadow:none}
+.bot-search:focus-within,
+.ph-col-tools:focus-within,
+.explorer-search-field:focus-within,
+.plugins-search:focus-within,
+.zchat-search-inline:focus-within{border-color:var(--border-strong);box-shadow:var(--ring);outline:none}
+.bot-search input,
+.ph-search,
+.explorer-search-field input,
+.plugins-search input,
+.zchat-search-inline input{font-size:13px;color:var(--fg)}
+.bot-search input::placeholder,
+.ph-search::placeholder,
+.explorer-search-field input::placeholder,
+.plugins-search input::placeholder,
+.zchat-search-inline input::placeholder{color:var(--faint)}
+
+.bot-msg-col .bot-chat-search{height:var(--search-h);padding:0 8px;font-size:13px}
+.pane-search{height:var(--search-h);padding:0 8px;border-color:var(--border);background:var(--surface)}
+.pane-search:focus-within{border-color:var(--border-strong);box-shadow:var(--ring)}
+.pane-search input{font-size:13px}
+.ph-input,.ph-select{font-size:13px}
+.req-input,.req-select,.req-textarea{font-size:13px}
+
+/* 全局品牌：rail 顶部 / topbar 左栏最上方 */
+.rail-brand{width:var(--shell-rail-btn-w);height:28px;display:grid;place-items:center;flex:none;margin:8px 0 8px;user-select:none}
+.rail-brand img{width:22px;height:22px;display:block;border-radius:var(--radius-sm)}
+:root[data-shell="compact"] .rail-brand{width:var(--shell-rail-btn-w);height:28px;margin:12px 0 4px}
+:root[data-shell="compact"] .rail-brand img{width:20px;height:20px}
+.bot-side-title{flex:none;white-space:nowrap;font-size:12px;font-weight:600;letter-spacing:-.02em;color:var(--fg)}
+.shell-topnav-brand{display:flex;align-items:center;gap:8px;min-width:0;color:var(--fg);font-size:13px;font-weight:600;letter-spacing:-.02em;pointer-events:auto}
+.shell-topnav-brand img{width:20px;height:20px;display:block;flex:none;border-radius:var(--radius-sm)}
+.shell-topnav-brand b{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shell-topnav-spacer{flex:1;min-width:0}

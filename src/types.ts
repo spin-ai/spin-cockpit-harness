@@ -413,10 +413,16 @@ export interface PluginRecord {
   id: string; version: string; path: string; enabled: boolean; builtin: boolean;
   manifest: PluginManifest; permissions: string[]; installedAt: number;
   lastError: string | null; lastRunAt: number | null;
+  /** 路由 namespace（由插件宿主分配；所有命令 / 工具 / CLI / 面板都挂在它下面） */
+  route?: string;
 }
-export interface PluginCommand { pluginId: string; id: string; title: string; description?: string; }
+export interface PluginCommand {
+  pluginId: string; id: string; title: string; description?: string;
+  /** 路由后的 slash 命令（唯一；客户端按 route 而不是裸 id 找命令） */
+  route: string; namespace?: string; commandId?: string;
+}
 /** 插件 manifest 声明的 UI view；first-party 走已注册组件，workbench.panel/page 走 plugin:// iframe */
-export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; entry?: string; /** 原生面板：渲染层直接挂 React 组件，没有 entry */ native?: boolean; }
+export interface PluginView { pluginId: string; id: string; title: string; location?: string; icon?: string; entry?: string; /** 原生面板：渲染层直接挂 React 组件，没有 entry */ native?: boolean; route?: string; pluginRoute?: string; }
 export interface PluginCatalogEntry {
   id: string; slug?: string; name: string; version: string; publisher?: string; description?: string;
   /** 图标名（还没安装时用；装上之后优先用包里的 manifest.icon） */
@@ -436,13 +442,14 @@ export interface PluginChatCardAction {
   label: string;
   kind?: "default" | "primary" | "danger";
   confirm?: string;
-  command?: { pluginId?: string; commandId: string; args?: unknown };
-  openView?: { pluginId?: string; viewId: string; payload?: unknown };
+  command?: { pluginId?: string; commandId: string; route?: string; args?: unknown };
+  openView?: { pluginId?: string; viewId: string; route?: string; payload?: unknown };
   /** 引导动作：选择本地文件，按 field 传给插件命令（默认 path；image 传 dataURL；text 传文本） */
   pickFile?: {
     accept?: string;
     pluginId?: string;
     commandId?: string;
+    route?: string;
     viewId?: string;
     field?: "path" | "image" | "text";
     args?: Record<string, unknown>;
@@ -452,6 +459,7 @@ export interface PluginChatCardAction {
     kind: "image" | "path" | "text";
     pluginId?: string;
     commandId?: string;
+    route?: string;
     args?: Record<string, unknown>;
   };
   /** 引导动作：打开插件配置（设置 → 插件） */
@@ -468,6 +476,7 @@ export interface PluginChatCardFile {
 export interface PluginChatCard {
   id: string;
   pluginId?: string;
+  pluginRoute?: string;
   viewId?: string;
   title: string;
   summary?: string;
@@ -526,14 +535,14 @@ export interface MessageMeta {
   /** 产出这条卡片的插件 id */
   pluginId?: string;
 }
-export interface Message { id: string; threadId: string; todoId: string | null; runId: string | null; role: string; kind: string; content: string; injected: boolean; delivery?: Delivery; context?: ElementContext | null; /** ACP 工具调用原始参数 / 完整输出（轨迹用） */ meta?: MessageMeta | null; createdAt: number; /** 每次 updateMessage 自增：渲染层按它判断这一行有没有变（避免深比 content） */ rev?: number; /** 被编辑后的新版本取代时指向新 run，UI 不再展示 */ supersededBy?: string | null; }
+export interface Message { id: string; threadId: string; todoId: string | null; runId: string | null; role: string; kind: string; content: string; injected: boolean; delivery?: Delivery; context?: ElementContext | ElementContext[] | null; /** ACP 工具调用原始参数 / 完整输出（轨迹用） */ meta?: MessageMeta | null; createdAt: number; /** 每次 updateMessage 自增：渲染层按它判断这一行有没有变（避免深比 content） */ rev?: number; /** 被编辑后的新版本取代时指向新 run，UI 不再展示 */ supersededBy?: string | null; }
 export interface Artifact { id: string; todoId: string; runId: string; kind: string; title: string; origin: string; ref: string; deepLink: string; createdAt: number; }
 export interface Event { id: string; ts: number; type: string; text: string; }
 export interface ContextState { dataset?: string; selection?: string[]; figure?: string; canvasElement?: string; activeFile?: string; updatedAt?: number; stale?: boolean; source?: string; }
 export type ThemeMode = "system" | "light" | "paper" | "ink" | "xuan" | "stone" | "dawn" | "clay" | "dark" | "midnight" | "forest" | "graphite" | "inkdark" | "pine" | "violet";
 export interface Settings {
   /** 启动视图：统计 / 主机已收进设置，老值 stats|hosts 读到时落成 settings */
-  defaultView: "workspace" | "projects" | "settings";
+  defaultView: "workspace" | "terminal" | "projects" | "settings";
   theme: ThemeMode;
   /** 界面语言：zh | en（en = 标题 / 导航 / 页签 / 页头按钮切英文；正文仍为中文） */
   uiLanguage: "zh" | "en";
@@ -609,7 +618,7 @@ export interface Settings {
   personaDatasetDir?: string;
   /** 组会包含的项目（记住上次的选择；空 = 自动挑有活动的项目） */
   groupProjects?: string[];
-  /** 界面外壳风格：rail = 左侧图标栏（默认）；compact = 宽栏紧行；topbar = 顶部导航 · 会话优先 */
+  /** 界面外壳风格：rail = 左侧图标栏（默认）；compact = ORCA 风格；topbar = ZCode 风格 */
   shellStyle?: ShellStyle;
 }
 /** 群聊的一句话发给谁：指定某个成员 / 全体 / 被 @ 的人（ORCA 的 BotGroupReplyMode） */
@@ -761,5 +770,5 @@ export interface Meeting {
   updatedAt: number;
 }
 
-/** 界面外壳风格（只换壳：栏宽 / 行高 / 圆角 / 描边，不换页面内容） */
+/** 界面外壳风格（完整风格预设：导航位置 / 面板几何 / 密度；内部 id 保持兼容） */
 export type ShellStyle = "rail" | "compact" | "topbar";

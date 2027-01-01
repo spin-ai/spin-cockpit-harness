@@ -24,7 +24,7 @@
 .git-wiki-side-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 8px 4px}
 .git-wiki-side-head .mono{color:var(--wiki-accent-ink);letter-spacing:.06em;font-size:10.5px;font-weight:700}
 .git-wiki-side-head .tiny{color:var(--wiki-faint);font-size:10.5px}
-.git-wiki-search{height:32px;border:1px solid var(--wiki-rule);border-radius:var(--radius);background:var(--wiki-paper);padding:0 12px;font-size:12px;color:var(--wiki-ink);outline:none;flex:none}
+.git-wiki-search{height:28px;border:1px solid var(--wiki-rule);border-radius:var(--radius-sm);background:var(--wiki-paper);padding:0 8px;font-size:13px;color:var(--wiki-ink);outline:none;flex:none}
 .git-wiki-search::placeholder{color:var(--wiki-faint)}
 .git-wiki-search:focus{border-color:var(--wiki-accent);box-shadow:0 0 0 3px color-mix(in oklab,var(--wiki-accent) 16%,transparent)}
 .git-wiki-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:24px;padding:6px 0 4px}

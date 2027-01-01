@@ -219,7 +219,7 @@ export function FeishuAssistantDialog({ open, act, notify, state, onClose, onOpe
         ) : (
           <>
             <p className="tiny muted">
-              {t("feishu.dialog.hint", "复制飞书后台的 App ID / App Secret 会自动识别；也可以扫码或粘贴。")}
+              {t("feishu.dialog.hint", "粘贴或扫码录入 App ID / App Secret。")}
             </p>
             <div className="row gap8" style={{ flexWrap: "wrap" }}>
               <button className="btn primary tiny" onClick={() => void window.harness.openExternal("https://open.feishu.cn/app")}>

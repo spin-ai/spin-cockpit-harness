@@ -6,19 +6,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analyzeBoardView } from "../plugins/boardviewcraft/boardviewcraft-wasm.mjs";
+import { analyzeBoardView } from "../plugins/board-view-craft/board-view-craft-wasm.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pluginDir = path.join(root, "plugins/boardviewcraft");
+const pluginDir = path.join(root, "plugins/board-view-craft");
 
 // 1) 插件包结构
 const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "plugin.json"), "utf8"));
-assert.equal(manifest.id, "com.artcraft.boardviewcraft");
+assert.equal(manifest.id, "com.artcraft.board-view-craft");
 assert.equal(manifest.apiVersion, 1);
-assert.equal(manifest.contributes.views[0].id, "boardviewcraft");
+assert.equal(manifest.contributes.views[0].id, "board-view-craft");
 assert.equal(manifest.contributes.views[0].entry, "ui/index.html");
 assert.ok(fs.existsSync(path.join(pluginDir, "ui/index.html")), "外置插件 UI iframe 入口应随包存在");
-assert.ok(fs.existsSync(path.join(pluginDir, "boardviewcraft.wasm")), "Rust WASM 内核应随插件包存在");
+assert.ok(fs.existsSync(path.join(pluginDir, "board-view-craft.wasm")), "Rust WASM 内核应随插件包存在");
 assert.ok(fs.existsSync(path.join(pluginDir, "rust/src/lib.rs")), "Rust 源码应随插件存在");
 assert.match(fs.readFileSync(path.join(pluginDir, "main.mjs"), "utf8"), /bvc\.analyzeFile/);
 
@@ -270,13 +270,13 @@ for (const name of ["demo.DSN", "demo.SCH.DCN"]) {
 await assert.rejects(() => analyzeBoardView(new Uint8Array([1, 2, 3, 4]), { name: "bad.brd" }), /过小|Allegro/);
 await assert.rejects(() => analyzeBoardView(new Uint8Array([1, 2, 3, 4]), { name: "bad.SCH.DCN" }), /OrCAD|OLE2/);
 
-console.log("✓ boardviewcraft plugin: manifest + .brd + .DSN/.SCH.DCN kernel");
+console.log("✓ board-view-craft plugin: manifest + .brd + .DSN/.SCH.DCN kernel");
 
 // 5) 设计审查：轻量 XLSX 解析 + Review 引擎（LLD → Checklist → SCH → BRD）
 {
   const AdmZip = (await import("adm-zip")).default;
-  const { parseTableFile } = await import("../plugins/boardviewcraft/xlsx-lite.mjs");
-  const { buildReview } = await import("../plugins/boardviewcraft/review.mjs");
+  const { parseTableFile } = await import("../plugins/board-view-craft/xlsx-lite.mjs");
+  const { buildReview } = await import("../plugins/board-view-craft/review.mjs");
   const makeXlsx = (sheets) => {
     const strings = [];
     const sIdx = new Map();
@@ -340,7 +340,7 @@ console.log("✓ boardviewcraft plugin: manifest + .brd + .DSN/.SCH.DCN kernel")
 
 // 6) OrCAD / Allegro 厂商导出 oracle：网表解析、比对、导出
 {
-  const { parseReferenceFile, exportCadenceNetlist, checkOracleReferences } = await import("../plugins/boardviewcraft/oracle.mjs");
+  const { parseReferenceFile, exportCadenceNetlist, checkOracleReferences } = await import("../plugins/board-view-craft/oracle.mjs");
   const orcadModel = parseReferenceFile("orcad", "demo.net", Buffer.from("$PACKAGES\nR1 RES0805\nU1 QFN48\n$NETS\nVCC\nR1.1 R1.2\nGND\nU1.1\n$END\n"));
   assert.equal(orcadModel.mode, "netlist");
   assert.equal(orcadModel.stats.components, 2);

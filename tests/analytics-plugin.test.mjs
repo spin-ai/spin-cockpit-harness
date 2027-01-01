@@ -33,7 +33,7 @@ const ctx = {
 const handlers = new Map();
 ctx.api.handle = (method, handler) => { handlers.set(method, handler); return () => handlers.delete(method); };
 
-const { activate } = await import("../plugins/analytics/main.mjs");
+const { activate } = await import("../plugins/cockpit-analytics/main.mjs");
 await activate(ctx);
 
 const call = (method, params) => {

@@ -59,8 +59,9 @@ export function PluginChatCardView({ card, pluginName, pluginSlug = "", pluginIc
       projectId: projectId || undefined,
       chatCommand: true,
     };
-    const runPluginCommand = async (pluginId: string | undefined, commandId: string, args: Record<string, unknown> = {}) => {
+    const runPluginCommand = async (pluginId: string | undefined, commandId: string, args: Record<string, unknown> = {}, route?: string) => {
       await act("pluginRunCommand", {
+        ...(route ? { route } : {}),
         pluginId: pluginId || card.pluginId,
         commandId,
         args: { ...args, ...baseArgs },
@@ -72,12 +73,14 @@ export function PluginChatCardView({ card, pluginName, pluginSlug = "", pluginIc
           action.command.pluginId,
           action.command.commandId,
           action.command.args && typeof action.command.args === "object" ? action.command.args as Record<string, unknown> : {},
+          action.command.route,
         );
       } else if (action.openView?.viewId) {
         window.dispatchEvent(new CustomEvent("harness:open-plugin-view", {
           detail: {
             id: action.openView.viewId,
             pluginId: action.openView.pluginId || card.pluginId,
+            route: action.openView.route,
             payload: action.openView.payload,
           },
         }));
@@ -110,20 +113,21 @@ export function PluginChatCardView({ card, pluginName, pluginSlug = "", pluginIc
                   reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
                   reader.readAsDataURL(file);
                 });
-                await runPluginCommand(pick.pluginId, commandId, { ...extra, image: dataUrl, name: file.name });
+                await runPluginCommand(pick.pluginId, commandId, { ...extra, image: dataUrl, name: file.name }, pick.route);
               } else if (pick.field === "text") {
                 const text = await file.text();
-                await runPluginCommand(pick.pluginId, commandId, { ...extra, text, name: file.name });
+                await runPluginCommand(pick.pluginId, commandId, { ...extra, text, name: file.name }, pick.route);
               } else {
                 const filePath = window.harness.getPathForFile?.(file) || "";
                 if (!filePath) throw new Error("无法获取本地文件路径，请把文件路径粘贴到输入框");
-                await runPluginCommand(pick.pluginId, commandId, { ...extra, path: filePath, name: file.name });
+                await runPluginCommand(pick.pluginId, commandId, { ...extra, path: filePath, name: file.name }, pick.route);
               }
             } else if (pick.viewId) {
               const filePath = window.harness.getPathForFile?.(file) || "";
               if (!filePath) throw new Error("无法获取本地文件路径");
               const res = await window.harness.action("pluginOpenFile", {
                 pluginId: pick.pluginId || card.pluginId,
+                route: pick.route,
                 viewId: pick.viewId,
                 path: filePath,
                 noCard: true,
@@ -150,12 +154,12 @@ export function PluginChatCardView({ card, pluginName, pluginSlug = "", pluginIc
         if (paste.kind === "image") {
           const res = await window.harness.clipboardReadImage();
           if (!res?.ok || !res.dataUrl) throw new Error(res?.error || "剪贴板里没有图片，先截图或复制一张图");
-          await runPluginCommand(paste.pluginId, pasteCommandId, { ...extra, image: res.dataUrl });
+          await runPluginCommand(paste.pluginId, pasteCommandId, { ...extra, image: res.dataUrl }, paste.route);
         } else {
           const text = (await window.harness.clipboardRead()).trim();
           if (!text) throw new Error("剪贴板是空的");
-          if (paste.kind === "path") await runPluginCommand(paste.pluginId, pasteCommandId, { ...extra, path: text });
-          else await runPluginCommand(paste.pluginId, pasteCommandId, { ...extra, text });
+          if (paste.kind === "path") await runPluginCommand(paste.pluginId, pasteCommandId, { ...extra, path: text }, paste.route);
+          else await runPluginCommand(paste.pluginId, pasteCommandId, { ...extra, text }, paste.route);
         }
       }
       setDoneLabel(action.label);

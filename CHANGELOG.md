@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### Added（插件规范 / manifest 校验）
+
+- 新增 `electron/plugins/spec.mjs`：manifest 唯一校验实现（反向域名 id、semver、route/slug、commands/views/settings/cli/icon 路径、activation 引用、权限白名单、事件格式、catalog 条目）；发现 / 安装 / 启用前与 `verify:plugins` 共用。
+- DeckCraft / GridCraft 源码化：上游源码快照落到 `spin-cockpit-harness-plugin/sources/deckcraft`（v0.19.1）与 `sources/gridcraft`（v0.5.0 @ `3926d21`），运行时重新封装为 `plugins/deckcraft`（CLI + web 编辑器 + 面板包装）与 `plugins/gridcraft`（engine web/MCP + 面板包装）；从 `plugins/catalog.json` 移除两者的社区包条目（不再依赖市场下载），可用 `plugin:pack:all` 直接打 `.cockpit-plugin`。
+- 插件打包 / 单独安装：新增 `electron/plugins/pack.mjs`（manifest 校验 + 跳过 `rust/target` / `ui-src` / `data` / `logs` / `node_modules` + ≤128MB 检查）、`npm run plugin:pack:all`；`installFromFolder` 禁止覆盖内置插件并重置旧用户记录；`ai.cockpit.*` 包允许在未内置的构建里作为用户包安装；`cockpit-tester-simulation` 加入 extraResources 打包清单（`board-view-craft` 保持社区包，可单独安装）；新增 `tests/plugin-pack.test.mjs` 验证仓库内 9 个插件全部可打包并解包通过用户安装校验。
+- 新增 `docs/guides/USAGE-plugin-spec.md`（插件作者规范）；插件仓库新增公开目录 `plugin-public/`：`spec/`（规范 + manifest.schema.json）、`guides/development.md`、`skills/`（plugin-development / plugin-chat / plugin-runtime / plugin-rust-cli）、`runtime/`（自动提取的 runtime.json / runtime-api.md + plugin-context.d.ts / extension-bridge.ts）、`chartkit/`（自动打 ESM bundle + CSS + tokens + d.ts + 22 种配方清单 + API 文档，插件直接复用 RecipeChart / DataTable / PivotTable / GraphicalTable 等）；主程序 `scripts/export-plugin-public.mjs` 提取并校验 runtime / chartkit 无漂移；内置插件 manifest 补齐显式 `route`（`wiki` / `bvc` 等）；社区插件 slug 禁止 `cockpit` 前缀。
+- `verify:plugins` 增加 manifest spec、显式 route/slug、命令归属 `<route>.*`、tool snake_case、skill kebab-case、路由后全局唯一、catalog 校验；新增 `tests/plugin-spec.test.mjs`。
+
+### Added（插件路由机制）
+
+- 新增 `electron/plugins/router.mjs`：每个插件分配唯一 namespace（`manifest.route` / command 前缀 / slug 推导，撞名自动加后缀），所有插件资源统一走路由表，不再全局裸注册。
+- slash command 改为 canonical `/route.local`（旧唯一 id 保留兼容别名）；Chat、机器人、命令面板、设置按 `route` 分发，`pluginRunCommand` / `botPluginRun` 在 Host 解析 route，不再按裸 id 找第一个。
+- plugin card / view / action 带 `pluginId + pluginRoute + route`，打开视图与卡片动作按 route 解析；不同插件的待发送上下文按 `threadId + 来源` 分槽并完整注入 pi 纯聊天。
+- pi 扩展 / skill 由路由层落盘 wrapper：重名 tool / extension command / MCP server 自动加 route 前缀，重名 skill 生成改名副本；插件 `bin/` / `contributes.cli` 生成 `cockpit-<route>-<name>` shim 并放进 pi PATH，避免 Rust CLI 互相冲突。
+- 新增 `tests/plugin-router.test.mjs`，`verify:plugins` 增加路由后名称唯一性校验。
+
 ### Changed（工作台 Chat 对齐 ZCode）
 - 机器人角色只在机器人配置；工作台 composer 保留**执行体 Agent 选择**（pi · RPC / 已有 Agent / 可添加的 CLI），纯聊天去掉作用域与主管入口；模型 / 思考档改为 ZCode 式**合并入口**：单个触发器显示模型名 + 当前思考档（无选择时不画思考占位），菜单按供应商分组列模型、下方一条离散思考档滑杆；选模型/调档保持菜单打开；支持 `Ctrl+M` 打开模型菜单、`Ctrl+T` 切换思考档
 - Composer 左侧 `+` 改为 ZCode 式动作菜单：添加（文本附件）/ 上下文（项目 / Agent 插入 `@` 提及）/ 视图（显示或隐藏工具与思考、查找、复制整段对话）；`⋯` 不再重复这些入口（机器人会话仍保留原附件/菜单）

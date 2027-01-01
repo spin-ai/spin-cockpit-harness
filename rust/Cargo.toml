@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "crates/sag-core",
   "crates/sag-index",
+  "crates/kb-store",
   "crates/sag-decision",
   "crates/sagd",
   "crates/harness-cli",
@@ -23,6 +24,7 @@ sha2 = "0.10"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sag-core = { path = "crates/sag-core" }
 sag-index = { path = "crates/sag-index" }
+kb-store = { path = "crates/kb-store" }
 sag-decision = { path = "crates/sag-decision" }
 
 # 方案 §10.1：单文件、可剥离、目标 ≤ 15MB（不含 SQLite 数据）

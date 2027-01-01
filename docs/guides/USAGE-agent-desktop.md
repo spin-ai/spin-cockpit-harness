@@ -7,7 +7,7 @@
 
 ## 1. 现在是一个内置插件
 
-- 插件 id：`ai.cockpit.agentdesktop`（`plugins/agentdesktop`）
+- 插件 id：`ai.cockpit.agentdesktop`（`plugins/cockpit-agent-desktop`）
 - **默认关闭**：开启后 Agent 才能读取窗口可访问性内容并点按控件
 - 唯一开关：插件市场 → 内置 → **Agent Desktop**（旧的 `agentDesktopEnabled` 设置项已下线）
 - 启用后同时生效：

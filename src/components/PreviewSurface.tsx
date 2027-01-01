@@ -965,7 +965,7 @@ export function PreviewSurface({ mode, file, url, defaultUrl = "http://localhost
         <div className="preview-hint">按 {data.encoding.toUpperCase()} 解码显示；保存会写成 UTF-8</div>
       )}
       {isFile && isNative && !isHtml && !usePdfViewer && (
-        <div className="preview-hint" title="由 Chromium 原生渲染；空白或打不开时用「在 Finder 中显示」交给系统应用">
+        <div className="preview-hint" title="Chromium 原生渲染；可用「在 Finder 中显示」">
           {isMedia ? "音视频" : "图片"}由 Chromium 原生渲染 · 打不开时用 Finder 打开
         </div>
       )}
@@ -993,7 +993,7 @@ export function PreviewSurface({ mode, file, url, defaultUrl = "http://localhost
       <div ref={bodyRef} className={`preview-surface-body${showWebview ? " frame" : ""}${tocOpen && isMarkdown ? " with-toc" : ""}`}>
         {tocOpen && isMarkdown && (
           <nav className="md-toc" aria-label="目录">
-            <div className="md-toc-head">目录 <span className="tiny faint">{headings.length}</span></div>
+            <div className="md-toc-head">目录</div>
             {headings.map((h, i) => (
               <button
                 key={`${h.id}-${i}`}

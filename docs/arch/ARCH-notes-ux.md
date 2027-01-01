@@ -140,7 +140,7 @@ hover 时隐藏右侧计数（`em`）给动作让位。
 
 另外 `wiki.generate` 生成草稿时也会优先用资料正文的 H1（文件名 `doc-import` 不会再变成页面标题）。
 
-实现：插件 `wiki.curate`（确定性，不需要模型）；计算部分是纯函数 `plugins/notes/curate-structure.mjs`，断言见 `npm test -- wiki-curate` 第 [4] 组。UI 在收到结果后刷新列表，并把当前打开的页面重新 `wiki.getPage` 一次（`draft` 可能被改写）。
+实现：插件 `wiki.curate`（确定性，不需要模型）；计算部分是纯函数 `plugins/cockpit-wiki/curate-structure.mjs`，断言见 `npm test -- wiki-curate` 第 [4] 组。UI 在收到结果后刷新列表，并把当前打开的页面重新 `wiki.getPage` 一次（`draft` 可能被改写）。
 
 > 注意：`Wiki 索引` 是自动维护页，**只要它还是 draft** 就会被重写；一旦被审核成 `reviewed`，后续更新也要人点头。其它页面只重写上面四个段落，正文其它内容保留。
 

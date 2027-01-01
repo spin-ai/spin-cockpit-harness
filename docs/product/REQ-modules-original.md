@@ -856,7 +856,7 @@
 
 **代码落点**
 
-- `plugins/notes/main.mjs`：Source / Page / Citation / Review / Revision、Memory、图谱、MCP 工具
+- `plugins/cockpit-wiki/main.mjs`：Source / Page / Citation / Review / Revision、Memory、图谱、MCP 工具
 - `electron/wiki-mcp-bridge.mjs` + `wikiMcpServers()`：只读 MCP 白名单注入
 
 **尚未落在代码里的部分**

@@ -5,15 +5,28 @@
 > **状态：P0 已实现，P1/P2 持续中。**
 > 已落地：manifest 发现、utilityProcess 加载、命令、事件、插件私有 storage、**contributes.settings → 设置页渲染（secret 不回读且用 safeStorage 加密落盘，启动时把历史明文迁成 `enc:`）**、**contributes.views → state.pluginViews**、**插件市场一级页面（rail「插件」）——本机插件目录 + 可打开的视图，插件视图不再各自占 rail（视觉解析从 rail 移入）**、**contributes.skills / contributes.extensions → pi `--skill` / `--extension`（`electron/plugins/pi-resources.mjs` + `PluginHost.piResourceArgs()` + `piEnsureClient`）**、**长任务取消通道（主进程 cancel → 插件 abort）**、Settings → 插件、内置 Notes（first-party）、zip/folder 安装/启用/禁用/卸载。
 > 尚未落地：Executor 注册、Agent tools/MCP 直接注册（pi skill/extension 已可通过插件包提供）、sandbox UI view（第三方视图仍需在 renderer 里注册组件，登记点 `src/components/PluginMarket.tsx` 的 `VIEW_TARGETS`）、签名/远程市场。
-> first-party 插件（`plugins/`）：[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes）、[`ARCH-pptx-generation.md`](ARCH-pptx-generation.md)（演示文稿）、[`ARCH-zhulong-integration.md`](ARCH-zhulong-integration.md)（视觉解析）、[`PLUGIN-analytics.md`](PLUGIN-analytics.md)（图表分析）、`plugins/deskdive`（DeskDive 桌面操控 skill + 共享 MCP 桥 + 扁平工具 + 二进制安装命令）、`plugins/agentdesktop`（Agent Desktop 可访问性树工具 + ACP MCP + CLI 状态/安装命令，默认关闭）。社区插件目录在 `plugins/catalog.json`（DeckCraft / GridCraft），插件市场按它展示；manifest 顶层 `icon` 优先（`plugin://` 取包内文件），`plugin://` 协议在窗口加载前注册。
+> first-party 插件（`plugins/`）：[`PLUGIN-notes.md`](PLUGIN-notes.md)（Notes）、[`ARCH-pptx-generation.md`](ARCH-pptx-generation.md)（演示文稿）、[`ARCH-zhulong-integration.md`](ARCH-zhulong-integration.md)（视觉解析）、[`PLUGIN-analytics.md`](PLUGIN-analytics.md)（图表分析）、`plugins/cockpit-deskdive`（DeskDive 桌面操控 skill + 共享 MCP 桥 + 扁平工具 + 二进制安装命令）、`plugins/cockpit-agent-desktop`（Agent Desktop 可访问性树工具 + ACP MCP + CLI 状态/安装命令，默认关闭）。社区插件目录在 `plugins/catalog.json`（DeckCraft / GridCraft），插件市场按它展示；manifest 顶层 `icon` 优先（`plugin://` 取包内文件），`plugin://` 协议在窗口加载前注册。
 
 ---
 
 > **2026-11-29 复核**：`electron/plugins/host.mjs` 的 utilityProcess 加载、`cancel()` 通道、zip / folder 安装（`PluginHost.installFromUrl` 已有签名与大小上限）；`src/components/PluginMarket.tsx` 的 `VIEW_TARGETS` 仍是第三方视图的唯一登记点；Executor 注册 / Agent tools / sandbox UI / 远程市场未做。插件面板（panel / page）与工作台分栏另见 [`ARCH-plugin-panels.md`](ARCH-plugin-panels.md)。
 >
-> **2026-12-15 补充**：`contributes.skills` / `contributes.extensions` 已可由已启用插件贡献给 pi（`--skill` / `--extension`）；插件启停后空闲会话在下一条消息换新参数，正在跑的一轮保留旧进程。消费者：`plugins/deskdive`（`main.mjs` 持有共享 `deskdive mcp` 桥，`extensions/deskdive-mcp.ts` 暴露扁平 `deskdive_*` 工具）与 `plugins/agentdesktop`（默认关闭，`extensions/agentdesktop-tools.ts` 把 `agent-desktop mcp` 的 75 个原始工具收成 `agentdesktop_*`，并通过 `prepareLoadout` 隐藏原始声明；插件启用同时控制 ACP run 的 `desktopMcpServers`）。
+> **2026-12-15 补充**：`contributes.skills` / `contributes.extensions` 已可由已启用插件贡献给 pi（`--skill` / `--extension`）；插件启停后空闲会话在下一条消息换新参数，正在跑的一轮保留旧进程。消费者：`plugins/cockpit-deskdive`（`main.mjs` 持有共享 `deskdive mcp` 桥，`extensions/deskdive-mcp.ts` 暴露扁平 `deskdive_*` 工具）与 `plugins/cockpit-agent-desktop`（默认关闭，`extensions/agentdesktop-tools.ts` 把 `agent-desktop mcp` 的 75 个原始工具收成 `agentdesktop_*`，并通过 `prepareLoadout` 隐藏原始声明；插件启用同时控制 ACP run 的 `desktopMcpServers`）。
 >
 > **2026-12-23 Chat 插件交互框架（P0/P1 骨架）**：统一 Context / Command Outcome / PluginChatCard / Chat 事件四层契约，详见下节。
+>
+> **2027-01-01 插件规范**：manifest 校验统一收口到 `electron/plugins/spec.mjs`；插件作者规范（命名 / route / slash / 卡片 / pi 资源 / CLI / 权限 / 提交自检）见 [`USAGE-plugin-spec.md`](../guides/USAGE-plugin-spec.md)；插件仓库公开目录 `../spin-cockpit-harness-plugin/plugin-public/` 承载 spec / 开发指南 / skills / 自动提取的 runtime / ChartKit 公开组件包（`scripts/export-plugin-public.mjs` 生成，`verify:plugins` 校验无漂移）。
+
+### 插件路由（2027-01-01）
+
+多个插件都会往 Chat / pi / PATH 里贡献东西（plugin card、slash command、tool / skill / extension、Rust CLI），全局注册会撞车。统一由 `electron/plugins/router.mjs` 分配 **插件 namespace（route）** 并生成路由表；`PluginHost` 是唯一分发口，渲染层和 pi 不再按裸 id 猜归属：
+
+- **namespace**：`manifest.route` 优先；没写时从 commands 公共前缀（`stdf.*` → `stdf`、`wiki.*` → `wiki`、`bvc.*` → `bvc`）→ `slug`（去掉 `cockpit-`）→ id 尾段推导。discovered 插件按 id 排序去重，撞名自动加 `-2`（含禁用插件也参与，启停不会让其他插件的 route 漂移）。
+- **slash command**：canonical `/route.local`（现有 `wiki.open` / `stdf.open` 保持原样；两个插件都声明 `open` 会变成 `alpha.open` / `beta.open`），旧 id 只在全局唯一时保留为兼容别名。`state.pluginCommands` 带 `route`；Chat / 机器人 / 命令面板 / 设置都按 `route` 找命令，`pluginRunCommand` / `botPluginRun` 收 `route` 并在 Host 解析，不再按裸 `id` 找第一个。
+- **plugin card / view**：卡片和动作落库时带 `pluginId + pluginRoute`，动作的 `command/openView/pickFile/paste` 默认归属卡片的插件并带 canonical `route`；`plugin-open-view` 优先按 `route` / `pluginId + viewId` 解析，裸 `viewId` 有歧义时不猜。卡片里的命令仍由 Host 校验插件已启用；不同插件的上下文按 `threadId + plugin/view` 分槽，互不覆盖。
+- **pi 资源**：`materializePluginRouter()` 在 `userData/plugin-router/` 落盘：每个 extension 包一层 wrapper，把重名 tool / extension command / MCP server 映射成 `<route>__name` / `<route>:name` / `<route>_name`（唯一名保持原样，现有 skill 文案不被打断）；重名 skill 复制成 `<route>-name` 副本；扩展本身只允许在插件目录内。
+- **CLI（含 Rust 二进制）**：`contributes.cli: [{ name, path }]` 或包内 `bin/*` 可执行文件统一生成 `cockpit-<route>-<name>` shim 到 `userData/plugin-router/bin/`，并把该目录放到 pi 的 `PATH` 最前；不再把裸二进制名暴露到全局 PATH，两个插件的 `analyze` 不会互相抢。插件 utilityProcess 另带 `COCKPIT_PLUGIN_ROUTE` / `COCKPIT_PLUGIN_BIN_DIR`，自身 `bin/` 与路由 bin 目录在它自己的 PATH 里。
+- **验证**：`verify:plugins` 用同一份路由表检查 route / command / tool / skill / cli / view 的最终名字都唯一；`tests/plugin-router.test.mjs` 锁住撞名路由、wrapper 内容、skill 副本与 CLI shim。
 
 ### Chat 插件交互框架（2026-12-23）
 
@@ -166,6 +179,7 @@ resources/plugins/           # 内置插件，只读
     ],
     "executors": [],
     "views": [],
+    "cli": [{ "name": "my-cli", "path": "bin/my-cli" }],
     "skills": [{ "path": "skills/deskdive" }],
     "extensions": [{ "path": "extensions/deskdive-mcp.ts" }]
   }
@@ -177,6 +191,8 @@ resources/plugins/           # 内置插件，只读
 | 字段 | 说明 |
 |---|---|
 | `id` | reverse-DNS，全局唯一 |
+| `slug` | kebab-case；社区插件不得以 `cockpit` 开头 |
+| `route` | 插件路由 namespace；显式声明优先，缺省按 commands 前缀 / slug / id 尾段推导并去重 |
 | `apiVersion` | Host API 主版本；不兼容直接拒绝 |
 | `engines.cockpit` | semver 范围 |
 | `main` | 插件入口（ESM） |
@@ -188,15 +204,16 @@ resources/plugins/           # 内置插件，只读
 | `contributes.views` | UI view（P2） |
 | `contributes.skills` | 包内 pi skill 路径（`[{ path: "skills/..." }]` 或字符串），宿主转成 `pi --skill <abs>` |
 | `contributes.extensions` | 包内 pi extension 文件/目录路径，宿主转成 `pi --extension <abs>` |
+| `contributes.cli` | 包内原生 / Rust CLI 路径（`[{ name, path }]` 或字符串）；宿主生成 `cockpit-<route>-<name>` shim，未声明时自动识别 `bin/*` |
 
 ### 校验
 
-- manifest JSON schema；
-- 不得包含 `..`、绝对路径、symlink 逃逸；
-- `main` 必须在插件目录内；
-- 未声明的事件不能订阅；
-- 未声明的权限不能调用；
-- 不兼容的 `apiVersion` / `engines` 不允许启用。
+- manifest JSON schema（`electron/plugins/spec.mjs`：反向域名 id、semver、route/slug 格式、commands/views/settings/cli 结构）；
+- 不得包含 `..`、绝对路径、symlink 逃逸；`main` / `icon` / view `entry` / `cli` 必须在包内且存在；
+- `activation` 引用的 command / view 必须已声明；
+- 未声明的事件不能订阅；未声明的权限（或未知权限 key）不能出现 / 调用；
+- 不兼容的 `apiVersion` 不允许启用；
+- 规范细节与提交自检见 [`../guides/USAGE-plugin-spec.md`](../guides/USAGE-plugin-spec.md)。
 
 ---
 
@@ -623,8 +640,9 @@ Notes 作为 **first-party 内置插件**随 App 提供，不需要额外安装�
 ```text
 electron/
   plugins/
-    host.mjs                 # 生命周期 / 权限 / RPC
-    manifest.mjs             # schema / semver / 路径校验
+    host.mjs                 # 生命周期 / 权限 / RPC / 命令路由分发
+    spec.mjs                 # manifest schema / 路径 / 权限 / activation 校验
+    router.mjs               # namespace / slash / card / pi 资源 / CLI 路由
     runtime.mjs              # utilityProcess 入口
     executor-registry.mjs
     plugin-db.mjs
@@ -757,8 +775,8 @@ export async function activate(ctx) {
 ```text
 electron/plugins/host.mjs       # 发现 / 生命周期 / RPC / 权限 / 命令
 electron/plugins/runtime.mjs    # utilityProcess 入口 + PluginContext
-plugins/notes/plugin.json       # Notes 独立插件 manifest
-plugins/notes/main.mjs          # vault 索引 / API / commands / mission event
+plugins/cockpit-wiki/plugin.json       # Notes 独立插件 manifest
+plugins/cockpit-wiki/main.mjs          # vault 索引 / API / commands / mission event
 src/components/Notes.tsx        # first-party Obsidian-like UI（随 App 提供，但仅在插件启用时出现）
 src/components/Settings.tsx     # 设置 → 插件
 ```
