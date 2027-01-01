@@ -5487,7 +5487,7 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .ph .overview-item{padding:0 12px}
 .ph .overview-item b{font-size:15px}
 .ph .overview-item span{font-size:11px}
-.ph{--ph-col:var(--shell-side);display:grid;grid-template-columns:var(--ph-col) minmax(0,1fr);gap:12px;padding:16px 16px 16px 24px;min-height:0;height:100%}
+.ph{--ph-col:var(--shell-side);display:grid;grid-template-columns:var(--ph-col) minmax(0,1fr);gap:12px;padding:16px 24px;min-height:0;height:100%}
 .ph.is-folded{grid-template-columns:minmax(0,1fr)}
 .ph.is-folded .ph-col{display:none}
 /* 组会：页面不属于任何单个项目——左栏收起，整页交给跨项目表 */
@@ -6488,3 +6488,10 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .wb-search svg{flex:none;color:var(--faint)}
 .wb-search span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-search kbd{flex:none;font:10.5px var(--mono);color:var(--faint)}
+
+
+/* 页面外壳继续收敛 */
+.wide:has(> .req-page){display:flex;flex-direction:column;overflow:hidden}
+.wide > .req-page{flex:1;min-height:0}
+.req-shell{flex:1;min-height:0;height:auto}
+:root[data-shell="compact"] .req-row{padding:0 4px;border-radius:var(--radius-sm)}
