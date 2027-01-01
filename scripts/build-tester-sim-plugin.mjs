@@ -14,15 +14,19 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const phoenixDir = path.join(root, "plugins", "cockpit-tester-phoenix");
-const crate = path.join(phoenixDir, "rust");
-const wasmOut = path.join(phoenixDir, "tester-sim.wasm");
-
 const onlyUi = process.argv.includes("--ui") && !process.argv.includes("--wasm");
-if (!onlyUi || !fs.existsSync(wasmOut)) {
-  execFileSync("cargo", ["build", "--release", "--target", "wasm32-unknown-unknown"], { cwd: crate, stdio: "inherit" });
-  const wasm = path.join(crate, "target/wasm32-unknown-unknown/release/cockpit_tester_sim_plugin.wasm");
-  fs.copyFileSync(wasm, wasmOut);
-  console.log(`✓ ${path.relative(root, wasmOut)} · ${(fs.statSync(wasmOut).size / 1024).toFixed(1)} KB`);
+const kernels = [
+  { platform: "phoenix", crate: path.join(root, "plugins", "cockpit-tester-phoenix", "rust"), out: path.join(root, "plugins", "cockpit-tester-phoenix", "tester-sim.wasm"), artifact: "cockpit_tester_sim_plugin.wasm" },
+  { platform: "smartest", crate: path.join(root, "plugins", "cockpit-tester-smartest", "rust"), out: path.join(root, "plugins", "cockpit-tester-smartest", "smartest-kernel.wasm"), artifact: "cockpit_tester_smartest_kernel.wasm" },
+  { platform: "igxl", crate: path.join(root, "plugins", "cockpit-tester-igxl", "rust"), out: path.join(root, "plugins", "cockpit-tester-igxl", "igxl-kernel.wasm"), artifact: "cockpit_tester_igxl_kernel.wasm" },
+];
+for (const k of kernels) {
+  if (!onlyUi || !fs.existsSync(k.out)) {
+    execFileSync("cargo", ["build", "--release", "--target", "wasm32-unknown-unknown"], { cwd: k.crate, stdio: "inherit" });
+    const wasm = path.join(k.crate, "target/wasm32-unknown-unknown/release", k.artifact);
+    fs.copyFileSync(wasm, k.out);
+    console.log(`✓ ${path.relative(root, k.out)} · ${k.platform} Rust WASM · ${(fs.statSync(k.out).size / 1024).toFixed(1)} KB`);
+  }
 }
 
 /** 只保留入口可达的 JS chunk、当前平台所需资源；避免把其它平台/控制台打进插件包。 */
