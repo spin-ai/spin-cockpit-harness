@@ -825,7 +825,7 @@ export function TaskPane({ mode = "bot", state, selectedId, now, act, onSelect, 
         <div className="modal-mask" role="dialog" aria-modal="true" aria-label="多 Agent 并行">
           <div className="modal">
             <h3>多 Agent 并行 · {broadcastFor.key}</h3>
-            <p className="tiny muted">每个 Agent 独立 run / worktree / 终端；ACP 在 Chat/TODO 里看流，原生 CLI 会自动开终端标签。</p>
+            
             <div className="broadcast-list">
               {acpWorkers.map((agent) => (
                 <label key={agent.id} className="broadcast-item">

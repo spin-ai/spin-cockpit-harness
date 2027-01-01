@@ -829,7 +829,7 @@ export function WeKnoraDocuments({ act, kb = "default", kbName, otherKbs = [], o
                   <div className="wk-empty-docs">
                     <div className="wk-empty-docs-icon"><TIcon name="folder-open" size={34} /></div>
                     <p className="wk-empty-docs-title">{isFiltering ? "没有匹配的文档" : folder ? "这个文件夹里还没有文档" : "还没有文档"}</p>
-                    {!isFiltering && <p className="wk-empty-docs-desc">上传文档，或从网页、在线编辑开始积累资料</p>}
+                    {!isFiltering && <p className="wk-empty-docs-desc">上传文档或网页导入</p>}
                     {isFiltering && <button type="button" className="t-button t-button--theme-primary t-button--variant-base" onClick={clearFilters}>清除筛选</button>}
                   </div>
                 </div>
@@ -913,7 +913,7 @@ export function WeKnoraDocuments({ act, kb = "default", kbName, otherKbs = [], o
         <div className="url-import-form">
           <div className="url-input-label">网页链接</div>
           <WInput value={urlValue} onChange={setUrlValue} placeholder="请输入网页 URL" clearable onEnter={() => void ingestUrl()} />
-          <div className="url-input-tip">系统将自动抓取网页正文并导入知识库</div>
+          <div className="url-input-tip">导入后自动抓取网页正文</div>
         </div>
       </WModal>
 
@@ -945,7 +945,7 @@ export function WeKnoraDocuments({ act, kb = "default", kbName, otherKbs = [], o
               <label>目标知识库</label>
               <WSelect value={moveKbDialog.kb} onChange={(v) => setMoveKbDialog({ ...moveKbDialog, kb: v })} options={otherKbs.map((item) => ({ value: item.id, label: item.name }))} />
             </div>
-            <div className="wiki-create-page-subtitle">移动后文档的分块索引一并迁移，原目录归属会重置为根目录。</div>
+            <div className="wiki-create-page-subtitle">移动后索引与目录归属会更新</div>
           </div>
         )}
       </WModal>
@@ -1114,7 +1114,7 @@ function DocumentDrawer({ act, doc, folders, onClose, onReparse, onDelete, onDow
             </div>
           ) : tab === "chunks" ? (
             <div className="doc-merged-content">
-              {chunks.length === 0 && <p className="wk-muted">这份文档还没有可编辑的分块。</p>}
+              {chunks.length === 0 && <p className="wk-muted">暂无可编辑分块</p>}
               {chunks.map((c) => (
                 <div key={c.id} className="wk-chunk-card">
                   <div className="wk-chunk-head">
@@ -1137,12 +1137,12 @@ function DocumentDrawer({ act, doc, folders, onClose, onReparse, onDelete, onDow
             </div>
           ) : (
             <div className="doc-merged-content">
-              {pages.length === 0 && <p className="wk-muted">这份文档还没有可预览的内容。可尝试重建知识。</p>}
+              {pages.length === 0 && <p className="wk-muted">暂无预览，可重建知识</p>}
               {pages.map((pg) => (
                 <article key={pg.page_no} id={`wk-page-${pg.page_no}`} className={`wk-doc-page${pg.warn ? " warn" : ""}`}>
                   <div className={"wk-doc-page-head"}><span>第 {pg.page_no} 页{pg.heading ? ` · ${pg.heading}` : ""}</span>
                     <WButton size="small" variant="text" onClick={() => { setPage(pg.page_no); void showPage(); }}>查看原页</WButton></div>
-                  {pg.warn ? <p>该页只有图像，当前引擎未输出文本。可重建知识或更换解析引擎。</p> : <div className="wiki-reader-body wk-doc-page-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(pg.text) }} />}
+                  {pg.warn ? <p>该页只有图像，可重建知识或更换解析引擎</p> : <div className="wiki-reader-body wk-doc-page-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(pg.text) }} />}
                 </article>
               ))}
               {shot && (

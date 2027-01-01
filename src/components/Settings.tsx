@@ -451,7 +451,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             </Card>
 
             <Card title="Agent 开启方式">
-              <p className="set-note">对话 = 富文本 + 审批；终端 = 这个 CLI 自己的界面。改完对下一次派活生效，主管只能是对话。</p>
+              
               {state.agents.filter((a) => !a.terminalId).slice(0, 12).map((a) => (
                 <Row key={a.id} title={a.name} hint={`${a.cli} · ${(a.role || "worker") === "supervisor" ? "主管" : "worker"}`}>
                   <Segmented
@@ -546,7 +546,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             </Card>
 
             <Card title="Agent 角色">
-              <p className="set-note">审批档 = 这个执行体收到 ACP 权限请求时怎么办：自动批准不弹窗（逐条记事件、run 结束汇总一次），自动拒绝会挡住写操作。任务上选了「本任务放行」时 dsh 根本不发请求，这里不生效。</p>
+              <p className="set-note">审批档决定 ACP 权限请求；任务级放行会覆盖这里。</p>
               {state.agents.length === 0 && <Row title="还没有 Agent"><span className="muted small">在 Chat 里点「＋ dsh」纳管</span></Row>}
               {state.agents.map((agent) => (
                 <div className="settings-agent-row" key={agent.id}>
@@ -604,7 +604,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
             </Card>
 
             <Card title="Runtime 视图（只读）">
-              <div className="settings-note">Host + CLI + caps 的只读视图；Agent 仍只存 hostId + cli。出现共享并发 / 多账号 / 远程治理时再建 runtimes 表。</div>
+              
               {(state.runtimes || []).map((runtime) => (
                 <Row key={runtime.id} title={`${runtime.hostName} · ${runtime.cli}`}>
                   <span className="row gap6 tiny">
@@ -892,7 +892,7 @@ export function Settings({ state, act, notify, now, onOpenTodo, initialSection, 
         ) : section === "plugins" && (
           <>
             <Card title="已安装插件">
-              {(!state.plugins || state.plugins.length === 0) && <Row title="还没有插件"><span className="muted small">Notes 会作为内置 first-party 插件自动出现</span></Row>}
+              {(!state.plugins || state.plugins.length === 0) && <Row title="还没有插件"><span className="muted small">—</span></Row>}
               {(state.plugins || []).map((plugin) => (
                 <div className="settings-plugin-row" key={plugin.id}>
                   <div className="settings-plugin-main">

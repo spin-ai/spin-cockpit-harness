@@ -582,13 +582,13 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                 <label className="req-meta-field"><span>止</span>
                   <input className="req-input" type="date" value={toDateInput(selected.planEnd)} onChange={(e) => void act("requirementSetPlan", { id: selected.id, planStart: selected.planStart ?? null, planEnd: fromDateInput(e.target.value) })} aria-label="排期结束" />
                 </label>
-                <span className="req-plan-hint">填了起止日期就会出现在「计划」甘特里</span>
+                
                 <span className="spacer" />
                 {selected.level === "us" ? (
                   <RowMenu title="派活" trigger={<span className="btn tiny">派活</span>} triggerClassName="req-dispatch">
                     <div className="row-menu-info"><div><span>已派</span><em>{tasksOf(selected.id).map((t) => t.key).join(" / ") || "还没有"}</em></div></div>
                     {!(state.agents || []).some((a) => (a.role || "worker") !== "supervisor") && !(state.bots || []).some((b) => b.projectId === (project?.id || "")) ? (
-                      <div className="row-menu-info"><div><span>没有实现者</span><em>先在「人物」里加一个，或给项目配一个 bot</em></div></div>
+                      <div className="row-menu-info"><div><span>没有实现者</span><em>先添加执行者</em></div></div>
                     ) : null}
                     {(state.agents || []).filter((a) => (a.role || "worker") !== "supervisor").map((a) => (
                       <button key={a.id} disabled={selected.status === "draft" || selected.status === "reviewing"}
@@ -724,7 +724,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                 ) : nextOf(selected.level) ? (
                   <button className="btn tiny req-add-child" onClick={() => startCreate(selected.id)}><PlusIcon size={12} /> 新建 {LEVEL_LABEL[nextOf(selected.level)!]}</button>
                 ) : (
-                  <div className="inline-empty">这是交付层，没有下一级需求。</div>
+                  <div className="inline-empty">交付层没有下一级</div>
                 )}
               </section>
 
@@ -748,7 +748,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
                     </div>
                   );
                 })}
-                {!linksOf(selected).length && !linkAdding ? <div className="inline-empty">没有横向关联；父子关系在「子需求」里。</div> : null}
+                {!linksOf(selected).length && !linkAdding ? <div className="inline-empty">没有横向关联</div> : null}
                 {linkAdding ? (
                   <div className="req-link-add">
                     <select className="req-select" value={linkTarget} onChange={(e) => setLinkTarget(e.target.value)} aria-label="关联到哪条需求">
@@ -771,7 +771,7 @@ export function Requirements({ state, act, notify, onBack, embedded = false, pro
           <div className="req-matrix-tools">
             <label className="req-check"><input type="checkbox" checked={matrixOnlyGaps} onChange={(e) => setMatrixOnlyGaps(e.target.checked)} /> 只看缺口</label>
             <span className="req-legend"><b>✓</b> 已批准 <b>○</b> 进行中 <b>—</b> 缺</span>
-            <span className="req-matrix-hint">行 = 一条需求链；缺下游 / 缺验收都算缺口</span>
+            
           </div>
           <div className="req-matrix-scroll">
             {matrixShown.length ? (

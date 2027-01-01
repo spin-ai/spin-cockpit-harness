@@ -380,12 +380,12 @@ export function SceneGallery({ state, model, scenes, activeSceneId, onSelectScen
               <span className={`tag ${t.id === "office" ? "ok" : ""}`}>{t.id === "office" ? "默认" : "原型"}</span>
             </button>
           ))}
-          <p className="off-new-note">点模板会带入新建弹层（可改名）；舞台只决定空间与动作，调度仍走现有 Mission / Delegation。</p>
+          <p className="off-new-note">点击模板带入新建弹层</p>
         </article>
       </div>
 
       <div className="off-template-strip">
-        <div className="off-strip-head"><b>舞台模板</b><span>同一套 SceneModel，换舞台不换状态机</span></div>
+        <div className="off-strip-head"><b>舞台模板</b><span></span></div>
         <div className="off-template-row">
           {SCENE_TEMPLATES.map((t) => (
             <div className="off-template-item" key={t.id}>

@@ -457,7 +457,7 @@ export function Zhulong({ state, act, notify, onOpenSettings, onBack }: {
         <div className="zh-banner fail">
           <i />
           <span>还没有配置解析后端</span>
-          <span className="zh-banner-detail">外部 API（OpenAI 兼容 / 火山 Ark）或自部署 zhulong-vl 二选一；填完回来 ⌘V 粘贴截图即可</span>
+          <span className="zh-banner-detail">外部 API 或自部署 zhulong-vl 二选一</span>
           <button className="btn tiny" onClick={onOpenSettings}>去设置 → 插件</button>
         </div>
       )}
@@ -601,7 +601,7 @@ export function Zhulong({ state, act, notify, onOpenSettings, onBack }: {
                     {Boolean(stats?.low) && <button className={filter === "low" ? "on" : ""} onClick={() => setFilter(filter === "low" ? null : "low")}>低置信 {stats?.low}</button>}
                     {Boolean(stats?.noText) && <button className={filter === "notext" ? "on" : ""} onClick={() => setFilter(filter === "notext" ? null : "notext")}>无文字 {stats?.noText}</button>}
                     {Boolean(stats?.outside) && <button className={filter === "outside" ? "on" : ""} onClick={() => setFilter(filter === "outside" ? null : "outside")}>越界 {stats?.outside}</button>}
-                    {filter && <span className="zh-filter-hint">图上压暗其余区块，保留版面上下文</span>}
+                    {filter && <span className="zh-filter-hint">压暗其余区块</span>}
                   </div>
                   <table className="zh-table">
                     <thead><tr><th className="zh-col-idx">#</th><th className="zh-col-type">类型</th><th>文字</th><th className="zh-col-conf">置信度</th></tr></thead>
@@ -662,7 +662,7 @@ export function Zhulong({ state, act, notify, onOpenSettings, onBack }: {
                       </tbody>
                     </table>
                   ) : (
-                    <p className="zh-hint">这次没有配对出关系。架构图场景建议在设置里开启「关系」；界面截图 / PDF 场景本来就没有关系，是正常的。</p>
+                    <p className="zh-hint">当前场景没有关系数据</p>
                   )}
                 </div>
               )}
@@ -713,7 +713,7 @@ export function Zhulong({ state, act, notify, onOpenSettings, onBack }: {
                 ))}
               </div>
             ) : (
-              <p className="zh-hint">解析后在这里逐条核对：区块数、文字、坐标是否越界、低置信占比、架构图关系是否配对。</p>
+              <p className="zh-hint">解析后在此核对结果</p>
             )}
           </section>
 

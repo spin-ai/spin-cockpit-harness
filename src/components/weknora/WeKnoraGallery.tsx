@@ -199,7 +199,7 @@ export function WeKnoraGallery({ act, kb = "default", onOpenSourceDoc }: { act: 
               </div>
               <div className="ig-filter-section">
                 <div className="ig-filter-section__title">图片属性</div>
-                <div className="ig-filter-section__hint">「隐藏」不显示带该属性的图片；「始终显示」即使被其他条件隐藏也保留</div>
+                <div className="ig-filter-section__hint">隐藏：不显示；始终显示：强制保留</div>
                 {ATTR_DEFS.map((attr) => (
                   <div key={attr.id} className="ig-attr">
                     <div className="ig-attr__name">{attr.label}</div>
@@ -264,7 +264,7 @@ export function WeKnoraGallery({ act, kb = "default", onOpenSourceDoc }: { act: 
           <div className="wk-gal-empty">
             <div className="wiki-empty-icon"><TIcon name="image" size={44} /></div>
             <p className="wiki-empty-title">还没有可浏览的图片</p>
-            <p className="wiki-empty-desc">文档中的图片在解析完成后会出现在这里</p>
+            <p className="wiki-empty-desc">解析文档后显示图片</p>
           </div>
         ) : filtered.length === 0 ? (
           <div className="wk-gal-empty">
@@ -351,7 +351,7 @@ function SourcePicker({ sources, selected, onChange }: {
         <strong>按来源文档筛选</strong>
         <button type="button" disabled={!selected.length} onClick={() => onChange([])}>清空已选</button>
       </header>
-      <div className="gsp-panel__hint">画廊仅展示所选文档中的图片，便于逐个核对摘要与 OCR 结果</div>
+      <div className="gsp-panel__hint">仅显示所选文档的图片</div>
       <WInput className="gsp-search" value={q} onChange={setQ} placeholder="搜索文档名称" prefix={<TIcon name="search" size={15} />} clearable />
       <div className="gsp-bar">
         <WCheckbox checked={allSel} indeterminate={someSel && !allSel} disabled={!filtered.length} onChange={toggleAll} label="全选" />

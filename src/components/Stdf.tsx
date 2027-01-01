@@ -656,7 +656,7 @@ export function Stdf({ act, onContext, openRequest }: {
                 <div className="stdf-section">
                   <div className="stdf-section-head">
                     <b>Test Statistics</b>
-                    <span className="meta">点一行在趋势 / 直方图中查看该测试项</span>
+                    <span className="meta">点一行查看趋势 / 直方图</span>
                   </div>
                   <div className="stdf-table-wrap">
                     <DataTable
@@ -685,7 +685,7 @@ export function Stdf({ act, onContext, openRequest }: {
                   <div className="stdf-chart">
                     <RecipeChart table={null} recipe={trendRecipe} precomputedData={trendData} height={300} />
                   </div>
-                ) : <div className="stdf-note">这个测试项没有逐 DUT 趋势数据（旧缓存或未记录测量值）。</div>}
+                ) : <div className="stdf-note">该测试项没有逐 DUT 数据</div>}
               </>
             )}
 
@@ -768,13 +768,13 @@ export function Stdf({ act, onContext, openRequest }: {
                   )}
                 </div>
                 {analysis.summary.mapStripped ? (
-                  <div className="stdf-note">这次结果来自缓存，逐 die 明细已裁剪；重新打开原文件可看晶圆图。</div>
+                  <div className="stdf-note">缓存结果已裁剪 die 明细，重开原文件可看晶圆图</div>
                 ) : waferId === "__stacked__" ? (
                   stackedTable ? (
                     <div className="stdf-chart">
                       <RecipeChart table={stackedTable} recipe={stackedRecipe} height={360} />
                     </div>
-                  ) : <div className="stdf-note">没有可用于堆叠图的 die 记录。</div>
+                  ) : <div className="stdf-note">没有可堆叠的 die 记录</div>
                 ) : waferTable ? (
                   <div className="stdf-chart">
                     <RecipeChart table={waferTable} recipe={waferRecipe} height={360} />
@@ -836,7 +836,7 @@ export function Stdf({ act, onContext, openRequest }: {
                           rowKey={(row, i) => `${row.testNum}-${i}`}
                         />
                       </div>
-                    ) : <div className="stdf-note">这个 DUT 没有记录测试项值。</div>}
+                    ) : <div className="stdf-note">该 DUT 没有测试值</div>}
                   </div>
                 )}
               </>

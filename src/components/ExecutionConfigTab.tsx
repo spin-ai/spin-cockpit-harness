@@ -57,7 +57,7 @@ export function ExecutionConfigTab({ state, act, notify, onOpenScene }: {
 
       <section className="off-prof-editor">
         <div className="off-prof-head">
-          <div><b>执行配置 · {project?.name || "未选择项目"}</b><p>每个项目一份。决定单个任务怎么跑，不参与办公室舞台的呈现。</p></div>
+          <div><b>执行配置 · {project?.name || "未选择项目"}</b><p>每个项目一份执行配置</p></div>
           <span className={`tag ${scene?.text?.trim() ? "ok" : ""}`}>{scene?.text?.trim() ? "已配置" : "未配置"}</span>
         </div>
         <textarea
@@ -79,9 +79,9 @@ export function ExecutionConfigTab({ state, act, notify, onOpenScene }: {
       <aside className="off-prof-side">
         <div className="off-prof-block">
           <div className="off-prof-label">它和协作场景的关系</div>
-          <p><b>执行配置</b>是低颗粒度的机器策略：worktree、runtime、并发、验收命令。</p>
-          <p><b>协作场景</b>是高层的人力与舞台配置：谁和谁、坐哪、怎么协作、怎么呈现。</p>
-          <div className="off-prof-callout"><b>场景引用它，不复制它</b><span>研发小队 · 办公室 → 默认执行配置 <code>{project?.alias || project?.name || "project"}#acp</code></span></div>
+          <p><b>执行配置</b>机器策略</p>
+          <p><b>协作场景</b>人力与舞台配置</p>
+          <div className="off-prof-callout"><b>场景引用它，不复制它</b><span>默认执行配置 <code>{project?.alias || project?.name || "project"}#acp</code></span></div>
         </div>
         <div className="off-prof-block">
           <div className="off-prof-label">当前引用</div>
@@ -89,8 +89,8 @@ export function ExecutionConfigTab({ state, act, notify, onOpenScene }: {
             <button key={s.id} className="off-prof-ref" onClick={() => onOpenScene(s.id)}>
               <i /><span>{s.name} · {templateLabel(s.template)}</span>
             </button>
-          )) : <p className="off-prof-empty">还没有协作场景引用这份执行配置。</p>}
-          <p style={{ marginTop: 7 }}>修改这里不会改变已有 run；下一次从场景派活时生效。</p>
+          )) : <p className="off-prof-empty">暂无协作场景</p>}
+          <p style={{ marginTop: 7 }}></p>
         </div>
       </aside>
     </div>

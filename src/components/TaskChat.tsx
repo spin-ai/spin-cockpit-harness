@@ -1513,7 +1513,7 @@ export function TaskChat({ state, globalState, thread, now, act, onSelect, onNew
             if (steps > 0 && !showTool) {
               return (
                 <div className="chat-empty-hint">
-                  <span className="inline-empty">这段会话有 {steps} 步工具与思考，现在收起着；{t("chat.empty.noConclusion", "没有文字结论")}{todo ? t("chat.empty.detailHint", "，任务说明和验收在「任务详情」标签里") : ""}。</span>
+                  <span className="inline-empty">有 {steps} 步工具与思考；{t("chat.empty.noConclusion", "没有文字结论")}{todo ? t("chat.empty.detailHint", "，任务说明和验收在「任务详情」标签里") : ""}。</span>
                   <button className="btn tiny" title={t("chat.act.showToolHint", "展开工具调用与思考过程")} onClick={() => setShowTool(true)}>{t("chat.menu.toolShow", "显示工具与思考")}</button>
                 </div>
               );

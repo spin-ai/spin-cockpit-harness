@@ -670,7 +670,7 @@ export function Memory({ act }: { act: Act }) {
               </div>
             ))}
             {!(inject?.items || []).length && <p className="inline-empty">还没有可注入的条目。</p>}
-            <p className="inline-empty">点条目看入选 / 被裁原因。</p>
+            <p className="inline-empty">点条目看详情</p>
           </div>
 
           <div className="pr-block">

@@ -16,10 +16,10 @@ type Kb = {
 };
 
 const TABS: { id: Tab; label: string; icon: string; tip: string }[] = [
-  { id: "documents", label: "文档", icon: "file", tip: "上传和管理原始文档" },
-  { id: "wiki", label: "Wiki", icon: "catalog", tip: "由文档自动整理生成的 Wiki 页面" },
-  { id: "graph", label: "图谱", icon: "chart-bubble", tip: "Wiki 页面之间的引用关系图（即页面链接图谱），与「知识库设置 → 知识图谱」中基于 LLM 抽取的实体-关系图谱不是同一个概念" },
-  { id: "gallery", label: "画廊", icon: "image", tip: "浏览从文档中解析出的全部图片" },
+  { id: "documents", label: "文档", icon: "file", tip: "原始文档" },
+  { id: "wiki", label: "Wiki", icon: "catalog", tip: "Wiki 页面" },
+  { id: "graph", label: "图谱", icon: "chart-bubble", tip: "Wiki 页面引用关系图" },
+  { id: "gallery", label: "画廊", icon: "image", tip: "文档图片" },
 ];
 const DEFAULT_STRATEGY: Indexing = { vectorEnabled: true, keywordEnabled: true, wikiEnabled: true };
 
@@ -219,7 +219,7 @@ export function WeKnoraKnowledge({ act }: { act: Act }) {
                 <div className="wk-kb-list-empty">
                   <div className="wiki-empty-icon"><TIcon name="folder-open" size={36} /></div>
                   <p className="wiki-empty-title">{search.trim() ? "没有找到匹配的知识库" : "暂无知识库"}</p>
-                  <p className="wiki-empty-desc">{search.trim() ? "换一个关键词试试" : "点击「新建知识库」按钮创建第一个知识库"}</p>
+                  <p className="wiki-empty-desc">{search.trim() ? "换一个关键词试试" : "新建后上传文档整理 Wiki"}</p>
                   {search.trim() ? <WButton variant="outline" onClick={() => setSearch("")}>清除搜索</WButton> : <WButton theme="primary" onClick={openCreate} icon={<TIcon name="folder-add" size={15} />}>新建知识库</WButton>}
                 </div>
               ) : (
@@ -371,7 +371,7 @@ export function WeKnoraKnowledge({ act }: { act: Act }) {
                   <TIcon name="chat" size={16} /><span>问答型知识库</span>
                 </button>
               </div>
-              <div className="wk-kb-editor-hint">文档型知识库支持上传文档并自动整理为 Wiki；问答型知识库按问答对组织内容。</div>
+              <div className="wk-kb-editor-hint">文档型自动整理 Wiki；问答型按问答对组织。</div>
             </div>
             <div className="wk-kb-editor-field">
               <label>索引策略</label>
@@ -379,12 +379,12 @@ export function WeKnoraKnowledge({ act }: { act: Act }) {
                 <button type="button" className={`wk-kb-indexing-item${editor.vectorEnabled ? " is-checked" : ""}`}
                   onClick={() => setEditor({ ...editor, vectorEnabled: !editor.vectorEnabled })}>
                   <WCheckbox checked={editor.vectorEnabled} onChange={() => {}} label={<span>RAG 检索</span>} />
-                  <span className="wk-kb-indexing-desc">对文档分块建立关键词与向量索引，支持问答检索</span>
+                  <span className="wk-kb-indexing-desc">分块建立索引，支持问答检索</span>
                 </button>
                 <button type="button" className={`wk-kb-indexing-item${editor.wikiEnabled ? " is-checked" : ""}`}
                   onClick={() => setEditor({ ...editor, wikiEnabled: !editor.wikiEnabled })}>
                   <WCheckbox checked={editor.wikiEnabled} onChange={() => {}} label={<span>Wiki 知识库</span>} />
-                  <span className="wk-kb-indexing-desc">由文档自动整理生成 Wiki 页面，支持页面链接图谱</span>
+                  <span className="wk-kb-indexing-desc">生成 Wiki 页面与链接图谱</span>
                 </button>
               </div>
             </div>

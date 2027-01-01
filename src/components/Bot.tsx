@@ -210,7 +210,7 @@ function SchedulePanel({ state, act, onOpenThread }: { state?: State | null; act
     <div className="bot-aside-body bot-schedule">
       <div className="bot-sched-label">Mission 调度</div>
       {missions.length === 0 ? (
-        <p className="inline-empty">还没有 Mission。在对话里让主管拆目标，计划会先落到这里等审批。</p>
+        <p className="inline-empty">还没有 Mission。让主管在对话里拆目标</p>
       ) : missions.map((m) => (
         <MissionOverview
           key={m.id}
@@ -888,7 +888,7 @@ const TraceDetails = memo(function TraceDetails({ runId, botName, state }: { run
         )}
       </summary>
       <div className="im-trace-body">
-        {trace.length === 0 && <div className="im-note">这次 run 还没有落工具事件（ACP 会话在跑时会有 tool / thought 片段）。</div>}
+        {trace.length === 0 && <div className="im-note">暂无工具事件</div>}
         {trace.slice(-12).map((m) => (
           <div className={`im-trace-row ${m.kind}`} key={m.id}>
             <span className="mono tiny faint">{m.kind === "tool" ? "工具" : "思考"}</span>
@@ -2761,7 +2761,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   </div>
                 </div>
                 <BotField label="职责" value={bot?.persona?.mission || ""} onCommit={(value) => void savePersona("mission", value)} />
-                {!bot?.persona?.mission && <p className="bot-note">还没告诉它要做什么。在下面输入框说一句「你负责…」，这将成为它的职责。</p>}
+                {!bot?.persona?.mission && <p className="bot-note">还没有职责</p>}
                 <div className="bot-label" style={{ marginTop: 14 }}>职责卡</div>
                 <BotField label="目标" value={bot?.persona?.duty?.goal || ""} onCommit={(value) => void saveDuty("goal", value)} />
                 <BotField label="范围" value={bot?.persona?.duty?.scope || ""} onCommit={(value) => void saveDuty("scope", value)} />
@@ -2784,7 +2784,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     <button className="btn tiny" disabled={Boolean(busy)} onClick={() => void showRevisionDiff(r)}>对比</button>
                     <button className="btn tiny" disabled={Boolean(busy)} onClick={() => void restoreRevision(r)}>恢复</button>
                   </div>
-                )) : <p className="bot-note">还没有历史。改名字 / 职责 / 配额时，上一版会自动存下来。</p>}
+                )) : <p className="bot-note">还没有历史</p>}
                 {revisionDiff && (
                   revisionDiff.rows.length ? revisionDiff.rows.map((r) => (
                     <div className="bot-mem-row" key={`${revisionDiff.id}-${r.label}`}>
@@ -2806,7 +2806,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   >
                     主目录
                   </button>
-                  <span className="tiny faint">SOUL.md / MEMORY.md 都是只读镜像，手改不回写</span>
+                  <span className="tiny faint">只读镜像</span>
                 </div>
               </>
             )}
@@ -2953,7 +2953,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   >
                     MEMORY.md
                   </button>
-                  <span className="tiny faint">只读镜像；手改不回写，编辑在记忆页做</span>
+                  <span className="tiny faint">只读镜像，编辑在记忆页</span>
                 </div>
                 <div className="bot-label" style={{ marginTop: 14 }}>最近一次注入</div>
                 {lastInjected.length ? lastInjected.map((m) => (
@@ -2961,7 +2961,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     <span className="mono">{m.layer}</span>
                     <span>{m.title}</span>
                   </div>
-                )) : <p className="bot-note">还没有注入记录。跑一次决策后，这里会列出真正进上下文的条目。</p>}
+                )) : <p className="bot-note">还没有注入记录</p>}
               </>
             )}
             {tab === "routines" && (
@@ -3017,16 +3017,16 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                               </span>
                             </div>
                           ))
-                          : <span>还没有运行记录。到点后这里会记下开口 / 跳过 / 失败的原因。</span>}
+                          : <span>还没有运行记录</span>}
                       </div>
                     )}
                     </Fragment>
                   ))
-                  : <p className="bot-note">还没有自动化。加一条：它会在到点时自己开口，跑过的每一次都记在会话里。</p>}
+                  : <p className="bot-note">还没有自动化</p>}
                 {/* 只读自查：借 ORCA 的 look-around —— 定时扫自己的工作区，只在有异常时开口 */}
                 <div className="bot-label" style={{ marginTop: 12 }}>只读自查（不改文件、不跑命令）</div>
                 <div className="bot-field">
-                  <span>定时扫一遍工作区 / 台账 / 失败的运行，只在有异常时开口</span>
+                  <span>定时检查工作区，有异常才开口</span>
                   <label className="bot-check">
                     <input
                       type="checkbox"
@@ -3144,7 +3144,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     </div>
                   </div>
                 )}
-                <p className="bot-note">日程只决定「什么时候开口」，不会自己起 Agent 任务；要动手仍然走 Chat 派活或 dispatch 建议。</p>
+                <p className="bot-note">日程只决定何时开口，不起任务</p>
                 {bot?.policy?.escalate && <p className="bot-note">必须转人工：{bot.policy.escalate}</p>}
               </>
             )}
@@ -3248,7 +3248,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     ))}
                   </div>
                 </div>
-                <p className="bot-note">思考档只改「最多查几轮 / 工具轮温度」，不改单轮 token 上限。</p>
+                <p className="bot-note">思考档控制轮数与温度</p>
                 {/* 工具清单由主进程下发（BOT_TOOL_META），这里不再手写；档位不够的工具标出来 */}
                 <div className="bot-label">工具（{bot?.capability === "read" ? "只读档" : bot?.capability === "dispatch" ? "可起任务" : "能执行"}）</div>
                 {(snapshot.toolCatalog || []).map((tool) => {
@@ -3285,7 +3285,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 </div>
                 {feishuCfg.enabled && (
                   <label className="bot-num">
-                    <span>绑定飞书会话（oc_ 群 / ou_ 单聊；单聊留空自动绑第一个）</span>
+                    <span>绑定飞书会话</span>
                     <input
                       defaultValue={feishuCfg.chatId || ""}
                       placeholder="oc_xxx 或 ou_xxx"
@@ -3297,8 +3297,8 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     />
                   </label>
                 )}
-                <p className="bot-note">群里只回 @ 到它的消息；单聊直接回到同一会话；主动开口 / 汇报也会同步推到这个会话（本地 Bot 页照常留痕）。</p>
-                <div className="bot-mem-row"><span className="mono">mobile</span><span>手机端<em className="faint"> · 不适用：本仓库只有桌面端</em></span></div>
+                <p className="bot-note">群里只回 @ 消息；单聊直接回复</p>
+                <div className="bot-mem-row"><span className="mono">mobile</span><span>手机端<em className="faint"> </em></span></div>
                 <div className="bot-label" style={{ marginTop: 12 }}>插件</div>
                 {(state?.plugins || []).length ? (state?.plugins || []).slice(0, 8).map((p) => (
                   <div className="bot-mem-row" key={p.id}>
@@ -3338,9 +3338,9 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   >
                     技能目录
                   </button>
-                  <span className="tiny faint">skills/&lt;名字&gt;/SKILL.md 自动生效，删掉即下线</span>
+                  <span className="tiny faint">SKILL.md 自动生效</span>
                 </div>
-                <p className="bot-note">技能会进 system prompt（最多 2400 字符）；连接器只说明「它能碰到什么」：写操作一律走「提议 → 人确认」。</p>
+                <p className="bot-note">技能进 system prompt；写操作需确认</p>
               </>
             )}
             {tab === "rules" && (
@@ -3368,7 +3368,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 {botWho.mode !== "owner" && (
                   <>
                     <div className="bot-label" style={{ marginTop: 10 }}>只接受这些机器人找它</div>
-                    <p className="bot-note">不勾选 = 不限；勾选后只允许名单里的机器人 ask / 交接 / 告知（主人不受限）。</p>
+                    <p className="bot-note">不勾选 = 不限</p>
                     <div className="row gap6 wrap">
                       {(snapshot?.bots || []).filter((b) => b.id !== bot?.id).map((b) => {
                         const on = botWho.members.includes(b.id);
@@ -3408,7 +3408,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 </div>
                 <BotField label="必须转桌面" value={bot?.policy?.escalate || ""} onCommit={(value) => void savePolicy({ escalate: value })} />
                 <div className="bot-label" style={{ marginTop: 14 }}>沉默优先</div>
-                <p className="bot-note">默认动作是不说。三条闸：打分 → 静音/频控 → 敏感过滤。任何一条不过都会记一条回合（决策 = 沉默 / 被拦），并出现在左侧流里。</p>
+                <p className="bot-note">默认不说；打分 / 频控 / 敏感过滤后记录</p>
                 <div className="bot-kv" style={{ marginTop: 8 }}>
                   <span>本小时沉默</span><b>{snapshot.recent?.silentHour ?? 0}</b>
                   <span>本小时被拦</span><b>{snapshot.recent?.blockedHour ?? 0}</b>
@@ -3416,7 +3416,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 <div className="bot-label" style={{ marginTop: 14 }}>外部事件</div>
                 <div className="bot-mem-row">
                   <span className="mono">GitHub PR / CI</span>
-                  <span className="ellipsis">用本机 gh 只读拉；需要绑定项目并已 gh auth login</span>
+                  <span className="ellipsis">需绑定项目并登录 gh</span>
                   <button
                     className={`btn tiny ${bot?.policy?.github?.enabled ? "primary" : ""}`}
                     role="switch"
@@ -3429,7 +3429,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 </div>
                 <div className="bot-mem-row">
                   <span className="mono">Linear 指派</span>
-                  <span className="ellipsis">只读拉「指派给我且未完成」的 issue；先在设置 → 执行里配 LINEAR_API_KEY</span>
+                  <span className="ellipsis">需在设置 → 执行配置 LINEAR_API_KEY</span>
                   <button
                     className={`btn tiny ${bot?.policy?.linear?.enabled ? "primary" : ""}`}
                     role="switch"
@@ -3442,7 +3442,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 </div>
                 <div className="bot-mem-row">
                   <span className="mono">Webhook 入站</span>
-                  <span className="ellipsis">本机 127.0.0.1；外部服务 POST 一条事件</span>
+                  <span className="ellipsis">本机监听 127.0.0.1</span>
                   <button
                     className={`btn tiny ${bot?.policy?.webhook?.enabled ? "primary" : ""}`}
                     role="switch"
@@ -3473,7 +3473,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                 <div className="bot-label" style={{ marginTop: 14 }}>无人值守</div>
                 <div className="bot-mem-row">
                   <span className="mono">自己起 run</span>
-                  <span className="ellipsis">work 档 + 绑定项目 + 每小时上限；越界会拒绝</span>
+                  <span className="ellipsis">work 档 + 绑定项目 + 每小时上限</span>
                   <button
                     className={`btn tiny ${standingCfg.enabled ? "primary" : ""}`}
                     role="switch"
@@ -3492,7 +3492,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     onBlur={(e) => void savePolicy({ standing: { ...standingCfg, maxRunsPerHour: Math.max(1, Math.min(20, Number(e.target.value) || 1)) } })}
                   />
                 </label>
-                <p className="bot-note">只允许启动「已建好、属于绑定项目」的任务；不开就是全部要人点「开跑」。任务要先在 composer 里设成「审批 · 本任务放行」——无人值守没人点审批，逐条问的任务起来只会卡住。</p>
+                <p className="bot-note">只允许启动绑定项目中已建好的任务</p>
                 <div className="bot-label" style={{ marginTop: 14 }}>通知</div>
                 {NOTIFY_ROWS.map(([key, label, hint]) => {
                   const on = notifyCfg[key] !== false;
@@ -3512,7 +3512,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     </div>
                   );
                 })}
-                <p className="bot-note">全局节流仍在：每小时最多 3 条、单条 180 字；未读 ≥5 时只放行「需要你决定」的类别。</p>
+                <p className="bot-note">全局节流每小时 3 条、单条 180 字</p>
               </>
             )}
       </div>
@@ -3638,7 +3638,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                       {turn.decision === "interrupted" && turn.input && (
                         <div className="ds-fail-actions">
                           <button className="btn tiny primary" disabled={Boolean(busy)} onClick={() => void continueTurn(turn.id)} title="带着中断前的正文与工具记录继续，不重做已完成部分">继续上次</button>
-                          <span className="ds-fail-hint">从中断前的正文继续，不重复已完成内容</span>
+                          <span className="ds-fail-hint">从中断处继续</span>
                         </div>
                       )}
                     </>
@@ -3650,7 +3650,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                     onOpenRun={() => { setTrajectoryTurn(turn.id); setChatView("trajectory"); }}
                   />
                   {turn.decision === "asked" && (
-                    <div className="ds-system-note">你回一句就会成为它的职责（人格卡 → 职责），以后随时能改。</div>
+                    <div className="ds-system-note">回一句即成为职责，可随时修改</div>
                   )}
                   {turn.proposal && !turn.proposal.dismissed && (bot?.capability === "dispatch" || bot?.capability === "work") && (
                     turn.todoId
@@ -3918,7 +3918,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
               <div className="bot-upnext">
                   <div className="bot-label">工作</div>
                   {needs.length === 0 && !myRoutines.some((r) => r.due) && assigned.rows.length === 0 && pendingMails.length === 0 && lookSuggestions.length === 0 && (
-                    <p className="bot-note">没有需要你处理的。任务在任务面板，日程在「自动化」。</p>
+                    <p className="bot-note">暂无待处理事项</p>
                   )}
                   {needs.slice(0, 4).map((n) => (
                     <div className="bot-need" key={n.id}>
@@ -4510,7 +4510,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
                   </div>
                 ))}
                 {asks.length > 2 && <span className="bot-ask-hint">还有 {asks.length - 2} 个问题挂着</span>}
-                <span className="bot-ask-hint">直接回一句就算答了；卡片不挡聊天，挂着也能继续说别的。</span>
+                <span className="bot-ask-hint"></span>
               </div>
             );
           })()}
@@ -4860,7 +4860,7 @@ export function BotConsole({ act, notify, onOpenThread, onOpenTodo, state, initi
               <button className={`btn tiny ${replyMode.pace !== "serial" ? "primary" : ""}`} onClick={() => setGroupPace("parallel")} title="成员并行回复，快；同轮互相看不见">并行</button>
               <button className={`btn tiny ${replyMode.pace === "serial" ? "primary" : ""}`} onClick={() => setGroupPace("serial")} title="依次回复，后说的能看到前面刚说的，慢一些">依次</button>
             </div>
-            <p className="bot-note">群聊里能看到上一轮和本轮其他人已经说的；会话与记忆仍各自独立。成员回复里 @ 到别人会唤醒对方（只跟一跳）。</p>
+            <p className="bot-note">群聊共享上下文；@ 成员会唤醒对方</p>
             <div className="row gap8" style={{ marginTop: 8 }}>
               <button
                 className="btn tiny"

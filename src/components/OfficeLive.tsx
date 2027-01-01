@@ -570,7 +570,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                 <aside className="inspector" aria-label="动效检查器">
                   <div className="insp-head">
                     <div className="insp-avatar" style={{ "--accent": "var(--slate)" } as CSSProperties}><RobotArt tone="neutral" /></div>
-                    <div className="insp-title"><b>没有选中角色</b><span>舞台上的位置和动作只读真实状态</span></div>
+                    <div className="insp-title"><b>没有选中角色</b><span>只读真实状态</span></div>
                     <button type="button" className="icon-btn" title="收起详情" onClick={() => setDetailOpen(false)} aria-label="收起详情"><XIcon size={14} /></button>
                   </div>
                   <div className="insp-status">
@@ -679,7 +679,7 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
                     <span className={`tag ${detailEvent.walked ? "walk" : "stay"}`}>{detailEvent.walked ? `走位 ${(motion.walk / 1000).toFixed(1)}s` : "原地 · 不走位"}</span>
                   </>
                 ) : (
-                  <span className="r">把时间轴拖回变化发生的那一刻，或点上面的记录。</span>
+                  <span className="r">拖动时间轴或点击上方记录</span>
                 )}
               </div>
               </>
@@ -688,11 +688,11 @@ export function OfficeLive({ state, now, act, notify, cast, onCast, prefs, onPre
           </>
         ) : prefs.template !== "office" ? (
           <div className="lights-view">
-            <div className="lights-note"><b>光照对照</b><span>发射指挥 3D 的光照跟随应用主题；四时段对照页目前只覆盖办公室舞台。</span></div>
+            <div className="lights-note"><b>光照对照</b><span>光照跟随应用主题</span></div>
           </div>
         ) : (
           <div className="lights-view">
-            <div className="lights-note"><b>光照对照</b><span>同一时刻、同一批状态，只换光照；点任意一张切到实况并固定该时段。</span></div>
+            <div className="lights-note"><b>光照对照</b><span>同一时刻只换光照</span></div>
             {LIGHTS.map((page) => (
               <LightCard
                 key={page.phase}

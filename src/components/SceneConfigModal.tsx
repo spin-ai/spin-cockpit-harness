@@ -47,7 +47,7 @@ export function SceneConfigModal({ project, text, act, notify, onClose }: {
         <div className="scene-modal-head">
           <div>
             <h3>执行配置 · {project.name}</h3>
-            <p className="tiny muted">每个项目一份；Chat 派活时按这里推荐项目 / Agent / 执行方式。</p>
+            
           </div>
           <span className="tag mono">@{project.alias}</span>
         </div>

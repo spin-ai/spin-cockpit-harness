@@ -82,7 +82,7 @@ function RevisionDrawer({ invoke, page, onClose, onReverted }: {
         <header className="wk-doc-drawer-head">
           <div className="doc-drawer-header-text">
             <div className="doc-drawer-header-title">版本历史 · {page.title}</div>
-            <div className="doc-drawer-header-sub">每次保存和修改都会自动留一条快照</div>
+            <div className="doc-drawer-header-sub">保存时自动留快照</div>
           </div>
           <button type="button" className="wk-dialog-close" title="关闭" aria-label="关闭" onClick={onClose}><TIcon name="close" size={16} /></button>
         </header>
@@ -99,7 +99,7 @@ function RevisionDrawer({ invoke, page, onClose, onReverted }: {
                   <div className="wiki-rev-item-secondary"><span>{rev.chars} 字</span><span className="wiki-rev-time">{formatWikiDate(rev.createdAt)}</span></div>
                 </div>
               ))}
-              {!loading && revisions.length === 0 && <div className="wiki-rev-empty">暂无历史版本，页面内容变化后会自动记录快照</div>}
+              {!loading && revisions.length === 0 && <div className="wiki-rev-empty">暂无历史版本</div>}
             </div>
           </aside>
           <div className="wiki-rev-detail">
@@ -616,7 +616,7 @@ export function WeKnoraWiki({ act, view, kb = "default", openRequest, onViewGrap
                   <div className="wiki-empty-state">
                     <div className="wiki-empty-icon"><TIcon name="file-unknown" size={36} /></div>
                     <p className="wiki-empty-title">暂无 Wiki 页面</p>
-                    <p className="wiki-empty-desc">上传文档并启用 Wiki 后将自动生成知识页面</p>
+                    <p className="wiki-empty-desc">上传文档并启用 Wiki 后生成页面</p>
                   </div>
                 )}
               </>
@@ -634,7 +634,7 @@ export function WeKnoraWiki({ act, view, kb = "default", openRequest, onViewGrap
                     <div className="wiki-reader-meta"><WTag size="small" theme="default" variant="light-outline">分类目录</WTag></div>
                   </div>
                   {pages.length === 0 ? (
-                    <div className="wiki-reader-empty"><p className="wiki-empty-title">暂无 Wiki 页面，请先上传文档</p></div>
+                    <div className="wiki-reader-empty"><p className="wiki-empty-title">暂无 Wiki 页面</p></div>
                   ) : (
                     <div className="wiki-reader-body wiki-index-body" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: renderedIndex }} />
                   )}
@@ -777,7 +777,7 @@ export function WeKnoraWiki({ act, view, kb = "default", openRequest, onViewGrap
           <div className="wiki-create-page-field">
             <label>Slug（页面地址）</label>
             <WInput value={createForm.slug} onChange={(v) => setCreateForm({ ...createForm, slug: v })} placeholder="例如 concept/my-topic" />
-            <div className="wiki-create-page-hint">由字母/数字/中划线组成，可用 / 分层，创建后不可修改</div>
+            <div className="wiki-create-page-hint">字母 / 数字 / 中划线，可用 / 分层</div>
           </div>
           <div className="wiki-create-page-field">
             <label>页面类型</label>

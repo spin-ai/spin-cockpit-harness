@@ -1700,7 +1700,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
         <div className="analytics-panel analytics-filter-panel" role="group" aria-label="数据筛选">
           <div className="analytics-filter-head">
             <b>筛选</b>
-            <span className="meta">多选 / 区间 / 包含；概览 · 图表 · 表格一起生效</span>
+            <span className="meta">概览、图表与表格共用筛选</span>
             <span className="spacer" />
             <button className="btn tiny" onClick={clearFilters} disabled={!filterCount}>清除</button>
           </div>
@@ -1835,7 +1835,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
         <div className="analytics-panel" role="group" aria-label="保存的视图" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
           <div className="analytics-filter-head">
             <b>保存的视图 / 书签</b>
-            <span className="meta">保存当前数据集下的配方、筛选、图表配置；最多 30 个</span>
+            <span className="meta">保存视图（最多 30 个）</span>
             <span className="spacer" />
             <button className="btn tiny" onClick={() => void copyCurrentViewJson()}>复制当前视图 JSON</button>
           </div>
@@ -1871,7 +1871,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
                 </div>
               ))}
             </div>
-          ) : <div className="inline-empty">还没有保存的视图；配置好图表后在这里命名保存。</div>}
+          ) : <div className="inline-empty">还没有保存的视图</div>}
         </div>
       )}
 
@@ -1909,7 +1909,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
           return (
             <div className="analytics-panel" role="group" aria-label="组件字段">
               <div className="analytics-field">
-                <label>数值字段（最多 6 个，按勾选顺序参与）</label>
+                <label>数值字段（最多 6 个）</label>
                 <div className="analytics-fields">
                   {nums.map((f) => {
                     const on = selectedKeys.includes(f.key);
@@ -2085,7 +2085,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
                   </div>
                 </section>
               )}
-              {!overviewCards.length && <div className="an-empty">当前字段生成不了图表：检查一下有没有数值列。</div>}
+              {!overviewCards.length && <div className="an-empty">缺少数值列，无法生成图表</div>}
             </div>
           ) : view === "chart" ? (
             <div className="analytics-chart" style={{ height: chartHeight }} ref={chartRef}>
@@ -2225,7 +2225,7 @@ export function Analytics({ act, onContext, context, openRequest }: {
         <div className="analytics-paste">
           <div className="analytics-bar">
             <b>粘贴表格</b>
-            <span className="meta">Excel / Sheets 复制的单元格直接粘，或 CSV 文本</span>
+            <span className="meta">粘贴 Excel / CSV 文本</span>
             <span className="spacer" />
             <button className="btn tiny" onClick={() => loadText(pasteText, "粘贴的表格", "paste")} disabled={!pasteText.trim()}>确定</button>
             <button className="btn tiny ghost" onClick={() => { setPasteOpen(false); setPasteText(""); }}>取消</button>

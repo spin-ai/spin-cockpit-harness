@@ -257,7 +257,7 @@ export function GitView({ state, notify }: { state: State; notify: (m: string) =
       {status.wadeGate && (
         <div className="git-note">
           <span className="tag">WADE</span>
-          <span>这是 WADE worktree：推送前先在终端运行 <code>wade implementation-session done</code>（由它完成 push 并更新 PR）。直接在面板里点推送会被 pre-push 门禁拦下，提示「no completion marker」。</span>
+          <span>这是 WADE worktree：推送前先在终端运行 <code>wade implementation-session done</code></span>
         </div>
       )}
 

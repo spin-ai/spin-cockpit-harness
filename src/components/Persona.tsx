@@ -750,15 +750,15 @@ export function Persona({ act }: { act: Act }) {
                   await startModel("llm", 0, undefined, false);
                 } catch (err) { setNotice(String((err as Error)?.message || err)); }
               }}
-            >一键全部建模（未建模的全部跑一遍）</button>
+            >全部建模</button>
             <button
               disabled={Boolean(job?.running)}
               onClick={async () => {
                 if (!(await confirmDialog("忽略已分析缓存，重新对前 12 人调模型？\n\n缓存只是为了不重复花钱；如果上次只写了「一句话」却没出结论（旧版本的问题），或者你删过结论，就用这个重跑。"))) return;
                 void startModel("llm", 12, undefined, false, true);
               }}
-            >忽略缓存重跑（默认 12 人）</button>
-            <button onClick={() => void startModel("stats")} disabled={Boolean(job?.running)}>只跑统计（不调用模型，不消耗额度）</button>
+            >忽略缓存重跑</button>
+            <button onClick={() => void startModel("stats")} disabled={Boolean(job?.running)}>只跑统计</button>
             <button onClick={() => { setJob(null); setNotice(`上次任务：${job?.cards || 0} 人出卡`); }}>查看上次进度</button>
           </RowMenu>
           <button className="icon-btn" onClick={() => void reload()} title="刷新" aria-label="刷新"><RefreshIcon size={14} /></button>
@@ -796,7 +796,7 @@ export function Persona({ act }: { act: Act }) {
         <div className="kv-block kv-paste">
           <div className="notes-meta-title">导入</div>
           <label className="kv-field">
-            <span>你的名字（用于区分「本人」）</span>
+            <span>你的名字</span>
             <input className="kv-input" value={selfName} onChange={(e) => setSelfName(e.target.value)} placeholder="例如：李雯" />
           </label>
           <textarea
@@ -807,7 +807,7 @@ export function Persona({ act }: { act: Act }) {
           <div className="row gap6">
             <button className="btn tiny primary" onClick={() => void importPaste()} disabled={busy || !paste.trim()}>解析并进待确认</button>
             <button className="btn tiny" onClick={() => void importFile()} disabled={busy}>选择文件…</button>
-            <span className="tiny faint">规则抽取，结果全部进待确认；重复内容按 hash 去重。</span>
+            <span className="tiny faint">规则抽取，结果进待确认</span>
           </div>
           <div className="notes-meta-title" style={{ marginTop: 12 }}>观察中的会话</div>
           <p className="inline-empty" style={{ marginTop: 0 }}>
@@ -1174,7 +1174,7 @@ export function Persona({ act }: { act: Act }) {
               衰减与复核
               <button className="link" disabled={busy} onClick={() => void reviewAll(true)}>全部仍然成立</button>
             </div>
-              <p className="inline-empty" style={{ marginTop: 0 }}>已过期项不进人设卡与注入；续期或收口。</p>
+              <p className="inline-empty" style={{ marginTop: 0 }}>已过期项不参与注入</p>
               {card.needsReview.slice(0, 8).map((r) => (
                 <div className="persona-qitem" key={r.id}>
                   <div className="qhead">{r.label} · <span className="tag warn">{r.reason}</span></div>
@@ -1308,7 +1308,7 @@ export function Persona({ act }: { act: Act }) {
               <span className="track"><i style={{ width: `${Math.min(100, Math.round(((inject?.chars || 0) / (inject?.budget || 6000)) * 100))}%` }} /></span>
             </div>
             <pre className="kv-inject">{inject?.markdown || "（还没有可注入的人设卡）"}</pre>
-            <p className="inline-empty">敏感项不注入；按优先级与相关性填充预算。</p>
+            <p className="inline-empty">按优先级与相关性注入</p>
           </div>
 
           <div className="kv-block">

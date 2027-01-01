@@ -510,7 +510,7 @@ function MatrixDialog({ state, onClose, onPick }: {
             </tbody>
           </table>
         </div>
-        <div className="ph-hint">点一行跳到那个项目，并选中这条需求。日常查缺口用看板「只看缺口」。</div>
+        
       </div>
     </div>
   );
@@ -710,7 +710,7 @@ function PlanPane({ reqs, onOpen, act, run }: {
           <b className="ph-tools-title">计划</b>
           <span className="ph-note">{LEVEL_LABEL[DELIVERY]} · 14 天窗口 · 今天 {dayLabel(Date.now())}</span>
           <span className="ph-spacer" />
-          <span className="ph-note">点甘特条或「排期」直接改起止日期</span>
+          
         </div>
         {edit && editing ? (
           <div className="ph-plan-edit">
@@ -782,7 +782,7 @@ function PlanPane({ reqs, onOpen, act, run }: {
           </div>
         </div>
       </section>
-      <div className="ph-hint">计划的日期与依赖是从需求上取的，不另建排期对象。</div>
+      
     </div>
   );
 }
@@ -923,7 +923,7 @@ function ItemsPane({ state, project, issues, reqs, query, onQuery, kind, onKind,
               {!list.length && (
                 <tr><td colSpan={9}>
                   {issues.length
-                    ? <div className="inline-empty">没有匹配的事项（改一下筛选或搜索）</div>
+                    ? <div className="inline-empty">没有匹配的事项</div>
                     : <EmptyState compact title="台账还是空的"
                         desc="遗留事项、任务、问题都记在这儿。"
                         action={<button className="btn tiny" onClick={() => onCreating({ kind: "issue", title: "", body: "", priority: "P2", owner: "", reqId: "" })}>记第一条</button>} />}
@@ -962,7 +962,7 @@ function ItemsPane({ state, project, issues, reqs, query, onQuery, kind, onKind,
           })()}
         </div>
       </section>
-      <div className="ph-hint">台账记「遗留事项 / 任务 / 问题」；真正的任务执行在工作台，不在这里重复。</div>
+      
     </div>
   );
 }
@@ -1304,8 +1304,8 @@ function SummaryPane({ state, project, reqs, issues, gaps, now, goalDraft, onGoa
                 </div>
               ))}
             </div>
-          ) : <div className="inline-empty">还没有里程碑。加一个：名称 + 日期，状态稍后改。</div>}
-          {milestones.length > 6 ? <div className="ph-hint">时间轴只画最近 6 个；复制周报时全部带上。</div> : null}
+          ) : <div className="inline-empty">还没有里程碑</div>}
+          
           {msDraft && (
             <div className="ph-ms-add">
               <input className="ph-input grow" autoFocus value={msDraft.name} placeholder="里程碑名称"
