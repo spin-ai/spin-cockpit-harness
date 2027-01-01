@@ -499,7 +499,8 @@ if (checkOnly) {
   for (const [file, content] of outputs) {
     let current = null;
     try { current = fs.readFileSync(file, "utf8"); } catch { current = null; }
-    if (current !== content) {
+    const normalize = (text) => String(text ?? "").replace(/\r\n/g, "\n");
+    if (normalize(current) !== normalize(content)) {
       console.error(`✗ plugin-public 未同步：${path.relative(pluginRepoRoot(), file)}（运行 node scripts/export-plugin-public.mjs）`);
       ok = false;
     }
