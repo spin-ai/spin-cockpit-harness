@@ -5939,7 +5939,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
   --shell-rail-btn-h:48px; --shell-rail-btn-w:52px;
 }
 :root[data-shell="compact"]{
-  --fs-title:20px; --fs-body:13px; --fs-sub:12px; --fs-meta:11px; --fs-tiny:10px;
   /* 取自 third-part/orca：APP_RAIL_WIDTH=40，rail 按钮 size-7=28，gap-2.5=10，侧栏默认 280 */
   --shell-rail:40px; --shell-side:280px; --shell-right:392px;
   --shell-rail-btn-h:28px; --shell-rail-btn-w:28px;
@@ -5996,7 +5995,6 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 :root[data-shell="topbar"]{
   /* ZCode 没有左侧 icon rail：列宽归 0，导航在顶部横栏 */
   --shell-rail:0px;
-  --fs-title:18px; --fs-body:14px; --fs-sub:13px; --fs-meta:12px; --fs-tiny:10px;
   --shell-side:264px; --shell-right:336px;
   --shell-rail-btn-h:46px; --shell-rail-btn-w:46px;
   --shell-row-h:29px; --shell-nav-icon:17px;
@@ -6459,3 +6457,23 @@ details.ds-live-thought[open]>summary{margin-bottom:2px}
 .shell-topnav-brand img{width:20px;height:20px;display:block;flex:none;border-radius:var(--radius-sm)}
 .shell-topnav-brand b{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .shell-topnav-spacer{flex:1;min-width:0}
+
+
+/* 收敛：外壳只换布局与密度，不换字号和控件形态 */
+.wide.bot-workspace{padding:0;overflow:hidden;background:var(--page-canvas)}
+.bot-workspace .bot-page{height:100%;padding:16px 24px;box-sizing:border-box}
+.ph-tabs button{font-size:12px}
+:root[data-shell="compact"] .ph-tabs{display:inline-flex;align-self:flex-start;gap:2px;height:26px;padding:2px;margin:8px 0 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm)}
+:root[data-shell="compact"] .ph-tabs button{height:22px;padding:0 12px;border-radius:var(--radius-sm);background:transparent;font-size:12px;color:var(--muted);box-shadow:none}
+:root[data-shell="compact"] .ph-tabs button:hover{color:var(--fg);background:transparent}
+:root[data-shell="compact"] .ph-tabs button.on{background:var(--surface-selected);color:var(--fg);font-weight:600;box-shadow:var(--shadow-1)}
+
+/* 行内/卡片动作统一到 .btn.tiny 的 26px，不再按页面缩到 22/24 */
+.task-actions .btn,
+.task-quick .btn,
+.project-card .project-actions .btn,
+.host-head-actions .btn,
+.list-item .project-actions .btn,
+.project-card-foot .project-actions .btn,
+.host-list-item .host-head-actions .btn,
+.scene-list-item .scene-card-foot .btn{height:26px;padding:0 8px;font-size:12px}

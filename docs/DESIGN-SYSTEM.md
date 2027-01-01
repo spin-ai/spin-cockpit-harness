@@ -597,8 +597,8 @@ npm run verify:plugins
 
 ### 外壳级例外（2026-12-01 · 2026-12-14 改名）
 
-三种界面外壳（设置 → 外观 → 界面风格：**Rail** / **Compact** / **Topbar**；后两套原名 ORCA / ZCode）要贴近参考产品的**实测值**，
-允许在 `[data-shell]` 的作用域里出现少量非栅格值，但必须写明出处：
+三种界面外壳（设置 → 外观 → 界面风格：**Rail** / **Compact** / **Topbar**；后两套原名 ORCA / ZCode）只改变导航位置、栏宽、密度与分隔，
+不改变字号阶梯、颜色语义与控件规格。允许在 `[data-shell]` 的作用域里出现少量非栅格值，但必须写明出处：
 
 | 值 | 用在哪 | 出处 |
 |---|---|---|
@@ -606,7 +606,6 @@ npm run verify:plugins
 | rail 宽 `40px` | Compact 外壳 | `app-rail-layout.ts` 的 `APP_RAIL_WIDTH = 40` |
 | rail 按钮 `28px` | Compact 外壳 | `AppRailButton.tsx` 的 `size-7` |
 | 侧栏 `280px` | Compact 外壳 | `ui-slice-agent-actions.ts` 的 `sidebarWidth: 280` |
-| 字号 14 基线 | Topbar 外壳 | `third-part/ZCode @ fec97590` 的 `styles.css`：`--ui-font-size: 14px` 与 `text-ui-*` 六档 |
 
 `verify:design` 的间距闸门因此放行 **10**；其余数值仍按栅格（2/4/6/8/12/16/24/32）执行。
 新增例外必须同时满足：① 只在外壳作用域生效 ② 能指到参考源码的具体常量。

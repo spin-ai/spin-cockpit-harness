@@ -362,13 +362,6 @@ export default function App() {
     return () => media.removeEventListener("change", apply);
   }, [state?.settings?.theme, state?.settings?.shellStyle]);
 
-  // topbar 外壳：右栏默认收成窄条（抽屉），其余保持原样
-  useEffect(() => {
-    if ((state?.settings?.shellStyle ?? "rail") !== "topbar") return;
-    // 切到该外壳时：右栏收起（抽屉）、左栏展开（它是主面的入口，收起会得到空屏）
-    setCollapsed((current) => ({ ...current, files: true, todo: false }));
-  }, [state?.settings?.shellStyle]);
-
   // Chat 字号走 CSS 变量，切设置即时生效
   useEffect(() => {
     document.documentElement.style.setProperty("--chat-font-size", `${state?.settings?.chatFontSize ?? 13}px`);

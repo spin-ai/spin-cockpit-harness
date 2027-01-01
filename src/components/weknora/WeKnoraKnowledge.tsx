@@ -197,23 +197,16 @@ export function WeKnoraKnowledge({ act }: { act: Act }) {
 
   return (
     <div className="workbench notes-page kb-weknora weknora-page">
-      <div className="kb-a11y-hidden" aria-hidden="true"><PageHeader title={t("page.knowledge")} /></div>
       {error && <div className="kb-page-notice is-error" style={{ margin: "12px 24px 0" }}><span className="ellipsis">{error}</span><span className="spacer" /><button type="button" title="关闭" aria-label="关闭" onClick={() => setError("")}><TIcon name="close" size={14} /></button></div>}
       {notice && <div className="kb-page-notice" style={{ margin: "12px 24px 0" }}><span className="ellipsis">{notice}</span><span className="spacer" /><button type="button" title="关闭" aria-label="关闭" onClick={() => setNotice("")}><TIcon name="close" size={14} /></button></div>}
 
       {view === "list" ? (
         <div className="kb-list-container">
           <div className="kb-list-content">
-            <div className="header">
-              <div className="header-title">
-                <div className="title-row">
-                  <div className="wk-kb-list-title" role="heading" aria-level={1}><TIcon name="catalog" size={24} />知识库</div>
-                  <div className="header-actions">
-                    <WButton variant="text" icon={<TIcon name="folder-add" size={16} />} onClick={openCreate}>新建知识库</WButton>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <PageHeader
+              title={t("page.knowledge")}
+              actions={<button type="button" className="btn tiny primary" onClick={openCreate}><TIcon name="folder-add" size={14} />新建知识库</button>}
+            />
             <div className="wk-kb-list-toolbar">
               <WInput className="wk-kb-list-search" value={search} onChange={setSearch} placeholder="搜索知识库..." prefix={<TIcon name="search" size={15} />} clearable />
             </div>
